@@ -3,17 +3,18 @@ import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
 import './assembly.css';
-import { MATE_TYPES, type MateData } from './model';
+import { MATE_TYPES, type GroupData, type MateData } from './model';
 import {
   acceptMate, asm, asmFreedom, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
-  setRenamingMate, setSelectedMate, updateDraft, partOf, type PickedConnector,
+  setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, goToPosition, setExtraSuppressed, showExplode, shownExplode,
-  updateExtra, setExtraDraft,
+  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup,
 } from './store';
 import { replicatePlaces } from './extras';
 import type { ConnectorRef } from './model';
-import { MATE_DOF, mateTypeName, tangentFreedom, type MateType } from './solver';
+import { MATE_DOF, MATE_LIMITS, MATE_OFFSETS, mateTypeName, tangentFreedom, type MateType, type Range } from './solver';
+import { fmtNum } from '../features/words';
 import { shapeOf } from './connectors';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
@@ -64,6 +65,7 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
     const i = inst();
     if (!i) return;
     if (!selectedInstances().includes(i.id)) selectInstances([i.id]);
+    const several = selectedInstances();
     props.openMenu({
       x,
       y,
@@ -71,8 +73,9 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
         { label: i.hidden ? 'Show' : 'Hide', run: () => setHidden(i.id, !i.hidden) },
         { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
         { label: 'Rename', run: () => setRenamingInstance(i.id) },
+        ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
         null,
-        { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances([i.id]) },
+        { label: several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
       ],
     });
   };
@@ -176,6 +179,49 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
   );
 }
 
+/** Parts that move as one. */
+function GroupRow(props: { group: GroupData; openMenu: (m: Menu) => void }) {
+  const failure = () => mateFailures().get(props.group.id);
+  const menu = (x: number, y: number) => {
+    selectGroup(props.group.id);
+    props.openMenu({
+      x,
+      y,
+      items: [
+        { label: 'Select its parts', run: () => selectInstances(Object.keys(props.group.poses)) },
+        { label: 'Rename', run: () => setRenamingMate(props.group.id) },
+        { label: props.group.suppressed ? 'Unsuppress' : 'Suppress', run: () => setMateSuppressed(props.group.id, !props.group.suppressed) },
+        null,
+        { label: 'Ungroup', keys: 'Delete', danger: true, run: () => deleteMate(props.group.id) },
+      ],
+    });
+  };
+  return (
+    <div
+      class="asm-row"
+      classList={{ selected: selectedMate() === props.group.id, off: props.group.suppressed, failed: !!failure() }}
+      data-group={props.group.id}
+      tabIndex={0}
+      data-tip={failure() ?? Object.keys(props.group.poses).map((id) => instanceById(id)).map((i) => i && instanceName(i)).join(', ')}
+      onClick={() => selectGroup(props.group.id)}
+      onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
+      onKeyDown={(e) => {
+        if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+          e.preventDefault();
+          const b = e.currentTarget.getBoundingClientRect();
+          menu(b.left + 24, b.bottom);
+        }
+      }}
+    >
+      <Icon name="group" />
+      <Show when={renamingMate() === props.group.id} fallback={<span class="feature-name">{props.group.name}</span>}>
+        <RenameInput value={props.group.name} label="Group name" commit={(name) => renameMate(props.group.id, name)} done={() => setRenamingMate(null)} />
+      </Show>
+      <Show when={failure()}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
+    </div>
+  );
+}
+
 type ExtraKind = 'pattern' | 'replicate' | 'explode' | 'position';
 const EXTRA_WORDS: Record<ExtraKind, string> = { pattern: 'pattern', replicate: 'replicate', explode: 'exploded view', position: 'position' };
 
@@ -185,7 +231,7 @@ function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: stri
     const items: (MenuItem | null)[] = [];
     if (props.kind !== 'position') items.push({ label: 'Edit', run: () => editExtra(props.kind as 'pattern', props.id) });
     if (props.kind === 'pattern' || props.kind === 'replicate') items.push({ label: props.suppressed ? 'Unsuppress' : 'Suppress', run: () => setExtraSuppressed(props.kind as 'pattern', props.id, !props.suppressed) });
-    items.push(null, { label: 'Delete', danger: true, run: () => deleteExtra(props.kind, props.id) });
+    items.push({ label: 'Rename', run: () => setRenamingMate(props.id) }, null, { label: 'Delete', danger: true, run: () => deleteExtra(props.kind, props.id) });
     props.openMenu({ x, y, items });
   };
   return (
@@ -201,7 +247,9 @@ function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: stri
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
     >
       <Icon name={props.icon} />
-      <span class="feature-name">{props.name}</span>
+      <Show when={renamingMate() === props.id} fallback={<span class="feature-name">{props.name}</span>}>
+        <RenameInput value={props.name} label="Name" commit={(name) => renameExtra(props.kind, props.id, name)} done={() => setRenamingMate(null)} />
+      </Show>
       <button class="row-more" aria-label={`Delete ${EXTRA_WORDS[props.kind]}`} data-tip="Delete" onClick={(e) => { e.stopPropagation(); deleteExtra(props.kind, props.id); }}><Icon name="minus" size={13} /></button>
     </div>
   );
@@ -222,6 +270,7 @@ export function AssemblyPanels() {
         <h2>Mates ({asm().mates.length})</h2>
         <div class="asm-mates" data-testid="mates">
           <For each={asm().mates}>{(m) => <MateRow mate={m} openMenu={setMenu} />}</For>
+          <For each={asm().groups ?? []}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
           <For each={asm().patterns ?? []}>
             {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
           </For>
@@ -370,6 +419,16 @@ function MateDialog() {
             <button class="mate-action" disabled={!ready()} aria-label="Reorient secondary axis" data-tip="Reorient secondary axis" data-testid="mate-turn" onClick={() => updateDraft({ quarter: (d().quarter + 1) % 4 })}><Icon name="mate-turn" /></button>
           </div>
         </div>
+        <Show when={MATE_OFFSETS[d().type]}>
+          {(keys) => (
+            <For each={keys()}>
+              {(k) => <NumberField label={k === 'turn' ? 'Turned by' : `Offset ${k.toUpperCase()}`} value={d().offset[k] ?? 0} unit={k === 'turn' ? '°' : 'mm'} testid={`mate-offset-${k}`} set={(v) => updateDraft({ offset: { ...d().offset, [k]: v } })} />}
+            </For>
+          )}
+        </Show>
+        <Show when={MATE_LIMITS[d().type]}>
+          {(keys) => <For each={keys()}>{(k) => <LimitField which={k} />}</For>}
+        </Show>
         <Show when={d().error}><p class="dialog-error" role="alert" data-testid="mate-error">{d().error}</p></Show>
     </DialogFrame>
   );
@@ -386,6 +445,31 @@ function NumberField(props: { label: string; value: number; unit?: string; testi
         <Show when={props.unit}><span class="unit">{props.unit}</span></Show>
       </span>
     </label>
+  );
+}
+
+/** The least and most a joint can move. Blank is no limit, and the hint says where it is now. */
+function LimitField(props: { which: 'travel' | 'turn' }) {
+  const range = (): Range => mateDraft()?.limits[props.which] ?? [null, null];
+  const unit = () => (props.which === 'turn' ? '°' : 'mm');
+  const now = () => { const j = draftJoint(); return j ? `${fmtNum(j[props.which])} ${unit()}` : null; };
+  const set = (end: 0 | 1, text: string) => {
+    const next = [...range()] as Range;
+    next[end] = text.trim() === '' ? null : num(text, range()[end] ?? 0);
+    if (next[0] !== null && next[1] !== null && next[0] > next[1]) next.reverse();
+    updateDraft({ limits: { ...mateDraft()!.limits, [props.which]: next } });
+  };
+  const box = (end: 0 | 1, word: string) => (
+    <span class="field-input">
+      <input data-testid={`mate-${props.which}-${word}`} aria-label={`${props.which === 'turn' ? 'Turn' : 'Travel'}, ${word === 'min' ? 'least' : 'most'}`} placeholder={word} value={range()[end] ?? ''} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => set(end, e.currentTarget.value)} />
+      <span class="unit">{unit()}</span>
+    </span>
+  );
+  return (
+    <div class="field" data-tip={now() ? `Now at ${now()}` : undefined}>
+      <span class="field-label">{props.which === 'turn' ? 'Turn limits' : 'Travel limits'}</span>
+      <div class="limit-pair">{box(0, 'min')}{box(1, 'max')}</div>
+    </div>
   );
 }
 

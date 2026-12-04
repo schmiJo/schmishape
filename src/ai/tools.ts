@@ -1,0 +1,406 @@
+import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
+import type { ConnectorRef } from '../assembly/model';
+import { assemblyFile, checkInterference, clashes, partsRows, readPartsList } from '../assembly/report';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, mateDraft, mateFailures, partOf, selectedInstances, startMate, updateDraft, type MateDraft, type PickedConnector } from '../assembly/store';
+import { loadStudio } from '../assembly/parts';
+import { changeDrawing, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, type DrawingFormat, type KernelDrawing } from '../drawing/store';
+import { engine, type ToolResult } from '../engine/client';
+import { BIG_TEXT } from '../engine/blobs';
+import { activeDef } from '../features/dialog';
+import { MATERIALS } from '../features/mass';
+import { partLabel } from '../features/words';
+import { session } from '../sketch/controller';
+import { canUndo, commit, doc, edgeList, faceList, insertPosition, mesh, partLooks, serial, setPartLook, undo } from '../store/doc';
+import { importRunning } from '../store/imports';
+import { activateTab, activeTab, activeTabId, createDrawing, createTab, renameTab, tabDocumentText, tabs, type Tab } from '../store/tabs';
+import { selectedFeature, selectedRegions, selection } from '../store/ui';
+import { view } from '../viewport/instance';
+import { quatRotate, type V3 } from '../viewport/math';
+import defs from './tools.json';
+
+/** What an AI gets back, as an MCP server gives it, and a file for the bridge to save, which isn't sent on. */
+export interface Answer {
+  content: { type: string; text?: string; data?: string; mimeType?: string }[];
+  isError?: boolean;
+  file?: { text?: string; base64?: string };
+}
+
+/** Something wrong with what was asked, in words for the AI that asked. */
+class Refused extends Error {}
+
+const say = (v: unknown): Answer => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
+const r3 = (v: readonly number[]) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
+
+/** Why the model can't be changed just now: the person is in the middle of something a change would pull from under them. */
+function inTheWay(): string | null {
+  if (importRunning()) return 'A STEP file is being imported.';
+  const s = session();
+  if (s) return `The person is editing ${s.name}. They have to finish that sketch first.`;
+  if (activeDef()) return `The person has the ${activeDef()!.title} dialog open. They have to close it first.`;
+  if (mateDraft() || extraDraft()) return 'The person has a dialog open in the assembly. They have to close it first.';
+  return null;
+}
+
+function findTab(ref: unknown): Tab {
+  const list = tabs().filter((t) => t.kind !== 'folder');
+  const t = list.find((x) => x.id === ref) ?? list.find((x) => x.name.toLowerCase() === String(ref ?? '').toLowerCase());
+  if (!t) throw new Refused(`There's no tab ${ref}. The tabs are ${list.map((x) => `${x.id} ${x.name}`).join(', ')}.`);
+  return t;
+}
+
+const KINDS = { 'part-studio': 'a Part Studio', assembly: 'an assembly', drawing: 'a drawing', folder: 'a folder' };
+/** The tools for one kind of tab are refused in the others, with a way to get there. */
+function needs(kind: 'part-studio' | 'assembly' | 'drawing') {
+  const t = activeTab();
+  if (t?.kind === kind) return;
+  const others = tabs().filter((x) => x.kind === kind).map((x) => `${x.id} ${x.name}`);
+  throw new Refused(`${t?.name ?? 'The open tab'} is ${KINDS[t?.kind ?? 'folder']}, and this needs ${KINDS[kind]}. ${others.length ? `Open one with tab_open: ${others.join(', ')}.` : 'Add one with tab_new.'}`);
+}
+
+function findInstance(id: unknown) {
+  const i = instanceById(String(id)) ?? asm().instances.find((x) => instanceName(x) === id);
+  if (!i) throw new Refused(`There's no instance ${id}. ${asm().instances.length ? `They are ${asm().instances.map((x) => `${x.id} ${instanceName(x)}`).join(', ')}.` : 'Add one with instance_add.'}`);
+  return i;
+}
+
+function facesOf(id: unknown) {
+  const i = findInstance(id);
+  const part = partOf(i);
+  if (!part) throw new Refused(instanceProblem(i) ?? 'Its part is gone.');
+  return { i, part };
+}
+
+function spotsOn(id: unknown, face: unknown) {
+  const { i, part } = facesOf(id);
+  const at = part.faces.findIndex((f) => f?.key === face);
+  if (at < 0) throw new Refused(`${instanceName(i)} has no face ${face}. connectors_list gives the keys of its faces.`);
+  const spots = faceSpots(part, at);
+  if (!spots.length) throw new Refused(`A connector can't go on ${face}, which is ${part.faces[at].surface === 'plane' ? 'too small' : `a ${part.faces[at].surface} face`}. Use another face.`);
+  return { i, part, spots };
+}
+
+function connectorFrom(c: any): PickedConnector {
+  if (!c || typeof c !== 'object') throw new Refused('A connector is {"instance": "i1", "face": key}.');
+  const { i, part, spots } = spotsOn(c.instance, c.face);
+  if (c.across !== undefined) {
+    const frame = betweenFrame(part, c.face, c.across);
+    if (!frame) throw new Refused('The face across has to be another flat face of that part, parallel to the first.');
+    return { instance: i.id, connector: { kind: 'between', ref: `${c.face}|${c.across}`, how: 'between', frame } };
+  }
+  const near = c.near as V3 | undefined;
+  const away = (s: Spot) => Math.hypot(s.frame.o[0] - near![0], s.frame.o[1] - near![1], s.frame.o[2] - near![2]);
+  const spot = near ? spots.reduce((a, b) => (away(b) < away(a) ? b : a)) : spots[0];
+  const connector: ConnectorRef = { kind: spot.kind, ref: spot.ref, how: spot.how, frame: spot.frame };
+  return { instance: i.id, connector };
+}
+
+function showAssembly() {
+  return {
+    instances: asm().instances.map((i) => ({
+      id: i.id,
+      name: instanceName(i),
+      part_studio: tabs().find((t) => t.id === i.tab)?.name ?? null,
+      position: r3(i.pose.p),
+      x: r3(quatRotate(i.pose.q, [1, 0, 0])),
+      z: r3(quatRotate(i.pose.q, [0, 0, 1])),
+      ...(i.fixed ? { fixed: true } : {}),
+      ...(i.hidden ? { hidden: true } : {}),
+      ...(instanceProblem(i) ? { problem: instanceProblem(i) } : {}),
+    })),
+    mates: asm().mates.map((m) => ({
+      id: m.id,
+      name: m.name,
+      type: m.type,
+      first: m.a,
+      second: m.b,
+      ...(m.flip ? { flip: true } : {}),
+      ...(m.quarter ? { quarter: m.quarter } : {}),
+      ...(m.offset && Object.keys(m.offset).length ? { offset: m.offset } : {}),
+      ...(m.limits && Object.keys(m.limits).length ? { limits: m.limits } : {}),
+      ...(m.suppressed ? { suppressed: true } : {}),
+      ...(mateFailures().get(m.id) ? { problem: mateFailures().get(m.id) } : {}),
+    })),
+    ...(asm().groups?.length ? { groups: asm().groups!.map((g) => ({ id: g.id, name: g.name, instances: Object.keys(g.poses), ...(g.suppressed ? { suppressed: true } : {}), ...(mateFailures().get(g.id) ? { problem: mateFailures().get(g.id) } : {}) })) } : {}),
+    ways_to_move: asmFreedom(),
+    ...(asm().patterns?.length || asm().replicates?.length ? { patterns: [...(asm().patterns ?? []), ...(asm().replicates ?? [])].map((p) => p.name) } : {}),
+  };
+}
+
+function setMate(a: any) {
+  const was = a.id === undefined ? null : asm().mates.find((m) => m.id === a.id);
+  if (was === undefined) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
+  if (!was && (!a.type || !a.first || !a.second)) throw new Refused('A new mate needs a type, a first connector and a second.');
+  // Read before a dialog's draft is started, so a connector that isn't there leaves nothing half done.
+  const first = a.first && connectorFrom(a.first), second = a.second && connectorFrom(a.second);
+  const ends = [first?.instance ?? was?.a, second?.instance ?? was?.b];
+  if (ends[0] === ends[1]) throw new Refused('A mate is between two instances.');
+  if (was) editMate(was.id);
+  else startMate(a.type);
+  const to: Partial<MateDraft> = {};
+  if (was && a.type) to.type = a.type;
+  if (first) to.first = first;
+  if (second) to.second = second;
+  for (const k of ['flip', 'quarter', 'offset', 'limits', 'name', 'suppressed'] as const) if (a[k] !== undefined) (to as any)[k] = a[k];
+  updateDraft(to);
+  const draft = mateDraft()!;
+  if (draft.error) {
+    cancelMate();
+    throw new Refused(`That mate can't hold, so nothing changed. ${draft.error}`);
+  }
+  acceptMate();
+  return { mate: draft.id, ...showAssembly() };
+}
+
+/** Sheet, views and dimensions as they'd be given back, with what couldn't be drawn. */
+const showDrawing = () => {
+  const d = drawingData()!;
+  return { of: d.source, ...d.drawing, next_id: undefined, drawn_at: rendered()?.scale, notes: rendered()?.notes ?? [], ...(drawingError() ? { problem: drawingError() } : {}) };
+};
+
+async function editDrawing(a: any) {
+  const known: (keyof KernelDrawing)[] = ['sheet', 'projection', 'scale', 'auto_dimensions', 'views', 'dimensions', 'title'];
+  const wrong = Object.keys(a).filter((k) => !known.includes(k as keyof KernelDrawing));
+  if (wrong.length) throw new Refused(`A drawing has no ${wrong.join(' or ')}. It has ${known.join(', ')}.`);
+  if (a.views && !a.views.length) throw new Refused('A drawing needs at least one view.');
+  let why: string | null = null;
+  const ok = await changeDrawing((d) => {
+    const to = d.drawing as any;
+    for (const k of known) if (a[k] !== undefined) to[k] = k === 'title' ? { ...to.title, ...a.title } : a[k];
+    let next = Math.max(to.next_id ?? 1, 1 + Math.max(0, ...[...to.views, ...to.dimensions].map((x: any) => Number(x.id) || 0)));
+    for (const x of [...to.views, ...to.dimensions]) if (typeof x.id !== 'number') x.id = next++;
+    to.next_id = next;
+    // A dimension goes with its view.
+    const there = new Set(to.views.map((v: any) => v.id));
+    to.dimensions = to.dimensions.filter((x: any) => there.has(x.view));
+  }, false, (e) => { why = e; });
+  if (ok === false) throw new Refused(`That couldn't be drawn, so nothing changed. ${why ?? ''}`);
+  return showDrawing();
+}
+
+/** What most parts need of the kernel's format guide, which is too long to read whole, and what the app has its own way of doing. */
+const BASICS = ['The CoreShape document format', 'Dimensions', 'Names', 'Features', 'Edge selections', 'Constrained sketches'];
+const NOT_HERE = ['Projects and assemblies', 'Drawings', 'Rules a reader enforces'];
+let guide: { title: string; text: string }[] | null = null;
+async function formatGuide(section?: string) {
+  guide ??= (await serial(() => engine.call('format_guide'))).text.split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title));
+  const others = guide.filter((x) => !BASICS.includes(x.title)).map((x) => x.title);
+  if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text).join('\n\n')}\n\nMore sections, for format_guide's section: ${others.join(', ')}.`;
+  const found = guide.find((x) => x.title.toLowerCase() === section.trim().toLowerCase()) ?? guide.find((x) => x.title.toLowerCase().includes(section.trim().toLowerCase()));
+  if (!found) throw new Refused(`The sections are ${guide.map((x) => x.title).join(', ')}.`);
+  return found.text;
+}
+
+async function whatIsSelected() {
+  const t = activeTab();
+  if (t?.kind === 'assembly') return { instances: selectedInstances().map((id) => ({ id, name: instanceName(instanceById(id)!) })) };
+  if (t?.kind !== 'part-studio') return { nothing: true };
+  const sel = selection();
+  const faces = sel.faces.length ? await faceList() : [], edges = sel.edges.length ? await edgeList() : [];
+  const f = doc.features.find((x) => x.id === selectedFeature());
+  const out = {
+    ...(f ? { feature: { id: f.id, name: f.name } } : {}),
+    ...(selectedRegions() ? { sketch_regions: selectedRegions() } : {}),
+    ...(sel.faces.length ? { faces: sel.faces.map((i) => faces[i]).filter(Boolean) } : {}),
+    ...(sel.edges.length ? { edges: sel.edges.map((i) => edges[i]).filter(Boolean) } : {}),
+  };
+  return Object.keys(out).length ? out : { nothing: true };
+}
+
+async function look(from: string): Promise<Answer> {
+  const png = (data: string): Answer => ({ content: [{ type: 'image', data, mimeType: 'image/png' }] });
+  if (activeTab()?.kind === 'drawing') return png(await drawingFile('png', 110));
+  const r = view.renderer, m = mesh();
+  if (!r) throw new Refused('The app has no 3D view here. In a Part Studio, render draws without it.');
+  if (from === 'as-is') return png(r.picture(null));
+  if (!m?.indices.length) throw new Refused('There is nothing to see in this tab yet.');
+  return png(r.picture({ rot: r.camera.viewRot(from), min: m.min, max: m.max }));
+}
+
+const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl'], assembly: ['step', 'stl'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
+async function exportFile(path: string): Promise<Answer> {
+  const kind = activeTab()?.kind ?? 'folder';
+  const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
+  if (!FILES[kind]?.includes(format)) throw new Refused(`${activeTab()?.name} can be saved as ${FILES[kind]?.join(', ')}, by what the path ends in.`);
+  if (kind === 'drawing') {
+    const data = await drawingFile(format as DrawingFormat);
+    return { content: [], file: format === 'pdf' || format === 'png' ? { base64: data } : { text: data } };
+  }
+  if (kind === 'assembly') {
+    const data = await assemblyFile(format as 'step' | 'stl');
+    return { content: [], file: format === 'step' ? { text: data } : { base64: data } };
+  }
+  if (!doc.solid) throw new Refused('There is no part to save in this Part Studio yet.');
+  if (format === 'step') {
+    const r = await serial(() => engine.call('export', { format: 'step' }));
+    if (!r.ok) throw new Refused(r.text);
+    return { content: [], file: { text: r.text } };
+  }
+  const bytes = await serial(() => engine.stl());
+  let chars = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) chars += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { content: [], file: { base64: btoa(chars) } };
+}
+
+async function runApp(name: string, a: any): Promise<Answer> {
+  switch (name) {
+    case 'tabs_list': {
+      const busy = inTheWay();
+      return say({ document: doc.title, open: activeTabId(), tabs: tabs().filter((t) => t.kind !== 'folder').map((t) => ({ id: t.id, name: t.name, kind: t.kind })), ...(busy ? { busy } : {}) });
+    }
+    case 'format_guide': return say(await formatGuide(a.section));
+    case 'tab_open': {
+      const t = findTab(a.tab);
+      if (!(await activateTab(t.id))) throw new Refused(`${t.name} couldn't be opened.`);
+      return say(`${t.name} is open.`);
+    }
+    case 'tab_new': {
+      if (a.kind === 'drawing') {
+        const of = a.of === undefined ? activeTab()! : findTab(a.of);
+        if (of.kind === 'drawing') throw new Refused('A drawing shows a Part Studio or an assembly. Say which in "of".');
+        if (a.body && !(await loadStudio(of.id, tabDocumentText(of.id))).parts.some((p) => p.body === a.body || p.kernel === a.body)) throw new Refused(`${of.name} has no body ${a.body}.`);
+        await createDrawing({ tab: of.id, ...(a.body ? { body: a.body } : {}) }, a.name);
+      } else if (a.kind === 'part-studio' || a.kind === 'assembly') {
+        await createTab(a.kind);
+        if (a.name) renameTab(activeTabId(), a.name);
+      } else throw new Refused('A tab is a part-studio, an assembly or a drawing.');
+      return say({ open: activeTabId(), name: activeTab()!.name, kind: activeTab()!.kind });
+    }
+    case 'tab_rename': renameTab(findTab(a.tab).id, String(a.name ?? '')); return say('Renamed.');
+    case 'undo': {
+      let done = 0;
+      for (let n = Math.min(20, Math.max(1, a.steps ?? 1)); n > 0; n--) {
+        const kind = activeTab()?.kind;
+        if (!(kind === 'assembly' ? asmCanUndo() : kind === 'drawing' ? drawingCanUndo() : canUndo())) break;
+        if (kind === 'assembly') asmUndo();
+        else if (kind === 'drawing') await drawingUndo();
+        else await undo();
+        done++;
+      }
+      return say(done ? `${done} ${done === 1 ? 'change' : 'changes'} taken back.` : 'There is nothing to take back in this tab.');
+    }
+    case 'selection': return say(await whatIsSelected());
+    case 'look': return look(a.view ?? 'iso');
+    case 'part_look': {
+      needs('part-studio');
+      const parts = mesh()?.parts ?? [];
+      if (!parts.some((p) => p.name === a.body)) throw new Refused(`There's no body ${a.body}. They are ${parts.map((p) => `${p.name} ${partLabel(parts, p.name, partLooks())}`).join(', ') || 'none yet'}.`);
+      if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Refused('A color is like #4f7cac.');
+      if (a.material && !MATERIALS.some((m) => m.name === a.material)) throw new Refused(`The materials are ${MATERIALS.map((m) => m.name).join(', ')}.`);
+      const { name, color, material } = a;
+      await setPartLook(a.body, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(material !== undefined ? { material } : {}) });
+      return say('Done.');
+    }
+    case 'assembly_show': needs('assembly'); return say(showAssembly());
+    case 'instance_add': {
+      needs('assembly');
+      const t = findTab(a.tab);
+      if (t.kind !== 'part-studio') throw new Refused(`${t.name} is ${KINDS[t.kind]}. Parts come from a Part Studio.`);
+      const studio = await loadStudio(t.id, tabDocumentText(t.id));
+      if (!studio.parts.length) throw new Refused(studio.error ? `${t.name} couldn't be read. ${studio.error}` : `${t.name} has no parts yet.`);
+      const part = a.part === undefined ? null : studio.parts.find((p) => p.body === a.part || p.kernel === a.part || p.label.toLowerCase() === String(a.part).toLowerCase());
+      if (part === undefined) throw new Refused(`${t.name} has no part ${a.part}. It has ${studio.parts.map((p) => p.label).join(', ')}.`);
+      await insertParts(t.id, part?.body ?? null);
+      return say({ added: selectedInstances(), ...showAssembly() });
+    }
+    case 'instance_edit': {
+      needs('assembly');
+      const i = findInstance(a.instance);
+      const { name, fixed, hidden, position } = a;
+      if (position && !(Array.isArray(position) && position.length === 3 && position.every(Number.isFinite))) throw new Refused('A position is [x, y, z] in mm.');
+      editInstance(i.id, { name, fixed, hidden, position });
+      return say(showAssembly());
+    }
+    case 'instance_delete': needs('assembly'); deleteInstances([findInstance(a.instance).id]); return say(showAssembly());
+    case 'connectors_list': {
+      needs('assembly');
+      if (a.face !== undefined) return say(spotsOn(a.instance, a.face).spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how })));
+      return say(facesOf(a.instance).part.faces.filter(Boolean).map((f) => ({ face: f.key, surface: f.surface, center: r3(f.center), normal: r3(f.normal), ...(f.radius ? { radius: r3([f.radius])[0] } : {}) })));
+    }
+    case 'mate_set': needs('assembly'); return say(setMate(a));
+    case 'mate_delete': {
+      needs('assembly');
+      if (![...asm().mates, ...(asm().groups ?? [])].some((m) => m.id === a.id)) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
+      deleteMate(a.id);
+      return say(showAssembly());
+    }
+    case 'group_add': {
+      needs('assembly');
+      const ids = [...new Set((a.instances as string[]).map((i) => findInstance(i).id))];
+      if (ids.length < 2) throw new Refused('A group needs two instances or more.');
+      return say({ group: groupInstances(ids, a.name), ...showAssembly() });
+    }
+    case 'assembly_check': {
+      needs('assembly');
+      await checkInterference();
+      await readPartsList();
+      return say({
+        in_the_same_place: (clashes()?.list ?? []).map((c) => ({ a: c.a, b: c.b, ...(c.volume === null ? { unknown: c.why } : { mm3: r3([c.volume])[0] }) })),
+        parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
+      });
+    }
+    case 'drawing_show': needs('drawing'); return say(showDrawing());
+    case 'drawing_edit': needs('drawing'); return say(await editDrawing(a));
+    case 'export_file': return exportFile(String(a.path ?? ''));
+  }
+  throw new Refused(`There's no tool ${name}.`);
+}
+
+/** These change nothing, so they work whatever the person is doing. */
+const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'drawing_show', 'export_file']);
+
+/**
+ * Keeps the model in view as it grows, as the person is watching: the first thing in an empty tab, and then all of it, if
+ * all of it was in view before. Someone who has zoomed in on a part of it is left there.
+ */
+function seen(): 'nothing' | 'all' | 'some' {
+  const m = mesh();
+  if (!m?.indices.length) return 'nothing';
+  return !view.renderer || view.renderer.camera.holds(m.min, m.max) ? 'all' : 'some';
+}
+function showNew(before: ReturnType<typeof seen>) {
+  const m = mesh(), now = seen();
+  if (m && now !== 'nothing' && (before === 'nothing' || (before === 'all' && now === 'some'))) view.renderer?.camera.fitBox(m.min, m.max);
+  view.renderer?.invalidate();
+}
+
+/** The kernel indents its JSON, which an AI pays to read. This keeps any words before it, and puts a list's items on a line each. */
+function tight(text: string) {
+  const at = text.search(/^[[{]/m);
+  if (at < 0) return text;
+  try {
+    const v = JSON.parse(text.slice(at));
+    return text.slice(0, at) + (Array.isArray(v) ? `[${v.map((x) => JSON.stringify(x)).join(',\n')}]` : JSON.stringify(v));
+  } catch {
+    return text;
+  }
+}
+
+/** Runs one tool for an AI, the same way the UI would do it: each change shows at once and is one step to undo. */
+export async function runTool(name: string, args: any): Promise<Answer> {
+  const a = args && typeof args === 'object' ? args : {};
+  try {
+    const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
+    if (!reads && !LOOKING.has(name)) {
+      const busy = inTheWay();
+      if (busy) throw new Refused(busy);
+    }
+    const before = seen();
+    if (!reads && !changes) {
+      const answer = await runApp(name, a);
+      if (name === 'instance_add') showNew(before);
+      return answer;
+    }
+    if (name !== 'sketch_solve') needs('part-studio');
+    const given: any = Object.fromEntries(Object.entries(a).filter(([k]) => !defs.kernel.without.includes(k)));
+    if (name === 'document_show') given.omit_texts_over = BIG_TEXT;
+    let r: ToolResult;
+    if (changes) {
+      if (name === 'feature_add') given.position ??= insertPosition();
+      r = await commit(name, given);
+      showNew(before);
+    } else r = await serial(() => engine.call(name, given));
+    return { content: r.content.map((c) => (c.text === undefined ? c : { ...c, text: tight(c.text) })), ...(r.ok ? {} : { isError: true }) };
+  } catch (e) {
+    return { ...say((e as Error).message || String(e)), isError: true };
+  }
+}

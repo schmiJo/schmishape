@@ -260,8 +260,7 @@ function PickField(props: { field: FieldDef }) {
     return list().map((item, i) => {
       const remove = () => without(i);
       if (kind === 'edges') {
-        const e = base?.edges.find((x) => canonical(x.select) === canonical(item));
-        return { name: edgeWord(e?.curve), size: e ? `${fmtNum(e.length)} mm` : '', remove };
+        return { ...edgeWords(item, base?.edges), remove };
       }
       if (kind === 'part' || kind === 'parts') return { name: base ? partLabel(base.mesh.parts, item, partLooks()) : item, size: '', remove };
       if (kind === 'features') return { name: doc.features.find((f) => f.id === item)?.name ?? `Feature ${item}`, size: '', remove };
@@ -349,7 +348,7 @@ function AxisField(props: { field: FieldDef }) {
           <option value={AXIS_CHOICES.x} selected={values[key] === AXIS_CHOICES.x}>Sketch’s horizontal axis</option>
           <For each={lines()}>{(l, i) => <option value={`line:${l.id}`} selected={values[key] === `line:${l.id}`}>{`${l.construction ? 'Construction line' : 'Line'} ${i() + 1}, ${fmtNum(Math.hypot(l.end[0] - l.start[0], l.end[1] - l.start[1]))} mm`}</option>}</For>
           <Show when={values[key] === AXIS_CHOICES.normal}><option value={AXIS_CHOICES.normal} selected>Straight out of the sketch</option></Show>
-          <Show when={values[key] === 'custom'}><option value="custom" selected>As the file has it</option></Show>
+          <Show when={values[key] === 'custom'}><option value="custom" selected>{values.customAxis?.point ? 'As the file has it' : lineWords(values.customAxis, pickBase()?.faces, pickBase()?.edges).name}</option></Show>
         </select>
       </div>
       <Show when={props.field.hint}><p class="field-hint">{props.field.hint}</p></Show>

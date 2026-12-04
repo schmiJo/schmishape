@@ -1,15 +1,20 @@
 import { Engine, type MeshData } from '../engine/client';
-import type { EdgeInfo, FaceInfo } from '../store/doc';
+import { partLabel } from '../features/words';
+import type { EdgeInfo, FaceInfo, PartLook } from '../store/doc';
 import type { V3 } from '../viewport/math';
 
 /** One part out of a Part Studio: its own mesh, in the studio's coordinates, with face and edge numbers of its own. */
 export interface PartMesh {
   /** The kernel's name for it, which stays with it as the studio changes. */
   body: string;
-  /** "Part 1", as the Part Studio's Parts list calls it. */
+  /** What its Part Studio's Parts list calls it: the name it was given, or "Part 1". */
   label: string;
   /** The kernel's own name for the body, such as f1, which `body` isn't for a studio with one part. */
   kernel: string;
+  /** Given to it in its Part Studio, and what it's made of, for its mass. */
+  color?: string;
+  material?: string;
+  sheet: boolean;
   positions: Float32Array;
   normals: Float32Array;
   faceIds: Uint32Array;
@@ -28,8 +33,17 @@ export type EdgeData = EdgeInfo & { body?: string; center?: V3; direction?: V3 }
 
 export interface StudioParts { text: string | null; parts: PartMesh[]; error?: string }
 
+/** The names, colors and materials a Part Studio's parts were given, which its file keeps as the app's own data. */
+function looksIn(text: string): Record<string, PartLook> {
+  try {
+    return JSON.parse(text).app?.parts ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /** Takes the parts out of a whole studio's mesh. Pure, so it doesn't care which kernel made it. */
-export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[]): PartMesh[] {
+export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[], looks: Record<string, PartLook> = {}): PartMesh[] {
   const out: PartMesh[] = [];
   m.parts.forEach((part, partIndex) => {
     const faceLocal = new Map(part.faces.map((f, i) => [f, i]));
@@ -68,8 +82,11 @@ export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[]): P
     const partFaces = part.faces.map((f) => faces[f]);
     out.push({
       body: partFaces.find((f) => f?.body)?.body ?? `part${partIndex}`,
-      label: `Part ${partIndex + 1}`,
+      label: partLabel(m.parts, part.name, looks),
       kernel: part.name,
+      color: looks[part.name]?.color,
+      material: looks[part.name]?.material,
+      sheet: part.sheet,
       positions: new Float32Array(positions),
       normals: new Float32Array(normals),
       faceIds: new Uint32Array(faceIds),
@@ -113,7 +130,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
       const faces = await reader.call('faces_list');
       const edges = await reader.call('edges_list');
       const mesh = await reader.mesh(null);
-      found = { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : []) };
+      found = { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)) };
     } catch (e) {
       found = { text, parts: [], error: (e as Error).message };
     }

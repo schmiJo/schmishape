@@ -11,6 +11,7 @@ import { DrawingTools } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
 import { section } from '../store/section';
 import { massOpen } from './MassPanel';
+import { report } from '../assembly/report';
 import { mode, setPaletteOpen, snapsOn, toggleSnaps } from '../store/ui';
 import { closeOnEscape } from './ContextMenu';
 import { versionsOpen } from '../store/versions';
@@ -37,7 +38,7 @@ const APP_MENU: MenuEntry[] = [
   { heading: 'File' },
   'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', 'open.document', null, 'import', 'export.step', 'export.stl', 'export.dxf', null, 'example',
   { heading: 'Edit' },
-  'undo', 'redo', 'palette',
+  'undo', 'redo', 'palette', null, 'claude',
   { heading: 'View' },
   'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'tab.manager',
   { heading: 'Help' },
@@ -309,9 +310,10 @@ export function TopBar() {
       <Show when={session()} keyed fallback={inDrawing() ? <DrawingTools /> : inAssembly() ? (
         <div class="tools" role="toolbar" aria-label="Assembly tools">
           <div class="tool-group"><ToolButton id="asm.insert" /></div>
-          <div class="tool-group"><For each={MATE_TYPES}>{(t) => <ToolButton id={`asm.mate.${t}`} />}</For></div>
+          <div class="tool-group"><For each={MATE_TYPES}>{(t) => <ToolButton id={`asm.mate.${t}`} />}</For><ToolButton id="asm.group" /></div>
           <div class="tool-group"><ToolButton id="asm.pattern.linear" /><ToolButton id="asm.pattern.circular" /><ToolButton id="asm.replicate" /></div>
           <div class="tool-group"><ToolButton id="asm.explode" /><ToolButton id="asm.position" /></div>
+          <div class="tool-group"><ToolButton id="asm.parts" held={() => report() === 'parts'} /><ToolButton id="asm.interference" held={() => report() === 'interference'} /></div>
         </div>
       ) : (
         <ToolRow label="Modelling tools" groups={PART_GROUPS} />

@@ -132,6 +132,7 @@ const POINT_PART: Record<string, string> = { start: 'Start', end: 'End', center:
 export function pointWords(ref: any): { name: string; size: string } {
   if (ref === 'origin') return { name: 'Origin', size: '' };
   if (Array.isArray(ref)) return { name: 'Point', size: fmtPoint(ref) };
+  if (ref && Array.isArray(ref.at)) return { name: 'Point', size: `(${ref.at.map((c: unknown) => (typeof c === 'number' ? fmtNum(c) : c)).join(', ')})` };
   if (ref && Array.isArray(ref.faces)) return { name: 'Vertex', size: ref.near ? fmtPoint(ref.near) : '' };
   if (ref && typeof ref.sketch === 'number') {
     const part = String(ref.point ?? '').split('.')[1];
@@ -140,8 +141,48 @@ export function pointWords(ref: any): { name: string; size: string } {
   return { name: 'Point', size: '' };
 }
 
+/** A reference as text, the same for the same thing: an edge between two faces is that edge whichever is named first. */
+export const canonical = (v: unknown) => JSON.stringify(v, (k, x) => (k === 'between' && Array.isArray(x) ? [...x].sort() : x));
+
+/** An edge's own selection as that text, worked out once: a big part's edges are asked about over and over. */
+const selects = new WeakMap<EdgeInfo, string>();
+export function selectText(e: EdgeInfo) {
+  let text = selects.get(e);
+  if (text === undefined) selects.set(e, (text = canonical(e.select)));
+  return text;
+}
+
 /** An edge selection's edge, by the selection it was picked with. */
-const edgeOf = (edges: EdgeInfo[] | undefined, sel: unknown) => edges?.find((e) => JSON.stringify(e.select) === JSON.stringify(sel));
+function edgeOf(edges: EdgeInfo[] | undefined, sel: unknown) {
+  const c = canonical(sel);
+  return edges?.find((e) => e && selectText(e) === c);
+}
+
+/**
+ * The edges a selection picks, by their place in the list. A click makes one for each edge; a file or an AI can ask for
+ * every edge, a face's, or those of a radius, along a direction or in a place.
+ */
+export function edgesPicked(sel: any, edges: EdgeInfo[]): number[] {
+  const c = canonical(sel);
+  const same = edges.flatMap((e, i) => (e && selectText(e) === c ? [i] : []));
+  if (same.length) return same;
+  const faces = (e: EdgeInfo) => [...e.name.split('|'), ...((e.select as any)?.between ?? [])];
+  const where = (fits: (e: EdgeInfo) => boolean) => edges.flatMap((e, i) => (e && fits(e) ? [i] : []));
+  if (sel === 'all') return where(() => true);
+  if (!sel || typeof sel !== 'object') return [];
+  if (Array.isArray(sel.any)) return [...new Set<number>(sel.any.flatMap((x: any) => edgesPicked(x, edges)))];
+  if (Array.isArray(sel.both)) return sel.both.map((x: any) => edgesPicked(x, edges)).reduce((a: number[], b: number[]) => a.filter((i) => b.includes(i)));
+  if (Array.isArray(sel.between)) return where((e) => sel.between.every((f: string) => faces(e).includes(f)));
+  if (typeof sel.on_face === 'string') return where((e) => faces(e).includes(sel.on_face));
+  if (typeof sel.radius === 'number') return where((e) => e.radius !== undefined && Math.abs(e.radius - sel.radius) < 1e-6);
+  if (Array.isArray(sel.near)) return where((e) => Math.hypot(...e.midpoint.map((v, k) => v - sel.near[k])) <= (sel.tolerance ?? 1e-3));
+  if (Array.isArray(sel.in_box)) return where((e) => e.midpoint.every((v, k) => v >= Math.min(sel.in_box[0][k], sel.in_box[1][k]) && v <= Math.max(sel.in_box[0][k], sel.in_box[1][k])));
+  if (Array.isArray(sel.parallel)) {
+    const n = Math.hypot(...(sel.parallel as V3));
+    return where((e) => e.curve === 'line' && Math.abs(e.end.reduce((t, v, k) => t + (v - e.start[k]) * sel.parallel[k], 0)) > (1 - 1e-6) * n * e.length);
+  }
+  return [];
+}
 
 /** A line reference in words. */
 export function lineWords(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): { name: string; size: string } {
@@ -162,7 +203,10 @@ export function lineWords(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): { n
 /** An edge in words. */
 export function edgeWords(sel: unknown, edges?: EdgeInfo[]): { name: string; size: string } {
   const e = edgeOf(edges, sel);
-  return { name: edgeWord(e?.curve), size: e ? `${fmtNum(e.length)} mm` : '' };
+  const picked = e || !edges ? [] : edgesPicked(sel, edges);
+  if (picked.length > 1) return { name: sel === 'all' ? 'Every edge' : sel && typeof sel === 'object' && 'on_face' in sel ? 'Edges of a face' : 'Edges', size: String(picked.length) };
+  const one = e ?? edges?.[picked[0]];
+  return { name: edgeWord(one?.curve), size: one ? `${fmtNum(one.length)} mm` : '' };
 }
 
 /** The sketches a dialog's points and lines come from, so they stay on show while it's open. */

@@ -5,7 +5,7 @@ import type { MenuItem } from '../ui/ContextMenu';
 import { edgeSpots, faceSpots, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
-  acceptExtra, cancelExtra, acceptMate, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, instanceById, instanceName, isDraggable, mateDraft, mateFailures, ownerOfHit,
+  acceptExtra, cancelExtra, acceptMate, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, mateFailures, ownerOfHit,
   partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance,
 } from './store';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
@@ -283,6 +283,7 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
   if (!owner) return [fit, iso];
   const i = owner.instance;
   if (!selectedInstances().includes(i.id)) selectInstances([i.id]);
+  const several = selectedInstances();
   return [
     { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
     { label: 'Hide', run: () => setHidden(i.id, true) },
@@ -290,7 +291,8 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
     null,
     fit,
     null,
-    { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances([i.id]) },
+    ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }, null] : []),
+    { label: several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
   ];
 }
 

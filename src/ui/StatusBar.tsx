@@ -7,6 +7,7 @@ import { CONSTRAINT_NEEDS } from '../sketch/session';
 import { asmHint } from '../assembly/interaction';
 import { inAssembly, inDrawing } from '../store/tabs';
 import { activeDef, pickKind, regionsTakeFaces } from '../features/dialog';
+import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
 import { Icon } from './icons';
 
 const n = (v: number, digits = 2) => v.toLocaleString('en', { maximumFractionDigits: digits });
@@ -80,6 +81,11 @@ export function StatusBar() {
       <Show when={doc.failed}><span class="status-failed" title={doc.failed!}><Icon name="warn" size={13} />{doc.failed}</span></Show>
       <Show when={doc.solid && !doc.solid.valid}><span class="status-failed"><Icon name="warn" size={13} />This solid failed its checks</span></Show>
       <span class="status-right">
+        <Show when={bridgeState() !== 'off'}>
+          <button class="status-claude" classList={{ on: bridgeState() === 'connected', busy: working() }} data-testid="status-claude" data-tip={bridgeState() === 'connected' ? 'Claude Code is connected' : 'Waiting for Claude Code'} onClick={() => setClaudeOpen(!claudeOpen())}>
+            {working() ? `Claude: ${deedWords(deeds().find((d) => d.state === 'running')!)}` : 'Claude'}
+          </button>
+        </Show>
         <Show when={doc.solid}>
           <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
             <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³

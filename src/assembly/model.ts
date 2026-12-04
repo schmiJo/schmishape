@@ -1,4 +1,4 @@
-import type { Frame, MateType, Pose } from './solver';
+import type { Frame, Limits, MateType, Offset, Pose } from './solver';
 
 /**
  * What an Assembly tab keeps. Parts are referred to by their Part Studio's tab and the kernel's body name, and connectors
@@ -39,8 +39,13 @@ export interface MateData {
   cb: ConnectorRef;
   flip: boolean;
   quarter: number;
+  offset?: Offset;
+  limits?: Limits;
   suppressed: boolean;
 }
+
+/** Instances that keep where they are from each other and move as one. The poses are where they were when they were grouped. */
+export interface GroupData { id: string; name: string; poses: Record<string, Pose>; suppressed: boolean }
 
 /** Copies of instances in a row or round an axis, placed after the mates are solved so they follow their instances. */
 export interface PatternData {
@@ -73,6 +78,7 @@ export interface AssemblyData {
   instances: InstanceData[];
   mates: MateData[];
   next: number;
+  groups?: GroupData[];
   patterns?: PatternData[];
   replicates?: ReplicateData[];
   explodes?: ExplodeData[];

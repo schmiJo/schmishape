@@ -1,0 +1,186 @@
+{
+  "kernel": {
+    "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "render"],
+    "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move"],
+    "without": ["path", "explode", "omit_texts_over"]
+  },
+  "app": [
+    {
+      "name": "tabs_list",
+      "description": "The document open in schmishape: its tabs, which one is open, and what the person is doing in it. Start here. A document has Part Studios, where parts are modelled, assemblies of their parts, and drawings. The other tools work on the tab that's open.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "format_guide",
+      "description": "How features, sketches and edge selections are written. Read it once, without a section, before adding features: that's what most parts need. It ends with the other sections there are, such as Holes, Planes and Sheet metal.",
+      "inputSchema": { "type": "object", "properties": { "section": { "type": "string", "description": "One section, by its name." } } }
+    },
+    {
+      "name": "tab_open",
+      "description": "Opens a tab, for the person too.",
+      "inputSchema": { "type": "object", "properties": { "tab": { "type": "string", "description": "Its id, like t2, or its name." } }, "required": ["tab"] }
+    },
+    {
+      "name": "tab_new",
+      "description": "Adds a tab and opens it. Build something new in a Part Studio of its own rather than in one with other work in it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["part-studio", "assembly", "drawing"] },
+          "name": { "type": "string" },
+          "of": { "type": "string", "description": "For a drawing, the Part Studio or assembly it shows. The tab open now, if left out." },
+          "body": { "type": "string", "description": "For a drawing of one part of a Part Studio, its body, like f3." }
+        },
+        "required": ["kind"]
+      }
+    },
+    {
+      "name": "tab_rename",
+      "description": "Renames a tab.",
+      "inputSchema": { "type": "object", "properties": { "tab": { "type": "string" }, "name": { "type": "string" } }, "required": ["tab", "name"] }
+    },
+    {
+      "name": "undo",
+      "description": "Takes back the last change in the open tab, whoever made it. Each tool call that changes something is one step.",
+      "inputSchema": { "type": "object", "properties": { "steps": { "type": "integer", "minimum": 1, "maximum": 20 } } }
+    },
+    {
+      "name": "selection",
+      "description": "What the person has selected, for when they say \"this face\" or \"that part\": features, faces and edges with the names other tools take, or an assembly's instances.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "look",
+      "description": "A picture of the open tab as the app shows it, with part colors. For a Part Studio, render can also label faces and pick things out.",
+      "inputSchema": { "type": "object", "properties": { "view": { "type": "string", "enum": ["as-is", "iso", "front", "back", "left", "right", "top", "bottom"], "description": "as-is is what the person sees. The rest fit the model in, and leave the person's view alone." } } }
+    },
+    {
+      "name": "part_look",
+      "description": "Names a part of the open Part Studio, colors it or gives it a material, which its mass comes from. An empty string puts one back to the default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": { "type": "string", "description": "From bodies_list, like f3 or f3.2." },
+          "name": { "type": "string" },
+          "color": { "type": "string", "description": "Like #4f7cac." },
+          "material": { "type": "string", "description": "One of the app's materials. A wrong one is answered with the list." }
+        },
+        "required": ["body"]
+      }
+    },
+    {
+      "name": "assembly_show",
+      "description": "The open assembly: its instances and where they are, its mates with any that can't hold, and how many ways its parts can still move. Positions are in mm, and x and z are where the part's own X and Z point.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "instance_add",
+      "description": "Inserts a part of a Part Studio into the open assembly, or all its parts. A part lands where it is in its Part Studio. Fix one part, then mate the rest to it.",
+      "inputSchema": { "type": "object", "properties": { "tab": { "type": "string", "description": "The Part Studio's id or name." }, "part": { "type": "string", "description": "The part's name or body. All of them, if left out." } }, "required": ["tab"] }
+    },
+    {
+      "name": "instance_edit",
+      "description": "Changes an instance: its name, whether it's fixed in place or hidden, or where its origin is. Mates are solved after, so one that holds it decides where it ends up.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance": { "type": "string" },
+          "name": { "type": "string" },
+          "fixed": { "type": "boolean" },
+          "hidden": { "type": "boolean" },
+          "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+        },
+        "required": ["instance"]
+      }
+    },
+    {
+      "name": "instance_delete",
+      "description": "Deletes an instance and the mates it's in.",
+      "inputSchema": { "type": "object", "properties": { "instance": { "type": "string" } }, "required": ["instance"] }
+    },
+    {
+      "name": "connectors_list",
+      "description": "Where a mate can connect to an instance. Without a face, its faces: each one's key, surface, center, normal and radius. With a face, the points on it a connector can go: the middle, corners, edge middles, the centers of holes and arcs, or along a round face's axis. Coordinates are the part's own, in mm, which are its Part Studio's.",
+      "inputSchema": { "type": "object", "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A key from the list of faces." } }, "required": ["instance"] }
+    },
+    {
+      "name": "mate_set",
+      "description": "Mates two instances, or changes a mate if given its id. The connectors' origins are brought together with their Z axes pointing the same way, and the type says what's left free. A face's Z points out of its part, so to put two faces against each other, flip. The first instance is the one that moves, unless it's fixed. One that can't hold is refused and changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "A mate to change, like m4. Leave out what stays as it is." },
+          "type": { "type": "string", "enum": ["fastened", "revolute", "slider", "planar", "cylindrical", "pin-slot", "ball", "parallel", "tangent", "width"] },
+          "first": { "$ref": "#/$defs/connector" },
+          "second": { "$ref": "#/$defs/connector" },
+          "flip": { "type": "boolean", "description": "Points the Z axes opposite ways, as for two faces that touch." },
+          "quarter": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Quarter turns about Z." },
+          "offset": { "type": "object", "description": "How far apart the connectors are held: x, y and z in mm, and turn in degrees. A type takes only the ones it would otherwise hold at zero. z is along the Z the first connector ends up with, so between two flipped faces a negative z is a gap.", "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "turn": { "type": "number" } } },
+          "limits": { "type": "object", "description": "How far a free motion can go, as [least, most] with null for no limit: travel in mm for a slider, cylindrical or pin-slot mate, and turn in degrees for a revolute, cylindrical or pin-slot one.", "properties": { "travel": { "type": "array" }, "turn": { "type": "array" } } },
+          "name": { "type": "string" },
+          "suppressed": { "type": "boolean" }
+        },
+        "$defs": {
+          "connector": {
+            "type": "object",
+            "properties": {
+              "instance": { "type": "string" },
+              "face": { "type": "string", "description": "A face's key, from connectors_list." },
+              "across": { "type": "string", "description": "For a width mate, the parallel face opposite: the connector is midway between the two." },
+              "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Takes the face's point nearest to this, in the part's coordinates. Its middle, if left out." }
+            },
+            "required": ["instance", "face"]
+          }
+        }
+      }
+    },
+    {
+      "name": "mate_delete",
+      "description": "Deletes a mate, or ungroups a group.",
+      "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
+    },
+    {
+      "name": "group_add",
+      "description": "Groups instances of the open assembly: they keep where they are from each other and move as one. Use it for parts that only need holding together, where a mate each would say more than is needed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instances": { "type": "array", "items": { "type": "string" }, "minItems": 2, "description": "Their ids, from assembly_show." },
+          "name": { "type": "string" }
+        },
+        "required": ["instances"]
+      }
+    },
+    {
+      "name": "assembly_check",
+      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, and the parts list with quantities and masses.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "drawing_show",
+      "description": "The open drawing: its sheet, views, dimensions and title block, with anything that couldn't be drawn. look gives a picture of it.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "drawing_edit",
+      "description": "Changes the open drawing. Give only what changes, in the form drawing_show gives it, with views and dimensions as whole lists. A new view or dimension needs no id. A view is {\"type\": \"front\"}, or another side, iso, or {\"type\": \"section\", \"point\": [x, y, z], \"normal\": [x, y, z], \"letter\": \"A\"}. A dimension is {\"view\": id, \"type\": \"distance\", \"a\": [x, y, z], \"b\": [x, y, z], \"along\": \"horizontal\", \"vertical\" or \"aligned\"}, or \"diameter\" or \"radius\" with \"near\": [x, y, z].",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sheet": { "type": "string", "description": "A4 to A0, or ANSI A to ANSI E." },
+          "projection": { "type": "string", "enum": ["first_angle", "third_angle"] },
+          "scale": { "type": ["number", "null"], "description": "0.5 for 1:2, or null to fit." },
+          "auto_dimensions": { "type": "boolean" },
+          "views": { "type": "array", "items": { "type": "object" } },
+          "dimensions": { "type": "array", "items": { "type": "object" } },
+          "title": { "type": "object", "description": "title, number, part, material, author, date, company and revision." }
+        }
+      }
+    },
+    {
+      "name": "export_file",
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." } }, "required": ["path"] }
+    }
+  ]
+}

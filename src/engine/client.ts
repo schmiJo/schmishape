@@ -18,7 +18,7 @@ export interface MeshData {
   edges: number;
   /** Each separate solid, by index into the faces and edges above. */
   /** Each body, by the kernel's name for it, such as f3 or f3.2. A sheet is a surface, with no inside. */
-  parts: { name: string; label?: string; sheet: boolean; faces: number[]; edges: number[] }[];
+  parts: { name: string; label?: string; color?: string; sheet: boolean; faces: number[]; edges: number[] }[];
   min: V3;
   max: V3;
   error?: string;
@@ -28,6 +28,16 @@ export interface MeshData {
 export type DrawingResult =
   | { ok: true; data: string; scale: string; width: number; height: number; notes: string[] }
   | { ok: false; error: string };
+
+export interface AssemblyResult {
+  ok: boolean;
+  error?: string;
+  data?: string;
+  /** Pairs of uses, by their place in the list. */
+  found?: { a: number; b: number; volume: number }[];
+  unknown?: { a: number; b: number; why: string }[];
+  parts?: { volume: number; area: number }[];
+}
 
 /** The kernel panicked, or was stopped. The instance is gone, and so is its document. */
 export class EngineCrash extends Error {}
@@ -142,6 +152,11 @@ export class Engine {
   /** An engineering drawing, laid out by the kernel. See `sx_drawing` in the engine for the arguments. */
   async drawing(args: object): Promise<DrawingResult> {
     return JSON.parse(await this.send<string>('drawing', { message: JSON.stringify(args) }));
+  }
+
+  /** An assembly's STEP or STL, which of its parts run into each other, or their exact volumes. See `sx_assembly` in the engine. */
+  async assembly(args: object): Promise<AssemblyResult> {
+    return JSON.parse(await this.send<string>('assembly', { message: JSON.stringify(args) }));
   }
 
   stl(): Promise<Uint8Array> {

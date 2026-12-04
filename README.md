@@ -7,40 +7,50 @@ kernel runs locally as WebAssembly, so modelling needs no server and works offli
 pnpm install
 pnpm dev          # builds the engine, then serves http://localhost:5183
 pnpm build        # type-checks and builds a static site into dist/
-pnpm smoke <url> <folder>   # drives the app in headless Chrome, saving screenshots to the folder
-pnpm smoke:regions <url> <folder>   # the same, for extruding a sketch's regions
-pnpm smoke:tabs <url> <folder>      # the same, for tabs and folders
-node scripts/smoke-dialog.mjs <url> <folder>     # the same, for the feature dialogs
-node scripts/smoke-rollback.mjs <url> <folder>   # the same, for going back to an earlier feature
-node scripts/smoke-assembly.mjs <url> <folder>   # the same, for assemblies and mates
-node scripts/smoke-assembly-more.mjs <url> <folder>   # tangent and width mates, patterns, replicate, exploded views, positions
-node scripts/smoke-drawing.mjs <url> <folder>    # the same, for drawing tabs
-node scripts/test-assembly-solver.mjs            # the mate solver alone, with exact answers
+pnpm test         # builds it, then runs every suite in headless Chrome and says what passed
+pnpm test groups drawing    # only those suites, named after scripts/smoke-*.mjs and test-*.mjs
+pnpm test --jobs 2          # two at a time. --out <folder> says where logs and screenshots go
 ```
 
-It needs Rust with the `wasm32-unknown-unknown` target, Node and pnpm, and `core_shape` next to this folder.
+It needs Rust with the `wasm32-unknown-unknown` target, Node and pnpm, Chrome for the tests, and `core_shape` next to
+this folder.
 
-The engine is built from the kernel's commit named in `engine/kernel-rev`, now `9bc7f68` on the kernel's `next` branch,
-which has drawings, the rest of the assemblies and the loft options and isn't on its master yet. The build exports that
-commit with `git archive` into `engine/.kernel/`, which only reads the kernel's repository, and builds against the copy.
-`KERNEL_REV=<commit> pnpm engine` builds from another. Once the kernel's master has that work, delete `engine/kernel-rev`
-to build from the checkout again. Until then a build from the checkout fails, as `engine/Cargo.toml` names the drawing
-crate that master doesn't have yet.
+The engine is built from the kernel as it's checked out there. To build from another commit of it, name that commit in a
+file `engine/kernel-rev`, or with `KERNEL_REV=<commit> pnpm engine`: it's exported with `git archive` into
+`engine/.kernel/`, which only reads the kernel's repository.
 
 Open it in a real browser. An editor's built-in preview may have no WebGL: VS Code's does not on a snap install with NVIDIA, which reports `webgl: disabled_off` under `code --status`. The app says so in the viewport.
+
+## Modelling with Claude Code
+
+Claude Code can work in the open app: you see each change as it's made, and Undo takes it back.
+
+1. Open the app's menu (the logo) and choose **Connect Claude Code**. Turn it on, and copy the command it shows.
+2. Run that command in a terminal, once: `claude mcp add --scope user schmishape -- node <this folder>/scripts/claude-bridge.mjs`.
+3. Start Claude Code and ask for something, such as a bracket for a 22 mm bearing with two M5 holes.
+
+Claude can do what the app's own tools do: features and sketches, variables, part names and colors, assemblies with mates
+and groups, the interference check, drawings, and pictures of the model to check its work. It can save STEP, STL, PDF, SVG,
+DXF and PNG files, only into the folder Claude Code was started in. It can't change anything while you have a sketch or a
+dialog open, and is told so.
+
+The bridge (`scripts/claude-bridge.mjs`) listens on this computer only, at port 47824, and only lets in pages served from
+this computer. `SCHMISHAPE_ORIGIN` lets in one other, if you host the app somewhere. The app connects to it only while the
+switch is on. `SCHMISHAPE_PORT` changes the bridge's port, and `schmishape.claude-port` in the app's localStorage the app's.
 
 ## What it does
 
 - **Sketches:** lines, rectangles, circles, arcs and points on a plane or a flat face. Snapping infers
   constraints as you draw. Dragging, dimensions and every constraint go through the kernel's solver, and
   the toolbar shows how much freedom is left.
+- **Sketches follow what they're on:** a sketch on a face or a plane moves with it when the part changes.
 - **Sketch tools:** line, corner and center rectangle, center and 3-point circle, 3-point, center and tangent arc, straight slot (O), inscribed polygon (Shift P, + and − change its sides), spline, point, text (Shift W), trim, extend (Shift X), corner rounding, offset (Shift O), mirror (Shift M), linear and circular patterns, and dotted construction lines (Q). A slot keeps its round ends tangent and equal, a polygon stays regular, and a mirror's copies are tied to the originals by symmetric constraints, as in Onshape. An offset takes every curve joined end to end to the one clicked, or what's selected. The pointer sets how far and to which side, corners meet where the copies cross, and smooth turns stay smooth. A pattern takes the selected curves and a count, with a step across and up or an angle and a point to turn about. Each shows one dimension, the offset or the step, and typing into it moves every copy while the originals stay put. The kernel has no offset or pattern constraint, so the app builds them from distances, angles and hidden construction lines, kept with the document by sketch. Text is set in the kernel's built-in font (220 characters of Noto Sans): click where it starts, type it (Shift Enter for a new line, Enter to set it), and double-click it to change the words. Ctrl C and Ctrl V copy texts with the rest of a selection, pasted under the pointer. Its height is a dimension and it stays upright, both ordinary constraints on its two points, and its letters make regions like any other curves, so it extrudes raised or cut in. Lines snap to right angles, tangents, midpoints and alignments, with a small icon for each. M or the magnet turns that off, and holding Shift ignores it for a moment.
 - **Sketch regions, as in Onshape:** every closed area a sketch's curves make is shaded and can be extruded by itself, including the pieces where shapes cross, and a circle inside a rectangle gives you the ring and the disc separately. Click regions in the view, or a sketch in the list for all of it. All of a sketch keeps a loop in a loop as a hole, unlike Onshape, which fills it unless you drop the inner region. A sketch stays on show until every region has been used, so one sketch can make several extrudes at different lengths. While you pick regions, an added extrude's preview is see-through over the model before it, as in Onshape, so every shape stays in sight and can be clicked from any angle. A cut stays solid, because the hole is what you need to see, and Final shows the finished model.
 - **Features:** extrude, revolve, sweep, loft, helix, fillet (with a variable radius, and a radius halfway, so a whole rim can go 2 to 4 and back), chamfer, shell, draft, rib, hole, offset, thicken, delete face, copy faces, mirror, linear and circular patterns, transform (move, copy, rotate, scale or stretch parts), boolean, split, and delete part, each with a live preview. Refusals appear in the
   dialog with the kernel's reason. A file or an AI can still add box, cylinder, cone, sphere and torus features,
   and they can be edited, but there are no tools for them.
 - **Extrude, as in Onshape:** it takes a part's flat faces as well as sketch regions, in the same box: click the top of a block to build up from it, or flip it with Remove to cut down into it. Selecting a flat face first, or right-clicking one, starts an extrude of it. Ends are Blind, Up to next, Up to face, Up to part, Up to vertex and Through all, with the flip beside them. One extrude can take regions from several sketches. Choosing an end that needs a pick hands the clicks to its box, and clicking any box takes them back: only the box with the lit edge takes clicks, as in Onshape.
-- **Revolve, as in Onshape:** it takes sketch regions, from one sketch or several in the same plane, and turns them about any line of the sketch, construction or not, or the sketch's own axes. With its regions already picked, the axis box takes the clicks next. The revolve follows that line when the sketch changes.
+- **Revolve, as in Onshape:** it takes sketch regions, from one sketch or several in the same plane, and turns them about any line of the sketch, construction or not, or the sketch's own axes. With its regions already picked, the axis box takes the clicks next. It can also turn about any other line picked in the view, such as an edge or another sketch's line. The revolve follows its line when that changes.
 - **Merge scope, as in Onshape:** Add, Remove and Intersect act on every part they reach until Merge with all (Remove from all, Intersect with all) is turned off, and then only on the parts picked in the view. Until one is picked, the preview shows the shape as a part of its own. Extrude, revolve, sweep, loft, helix and thicken all have it.
 - **Mirror and patterns, as in Onshape:** Part mirror or pattern copies the parts picked in the view, or every part with none picked. Feature mirror or pattern copies features, clicked in the list or by a face they made in the view. Fillet and chamfer have Tangent propagation, on unless you turn it off.
 - **Planes, as in Onshape:** the Plane tool, beside Sketch, makes all eight of Onshape's types: offset, plane point, line angle, point normal, three point, mid plane, curve point and tangent, each with Flip normal. Each box takes what Onshape's does, clicked in the view or the list: Top, Front, Right, other planes and flat faces; corners, sketch points and the origin; edges, sketch lines and the axes of round things. A plane is worked out again at every rebuild, so it follows what it's made from, and a sketch on it follows the plane. Planes show in the list with an eye, which hides them with the document, and P shows or hides every plane. Mirror, trim and draft take any plane, an extrude can end up to one, and a pattern can go along or around a picked line.
@@ -51,8 +61,10 @@ Open it in a real browser. An editor's built-in preview may have no WebGL: VS Co
 - **Surfaces:** Solid or Surface on extrude, revolve, sweep, loft and helix, and Fill (a flat surface in each closed area of a sketch), Copy faces, Sew (closed up, surfaces become a solid) and Trim surface (by a part, a plane or a sketch). The Parts list shows surfaces under their own heading.
 - **Sidebar, as in Onshape:** Default geometry (origin and planes, each with a show or hide eye), Features with a filter, and Parts and Surfaces, one row per body as the kernel counts them. Right-click a part to rename it (or double-click it), edit its appearance, hide it or delete it. Names and colors are kept in the document's `app` data, by the kernel's name for the part, so they save with the file and an AI can read them. Right-click a feature to edit, rename, turn off, delete or roll to it. Drag a feature up or down the list to move it in the history, as in Onshape: a line shows where it will go, and a move that would put something before what it uses is refused, by name. Sketches have an eye too: a sketch a feature has used is hidden until you show it, and any other can be hidden. New features go in at the rollback bar.
 - **Going back, as in Onshape:** double-click a feature or a sketch to edit it, and the model shows how it stood at that step, with everything after it gone and the camera left alone. A single click only selects. Finishing or cancelling puts the rollback bar back where it was. Final, in the dialog, shows the finished model while you edit. Right-click a row for Roll to here, or the bar for Roll to end. Drag the bar, or click it and use ↑ and ↓ to step through.
-- **Assemblies:** insert parts from any Part Studio (`I`), then drag them or use the triad. Click a part for the triad, and drag a part to move it freely. Mates (`M`, or the toolbar) offer connectors on hover, as in Onshape: flat faces at the centroid, vertices, edge midpoints and arc centers; round faces along the axis; edges at their middle and ends. Hold Shift to stay on a face or edge. The first part picked moves to the second. Fastened, Revolute, Slider, Planar, Cylindrical, Pin slot, Ball, Parallel, Tangent and Width are in, with flip and reorient, and the toolbar shows the freedoms left. A mate that can't hold says which one it conflicts with. Assemblies autosave with their tab and have their own undo, and instances follow their Part Studio when you come back.
+- **Assemblies:** insert parts from any Part Studio (`I`), then drag them or use the triad. Click a part for the triad, and drag a part to move it freely. Mates (`M`, or the toolbar) offer connectors on hover, as in Onshape: flat faces at the centroid, vertices, edge midpoints and arc centers; round faces along the axis; edges at their middle and ends. Hold Shift to stay on a face or edge. The first part picked moves to the second. Fastened, Revolute, Slider, Planar, Cylindrical, Pin slot, Ball, Parallel, Tangent and Width are in, with flip and reorient, and the toolbar shows the freedoms left. A mate that can't hold says which one it conflicts with. Mates take offsets where they hold still and limits where they move, such as a hinge that opens 0 to 90°. Assemblies autosave with their tab and have their own undo, and instances follow their Part Studio when you come back.
 - **Tangent and Width mates, as the kernel's:** Tangent keeps two faces touching, from the faces its connectors are on: a cylinder lies level on a plane (even one standing straight up tips over), two cylinders keep parallel axes their radii apart, balls rest on planes and each other, and flip puts it on the other side or one inside the other. Width takes two parallel faces each side, such as a tab's sides and a slot's, and keeps the tab's middle on the slot's middle plane. Click one face, then the face across from it; the same face twice uses just that face.
+- **Groups, as in Onshape:** parts selected together can be grouped, and then keep where they are from each other and move as one, in drags and in mates. Suppress or ungroup them from the list.
+- **Parts list, interference and export:** parts keep the names and colors from their Part Studio. The parts list adds up how many of each there are, with material and mass, and saves as a spreadsheet. Check for interference finds parts in the same place and how much they share. An assembly exports as one STEP or STL file, with every part where it is.
 - **Patterns, Replicate, Exploded views and Named positions:** a linear or circular pattern of parts, along X, Y, Z or a picked face or edge, which then follows its part; Replicate, copies of parts at every face of another part like the one picked, such as a screw in every hole of the same size the same way. Copies are placed after the mates are solved, from where their parts end up, so they follow them, and they can't be mated. An exploded view is steps that each move the parts selected by a shift, shown by clicking it in the list, with a slider for how far; only the view moves. Save named position keeps where every part is, and clicking it takes them back, as far as the mates let them.
 - **Drawings, as in Onshape:** Create Drawing, from + by the tabs or the File menu, makes an engineering drawing of a Part Studio, one of its parts, or an assembly (with its pattern copies), laid out by the kernel each time it's shown, so it follows the model. It starts with front, top, right and isometric views on A3 in first-angle projection at the largest standard scale that fits, with overall sizes and hole diameters. Add views and sections (parallel to Front, Top or Right, at a distance, lettered A, B, …), and dimensions between sketch points or typed places, measured horizontal, vertical or aligned, or a circle's diameter or radius, with text around the value. A dimension the kernel can't draw is refused with its reason. The sheet (A4 to A0, ANSI A to E), projection, scale, automatic dimensions, which views show hidden lines and the ISO 7200 title block are in the side panel. Export writes PDF, SVG, DXF or PNG. Wheel zooms the sheet, dragging moves it, and a double-click fits it. Drawings have their own undo, and are kept with versions and the whole-document file.
 - **Feature dialogs, as in Onshape:** drag the header to move one and its edges to resize it, and it stays where you put it. Double-click the header to put it back. Solid and Surface are the tabs along the top, New, Add, Remove and Intersect sit under them, and what you've picked is listed in a tinted box with a × on each row. Extrude has End type with a flip button, Depth, Symmetric, Starting offset and Second end position, all taking expressions. The slider by Final sets how solid its preview is, from the model before it to the model after it.
@@ -84,8 +96,8 @@ Open it in a real browser. An editor's built-in preview may have no WebGL: VS Co
 
 ```
 Sidebar, sketcher, viewport ─┐
-(next) built-in AI panel    ─┼─► CoreShape's MCP tool layer ─► kernel
-(next) Claude Code bridge   ─┘   compiled to WebAssembly, in a Web Worker
+Claude Code, by the bridge  ─┼─► CoreShape's MCP tool layer ─► kernel
+(next) built-in AI panel    ─┘   compiled to WebAssembly, in a Web Worker
 ```
 
 The UI models only through the same tools an AI uses, so anything you can do, an AI can do too, and its
@@ -97,7 +109,8 @@ work lands in the same history. `window.schmishape.engine.call(tool, args)` is t
 | `src/engine/` | The worker and its client. Restores the document if the kernel crashes or is stopped |
 | `src/store/doc.ts` | The document as the UI sees it: every change, undo, rollback and autosave |
 | `src/drawing/` | Drawing tabs: the kernel's drawing JSON with where it's from, drawn by the engine's `sx_drawing`, which lays out a copy of a Part Studio's document, or an assembly's parts where they are, and writes SVG, PDF, DXF or PNG |
-| `src/assembly/` | The mate solver (`solver.ts`, plain math, tested alone by `scripts/test-assembly-solver.mjs`), connectors, and a store. A second kernel worker reads each Part Studio's parts, so the main document isn't disturbed, and instances are baked into one mesh. This all lives in the app and isn't reachable through the tool layer yet. The kernel gained its own `coreshape-assembly` crate and tools while this was being built, and this doesn't use them |
+| `src/assembly/` | The mate solver (`solver.ts`, plain math, tested alone by `scripts/test-assembly-solver.mjs`), connectors, and a store. A second kernel worker reads each Part Studio's parts, so the main document isn't disturbed, and instances are baked into one mesh. This all lives in the app, and the bridge has its own tools for it. The engine's `sx_assembly` does the interference check, the masses and the STEP and STL export. The kernel's own `coreshape-assembly` crate came later and isn't used |
+| `src/ai/` | What Claude can do in the app: the tools (`tools.json` and `tools.ts`) and the connection to `scripts/claude-bridge.mjs` |
 | `src/store/tabs.ts` | The tabs and folders. The kernel holds one document at a time, so switching tabs puts one away and opens the other |
 | `src/features/` | Each feature's fields and JSON, and the dialog with its live preview |
 | `src/sketch/` | The sketch session, its tools and snapping, the overlay that draws it, and each sketch's regions |
@@ -111,23 +124,20 @@ A dense, serious tool: icon-only toolbars with fast tooltips, a text menu bar, a
 like technical drawings, with one-pixel lines and what the tool acts on in amber. Light grey chrome around a
 near-white viewport, with faint planes and a clear part view as in Onshape. Amber is the one highlight colour.
 
-## Workarounds to remove
+## Older documents
 
-These exist so that `core_shape` stays untouched. Each one wants a small change there.
-
-- **A revolve's axis is kept as numbers.** The kernel takes an axis as a point and a direction, so a revolve about a sketch line remembers which line in its `app` data, and the app rewrites the axis whenever that line moves. An axis that names the line would follow it by itself, for an AI too.
-
-Older documents made hidden copies of sketches, named `~axis:<id>` for a revolve and `~regions:<id> <n>` for an extrude of some regions, from before the kernel's revolve took an axis and its extrude took regions. Opening one turns them into plain features, with the same shape and face names.
+Older documents made hidden copies of sketches, named `~axis:<id>` for a revolve and `~regions:<id> <n>` for an extrude of some regions, from before the kernel's revolve took an axis and its extrude took regions. Opening one turns them into plain features, with the same shape and face names. A revolve that kept its axis as numbers gets the line itself.
 
 ## Known gaps
 
-- **Sketches on a face don't follow it.** The plane is copied when the sketch starts, so moving that face later doesn't move the sketch.
-- **No AI panel yet,** and no bridge for Claude Code, though the tool API it would use is in place.
-- **Not built yet in assemblies:** placing by clicking in the view, subassemblies, groups, offsets, limits, relations, explicit mate connectors, Snap mode, and exporting or saving an assembly to a file. An exploded view's steps only shift, not turn, though the kernel's can. A named position keeps where the parts are rather than the mates' values, as the app's mates have none.
+What the kernel would have to change for some of these is in [docs/kernel-requests.md](docs/kernel-requests.md).
+
+- **No AI panel in the app.** Claude Code works in it through the bridge. A panel of its own would need an API key.
+- **Not built yet in assemblies:** placing by clicking in the view, subassemblies, relations, explicit mate connectors and Snap mode. An exploded view's steps only shift, not turn, though the kernel's can. A named position keeps where the parts are rather than the mates' values.
 - **Drawings are placed by the kernel, not by hand:** views can't be dragged, and a dimension is picked from a list of sketch points or typed rather than clicked on the sheet, since the app doesn't know where the kernel put each view. A section that misses the part fails the whole drawing, saying which. A dimension on an assembly drawing takes typed places only, as the kernel's does.
 - **Not built yet:** Transform between two places (`frames`) and fillets with several sets of radii have no dialog.
-- **Part colors and names are for Part Studios.** Assemblies still show every part in grey, under its default name.
-- **Sheet metal is stage 1 of the kernel's:** sheet metal model, flange and the flat pattern. Bend, hem, joints, corner and bend reliefs, and converting a part are waiting on the kernel, and so is lighting a bend on the folded part from its table row. A tab is an extrude kept with the sheet's thickness, so it doesn't follow a thickness typed in later, only one given by a variable.
+- **Sheet metal:** joints, corner and bend reliefs, and converting a part are waiting on the kernel, and so is lighting a bend on the folded part from its table row. A tab made of only some of a sketch's regions doesn't follow a thickness typed in later, only one given by a variable.
+- **A loft along a guide with a sharp corner is slow,** about 20 seconds where a smooth guide takes a fraction of one.
 - **Mass properties come from the mesh,** scaled to the kernel's exact volume, so the center of mass and inertia are as close as the mesh is to the part.
 - **Plain `sketch` features,** which only an AI or a file can make, show in the history but can't be edited or drawn in the view.
 - **A large STEP import is slow, and so is reopening it.** A 114 MB assembly of 711 solids (2,218 parts) takes 2½ to 3½ minutes, more than half of it the kernel measuring every part for its summary, and the same again each time the page opens it, as the kernel translates the file again. It peaks at about 3.4 GB of the browser's 4 GB for WebAssembly, so a much bigger file will run out of memory, which the card says.

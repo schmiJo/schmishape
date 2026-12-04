@@ -13,6 +13,7 @@ interface Exports {
   sx_mesh(upto: number, draft: number): number;
   sx_stl(): number;
   sx_drawing(p: number, n: number): number;
+  sx_assembly(p: number, n: number): number;
 }
 
 const dec = new TextDecoder();
@@ -82,6 +83,9 @@ self.onmessage = (e: MessageEvent) => {
       }
       case 'drawing':
         self.postMessage({ id, ok: true, result: call(message, x.sx_drawing) });
+        break;
+      case 'assembly':
+        self.postMessage({ id, ok: true, result: call(message, x.sx_assembly) });
         break;
       case 'env':
         self.postMessage({ id, ok: true, result: text(x.sx_env(), x.sx_out_len()) });

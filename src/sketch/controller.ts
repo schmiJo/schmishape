@@ -1,11 +1,11 @@
 import { batch, createSignal } from 'solid-js';
 import { partGeometry } from './parts';
-import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, nextName, pushUndo, returnBar, setRollback, sketchRegions, ToolError, type HeldBar } from '../store/doc';
+import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, nextName, pushUndo, returnBar, setRollback, sketchRegions, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
 import { emptyLinks, readLinks, type SketchLinks } from './links';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { loadPlaces, savePlaces } from './dimension';
-import { emptySketch, placementOf, PLANES, type Plane, type SketchData } from './geometry';
+import { emptySketch, placementOf, planeOnFace, PLANES, type Plane, type SketchData } from './geometry';
 import { sketchPlane } from '../store/planes';
 import { SketchSession } from './session';
 
@@ -27,7 +27,13 @@ async function saveLinks(id: number, links: SketchLinks) {
   await mutate('app_set', appWith({ sketch_links: Object.keys(all).length ? all : undefined }));
 }
 
-/** Starts a sketch on a plane. `placement` is what the file will say it's on, such as a plane feature it follows. */
+/** A flat face as a sketch is put on it: its plane now, and the face by name, so the sketch follows it from here on. */
+export function onFace(f: FaceInfo): { plane: Plane; placement: unknown } {
+  const plane = planeOnFace(f.center, f.normal);
+  return { plane, placement: { ...placementOf(plane), on_face: f.key } };
+}
+
+/** Starts a sketch on a plane. `placement` is what the file will say it's on, such as a plane or face it follows. */
 export function startSketch(plane: Plane, placement: unknown = null) {
   const r = view.renderer;
   if (!r) return;

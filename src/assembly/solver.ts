@@ -16,6 +16,15 @@ export type MateType = 'fastened' | 'revolute' | 'slider' | 'planar' | 'cylindri
 /** The face a tangent mate's connector is on: its kind of surface, and its radius if it's round. */
 export interface Shape { surface: 'plane' | 'cylinder' | 'sphere'; radius: number }
 
+/** Where the first connector goes from the second, along the second's axes in mm and turned about its Z in degrees. */
+export interface Offset { x?: number; y?: number; z?: number; turn?: number }
+export type Range = [number | null, number | null];
+/** How far a joint can go: along its axis in mm and about it in degrees. Null is no limit. */
+export interface Limits { travel?: Range; turn?: Range }
+/** Which of those each type of mate takes: an offset where it holds still, and a limit where it moves. */
+export const MATE_OFFSETS: Partial<Record<MateType, (keyof Offset)[]>> = { fastened: ['x', 'y', 'z', 'turn'], revolute: ['z'], slider: ['x', 'y', 'turn'], planar: ['z'], 'pin-slot': ['z'] };
+export const MATE_LIMITS: Partial<Record<MateType, (keyof Limits)[]>> = { revolute: ['turn'], slider: ['travel'], cylindrical: ['travel', 'turn'], 'pin-slot': ['travel', 'turn'] };
+
 export interface SolverBody {
   id: string;
   pose: Pose;
@@ -36,6 +45,10 @@ export interface SolverMate {
   /** Flips the second connector's Z, and turns it by quarter turns. */
   flip?: boolean;
   quarter?: number;
+  offset?: Offset;
+  limits?: Limits;
+  /** A joint being kept at one of its limits, which only the solver sets. */
+  hold?: { travel?: number; turn?: number };
   /** For a tangent mate: the faces the connectors are on. */
   sa?: Shape;
   sb?: Shape;
@@ -53,6 +66,11 @@ interface WorldFrame { o: V3; x: V3; y: V3; z: V3 }
 
 export const apply = (pose: Pose, v: V3): V3 => add(pose.p, quatRotate(pose.q, v));
 
+const inverse = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
+/** Where one pose is as seen from another, and a pose given that way put back. */
+export const poseFrom = (base: Pose, pose: Pose): Pose => ({ p: quatRotate(inverse(base.q), sub(pose.p, base.p)), q: quatMul(inverse(base.q), pose.q) });
+export const poseOnto = (base: Pose, local: Pose): Pose => ({ p: apply(base, local.p), q: quatNormalize(quatMul(base.q, local.q)) });
+
 /** A connector as the mate reads it, with its flip and quarter turns. */
 export function adjustedFrame(f: Frame, flip = false, quarter = 0): Frame {
   let x = f.x, z = f.z, y = cross(z, x);
@@ -63,6 +81,20 @@ export function adjustedFrame(f: Frame, flip = false, quarter = 0): Frame {
   const k = ((quarter % 4) + 4) % 4;
   for (let i = 0; i < k; i++) [x, y] = [y, scale(x, -1)];
   return { o: f.o, x, z };
+}
+
+/** The second connector, with its flip and quarter turns, and the mate's offset from it. */
+export function secondFrame(m: SolverMate): Frame {
+  const f = adjustedFrame(m.fb, m.flip, m.quarter);
+  const o = m.offset;
+  if (!o) return f;
+  const y = cross(f.z, f.x);
+  const t = ((o.turn ?? 0) * Math.PI) / 180;
+  return {
+    o: add(f.o, add(add(scale(f.x, o.x ?? 0), scale(y, o.y ?? 0)), scale(f.z, o.z ?? 0))),
+    x: add(scale(f.x, Math.cos(t)), scale(y, Math.sin(t))),
+    z: f.z,
+  };
 }
 
 function worldFrame(pose: Pose, f: Frame): WorldFrame {
@@ -80,13 +112,13 @@ export function snapPose(moving: Frame, onto: { o: V3; x: V3; z: V3 }): Pose {
 
 /** Where the first connector of a mate should go so the two coincide: the pose for part `a`. */
 export function snapFirst(m: SolverMate, poseB: Pose): Pose {
-  const b = adjustedFrame(m.fb, m.flip, m.quarter);
+  const b = secondFrame(m);
   return snapPose(m.fa, { o: apply(poseB, b.o), x: quatRotate(poseB.q, b.x), z: quatRotate(poseB.q, b.z) });
 }
 
 /** The same, for moving the second part onto the first. */
 export function snapSecond(m: SolverMate, poseA: Pose): Pose {
-  const b = adjustedFrame(m.fb, m.flip, m.quarter);
+  const b = secondFrame(m);
   return snapPose(b, { o: apply(poseA, m.fa.o), x: quatRotate(poseA.q, m.fa.x), z: quatRotate(poseA.q, m.fa.z) });
 }
 
@@ -177,7 +209,7 @@ const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 function mateRows(sys: System, m: SolverMate): Row[] {
   const fa = sys.poses.get(m.a)!, fb = sys.poses.get(m.b)!;
   const A = worldFrame(fa, m.fa);
-  const B = worldFrame(fb, adjustedFrame(m.fb, m.flip, m.quarter));
+  const B = worldFrame(fb, secondFrame(m));
   const ca = centerOf(sys, m.a), cb = centerOf(sys, m.b);
   const ra = sub(A.o, ca), rb = sub(B.o, cb);
   const d = sub(B.o, A.o);
@@ -248,7 +280,49 @@ function mateRows(sys: System, m: SolverMate): Row[] {
       aligned(A.z, B.z);
       break;
   }
+  if (m.hold?.travel !== undefined) {
+    alongA(m.type === 'pin-slot' ? A.x : A.z);
+    rows[rows.length - 1].value += m.hold.travel;
+  }
+  if (m.hold?.turn !== undefined) {
+    const row: Row = { value: (sys.angular * wrapped(turnOf(A, B) - m.hold.turn, 0) * Math.PI) / 180, coef: new Map() };
+    addCoef(row, sys, m.a, null, scale(B.z, sys.angular));
+    addCoef(row, sys, m.b, null, scale(B.z, -sys.angular));
+    rows.push(row);
+  }
   return rows;
+}
+
+/** An angle in degrees, as the one within half a turn of `middle`. */
+const wrapped = (degrees: number, middle: number) => degrees - 360 * Math.round((degrees - middle) / 360);
+/** How far the first connector is turned from the second, about the second's Z, in degrees. */
+const turnOf = (A: WorldFrame, B: WorldFrame) => (Math.atan2(dot(A.x, B.y), dot(A.x, B.x)) * 180) / Math.PI;
+
+/** Where a mate's joint is now: the first connector from the second, along the axis and about it. */
+export function jointValue(m: SolverMate, poses: Map<string, Pose>) {
+  const { a: A, b: B } = mateFrames(m, poses);
+  return { travel: dot(sub(A.o, B.o), m.type === 'pin-slot' ? A.x : B.z), turn: turnOf(A, B) };
+}
+
+/** The mates, with those past a limit held at it. The same list when none are. */
+function heldAtLimits(poses: Map<string, Pose>, mates: SolverMate[]): SolverMate[] {
+  let any = false;
+  const out = mates.map((m) => {
+    if (!m.limits) return m;
+    const now = jointValue(m, poses);
+    const hold = { ...m.hold };
+    for (const key of MATE_LIMITS[m.type] ?? []) {
+      const [least, most] = m.limits[key] ?? [null, null];
+      if (hold[key] !== undefined || (least === null && most === null)) continue;
+      const v = key === 'turn' ? wrapped(now.turn, least !== null && most !== null ? (least + most) / 2 : 0) : now[key];
+      if (least !== null && v < least - 1e-6) hold[key] = least;
+      else if (most !== null && v > most + 1e-6) hold[key] = most;
+    }
+    if (Object.keys(hold).length === Object.keys(m.hold ?? {}).length) return m;
+    any = true;
+    return { ...m, hold };
+  });
+  return any ? out : mates;
 }
 
 /**
@@ -428,7 +502,7 @@ function settle(sys: System, mates: SolverMate[], iterations = 80): boolean {
   for (const m of mates) {
     if (m.type === 'ball' || m.type === 'tangent' || m.type === 'width') continue;
     const A = worldFrame(sys.poses.get(m.a)!, m.fa);
-    const B = worldFrame(sys.poses.get(m.b)!, adjustedFrame(m.fb, m.flip, m.quarter));
+    const B = worldFrame(sys.poses.get(m.b)!, secondFrame(m));
     if (dot(A.z, B.z) < -0.9999) {
       const id = sys.index.has(m.b) ? m.b : m.a;
       if (!sys.index.has(id)) continue;
@@ -462,6 +536,16 @@ function settle(sys: System, mates: SolverMate[], iterations = 80): boolean {
     }
   }
   return worst(allRows(sys, mates)) < TOL * 10;
+}
+
+/** The same, with no joint past its limits. One that would be is brought back to the nearest and held there. */
+function settleWithin(sys: System, mates: SolverMate[], iterations?: number): boolean {
+  for (let held = mates; ;) {
+    if (!settle(sys, held, iterations)) return false;
+    const next = heldAtLimits(sys.poses, held);
+    if (next === held) return true;
+    held = next;
+  }
 }
 
 /** Groups of free parts tied together by mates. A fixed part doesn't tie anything to anything. */
@@ -535,7 +619,7 @@ export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: {
   for (const g of groupsOf(bodies, usable)) {
     const start = new Map(poses);
     const sys = makeSystem(bodies, start, [...g.vars], light);
-    if (settle(sys, g.mates)) {
+    if (settleWithin(sys, g.mates)) {
       for (const id of g.vars) poses.set(id, sys.poses.get(id)!);
       kept.push(...g.mates);
       continue;
@@ -547,7 +631,7 @@ export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: {
       const trial = [...good, m];
       const vars = [...new Set(trial.flatMap((x) => [x.a, x.b]))].filter((id) => !bodies.get(id)?.fixed);
       const t = makeSystem(bodies, new Map(current), vars, light);
-      if (settle(t, trial)) {
+      if (settleWithin(t, trial)) {
         good.push(m);
         current = t.poses;
       } else {
@@ -661,7 +745,7 @@ export function dragTo(bodyList: SolverBody[], mates: SolverMate[], goal: DragGo
     if (!moved) break;
   }
   if (active.length) {
-    settle(sys, active, 12);
+    settleWithin(sys, active, 12);
     if (worst(allRows(sys, active)) > TOL * 100) return null;
   }
   return sys.poses;
@@ -669,6 +753,6 @@ export function dragTo(bodyList: SolverBody[], mates: SolverMate[], goal: DragGo
 
 /** The world position and axes of each of a mate's connectors, to draw it or measure it. */
 export function mateFrames(m: SolverMate, poses: Map<string, Pose>) {
-  return { a: worldFrame(poses.get(m.a)!, m.fa), b: worldFrame(poses.get(m.b)!, adjustedFrame(m.fb, m.flip, m.quarter)) };
+  return { a: worldFrame(poses.get(m.a)!, m.fa), b: worldFrame(poses.get(m.b)!, secondFrame(m)) };
 }
 

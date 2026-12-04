@@ -332,6 +332,35 @@ console.log('patterns and exploded views');
   check('three quarters of the way, half the second', nearV(explodeShifts(ex, 'x1', 0.75).get('B'), [2.5, 0, 0]));
 }
 
+console.log('offsets and limits');
+{
+  const fixedA = [body('A'), body('B', true)];
+  const r = solve(fixedA, [mate('m', 'fastened', 'A', 'B', Z, frame([10, 0, 0]), { offset: { x: 1, y: 2, z: 3, turn: 90 } })]);
+  check('a fastened part sits at its offset from the other connector', nearV(r.poses.get('A').p, [11, 2, 3]), JSON.stringify(r.poses.get('A').p));
+  check('and turned by it', nearV(rotate(r.poses.get('A').q, [1, 0, 0]), [0, 1, 0]), JSON.stringify(rotate(r.poses.get('A').q, [1, 0, 0])));
+  const m = mate('m', 'revolute', 'A', 'B', Z, Z, { offset: { z: 5 } });
+  check('snapping goes straight there', nearV(snapFirst(m, { p: [0, 0, 0], q: [0, 0, 0, 1] }).p, [0, 0, 5]));
+  const held = solve([body('A', false, [0, 0, 40]), body('B', true)], [mate('m', 'slider', 'A', 'B', Z, Z, { limits: { travel: [0, 25] } })]);
+  check('a slider past its limit comes back to it', nearV(held.poses.get('A').p, [0, 0, 25]), JSON.stringify(held.poses.get('A').p));
+  check('and still has its freedom', held.dof === 1 && !held.failed.length, `${held.dof}`);
+  const slider = [mate('m', 'slider', 'A', 'B', Z, Z, { limits: { travel: [0, 25] } })];
+  const down = dragTo([body('A', false, [0, 0, 10]), body('B', true)], slider, { kind: 'point', body: 'A', local: [0, 0, 0], target: [0, 0, -30] });
+  check('dragging it stops at the other end', nearV(down.get('A').p, [0, 0, 0], 1e-5), JSON.stringify(down.get('A').p));
+  const inside = dragTo([body('A', false, [0, 0, 10]), body('B', true)], slider, { kind: 'point', body: 'A', local: [0, 0, 0], target: [0, 0, 18] });
+  check('and is free between them', nearV(inside.get('A').p, [0, 0, 18], 1e-5), JSON.stringify(inside.get('A').p));
+  const turned = (deg, limits) => {
+    const s = solve([body('A', false, [0, 0, 0], axisAngle([0, 0, 1], deg)), body('B', true)], [mate('m', 'revolute', 'A', 'B', Z, Z, { limits: { turn: limits } })]);
+    const x = rotate(s.poses.get('A').q, [1, 0, 0]);
+    return (Math.atan2(x[1], x[0]) * 180) / Math.PI;
+  };
+  check('a hinge opened too far stops at its limit', near(turned(120, [0, 90]), 90, 1e-4), `${turned(120, [0, 90])}`);
+  check('one turned the wrong way stops at the other', near(turned(-20, [0, 90]), 0, 1e-4), `${turned(-20, [0, 90])}`);
+  check('limits past half a turn work', near(((turned(200, [0, 270]) % 360) + 360) % 360, 200, 1e-4), `${turned(200, [0, 270])}`);
+  check('a limit on one side only leaves the other free', near(turned(-60, [null, 45]), -60, 1e-4) && near(turned(80, [null, 45]), 45, 1e-4));
+  const pin = solve([body('A', false, [50, 0, 0]), body('B', true)], [mate('m', 'pin-slot', 'A', 'B', Z, Z, { limits: { travel: [-8, 8] } })]);
+  check('a pin stops at the end of its slot', nearV(pin.poses.get('A').p, [8, 0, 0], 1e-5), JSON.stringify(pin.poses.get('A').p));
+}
+
 console.log('speed');
 {
   // Ten parts in a chain, about what one drag has to solve in a real assembly.

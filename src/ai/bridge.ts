@@ -1,0 +1,88 @@
+// The app's end of the Claude Code bridge. Claude Code starts scripts/claude-bridge.mjs, which listens on this computer
+// only, and the app connects to it when the person turns that on. Tool calls come in and their results go back.
+import { createSignal } from 'solid-js';
+import { storage } from '../store/doc';
+import { runTool } from './tools';
+
+const KEY = 'schmishape.claude';
+/** The bridge's own port, which SCHMISHAPE_PORT changes there. */
+const BRIDGE = `http://127.0.0.1:${Number(storage.get('schmishape.claude-port')) || 47824}`;
+
+export type BridgeState = 'off' | 'waiting' | 'connected';
+export const [bridgeState, setBridgeState] = createSignal<BridgeState>('off');
+export const [claudeOpen, setClaudeOpen] = createSignal(false);
+
+/** What Claude did, newest first, for the panel. */
+export interface Deed { id: number; tool: string; about: string; state: 'running' | 'done' | 'refused'; why?: string }
+export const [deeds, setDeeds] = createSignal<Deed[]>([]);
+export const working = () => deeds().some((d) => d.state === 'running');
+
+/** The one thing about a call worth reading: what it named, or what kind of feature it made. */
+function about(args: any): string {
+  const v = args?.name ?? args?.feature?.type ?? args?.path ?? args?.kind ?? args?.tab ?? args?.type ?? args?.id ?? args?.instance ?? args?.body ?? '';
+  return String(v).replaceAll('_', ' ');
+}
+
+/** "feature add: extrude" */
+export const deedWords = (d: Deed) => `${d.tool.replaceAll('_', ' ')}${d.about ? `: ${d.about}` : ''}`;
+
+let source: EventSource | null = null;
+let again = 0;
+let me = '';
+/** Calls run one at a time, in the order they came. */
+let tail: Promise<unknown> = Promise.resolve();
+
+async function answer(call: { id: number; name: string; args: unknown }, to: string) {
+  const deed: Deed = { id: call.id, tool: call.name, about: about(call.args), state: 'running' };
+  setDeeds([deed, ...deeds()].slice(0, 60));
+  const result = await runTool(call.name, call.args);
+  setDeeds(deeds().map((d) => (d === deed ? { ...d, state: result.isError ? 'refused' : 'done', why: result.isError ? result.content.map((c) => c.text ?? '').join(' ') : undefined } : d)));
+  // Plain text, so the browser sends it without asking the bridge first.
+  await fetch(`${BRIDGE}/answer?app=${to}`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ id: call.id, result }) }).catch(() => {});
+}
+
+function connect() {
+  clearTimeout(again);
+  source?.close();
+  const s = (source = new EventSource(`${BRIDGE}/app`));
+  s.addEventListener('hello', (e) => {
+    me = e.data;
+    setBridgeState('connected');
+    front();
+  });
+  s.addEventListener('call', (e) => {
+    const to = me, call = JSON.parse(e.data);
+    tail = tail.then(() => answer(call, to));
+  });
+  s.onerror = () => {
+    if (s !== source) return;
+    setBridgeState('waiting');
+    // It tries again by itself, also in a tab in the background, where the browser slows timers down. If it gave up, this does.
+    if (s.readyState === EventSource.CLOSED) again = window.setTimeout(connect, 3000);
+  };
+}
+
+/** With several windows open, Claude works in the one used last. */
+function front() {
+  if (bridgeState() === 'waiting') connect();
+  if (bridgeState() === 'connected' && document.hasFocus()) void fetch(`${BRIDGE}/front?app=${me}`, { method: 'POST' }).catch(() => {});
+}
+
+export function turnBridge(on: boolean) {
+  if (on) {
+    storage.set(KEY, 'on');
+    setBridgeState('waiting');
+    connect();
+    return;
+  }
+  storage.remove(KEY);
+  clearTimeout(again);
+  source?.close();
+  source = null;
+  setBridgeState('off');
+}
+
+export function bootBridge() {
+  window.addEventListener('focus', front);
+  if (storage.get(KEY) === 'on') turnBridge(true);
+}

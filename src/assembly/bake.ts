@@ -74,7 +74,7 @@ export function bakeParts(items: { part: PartMesh; pose: Pose }[]): Baked {
     }
     faceBase.push(f);
     edgeBase.push(e);
-    parts.push({ name: `instance ${parts.length}`, sheet: false, faces: part.faces.map((_, n) => f + n), edges: part.edges.map((_, n) => e + n) });
+    parts.push({ name: `instance ${parts.length}`, sheet: part.sheet, color: part.color, faces: part.faces.map((_, n) => f + n), edges: part.edges.map((_, n) => e + n) });
     v += count;
     i += part.indices.length;
     s += segCount;

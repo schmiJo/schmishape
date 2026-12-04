@@ -1,11 +1,12 @@
 import { createSignal } from 'solid-js';
-import { createStore, reconcile } from 'solid-js/store';
+import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, setDoc, setRollback, sketchRegions, snapshotAt, tidyError, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type Section, type Values } from './defs';
+import { canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
 
 export const [activeDef, setActiveDef] = createSignal<FeatureDef | null>(null);
@@ -79,7 +80,8 @@ function followPickFields() {
   else if (!activeField()) setActivePick(now[0]?.key ?? null);
 }
 
-export const canonical = (v: unknown) => JSON.stringify(v);
+
+export { canonical };
 
 const regionField = (def: FeatureDef) => def.fields.find((f) => f.kind === 'regions' || f.kind === 'sections');
 /** The open dialog takes sketch regions, picked in the view or by a sketch in the list. */
@@ -173,7 +175,8 @@ export function applyPreview() {
 }
 
 export function setValue(key: string, value: unknown) {
-  setValues(key, value as any);
+  // Put in whole: the store would merge an object into the one there, and a line picked after another would be both.
+  setValues(produce((v) => { v[key] = value; }));
   followPickFields();
   void applyPreview();
 }
@@ -212,8 +215,8 @@ export function applyPickMask() {
   if (!r || !activeDef()) return;
   const kind = pickKind();
   // A point is found near the face or edge under the pointer, and a line can be the axis of a round face.
-  const faces = kind === 'faces' || kind === 'face' || kind === 'part' || kind === 'parts' || kind === 'features' || kind === 'plane' || kind === 'planes' || kind === 'point' || kind === 'points' || kind === 'line';
-  const edges = kind === 'edges' || kind === 'vertex' || kind === 'point' || kind === 'points' || kind === 'line' || kind === 'edge' || kind === 'path';
+  const faces = kind === 'faces' || kind === 'face' || kind === 'part' || kind === 'parts' || kind === 'features' || kind === 'plane' || kind === 'planes' || kind === 'point' || kind === 'points' || kind === 'line' || kind === 'axis';
+  const edges = kind === 'edges' || kind === 'vertex' || kind === 'point' || kind === 'points' || kind === 'line' || kind === 'edge' || kind === 'path' || kind === 'axis';
   // Extrude's box takes a part's flat faces as well as regions, as Onshape's does.
   r.pickMask = { faces: faces || (kind === 'regions' && regionsTakeFaces() && !!pickBase()), edges, planes: pickTakesPlanes(), regions: kind === 'regions' || kind === 'sections' };
   r.regionsOnTop = takesRegions();
@@ -544,6 +547,14 @@ export function togglePick(hit: { kind: string; id: number }, end: 'start' | 'en
 export function pickAxisLine(lineId: number) {
   const key = pickKey();
   if (key) setValue(key, `line:${lineId}`);
+}
+
+/** A revolve's axis, from any other line: a part's edge, another sketch's line, or the axis of something round. */
+export function pickAxisRef(ref: unknown) {
+  const key = pickKey();
+  if (!key) return;
+  setValue('customAxis', JSON.parse(canonical(ref)));
+  setValue(key, 'custom');
 }
 
 /** Everything inside a selection box joins the picks. Unlike a click, a box only ever adds. */

@@ -1,0 +1,224 @@
+// Claude Code's bridge: an MCP client models a part, an assembly and a drawing in the open app, over stdio, as Claude
+// Code does. No AI is involved. Usage: node scripts/smoke-claude.mjs [url] [screenshot dir]
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { open, rect } from './harness.mjs';
+
+const t = await open('claude');
+const { page, check, near, settle, shot } = t;
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const folder = mkdtempSync(join(tmpdir(), 'schmishape-claude-'));
+const port = await new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => done(p)); }); });
+
+/** A bridge started as Claude Code starts one, and a way to ask it things. */
+function start() {
+  const child = spawn(process.execPath, [join(root, 'scripts/claude-bridge.mjs')], { cwd: folder, env: { ...process.env, SCHMISHAPE_PORT: String(port) }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const asked = new Map();
+  let next = 1, rest = '';
+  child.stdout.setEncoding('utf8').on('data', (d) => {
+    const lines = (rest + d).split('\n');
+    rest = lines.pop();
+    for (const l of lines) { const m = JSON.parse(l); asked.get(m.id)?.(m); asked.delete(m.id); }
+  });
+  const rpc = (method, params) => new Promise((done) => { const id = next++; asked.set(id, done); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+  const call = async (name, args = {}) => {
+    const { result, error } = await rpc('tools/call', { name, arguments: args });
+    if (error) return { ok: false, text: error.message, content: [] };
+    const text = result.content.map((c) => c.text ?? '').join('\n');
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* Words, not data. */ }
+    return { ok: !result.isError, text, json, content: result.content };
+  };
+  const stop = () => new Promise((done) => { child.once('exit', done); child.stdin.end(); });
+  return { rpc, call, stop };
+}
+
+const a = start();
+const hello = await a.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+check('it answers as an MCP server', hello.result.serverInfo.name === 'schmishape' && hello.result.protocolVersion === '2025-06-18');
+const { tools } = (await a.rpc('tools/list')).result;
+const names = tools.map((x) => x.name);
+check('it lists the app\'s tools and the kernel\'s, before the app is there', names.includes('mate_set') && names.includes('feature_add') && new Set(names).size === names.length, `${names.length} tools`);
+check('without the kernel\'s own tabs and assemblies, which the app doesn\'t use', !names.some((n) => ['tab_select', 'document_open', 'mate_add', 'instance_fix'].includes(n)) && !tools.find((x) => x.name === 'render').inputSchema.properties.path);
+
+// Off until it's turned on, and then it connects by itself.
+const closed = await a.call('tabs_list');
+check('with the app not connected it says what to do', !closed.ok && /Connect Claude Code/.test(closed.text), closed.text);
+await page.evaluate((p) => localStorage.setItem('schmishape.claude-port', String(p)), port);
+await page.reload({ waitUntil: 'networkidle0' });
+await page.waitForFunction(() => window.schmishape?.engine);
+await settle(800);
+check('nothing connects until it\'s turned on', !(await page.$('[data-testid=status-claude]')));
+await page.click('[data-testid=file-menu]');
+await page.$eval('.app-menu [data-command=claude]', (e) => e.click());
+await settle();
+await page.click('[data-testid=claude-switch]');
+await page.waitForSelector('[data-testid=claude-connected]', { timeout: 10_000 });
+check('the switch connects it', true);
+
+const tabs = await a.call('tabs_list');
+check('it sees the document\'s tabs', tabs.json?.tabs.map((x) => x.kind).join() === 'part-studio,assembly', tabs.text);
+
+// A part
+const guide = (await a.call('format_guide')).text;
+check('the format guide is short enough to read, and the rest comes by section', /constrained_sketch/.test(guide) && /edges_list|on_face/.test(guide) && guide.length < 36000 && /cbore_depth/.test((await a.call('format_guide', { section: 'holes' })).text), `${guide.length} characters`);
+await a.call('parameter_set', { name: 'thick', value: 8 });
+const sketched = await a.call('feature_add', { name: 'Outline', feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities: rect(1, 0, 0, 40, 30), constraints: [] } } });
+const made = await a.call('feature_add', { name: 'Plate', feature: { type: 'extrude', sketch: 1, length: 'thick' } });
+let s = await t.state();
+check('features it adds are there, with their names', sketched.ok && made.ok && s.features.map((f) => f.name).join() === 'Outline,Plate' && near(s.volume, 9600), `${s.volume}`);
+const wrong = await a.call('feature_add', { feature: { type: 'extrude', sketch: 99, length: 5 } });
+check('a feature that can\'t be is refused, with the reason, and leaves nothing', !wrong.ok && wrong.text.length > 10 && (await t.state()).features.length === 2, wrong.text.slice(0, 120));
+const faces = await a.call('faces_list');
+check('it can list the faces', faces.json?.length === 6);
+const looked = await a.call('look', { view: 'iso' });
+const png = Buffer.from(looked.content[0]?.data ?? '', 'base64');
+check('it can see the part', looked.content[0]?.mimeType === 'image/png' && png.length > 3000 && png.subarray(1, 4).toString() === 'PNG', `${png.length} bytes`);
+const drawn = await a.call('render', { view: 'four', labels: true });
+check('and the kernel\'s own picture', drawn.content.some((c) => c.type === 'image'));
+const body = (await a.call('bodies_list')).json;
+check('it can list the bodies', typeof body?.[0]?.body === 'string', JSON.stringify(body).slice(0, 200));
+const bodyName = body?.[0]?.body;
+const styled = await a.call('part_look', { body: bodyName, name: 'Base plate', color: '#4f7cac', material: 'Steel' });
+check('it can name and color a part', styled.ok && (await page.evaluate((b) => window.schmishape.doc.app?.parts?.[b]?.name, bodyName)) === 'Base plate', styled.text);
+const unknown = await a.call('part_look', { body: bodyName, material: 'Unobtainium' });
+check('a material there isn\'t is answered with those there are', !unknown.ok && /Steel/.test(unknown.text), unknown.text.slice(0, 80));
+await a.call('parameter_set', { name: 'thick', value: 12 });
+check('a parameter changes the part', near((await t.state()).volume, 14400));
+await a.call('undo');
+check('and one undo takes it back', near((await t.state()).volume, 9600));
+await page.evaluate(() => window.schmishape.setSelection({ faces: [0], edges: [] }));
+const picked = await a.call('selection');
+check('it knows what the person selected', picked.json?.faces?.length === 1 && !!picked.json.faces[0].key, picked.text.slice(0, 100));
+
+// What an AI writes that the dialogs don't: holes at coordinates, and edges asked for by a rule
+await a.call('feature_add', { name: 'Typed holes', feature: { type: 'hole', plane: 'f2:end', points: [[10, 10], [30, 20]], size: 'M4', end: 'through_all' } });
+await a.call('feature_add', { name: 'Rim', feature: { type: 'chamfer', edges: { on_face: 'f2:start' }, distance: 0.5 } });
+s = await t.state();
+const asMade = JSON.stringify(s.features.slice(2).map(({ app, ...f }) => f));
+const lit = [];
+for (const f of s.features.slice(2)) {
+  await t.edit(f.id);
+  lit.push(await page.$eval('[data-testid=dialog]', (e) => e.innerText.replace(/\s+/g, ' ')));
+  await t.accept();
+}
+await settle(400);
+const opened = await t.state();
+check('the person can open them, and saving changes nothing', /\(10, 10\).*\(30, 20\)/.test(lit[0]) && /Edges of a face/.test(lit[1]) && near(opened.volume, s.volume) && !opened.failed && JSON.parse(asMade).every((f, i) => opened.features[i + 2].type === f.type && JSON.stringify(opened.features[i + 2].points) === JSON.stringify(f.points) && JSON.stringify(opened.features[i + 2].edges) === JSON.stringify(f.edges)), `${lit[0]?.slice(0, 90)} | ${lit[1]?.slice(0, 60)} | ${JSON.stringify(opened.features.slice(2)).slice(0, 300)}`);
+for (const f of s.features.slice(2).reverse()) await a.call('feature_delete', { id: f.id });
+s = await t.state();
+
+// The view keeps all of the model in sight as it grows, unless the person has zoomed in on something
+const inSight = () => page.evaluate(() => { const m = window.schmishape.mesh(); return window.schmishape.view.renderer.camera.holds(m.min, m.max); });
+await page.evaluate(() => { const m = window.schmishape.mesh(); window.schmishape.view.renderer.camera.fitBox(m.min, m.max); });
+await settle(500);
+await a.call('feature_add', { name: 'Tower', feature: { type: 'solid', shape: 'box', dx: 10, dy: 10, dz: 300 } });
+await settle(600);
+check('the view takes in a part that outgrows it', await inSight());
+const zoomed = await page.evaluate(() => { const c = window.schmishape.view.renderer.camera; c.zoomAt(0.1, 400, 400); return c.halfH; });
+await a.call('feature_add', { name: 'Taller', feature: { type: 'solid', shape: 'box', dx: 10, dy: 10, dz: 900 } });
+await settle(600);
+check('but leaves someone who has zoomed in where they are', Math.abs((await page.evaluate(() => window.schmishape.view.renderer.camera.halfH)) - zoomed) < 1e-9);
+for (const f of (await t.state()).features.slice(-2).reverse()) await a.call('feature_delete', { id: f.id });
+await page.evaluate(() => { const m = window.schmishape.mesh(); window.schmishape.view.renderer.camera.fitBox(m.min, m.max); });
+s = await t.state();
+
+// While the person is busy
+await page.evaluate(() => window.schmishape.setSelection({ faces: [], edges: [] }));
+await t.edit(s.features[1].id);
+const busy = await a.call('feature_delete', { id: s.features[1].id });
+check('it can\'t change the part while a dialog is open', !busy.ok && /dialog open/.test(busy.text), busy.text);
+check('but can still look', (await a.call('look')).ok);
+await page.keyboard.press('Escape');
+await settle(400);
+
+// At the rollback bar, where the person would add a feature too
+await page.evaluate(() => window.schmishape.setRollback(0));
+await settle(400);
+await a.call('feature_add', { name: 'Early', feature: { type: 'solid', shape: 'box', dx: 5, dy: 5, dz: 5, at: { origin: [60, 0, 0] }, mode: 'new_body' } });
+check('a feature it adds goes in at the rollback bar', (await t.state()).features.map((f) => f.name).join() === 'Outline,Early,Plate' && (await page.evaluate(() => window.schmishape.doc.rollback)) === 1);
+await a.call('undo');
+await page.evaluate(() => window.schmishape.setRollback(null));
+await settle(400);
+
+// An assembly
+const second = await a.call('tab_new', { kind: 'part-studio', name: 'Pin studio' });
+check('it can add a tab and open it', second.json?.name === 'Pin studio', second.text);
+await a.call('feature_add', { name: 'Pin', feature: { type: 'solid', shape: 'cylinder', radius: 4, height: 20, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+const refused = await a.call('instance_add', { tab: 'Pin studio' });
+check('a tool for an assembly says which tab it needs', !refused.ok && /tab_open: t2 Assembly 1/.test(refused.text), refused.text);
+await a.call('tab_new', { kind: 'assembly', name: 'Plate and pin' });
+const plate = await a.call('instance_add', { tab: tabs.json.tabs[0].id, part: 'Base plate' });
+const pin = await a.call('instance_add', { tab: 'pin studio' });
+check('it can put parts in an assembly', plate.ok && pin.ok && pin.json.instances.length === 2, pin.text.slice(0, 200));
+const [p1, p2] = pin.json.instances.map((i) => i.id);
+await a.call('instance_edit', { instance: p1, fixed: true });
+const on = (await a.call('connectors_list', { instance: p1 })).json;
+const top = on.find((f) => f.normal[2] > 0.9), foot = (await a.call('connectors_list', { instance: p2 })).json.find((f) => f.normal[2] < -0.9);
+const spots = await a.call('connectors_list', { instance: p1, face: top.face });
+check('it can see where a mate could go', spots.json.length === 9, `${spots.json.length} points on the top face`);
+const mated = await a.call('mate_set', { type: 'revolute', first: { instance: p2, face: foot.face }, second: { instance: p1, face: top.face }, flip: true });
+const pinAt = mated.json?.instances.find((i) => i.id === p2);
+check('it can mate them, face to face', mated.ok && near(pinAt.position[0], 20) && near(pinAt.position[1], 15) && near(pinAt.position[2], 8) && pinAt.z[2] > 0.99, JSON.stringify(pinAt));
+const near1 = await a.call('mate_set', { id: mated.json.mate, second: { instance: p1, face: top.face, near: [40, 30, 8] }, offset: { z: -2 }, limits: { turn: [-45, 45] } });
+const moved = near1.json?.instances.find((i) => i.id === p2);
+check('and change the mate, to a corner, with an offset and limits', near1.ok && near(moved.position[0], 40) && near(moved.position[1], 30) && near(moved.position[2], 10), near1.text.slice(0, 260));
+const impossible = await a.call('mate_set', { type: 'fastened', first: { instance: p2, face: foot.face }, second: { instance: p1, face: top.face }, flip: true });
+check('a mate that can\'t hold is refused and changes nothing', !impossible.ok && (await a.call('assembly_show')).json.mates.length === 1, impossible.text);
+await a.call('mate_set', { id: mated.json.mate, offset: { z: 0 } });
+const checked = await a.call('assembly_check');
+check('it can check the assembly and list its parts', checked.ok && checked.json.parts.length === 2 && checked.json.parts.some((p) => p.name === 'Base plate' && near(p.grams_each, 9600 * 7.85e-3, 0.02)), checked.text.slice(0, 300));
+check('it sees the assembly too', (await a.call('look')).content[0]?.type === 'image');
+await settle(300);
+await shot('claude-assembly');
+
+// Files
+const step = await a.call('export_file', { path: 'plate.step' });
+check('it can save a STEP file in its folder', step.ok && readFileSync(join(folder, 'plate.step'), 'utf8').startsWith('ISO-10303-21'), step.text);
+check('but not outside it', !(await a.call('export_file', { path: '../plate.step' })).ok && !existsSync(join(folder, '../plate.step')));
+symlinkSync(join(folder, 'elsewhere.txt'), join(folder, 'link.step'));
+check('nor through a link', !(await a.call('export_file', { path: 'link.step' })).ok && !existsSync(join(folder, 'elsewhere.txt')));
+check('nor over a file of another kind', !(await a.call('export_file', { path: 'notes.txt' })).ok);
+
+// A drawing
+const sheet = await a.call('tab_new', { kind: 'drawing', of: tabs.json.tabs[0].id, name: 'Plate drawing' });
+const shown = await a.call('drawing_show');
+check('it can make a drawing', sheet.ok && shown.json?.views.length >= 3, shown.text.slice(0, 200));
+const view = shown.json.views[0].id;
+const edited = await a.call('drawing_edit', { sheet: 'A3', title: { author: 'Claude' }, dimensions: [{ view, type: 'distance', a: [0, 0, 0], b: [40, 0, 0], along: 'horizontal' }] });
+check('and change it', edited.ok && edited.json.sheet === 'A3' && edited.json.dimensions.length === 1 && typeof edited.json.dimensions[0].id === 'number', edited.text.slice(0, 200));
+const bad = await a.call('drawing_edit', { sheet: 'A99' });
+check('a change that can\'t be drawn is taken back, with the reason', !bad.ok && (await a.call('drawing_show')).json.sheet === 'A3', bad.text);
+check('it can see the drawing', (await a.call('look')).content[0]?.type === 'image');
+const pdf = await a.call('export_file', { path: 'plate.pdf' });
+check('and save it as a PDF', pdf.ok && readFileSync(join(folder, 'plate.pdf')).subarray(0, 4).toString() === '%PDF', pdf.text);
+
+// Another Claude Code, whose bridge passes its calls to the first, and takes over when that one ends.
+const b = start();
+await b.rpc('initialize', {});
+check('a second Claude Code works through the first one\'s bridge', (await b.call('tabs_list')).json?.tabs.length === 5);
+await a.stop();
+const after = await b.call('tabs_list');
+check('and takes over when the first one ends', after.json?.tabs.length === 5, after.text.slice(0, 120));
+
+// Who else could connect
+const from = (headers, path = '/app') => fetch(`http://127.0.0.1:${port}${path}`, { headers, signal: AbortSignal.timeout(2000) }).then(async (r) => { await r.body?.cancel(); return r.status; }, () => 0);
+check('a page from anywhere else can\'t connect', (await from({ origin: 'https://example.com' })) === 403 && (await from({ origin: 'https://localhost.example.com' })) === 403 && (await from({})) === 403);
+const passed = await fetch(`http://127.0.0.1:${port}/pass`, { method: 'POST', headers: { origin: 'http://localhost:1', 'x-schmishape-bridge': '1' }, body: '{"name":"tabs_list"}' });
+check('nor can a page pass calls in', passed.status !== 200, `${passed.status}`);
+
+const deeds = await page.$$eval('[data-testid=claude-deeds] li', (l) => l.map((e) => e.dataset.state));
+check('the panel lists what it did and what was refused', deeds.length > 30 && deeds.includes('refused') && deeds.includes('done'), `${deeds.length}`);
+await shot('claude-panel');
+await page.click('[data-testid=claude-switch]');
+await settle();
+check('the switch disconnects it', !(await page.$('[data-testid=status-claude]')) && !(await b.call('tabs_list')).ok);
+await b.stop();
+rmSync(folder, { recursive: true, force: true });
+// The app looks for a bridge every few seconds while it waits, and the browser reports each try that finds none.
+t.problems.splice(0, t.problems.length, ...t.problems.filter((p) => !/ERR_CONNECTION_REFUSED|ERR_INCOMPLETE_CHUNKED|ERR_EMPTY_RESPONSE/.test(p)));
+await t.done();

@@ -37,3 +37,14 @@
 .explode-step .pick-head { display: flex; justify-content: space-between; gap: 6px; }
 .explode-step .pick-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explode-shift .field { grid-template-columns: 20px minmax(0, 1fr); }
+.report-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.report-table th { padding: 2px 0 4px 8px; color: var(--text-2); font-weight: 400; text-align: right; }
+.report-table td { padding: 3px 0 3px 8px; border-top: 1px solid var(--alloy-2); text-align: right; vertical-align: top; }
+.report-table :is(th, td):first-child { padding-left: 0; text-align: left; }
+.report-table tfoot td { font-weight: 500; }
+.report-name { overflow-wrap: anywhere; }
+.report-pair { padding: 0; text-align: left; }
+.report-pair:hover { text-decoration: underline; }
+.report-note { margin: 0 0 8px; color: var(--text-2); }
+.limit-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-width: 0; }
+.limit-pair .field-input, .limit-pair input { min-width: 0; }

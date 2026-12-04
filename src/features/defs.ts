@@ -4,6 +4,7 @@ import { doc, isHidden, numberOr, sketchRegions } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
 import { sheetParts } from '../store/sheetmetal';
 import type { FaceInfo } from '../store/doc';
+import type { V2 } from '../sketch/geometry';
 
 export type FieldKind =
   | 'expr' | 'segment' | 'tabs' | 'check' | 'group' | 'select' | 'sketch' | 'sketches' | 'steps'
@@ -331,17 +332,26 @@ function readExtent(f: any): Values {
 const edgeList = (edges: any): any[] => (edges && typeof edges === 'object' && Array.isArray(edges.any) ? edges.any : edges ? [edges] : []);
 const edgeField = (edges: any[]) => (edges.length === 1 ? edges[0] : { any: edges });
 
-/** A revolve's axis: the sketch's own axes, the old way round its normal, or one of its lines, which it then follows. */
+/** A revolve's axis: the sketch's own axes, the old way round its normal, one of its lines, or any line the kernel can name. */
 export const AXIS_CHOICES = { y: 'y_axis', x: 'x_axis', normal: 'normal' } as const;
-export function axisJson(sketchId: number, choice: string, custom?: unknown): unknown | null | undefined {
+const lineChoice = (choice: string) => Number(/^line:(\d+)$/.exec(choice)?.[1] ?? NaN);
+
+/** As the file has it: undefined is round the normal, and null is nothing to turn around. A line is named, so the revolve follows it. */
+function axisJson(sketchId: number, choice: string, custom?: unknown): unknown | null | undefined {
+  const line = lineChoice(choice);
+  if (choice === 'custom') return custom ?? null;
+  if (!Number.isNaN(line)) return sketchLines(sketchId).some((l) => l.id === line) ? { sketch: sketchId, line } : null;
+  return axisLine(sketchId, choice);
+}
+
+/** Where an axis is in its sketch's plane, to draw it. Null when it isn't known there, as for a part's edge. */
+export function axisLine(sketchId: number, choice: string, custom?: any): { point: V2; direction: V2 } | null | undefined {
   if (choice === 'y_axis') return { point: [0, 0], direction: [0, 1] };
   if (choice === 'x_axis') return { point: [0, 0], direction: [1, 0] };
   if (choice === 'normal') return undefined;
-  if (choice === 'custom') return custom ?? null;
-  const m = /^line:(\d+)$/.exec(choice);
-  const line = m ? sketchLines(sketchId).find((l) => l.id === Number(m[1])) : null;
-  if (!line) return null;
-  return { point: line.start, direction: [line.end[0] - line.start[0], line.end[1] - line.start[1]] };
+  if (choice === 'custom') return custom?.point ? custom : null;
+  const line = sketchLines(sketchId).find((l) => l.id === lineChoice(choice));
+  return line ? { point: line.start, direction: [line.end[0] - line.start[0], line.end[1] - line.start[1]] } : null;
 }
 
 /** Whether two axes are one line, which needs the same direction either way and a point of one on the other. */
@@ -357,10 +367,11 @@ function sameAxis(a: any, b: any) {
 
 function readAxis(f: any): { axis: string; customAxis?: unknown } {
   if (!f.axis) return { axis: 'normal' };
-  const said = f.app?.axis;
-  if (typeof said === 'string' && /^line:\d+$/.test(said) && axisJson(f.sketch, said) !== null) return { axis: said };
-  for (const choice of ['y_axis', 'x_axis']) if (sameAxis(f.axis, axisJson(f.sketch, choice))) return { axis: choice };
-  const line = sketchLines(f.sketch).find((l) => sameAxis(f.axis, axisJson(f.sketch, `line:${l.id}`)));
+  const own = f.sketch ?? f.regions?.[0]?.sketch;
+  if (f.axis.line !== undefined && f.axis.sketch === own) return { axis: `line:${f.axis.line}` };
+  if (!f.axis.point) return { axis: 'custom', customAxis: f.axis };
+  for (const choice of ['y_axis', 'x_axis']) if (sameAxis(f.axis, axisLine(own, choice))) return { axis: choice };
+  const line = sketchLines(own).find((l) => sameAxis(f.axis, axisLine(own, `line:${l.id}`)));
   return line ? { axis: `line:${line.id}` } : { axis: 'custom', customAxis: f.axis };
 }
 
@@ -620,9 +631,12 @@ const TAB_DEF: FeatureDef = {
   },
   make(v) {
     if (this.missing!(v)) return null;
+    const json = regionsJson(v);
+    // The kernel's own tab takes a whole sketch, and follows the sheet's thickness. Some of a sketch's regions are an extrude.
+    if (!json.regions) return { type: 'tab', ...json, ...(Object.keys(v.otherApp ?? {}).length ? { app: v.otherApp } : {}) };
     const wall = tabWall(v)!;
     const t = wall.thickness as number | string;
-    return { type: 'extrude', ...regionsJson(v), start: wall.inward ? 0 : typeof t === 'number' ? -t : `-(${t})`, length: t, mode: 'add', bodies: [wall.body], app: { ...v.otherApp, tab: true } };
+    return { type: 'extrude', ...json, start: wall.inward ? 0 : typeof t === 'number' ? -t : `-(${t})`, length: t, mode: 'add', bodies: [wall.body], app: { ...v.otherApp, tab: true } };
   },
   read: (f) => ({ ...readRegions(f), otherApp: readOther(f, 'tab') }),
 };
@@ -816,8 +830,12 @@ const thinSketchChosen = (v: Values) => thinOn(v) && !picks(v).length && has(v.s
 /** The metric sizes the kernel's hole tables have. */
 export const HOLE_SIZES = ['M1.6', 'M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8', 'M10', 'M12', 'M14', 'M16', 'M20', 'M24', 'M30', 'M36'];
 const custom = (v: Values) => v.size === 'custom';
-/** A point of a sketch, as a hole takes one: a point entity's id, or a curve's end or centre such as "9.center". */
-interface HolePoint { sketch: number; point: string }
+/**
+ * A point of a sketch, as a hole takes one: a point entity's id, or a curve's end or centre such as "9.center". Or a
+ * place on a plane, which a file or an AI can give by its coordinates.
+ */
+interface HolePoint { sketch?: number; point?: string; plane?: unknown; at?: unknown[] }
+const holeOn = (p: HolePoint) => JSON.stringify(p.plane ?? p.sketch);
 /** Every point entity of a sketch, construction ones too, as a hole with no points listed takes them. */
 function sketchPointsOf(sketch: number | null): HolePoint[] {
   const f = sketch === null ? null : doc.features.find((x) => x.id === sketch);
@@ -869,17 +887,20 @@ const HOLE_DEF: FeatureDef = {
   missing: (v) => {
     const at = (v.at ?? []) as HolePoint[];
     if (!at.length) return 'Click the sketch points to drill at';
-    return new Set(at.map((p) => p.sketch)).size > 1 ? 'A hole takes the points of one sketch. Remove the others, or add a hole for each sketch.' : null;
+    if (new Set(at.map(holeOn)).size === 1) return null;
+    return at.some((p) => p.plane !== undefined) ? 'These points aren’t all in the same place. Remove the typed ones, or the sketch’s.' : 'A hole takes the points of one sketch. Remove the others, or add a hole for each sketch.';
   },
   make(v) {
     if (this.missing!(v)) return null;
     const at = v.at as HolePoint[];
     const sketch = at[0].sketch;
-    const out: any = { type: 'hole', sketch, style: v.style };
+    const out: any = { type: 'hole', style: v.style };
     // Every point of the sketch is the sketch by itself, so points drawn later get holes too, and none renumber.
-    const all = sketchPointsOf(sketch).map((p) => p.point);
+    const all = sketchPointsOf(sketch ?? null).map((p) => p.point);
     const names = at.map((p) => p.point);
-    if (!(names.length === all.length && all.every((n) => names.includes(n)))) out.points = names;
+    if (sketch === undefined) Object.assign(out, { plane: at[0].plane, points: at.map((p) => p.at) });
+    else out.sketch = sketch;
+    if (sketch !== undefined && !(names.length === all.length && all.every((n) => names.includes(n)))) out.points = names;
     if (custom(v)) {
       out.diameter = num(v.diameter);
       if (v.style === 'counterbore') Object.assign(out, { cbore_diameter: num(v.cboreDiameter), cbore_depth: num(v.cboreDepth) });
@@ -900,7 +921,8 @@ const HOLE_DEF: FeatureDef = {
     return out;
   },
   read(f) {
-    const at: HolePoint[] = Array.isArray(f.points) ? f.points.map((p: unknown) => ({ sketch: f.sketch, point: String(p) })) : sketchPointsOf(f.sketch ?? null);
+    const at: HolePoint[] = f.plane !== undefined && f.plane !== null && Array.isArray(f.points) ? f.points.map((p: unknown[]) => ({ plane: f.plane, at: p }))
+      : Array.isArray(f.points) ? f.points.map((p: unknown) => ({ sketch: f.sketch, point: String(p) })) : sketchPointsOf(f.sketch ?? null);
     const v: Values = { ...HOLE_DEFAULTS, sketch: f.sketch ?? null, at, style: f.style ?? 'simple', end: f.end ?? 'blind', opposite: !!f.opposite, fromSketch: !!f.from_sketch, bodies: f.bodies ?? [] };
     if (f.size) Object.assign(v, { size: f.size, tapped: !!f.tapped, fit: f.fit ?? 'normal' });
     else v.size = 'custom';
@@ -1057,7 +1079,7 @@ export const DEFS: FeatureDef[] = ([
     make(v) {
       if (this.missing!(v)) return null;
       const axis = axisJson(Number(v.sketch), v.axis, v.customAxis);
-      return { type: 'revolve', ...regionsJson(v), degrees: num(v.degrees), mode: modeOf(v), ...(axis ? { axis } : {}), ...thinJson(v), app: { ...v.otherApp, axis: v.axis } };
+      return { type: 'revolve', ...regionsJson(v), degrees: num(v.degrees), mode: modeOf(v), ...(axis ? { axis } : {}), ...thinJson(v), ...(v.otherApp && Object.keys(v.otherApp).length ? { app: v.otherApp } : {}) };
     },
     read: (f) => ({ ...readRegions(f), degrees: str(f.degrees ?? 360), ...readMode(f), ...readAxis(f), ...readThin(f), otherApp: readOther(f, 'axis') }),
   },

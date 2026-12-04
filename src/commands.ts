@@ -1,11 +1,13 @@
 import { acceptDialog, activeDef, cancelDialog, startFeature } from './features/dialog';
+import { checkInterference, exportAssembly, report, setReport } from './assembly/report';
 import { exportFlatDxf, exportStep, exportStl, importStep, loadExample, openFile, openWholeDocument, saveDocument, saveWholeDocument } from './files';
 import { loadVersions, setVersionsOpen, versionsOpen } from './store/versions';
-import { finishSketch, looksAtSketch, normalTo, session, startSketch } from './sketch/controller';
-import { PLANES, planeOnFace, type Plane } from './sketch/geometry';
+import { claudeOpen, setClaudeOpen } from './ai/bridge';
+import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch } from './sketch/controller';
+import { PLANES, type Plane } from './sketch/geometry';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
-import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, openInsert, savePosition, startExplode, startMate, startPattern, startReplicate } from './assembly/store';
+import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startReplicate } from './assembly/store';
 import { mateTypeName } from './assembly/solver';
 import { canRedo, canUndo, deleteFeature, doc, faceList, mesh, redo, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
@@ -34,6 +36,7 @@ const notSketching = () => mode() !== 'sketch' && !glProblem();
 const inPart = () => notSketching() && !notStudio();
 const inAsm = () => notSketching() && inAssembly();
 const hasSolid = () => doc.solid !== null;
+const canExport = () => (inAsm() ? asm().instances.some((i) => !i.hidden) : inPart() && hasSolid());
 const sketchCount = () => doc.features.filter((f) => (f.type === 'constrained_sketch' || f.type === 'sketch') && !(f.name ?? '').startsWith('~')).length;
 const hasSketch = () => sketchCount() > 0;
 const hasSheet = () => !!mesh()?.parts.some((p) => p.sheet);
@@ -102,12 +105,13 @@ async function selectedPlane(): Promise<{ plane: Plane; placement?: unknown } | 
   const picked = selectedRegions();
   if (picked) {
     const f = doc.features.find((x) => x.id === picked.sketch);
-    return f ? { plane: sketchPlane(f) } : null;
+    // On whatever that sketch is on, so the two stay together.
+    return f ? { plane: sketchPlane(f), placement: f.plane } : null;
   }
   const sel = selection();
   if (sel.faces.length === 1) {
     const f = (await faceList())[sel.faces[0]];
-    if (f?.surface === 'plane') return { plane: planeOnFace(f.center, f.normal) };
+    if (f?.surface === 'plane') return onFace(f);
   }
   return null;
 }
@@ -172,9 +176,10 @@ export const COMMANDS: Command[] = [
   { id: 'save.document', title: 'Save the whole document to a file', icon: 'download', keys: 'Ctrl Shift S', group: 'File', enabled: notSketching, run: () => saveWholeDocument() },
   { id: 'open.document', title: 'Open a document file', icon: 'import', group: 'File', enabled: notSketching, run: openWholeDocument },
   { id: 'versions', title: 'Versions', icon: 'versions', group: 'File', enabled: notSketching, run: () => { if (!versionsOpen()) void loadVersions(); setVersionsOpen(!versionsOpen()); } },
+  { id: 'claude', title: 'Connect Claude Code', icon: 'claude', group: 'File', checked: claudeOpen, run: () => { setClaudeOpen(!claudeOpen()); } },
   { id: 'import', title: 'Import STEP', icon: 'import', group: 'File', enabled: inPart, run: importStep },
-  { id: 'export.step', title: 'Export STEP', icon: 'download', group: 'File', enabled: () => inPart() && hasSolid(), run: exportStep },
-  { id: 'export.stl', title: 'Export STL', icon: 'download', group: 'File', enabled: () => inPart() && hasSolid(), run: exportStl },
+  { id: 'export.step', title: 'Export STEP', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('step') : exportStep()) },
+  { id: 'export.stl', title: 'Export STL', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('stl') : exportStl()) },
   { id: 'export.dxf', title: 'Export flat pattern as DXF', icon: 'download', group: 'File', enabled: () => inPart() && !!shownSheet()?.flat, run: exportFlatDxf },
   { id: 'example', title: 'Open the example bracket', icon: 'iso', group: 'File', enabled: notSketching, run: async () => { await openBlankStudio('Angle bracket'); await loadExample(); setView('iso'); } },
   { id: 'fit', title: 'Fit to window', icon: 'fit', keys: 'F', group: 'View', run: fitView },
@@ -197,8 +202,17 @@ export const COMMANDS: Command[] = [
   { id: 'asm.insert', title: 'Insert parts', icon: 'insert', keys: 'I', group: 'Assembly', enabled: inAsm, run: openInsert },
   { id: 'asm.pattern.linear', title: 'Linear pattern of parts', icon: 'pattern-linear', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('linear') },
   { id: 'asm.pattern.circular', title: 'Circular pattern of parts', icon: 'pattern-circular', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('circular') },
+  { id: 'asm.group', title: 'Group parts', icon: 'group', group: 'Assembly', enabled: () => inAsm() && selectedInstances().length >= 2, run: () => { groupInstances(selectedInstances()); } },
   { id: 'asm.replicate', title: 'Replicate', icon: 'replicate', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startReplicate() },
   { id: 'asm.explode', title: 'Exploded view', icon: 'explode', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startExplode() },
+  { id: 'asm.parts', title: 'Parts list', icon: 'parts-list', group: 'Assembly', enabled: inAsm, checked: () => report() === 'parts', run: () => { setReport(report() === 'parts' ? null : 'parts'); } },
+  {
+    id: 'asm.interference', title: 'Check for interference', icon: 'interference', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, checked: () => report() === 'interference',
+    run: () => {
+      setReport(report() === 'interference' ? null : 'interference');
+      if (report()) void checkInterference();
+    },
+  },
   { id: 'asm.position', title: 'Save named position', icon: 'position', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => savePosition() },
   ...MATE_TYPES.map((t): Command => ({ id: `asm.mate.${t}`, title: `${mateTypeName(t)} mate`, icon: `mate-${t}`, keys: t === 'fastened' ? 'M' : undefined, group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startMate(t) })),
   { id: 'shortcuts', title: 'Keyboard shortcuts', icon: 'search', keys: '?', group: 'View', run: () => setShortcutsOpen(true) },

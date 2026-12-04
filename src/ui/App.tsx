@@ -1,6 +1,8 @@
 import { For, onCleanup, onMount, Show } from 'solid-js';
 import { handleKey, command } from '../commands';
 import { AssemblyDialogs, AssemblyEmpty } from '../assembly/ui';
+import { report } from '../assembly/report';
+import { ReportPanel } from '../assembly/Report';
 import { booted, doc, setAsideAutosave } from '../store/doc';
 import { bootTabs, inAssembly, inDrawing, notStudio, tabManagerOpen } from '../store/tabs';
 import { DrawingPanels, DrawingSheet } from '../drawing/ui';
@@ -14,6 +16,8 @@ import { PatternBar } from './PatternBar';
 import { ImportCard } from './ImportCard';
 import { MassPanel, massOpen } from './MassPanel';
 import { VersionsPanel } from './VersionsPanel';
+import { ClaudePanel } from './ClaudePanel';
+import { bootBridge, claudeOpen } from '../ai/bridge';
 import { versionsOpen } from '../store/versions';
 import { AppearanceDialog } from './Appearance';
 import { Palette } from './Palette';
@@ -42,7 +46,7 @@ export function App() {
   const showFlat = () => flatOpen() && !notStudio();
   onMount(() => {
     window.addEventListener('keydown', handleKey);
-    bootTabs().catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
+    bootTabs().then(bootBridge).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
     onCleanup(() => window.removeEventListener('keydown', handleKey));
   });
   return (
@@ -66,6 +70,7 @@ export function App() {
           <PatternBar />
           <Show when={massOpen() && !notStudio() && mode() === 'part'}><MassPanel /></Show>
           <Show when={versionsOpen() && mode() !== 'sketch'}><VersionsPanel /></Show>
+          <Show when={claudeOpen()}><ClaudePanel /></Show>
           <AppearanceDialog />
           <ImportCard />
           <Show when={booted() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>
@@ -77,6 +82,7 @@ export function App() {
           <Show when={booted() && inAssembly() && !glProblem()}>
             <AssemblyEmpty />
             <AssemblyDialogs />
+            <Show when={report()}><ReportPanel /></Show>
           </Show>
           <div class="toasts" aria-live="polite">
             <For each={toasts()}>

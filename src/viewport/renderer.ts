@@ -1,6 +1,6 @@
 import type { MeshData } from '../engine/client';
 import { Camera } from './camera';
-import { add, scale, type V3 } from './math';
+import { add, scale, type Quat, type V3 } from './math';
 
 const TEX_W = 2048;
 const MARK_RGBA = [0.91, 0.55, 0.03, 1];
@@ -605,6 +605,27 @@ export class Renderer {
     this.camera.width = w;
     this.camera.height = h;
     this.invalidate();
+  }
+
+  /**
+   * The view as a PNG in base64, as it is or from another side with a box fitted in, at most `longest` pixels across.
+   * The view on screen stays where it was. It draws at once, so it works while the page is in the background.
+   */
+  picture(from: { rot: Quat; min: V3; max: V3 } | null, longest = 1200): string {
+    const cam = this.camera;
+    const was = { target: cam.target, rot: cam.rot, halfH: cam.halfH };
+    if (from) cam.fitBox(from.min, from.max, 0, from.rot);
+    this.draw();
+    const k = Math.min(1, longest / Math.max(this.canvas.width, this.canvas.height));
+    const copy = document.createElement('canvas');
+    copy.width = Math.max(1, Math.round(this.canvas.width * k));
+    copy.height = Math.max(1, Math.round(this.canvas.height * k));
+    const g = copy.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(this.canvas, 0, 0, copy.width, copy.height);
+    if (from) cam.animateTo(was, 0);
+    this.invalidate();
+    return copy.toDataURL('image/png').replace(/^[^,]*,/, '');
   }
 
   private loop = () => {

@@ -150,7 +150,7 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .empty p { margin-bottom: 3px; }
 .empty .link { pointer-events: auto; margin: 0; color: var(--text-2); }
 .empty .link:hover { color: var(--text); }
-.toasts { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; width: min(520px, 92%); }
+.toasts { z-index: 3; position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; width: min(520px, 92%); }
 .toast { padding: 5px 10px; background: var(--text); color: #fff; border-radius: var(--radius); max-width: 100%; }
 .toast.error { background: var(--oxide); }
 
@@ -497,7 +497,7 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .pattern-center.on { color: var(--accent); }
 
 /* Versions, as Onshape's panel: a form for a new one, then each version, newest first. */
-.versions-panel { top: 112px; width: 300px; max-height: calc(100% - 128px); }
+.versions-panel { z-index: 3; top: 112px; width: 300px; max-height: calc(100% - 128px); }
 .versions-body { padding: 6px 10px 10px; }
 .version-new { display: grid; gap: 6px; padding-bottom: 10px; margin-bottom: 8px; border-bottom: 1px solid var(--alloy-2, #e3e6e8); }
 .version-new .field { grid-template-columns: 72px minmax(0, 1fr); align-items: start; }
@@ -519,3 +519,19 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .version-confirm { margin: 6px 0 0 18px; padding: 6px 8px; background: #f6f7f8; border: 1px solid var(--alloy-3); border-radius: 3px; }
 .version-confirm p { margin: 0; }
 .version-confirm .version-actions { margin: 6px 0 0; }
+
+/* Claude Code: the switch, how to add it, and what it has done, newest first */
+.claude-panel { z-index: 3; top: 112px; width: 300px; max-height: calc(100% - 128px); }
+.claude-switch { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-weight: 500; }
+.claude-panel p { margin: 6px 0; color: var(--text-2); line-height: 1.45; }
+.claude-command { display: flex; gap: 4px; align-items: start; }
+.claude-command code { flex: 1; min-width: 0; padding: 4px 6px; font: 11px/1.45 ui-monospace, monospace; background: var(--alloy-1); border: 1px solid var(--alloy-3); border-radius: 2px; overflow-wrap: anywhere; user-select: all; }
+.claude-deeds { list-style: none; margin: 8px 0 0; padding: 6px 0 0; border-top: 1px solid var(--alloy-2); }
+.claude-deeds li { display: flex; gap: 6px; align-items: start; padding: 2px 0; }
+.claude-deeds li > span { min-width: 0; overflow-wrap: anywhere; }
+.claude-deeds .refused { color: var(--oxide); }
+.claude-why { display: block; color: var(--text-2); font-size: 11px; user-select: text; }
+.status-claude { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: none; border: 0; color: var(--text-2); font: inherit; cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.status-claude::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--text-2); }
+.status-claude.on::before { background: var(--accent); border-color: var(--accent); }
+.status-claude:hover { color: var(--text); }

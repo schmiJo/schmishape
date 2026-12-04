@@ -1,10 +1,10 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { fitView, setView } from '../commands';
-import { activeDef, setValue, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
-import { axisJson, REF_KINDS } from '../features/defs';
-import { corners, lineWhere, lineWords, pathWords, pointWhere, pointWords, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
+import { activeDef, setValue, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
+import { axisLine, REF_KINDS } from '../features/defs';
+import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
-import { cancelSketch, editSketch, finishSketch, looksAtSketch, normalTo, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
+import { cancelSketch, editSketch, finishSketch, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawSketch } from '../sketch/overlay';
@@ -628,9 +628,13 @@ export function Viewport() {
         const kind = pickKind();
         if (kind === 'edges' || kind === 'path') {
           const chosen = new Set(list.filter((x) => !(x && typeof x.sketch === 'number')).map(canonical));
+          const found = new Set<string>();
           base.edges.forEach((e, i) => {
-            if (chosen.has(canonical(e.select))) edges.set(i, 2);
+            const c = selectText(e);
+            if (chosen.has(c)) { edges.set(i, 2); found.add(c); }
           });
+          // Those a file or an AI asked for by a rule, such as every edge of a face.
+          if (found.size < chosen.size) for (const x of list) if (!found.has(canonical(x)) && !(x && typeof x.sketch === 'number')) for (const i of edgesPicked(x, base.edges)) edges.set(i, 2);
         } else if (kind === 'part' || kind === 'parts') {
           for (const p of base.mesh.parts) if (list.includes(p.name)) p.faces.forEach((i) => faces.set(i, 2));
         } else if (kind === 'features') {
@@ -782,10 +786,10 @@ export function Viewport() {
         const all = f ? sketchRegions().get(f.id) ?? [] : [];
         const ids = picks.length ? picks.filter((p) => p.sketch === f?.id).map((p) => p.id) : all.filter((r) => r.depth % 2 === 0).map((r) => r.id);
         const mid = f ? regionsMiddle(all.filter((r) => ids.includes(r.id))) : null;
-        const ax = f ? axisJson(f.id, values.axis, values.customAxis) : null;
+        const ax = f ? axisLine(f.id, values.axis, values.customAxis) : null;
         if (f && mid && ax !== null && Number.isFinite(degrees) && degrees > 0) {
           const plane = sketchPlane(f);
-          const a = ax as { point: V2; direction: V2 } | undefined;
+          const a = ax;
           const at = a ? toWorld(plane, a.point) : plane.origin;
           const dir = a ? normalize(sub(toWorld(plane, [a.point[0] + a.direction[0], a.point[1] + a.direction[1]]), at)) : normalize(plane.z);
           const c = toWorld(plane, mid);
@@ -857,7 +861,7 @@ export function Viewport() {
       const colorsOf = (md: MeshData | null) => {
         const out = new Map<number, [number, number, number]>();
         for (const p of md?.parts ?? []) {
-          const hex = trying?.body === p.name ? trying.color : looks[p.name]?.color;
+          const hex = trying?.body === p.name ? trying.color : p.color ?? looks[p.name]?.color;
           const rgb = hex ? hexColor(hex) : null;
           if (rgb) for (const f of p.faces) out.set(f, rgb);
         }
@@ -950,7 +954,7 @@ export function Viewport() {
       if (f) {
         sketchRegions();
         const plane = sketchPlane(f);
-        const axis = axisJson(sketchId, values.axis, values.customAxis) as { point: V2; direction: V2 } | null | undefined;
+        const axis = axisLine(sketchId, values.axis, values.customAxis);
         if (axis) {
           const m = mesh();
           const reach = m && m.indices.length ? Math.hypot(m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]) : 100;
@@ -1169,7 +1173,11 @@ export function Viewport() {
     if (pickKind() === 'axis') {
       const line = lineAt(x, y);
       setHoverLine(line);
-      setHoverText(line !== null ? 'Line: click to turn around it' : '');
+      // Any other line will do too, if it's in the sketch's plane: an edge, another sketch's line or something round's axis.
+      const other = line === null ? lineSpotAt(x, y) : null;
+      setHoverRef(other?.line ? { line: other.line } : null);
+      setHoverHit(other?.hit ?? null);
+      setHoverText(line !== null || other ? 'Line: click to turn around it' : '');
       return;
     }
     const kind = pickKind();
@@ -1235,13 +1243,17 @@ export function Viewport() {
       } else if (hit?.kind === 'face') {
         const on = await sketchPlaneAt(hit.id, x, y);
         setMode('part');
-        if (on) startSketch(on);
+        if (on) startSketch(on.plane, on.placement);
       }
       return;
     }
     if (pickKind() === 'axis') {
       const line = lineAt(x, y);
       if (line !== null) pickAxisLine(line);
+      else {
+        const other = lineSpotAt(x, y);
+        if (other) pickAxisRef(other.ref);
+      }
       return;
     }
     if (pickKind() === 'regions') {
@@ -1327,11 +1339,11 @@ export function Viewport() {
   };
 
   /** A sketch plane on a face: the face itself if it's flat, or the plane touching it under the cursor if it's curved. */
-  const sketchPlaneAt = async (face: number, x: number, y: number): Promise<Plane | null> => {
+  const sketchPlaneAt = async (face: number, x: number, y: number): Promise<{ plane: Plane; placement?: unknown } | null> => {
     const f = (await faceList())[face];
-    if (f?.surface === 'plane') return planeOnFace(f.center, f.normal);
+    if (f?.surface === 'plane') return onFace(f);
     const under = surfaceHit(mesh(), renderer, x, y);
-    return under ? planeOnFace(under.point, under.normal) : null;
+    return under ? { plane: planeOnFace(under.point, under.normal) } : null;
   };
 
   /** Starts a sketch on a drawn plane. On a plane feature it's put on the plane itself, so it follows it. */
@@ -1436,7 +1448,7 @@ export function Viewport() {
         ],
       });
     } else if (hit?.kind === 'face') {
-      const plane = await sketchPlaneAt(hit.id, x, y);
+      const on = await sketchPlaneAt(hit.id, x, y);
       const face = (await faceList())[hit.id];
       const flat = face?.surface === 'plane';
       setSelectedGeometry(null);
@@ -1446,8 +1458,8 @@ export function Viewport() {
         y: cy,
         items: [
           ...madeByItems(face?.name),
-          { label: flat ? 'New sketch' : 'New sketch, touching here', keys: flat ? 'Shift S' : undefined, command: 'menu.sketch', disabled: !plane, run: () => startSketch(plane!) },
-          { label: flat ? 'Normal to face' : 'Normal to surface here', keys: flat ? 'N' : undefined, disabled: !plane, run: () => normalTo(plane!) },
+          { label: flat ? 'New sketch' : 'New sketch, touching here', keys: flat ? 'Shift S' : undefined, command: 'menu.sketch', disabled: !on, run: () => startSketch(on!.plane, on!.placement) },
+          { label: flat ? 'Normal to face' : 'Normal to surface here', keys: flat ? 'N' : undefined, disabled: !on, run: () => normalTo(on!.plane) },
           ...(flat && face ? [
             { label: 'Plane from this face', run: () => startFeature('plane') },
             { label: 'Section view here', run: () => setSection({ by: 'face', point: face.center, normal: normalize(face.normal), offset: 0, flip: false, faceName: face.name }) },

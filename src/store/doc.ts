@@ -1,6 +1,6 @@
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { loadRegions, regionCopySource, sketchLines, type SketchRegion } from '../sketch/regions';
+import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regions';
 import { engine, EngineCrash, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, learnBlobs, pruneBlobs } from '../engine/blobs';
 import type { V3 } from '../viewport/math';
@@ -163,7 +163,7 @@ async function upgradeHiddenCopies() {
       const regions = regionCopySource(copy);
       const edit = regions !== null
         ? { ...opOf(user), sketch: regions, regions: copy.sketch?.picked_regions ?? [] }
-        : { ...opOf(user), sketch: frameSource(copy), axis: { point: [0, 0], direction: [0, 1] }, app: { ...(user.app ?? {}), axis: 'y_axis' } };
+        : { ...opOf(user), sketch: frameSource(copy), axis: { point: [0, 0], direction: [0, 1] } };
       ok = (await engine.call('feature_edit', { id: user.id, feature: edit })).ok && ok;
     }
     if (ok) freed.add(copy.id);
@@ -172,20 +172,22 @@ async function upgradeHiddenCopies() {
   return true;
 }
 
-const sameNumbers = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 1e-7);
-
-/** Revolves turning around a line of their sketch, whose line has moved since: the kernel keeps the axis as numbers. */
-function axesToFollow(features: any[]) {
-  const out: { id: number; feature: any }[] = [];
+/**
+ * Older documents kept a revolve's axis as numbers, with which line it was in the app's own data. The kernel takes the
+ * line itself now, and follows it.
+ */
+async function upgradeAxes() {
+  const features: any[] = JSON.parse((await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text).features ?? [];
+  let changed = false;
   for (const f of features) {
-    const m = f.type === 'revolve' ? /^line:(\d+)$/.exec(f.app?.axis ?? '') : null;
-    const line = m ? sketchLines(f.sketch).find((l) => l.id === Number(m[1])) : null;
-    if (!line) continue;
-    const axis = { point: line.start, direction: [line.end[0] - line.start[0], line.end[1] - line.start[1]] };
-    if (f.axis && sameNumbers(f.axis.point, axis.point) && sameNumbers(f.axis.direction, axis.direction)) continue;
-    out.push({ id: f.id, feature: { ...opOf(f), axis } });
+    if (f.type !== 'revolve' || typeof f.app?.axis !== 'string') continue;
+    const line = Number(/^line:(\d+)$/.exec(f.app.axis)?.[1] ?? NaN);
+    const { axis: _, ...app } = f.app;
+    const there = features.find((x) => x.id === f.sketch)?.sketch?.entities?.some((e: any) => e.id === line);
+    const r = await engine.call('feature_edit', { id: f.id, feature: { ...opOf(f), ...(there ? { axis: { sketch: f.sketch, line } } : {}), app } });
+    changed = r.ok || changed;
   }
-  return out;
+  return changed;
 }
 
 let tail: Promise<unknown> = Promise.resolve();
@@ -231,7 +233,7 @@ function plainRegionErrors(features: any[], summary: any) {
   }
 }
 
-async function syncFrom(r: ToolResult | null, t0: number, followed = false): Promise<void> {
+async function syncFrom(r: ToolResult | null, t0: number): Promise<void> {
   // An imported file's text stays in the kernel and in the blob store: the page keeps a document without it, so an
   // edit after importing a 114 MB file doesn't copy it back, nor into each step of undo.
   const shown = await engine.call('document_show', { omit_texts_over: BIG_TEXT });
@@ -246,12 +248,6 @@ async function syncFrom(r: ToolResult | null, t0: number, followed = false): Pro
   plainRegionErrors(parsed.features ?? [], summary);
   const env = await engine.env();
   const regions = await loadRegions(parsed.features ?? [], env);
-  // A revolve follows the line it turns around. Once is enough: after that its axis is where the line is.
-  const follow = followed ? [] : axesToFollow(parsed.features ?? []);
-  if (follow.length) {
-    for (const f of follow) await engine.call('feature_edit', f);
-    return syncFrom(null, t0, true);
-  }
   const listed = await engine.call('planes_list', rollbackArgs());
   const holeMap = new Map<number, HoleInfo[]>();
   if ((parsed.features ?? []).some((f: any) => f.type === 'hole' && !f.suppressed)) {
@@ -369,13 +365,13 @@ export function mutate(tool: string, args: object = {}, called?: (r: ToolResult)
       if (!r.ok) throw new ToolError(tidyError(r.text));
       await called?.(r);
       // Adding at the rollback bar moves the bar past the new feature, and deleting above it keeps it where it was.
-      if (tool === 'feature_add' && doc.rollback !== null) setDoc('rollback', doc.rollback + 1);
+      if (tool === 'feature_add' && doc.rollback !== null && ((args as { position?: number }).position ?? Infinity) <= doc.rollback + 1) setDoc('rollback', doc.rollback + 1);
       if (deleting >= 0 && doc.rollback !== null && deleting <= doc.rollback) setDoc('rollback', Math.max(doc.rollback - 1, 0));
       if (tool === 'document_new' || tool === 'document_open') {
         setSelectedFeature(null);
         setSelectedRegions(null);
       }
-      const upgraded = tool === 'document_open' && (await upgradeHiddenCopies());
+      const upgraded = tool === 'document_open' && [await upgradeHiddenCopies(), await upgradeAxes()].some(Boolean);
       await syncFrom(upgraded ? null : r, t0);
       return r;
     } catch (e) {

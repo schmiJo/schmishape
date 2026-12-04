@@ -15,6 +15,9 @@ let lastPicked: any = null;
 
 const safeName = () => [doc.title === UNTITLED ? '' : doc.title, activeTab()?.name].filter(Boolean).join(' - ').replace(/[^\w\- ]+/g, '').trim() || 'part';
 
+/** What the engine writes as base64 inside a JSON answer. */
+export const base64Bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
 export async function saveBlob(blob: Blob, name: string, description: string, ext: string) {
   const picker = (window as any).showSaveFilePicker;
   if (picker) {

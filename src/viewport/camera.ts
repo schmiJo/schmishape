@@ -60,6 +60,17 @@ export class Camera {
     return [this.width / 2 + dot(d, this.right()) * k, this.height / 2 - dot(d, this.up()) * k];
   }
 
+  /** Whether all of a box is in view, or will be when the camera gets to where it's going. */
+  holds(min: V3, max: V3) {
+    const { target, rot, halfH } = this.anim?.to ?? this;
+    const right = quatRotate(rot, [1, 0, 0]), up = quatRotate(rot, [0, 1, 0]);
+    const halfW = halfH * (this.width / this.height);
+    return [0, 1, 2, 3, 4, 5, 6, 7].every((k) => {
+      const d = sub([k & 1 ? max[0] : min[0], k & 2 ? max[1] : min[1], k & 4 ? max[2] : min[2]], target);
+      return Math.abs(dot(d, right)) <= halfW && Math.abs(dot(d, up)) <= halfH;
+    });
+  }
+
   /** The world point under a pixel, on the plane through the target facing the camera. */
   unproject(sx: number, sy: number): V3 {
     const k = this.worldPerPixel;

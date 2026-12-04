@@ -1,13 +1,14 @@
 import { createSignal } from 'solid-js';
 import { parseAssembly } from '../assembly/model';
 import { knownStudio, loadStudio } from '../assembly/parts';
-import { derivedCopies } from '../assembly/extras';
+import { placedParts } from '../assembly/placed';
 import { wholeText } from '../engine/blobs';
 import { engine } from '../engine/client';
+import { base64Bytes, saveBlob } from '../files';
 import { storage } from '../store/doc';
 import { activeTabId, drawingHooks, lastStudioTab, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
-import { quatRotate, type V3 } from '../viewport/math';
+import type { V3 } from '../viewport/math';
 
 /**
  * A Drawing tab, as in Onshape: an engineering drawing of a Part Studio, one of its parts, or an assembly, which the
@@ -126,25 +127,8 @@ async function argsFor(d: DrawingData): Promise<object> {
   }
   if (t.kind === 'assembly') {
     const a = parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
-    const docs = new Map<string, string>();
-    const parts = [];
-    // Patterns and replicates place copies from where their instances are, which a replicate finds on its part's faces.
-    for (const tab of new Set(a.instances.map((i) => i.tab))) if (tabById(tab)) await loadStudio(tab, tabDocumentText(tab));
-    const partOf = (i: { tab: string; body: string }) => knownStudio(i.tab)?.parts.find((p) => p.body === i.body);
-    const made = derivedCopies(a, partOf).map((c) => ({ ...c.of, pose: c.pose }));
-    for (const i of [...a.instances, ...made]) {
-      if (i.hidden || !tabById(i.tab)) continue;
-      if (!docs.has(i.tab)) {
-        const text = tabDocumentText(i.tab);
-        if (!text) continue;
-        docs.set(i.tab, await wholeText(text));
-      }
-      parts.push({
-        doc: docs.get(i.tab),
-        body: partOf(i)?.kernel ?? i.body,
-        at: { origin: i.pose.p, x: quatRotate(i.pose.q, [1, 0, 0]), y: quatRotate(i.pose.q, [0, 1, 0]), z: quatRotate(i.pose.q, [0, 0, 1]) },
-      });
-    }
+    const placed = await placedParts(a);
+    const parts = placed.uses.map((u) => ({ doc: placed.docs[placed.parts[u.part].doc], body: placed.parts[u.part].body, at: u.at }));
     if (!parts.length) throw new Error(`${t.name} has no parts shown to draw yet.`);
     return { drawing: d.drawing, parts };
   }
@@ -234,7 +218,7 @@ drawingHooks.create = (tab, source) => {
 };
 
 /** Changes the drawing, as one step to undo, and draws it again. A change the kernel can't lay out is taken back. */
-export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = false) {
+export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = false, failed = (why: string) => { toast(why, 'error'); }) {
   const now = drawingData();
   if (!now) return;
   const before = JSON.stringify(now);
@@ -248,7 +232,7 @@ export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = 
     const why = drawingError();
     setDrawingData(JSON.parse(before));
     await redraw();
-    toast(why ?? 'That change couldn\'t be drawn.', 'error');
+    failed(why ?? 'That change couldn\'t be drawn.');
     return false;
   }
   const s = stack();
@@ -355,16 +339,21 @@ export async function sourceBounds(source: DrawingSource): Promise<{ min: V3; ma
 const FORMATS = { svg: ['image/svg+xml', 'SVG drawing'], pdf: ['application/pdf', 'PDF'], dxf: ['application/dxf', 'DXF drawing'], png: ['image/png', 'PNG image'] } as const;
 export type DrawingFormat = keyof typeof FORMATS;
 
+/** The drawing as a file: SVG or DXF text, or a PDF or PNG in base64. */
+export async function drawingFile(format: DrawingFormat, dpi = 200): Promise<string> {
+  const d = drawingData();
+  if (!d) throw new Error('There is no drawing open.');
+  const r = await engine.drawing({ ...(await argsFor(d)), format, dpi });
+  if (!r.ok) throw new Error(r.error);
+  return r.data;
+}
+
 /** Writes the drawing as a file to save. PNG at 200 dots per inch. */
 export async function exportDrawing(format: DrawingFormat) {
-  const d = drawingData();
-  if (!d) return;
   try {
-    const r = await engine.drawing({ ...(await argsFor(d)), format, dpi: 200 });
-    if (!r.ok) throw new Error(r.error);
-    const bytes = format === 'pdf' || format === 'png' ? Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)) : r.data;
+    const data = await drawingFile(format);
+    const bytes = format === 'pdf' || format === 'png' ? base64Bytes(data) : data;
     const name = `${(tabById(activeTabId())?.name ?? 'drawing').replace(/[^\w\- ]+/g, '').trim() || 'drawing'}.${format}`;
-    const { saveBlob } = await import('../files');
     await saveBlob(new Blob([bytes], { type: FORMATS[format][0] }), name, FORMATS[format][1], `.${format}`);
   } catch (e) {
     toast(`The drawing couldn't be exported. ${(e as Error).message}`, 'error');
