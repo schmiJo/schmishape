@@ -625,7 +625,7 @@ await page.keyboard.press('f');
 await settle(500);
 const beforeLeft = await cam();
 const vr = await viewBox();
-const pickCorner = [vr.x + 300, vr.y + 8];
+const pickCorner = [vr.x + 300, vr.y + 60];
 await page.mouse.move(...pickCorner); await wait(30);
 await page.mouse.down();
 await page.mouse.move(vr.x + vr.w - 8, vr.y + vr.h - 8, { steps: 6 }); await wait(60);
@@ -639,7 +639,7 @@ const boxed = await page.evaluate(() => { const s = window.schmishape.selection(
 const solidNow = await page.evaluate(() => { const s = window.schmishape.doc.solid; return { faces: s.faces, edges: s.edges }; });
 check('a box around the whole part selects its faces and edges', boxed.faces === solidNow.faces && boxed.edges > 0, `${boxed.faces} faces, ${boxed.edges} edges`);
 await shot('47-box-selected');
-await page.mouse.move(vr.x + 330, vr.y + vr.h - 12); await wait(40);
+await page.mouse.move(vr.x + 1200, vr.y + 650); await wait(40);
 await page.mouse.down(); await page.mouse.up();
 await settle(120);
 const cleared = await page.evaluate(() => { const s = window.schmishape.selection(); return s.faces.length + s.edges.length; });
@@ -1365,11 +1365,14 @@ const centered = async () => page.evaluate(() => {
   const c = window.schmishape.view.renderer.camera, d = window.schmishape.doc.solid;
   const mid = [0, 1, 2].map((i) => (d.bounds_min[i] + d.bounds_max[i]) / 2);
   const p = c.project(mid);
-  return Math.hypot(p[0] - c.width / 2, p[1] - c.height / 2);
+  // The middle of what the panels leave free, which is where fitting put it. Resizing keeps the view, so as the window
+  // grows and the panels don't, it's off by a little.
+  const [left, top, right, bottom] = c.margins();
+  return Math.hypot(p[0] - (left + c.width - right) / 2, p[1] - (top + c.height - bottom) / 2);
 });
 await page.setViewport({ width: 2515, height: 1269 });
 await settle(500);
-check('the part stays centered in a big window', (await centered()) < 2, `${(await centered()).toFixed(1)} px off`);
+check('the part stays about centered between the panels in a big window', (await centered()) < 60, `${(await centered()).toFixed(1)} px off`);
 await shot('40-big-window');
 await page.setViewport({ width: 921, height: 896 });
 await settle(400);

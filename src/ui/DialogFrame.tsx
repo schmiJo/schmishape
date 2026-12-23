@@ -1,24 +1,26 @@
 import { children, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { Icon } from './icons';
 
-const SAVE_KEY = 'schmishape.dialog-frame';
+const SAVE_KEY = 'schmishape.dialog-place';
 const MIN_W = 240;
 const MIN_H = 120;
-const DEFAULT = { x: 8, y: 8, w: 288, h: null as number | null };
-type Box = typeof DEFAULT;
+type Box = { x: number; y: number; w: number; h: number | null };
 
-function loadBox(): Box {
+function loadBox(): Box | null {
   try {
     const b = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
     if (b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w)) return { x: b.x, y: b.y, w: Math.max(b.w, MIN_W), h: Number.isFinite(b.h) ? b.h : null };
   } catch {
     /* It can't be read, so it's as if there were none. */
   }
-  return { ...DEFAULT };
+  return null;
 }
 
-/** Where dialogs sit and how big they are. All dialogs share one, as it's how you like your window. */
-const [box, setBox] = createSignal<Box>(loadBox());
+/**
+ * Where dialogs float and how big they are, or null while they sit in the dock. All dialogs share one, as it's how you
+ * like your window.
+ */
+const [box, setBox] = createSignal<Box | null>(loadBox());
 function saveBox() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(box()));
@@ -31,8 +33,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), M
 const GRIPS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 
 /**
- * The window every floating dialog sits in. Drag the header to move it, and its edges and corners to resize it. It
- * always stays inside its parent, however that changes size, and a double-click on the header puts it back.
+ * The window every dialog sits in. It starts in the dock on the right. Drag its header, or an edge, and it floats where
+ * you put it, always inside the window however that changes size. A double-click on the header puts it back in the dock.
  */
 export function DialogFrame(props: {
   label: string;
@@ -51,7 +53,7 @@ export function DialogFrame(props: {
   const foot = children(() => props.footer);
 
   onMount(() => {
-    const parent = el.parentElement!;
+    const parent = el.closest<HTMLElement>('.stage')!;
     const measure = () => setStage({ w: parent.clientWidth, h: parent.clientHeight });
     measure();
     const ro = new ResizeObserver(measure);
@@ -62,10 +64,17 @@ export function DialogFrame(props: {
   /** The box as drawn. What's saved stays as you left it, so a window that shrinks and grows back puts it back. */
   const drawn = () => {
     const b = box(), s = stage();
+    if (!b) return null;
     const w = Math.min(b.w, s.w);
     const x = clamp(b.x, 0, s.w - w);
     const y = clamp(b.y, 0, s.h - MIN_H);
     return { x, y, w, room: s.h - y, h: b.h === null ? null : Math.min(b.h, s.h - y) };
+  };
+
+  /** Where it is now, floating or docked, for a drag to start from. */
+  const place = () => {
+    const b = el.getBoundingClientRect(), s = el.closest('.stage')!.getBoundingClientRect();
+    return { x: b.left - s.left, y: b.top - s.top, w: b.width };
   };
 
   const track = (e: PointerEvent, move: (dx: number, dy: number) => void) => {
@@ -88,22 +97,22 @@ export function DialogFrame(props: {
 
   const startMove = (e: PointerEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button, input, select, a')) return;
-    const from = drawn();
+    const from = place();
     const h = el.offsetHeight;
     track(e, (dx, dy) => {
       const s = stage();
-      setBox({ ...box(), x: clamp(from.x + dx, 0, s.w - from.w), y: clamp(from.y + dy, 0, s.h - h) });
+      setBox({ w: from.w, h: box()?.h ?? null, x: clamp(from.x + dx, 0, s.w - from.w), y: clamp(from.y + dy, 0, s.h - h) });
     });
   };
 
   const startResize = (e: PointerEvent, grip: string) => {
     if (e.button !== 0) return;
-    const from = drawn();
+    const from = place();
     const h0 = el.offsetHeight;
     track(e, (dx, dy) => {
       const s = stage();
       let { x, y, w } = from;
-      let h: number | null = box().h;
+      let h: number | null = box()?.h ?? null;
       if (grip.includes('e')) w = clamp(from.w + dx, MIN_W, s.w - from.x);
       if (grip.includes('w')) {
         const right = from.x + from.w;
@@ -122,7 +131,7 @@ export function DialogFrame(props: {
 
   const reset = (e: MouseEvent) => {
     if ((e.target as HTMLElement).closest('button, input, select, a')) return;
-    setBox({ ...DEFAULT });
+    setBox(null);
     saveBox();
   };
 
@@ -130,16 +139,15 @@ export function DialogFrame(props: {
     <aside
       ref={el}
       class="dialog"
-      classList={{ sized: drawn().h !== null }}
+      classList={{ floating: !!drawn(), sized: drawn()?.h != null }}
       aria-label={props.label}
       data-testid={props.testid}
-      style={{
-        left: `${drawn().x}px`,
-        top: `${drawn().y}px`,
-        width: `${drawn().w}px`,
-        height: drawn().h === null ? 'auto' : `${drawn().h}px`,
-        'max-height': `${drawn().room}px`,
-      }}
+      style={(() => {
+        const d = drawn();
+        return d
+          ? { left: `${d.x}px`, top: `${d.y}px`, width: `${d.w}px`, height: d.h === null ? 'auto' : `${d.h}px`, 'max-height': `${d.room}px` }
+          : { left: undefined, top: undefined, width: undefined, height: 'auto', 'max-height': undefined };
+      })()}
     >
       <header onPointerDown={startMove} onDblClick={reset}>
         <Show when={props.icon}>{(name) => <Icon name={name()} size={16} />}</Show>

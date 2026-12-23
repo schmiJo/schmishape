@@ -94,13 +94,14 @@ await shot('d01-extrude');
 console.log('moving');
 const home = await dlg();
 const s0 = await stage();
-check('it starts at the top left of the view', near(home.x, s0.x + 8) && near(home.y, s0.y + 8) && near(home.w, 288), JSON.stringify(home));
+const cube = await page.$eval('.cube-wrap', (e) => e.getBoundingClientRect().bottom);
+check('it starts in the dock, under the view cube at the right', near(home.r, s0.r - 8) && home.y >= cube - 1 && home.y < cube + 24 && near(home.w, 300), `${JSON.stringify(home)}, cube to ${cube}`);
 {
   const [hx, hy] = await headerSpot();
-  await drag([hx, hy], [hx + 200, hy + 120]);
+  await drag([hx, hy], [hx - 200, hy + 120]);
 }
 let d = await dlg();
-check('dragging the header moves it', near(d.x, home.x + 200, 1e-2) && near(d.y, home.y + 120, 1e-2), JSON.stringify(d));
+check('dragging the header moves it', near(d.x, home.x - 200, 1e-2) && near(d.y, home.y + 120, 1e-2), JSON.stringify(d));
 check('and the model didn’t turn', near((await state()).volume, AREA * 20));
 await shot('d02-moved');
 {
@@ -212,8 +213,7 @@ console.log('double-click puts it back');
   await wait(100);
 }
 d = await dlg();
-const s3 = await stage();
-check('to the default place and size', near(d.x, s3.x + 8) && near(d.y, s3.y + 8) && near(d.w, 288), JSON.stringify(d));
+check('into the dock', near(d.x, home.x) && near(d.y, home.y) && near(d.w, home.w), JSON.stringify(d));
 check('with its height following its content', (await page.$eval('[data-testid=dialog]', (e) => e.style.height)) === 'auto');
 await page.keyboard.press('Escape');
 await settle(400);

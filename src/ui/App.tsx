@@ -5,7 +5,7 @@ import { report } from '../assembly/report';
 import { ReportPanel } from '../assembly/Report';
 import { booted, doc, setAsideAutosave, setAutosaveKey } from '../store/doc';
 import { bootTabs, inAssembly, inDrawing, notStudio, tabManagerOpen } from '../store/tabs';
-import { DrawingPanels, DrawingSheet } from '../drawing/ui';
+import { DrawingForms, DrawingPanels, DrawingSheet } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
 import { dismissToast, glProblem, mode, toast, toasts } from '../store/ui';
 import { FeatureDialog } from './FeatureDialog';
@@ -22,11 +22,14 @@ import { onshapeOpen } from '../onshape/open';
 import { bootBridge, claudeOpen } from '../ai/bridge';
 import { versionsOpen } from '../store/versions';
 import { AppearanceDialog } from './Appearance';
+import { Icon } from './icons';
+import { panelOpen, setPanelOpen } from './layout';
 import { Palette } from './Palette';
 import { AssemblyPanels, Features, Parts, Variables } from './Sidebar';
 import { Shortcuts } from './Shortcuts';
-import { StatusBar } from './StatusBar';
-import { TabBar, TabManager } from './TabBar';
+import { Readout } from './StatusBar';
+import { TabManager } from './TabBar';
+import { ToolBar } from './ToolBar';
 import { TopBar } from './TopBar';
 import { Viewport } from './Viewport';
 
@@ -52,41 +55,32 @@ export function App() {
     onCleanup(() => window.removeEventListener('keydown', handleKey));
   });
   return (
-    <div class="app">
-      <TopBar />
-      <div class="main" classList={{ 'with-tabs': tabManagerOpen(), 'with-flat': showFlat() }}>
-        <Show when={tabManagerOpen()}><TabManager /></Show>
-        <aside class="sidebar">
-          <Show when={!notStudio()} fallback={inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}>
-            <Features />
-            <Parts />
-            <Variables />
+    <div class="app stage">
+      <Viewport />
+      <Show when={inDrawing()}><DrawingSheet /></Show>
+      <div class="ui" classList={{ drawing: inDrawing() }}>
+        <TopBar />
+        <div class="left">
+          <div class="left-panel" style={panelOpen() ? undefined : { display: 'none' }}>
+            <Show when={tabManagerOpen()}><TabManager /></Show>
+            <aside class="sidebar">
+              <Show when={!notStudio()} fallback={inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}>
+                <Features />
+                <Parts />
+                <Variables />
+              </Show>
+            </aside>
+            <button class="mini panel-toggle" aria-label="Hide the panel" data-tip="Hide the panel" onClick={() => setPanelOpen(false)} data-testid="panel-hide"><Icon name="panel" /></button>
+          </div>
+          <Show when={!panelOpen()}>
+            <button class="panel-opener" aria-label="Show the panel" data-tip="Show the panel" onClick={() => setPanelOpen(true)} data-testid="panel-show"><Icon name="panel" /></button>
           </Show>
-        </aside>
-        <div class="stage">
-          <Viewport />
-          <Show when={inDrawing()}><DrawingSheet /></Show>
-          <FeatureDialog />
-          <MeasureBox />
+        </div>
+        <div class="over-top">
           <SectionBar />
           <PatternBar />
-          <Show when={massOpen() && !notStudio() && mode() === 'part'}><MassPanel /></Show>
-          <Show when={versionsOpen() && mode() !== 'sketch'}><VersionsPanel /></Show>
-          <Show when={claudeOpen()}><ClaudePanel /></Show>
-          <Show when={onshapeOpen()}><OnshapePanel /></Show>
-          <AppearanceDialog />
-          <ImportCard />
-          <Show when={booted() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>
-            <div class="empty" data-testid="empty">
-              <p>Right-click a plane to create a sketch.</p>
-              <button class="link" onClick={() => void command('example').run()}>Open the example bracket</button>
-            </div>
-          </Show>
-          <Show when={booted() && inAssembly() && !glProblem()}>
-            <AssemblyEmpty />
-            <AssemblyDialogs />
-            <Show when={report()}><ReportPanel /></Show>
-          </Show>
+        </div>
+        <div class="over-tools">
           <div class="toasts" aria-live="polite">
             <For each={toasts()}>
               {(t) => (
@@ -97,11 +91,33 @@ export function App() {
               )}
             </For>
           </div>
+          <Show when={booted() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>
+            <div class="empty" data-testid="empty">
+              <p>Right-click a plane to create a sketch.</p>
+              <button class="link" onClick={() => void command('example').run()}>Open the example bracket</button>
+            </div>
+          </Show>
+          <Show when={booted() && inAssembly() && !glProblem()}><AssemblyEmpty /></Show>
         </div>
-        <Show when={showFlat()}><FlatPanel /></Show>
+        <ToolBar />
+        <div class="right">
+          <div class="dock">
+            <FeatureDialog />
+            <AppearanceDialog />
+            <Show when={booted() && inAssembly() && !glProblem()}><AssemblyDialogs /></Show>
+            <Show when={inDrawing()}><DrawingForms /></Show>
+            <Show when={showFlat()}><FlatPanel /></Show>
+            <Show when={massOpen() && !notStudio() && mode() === 'part'}><MassPanel /></Show>
+            <Show when={booted() && inAssembly() && !glProblem() && report()}><ReportPanel /></Show>
+            <Show when={versionsOpen() && mode() !== 'sketch'}><VersionsPanel /></Show>
+            <Show when={claudeOpen()}><ClaudePanel /></Show>
+            <Show when={onshapeOpen()}><OnshapePanel /></Show>
+            <ImportCard />
+          </div>
+          <MeasureBox />
+          <Readout />
+        </div>
       </div>
-      <TabBar />
-      <StatusBar />
       <Palette />
       <Shortcuts />
     </div>

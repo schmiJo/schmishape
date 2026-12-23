@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { fitView, setView } from '../commands';
+import { covered } from './layout';
 import { activeDef, setValue, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
@@ -530,6 +531,7 @@ export function Viewport() {
     });
     glCanvas.addEventListener('webglcontextrestored', () => location.reload());
     view.renderer = renderer;
+    renderer.camera.margins = covered;
     view.redraw = () => {
       renderer.dirty = true;
     };

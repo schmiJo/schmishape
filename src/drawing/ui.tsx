@@ -4,6 +4,7 @@ import { tabById, tabDocumentText, tabs } from '../store/tabs';
 import { ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
+import { covered } from '../ui/layout';
 import type { V3 } from '../viewport/math';
 import {
   addDimension, addSection, addView, changeDrawing, drawingBusy, drawingData, drawingError, drawingForm, exportDrawing, nextLetter, removeItem,
@@ -124,7 +125,7 @@ export function DrawingPanels() {
           <section class="panel" aria-label="Dimensions">
             <h2>Dimensions ({data().drawing.dimensions.length})</h2>
             <div class="parts-list" data-testid="drawing-dimensions">
-              <Show when={!data().drawing.dimensions.length}><p class="panel-empty">{data().drawing.auto_dimensions ? 'Only the automatic ones. ' : ''}Add one with Dimension above the sheet.</p></Show>
+              <Show when={!data().drawing.dimensions.length}><p class="panel-empty">{data().drawing.auto_dimensions ? 'Only the automatic ones. ' : ''}Add one with Dimension below the sheet.</p></Show>
               <For each={data().drawing.dimensions}>
                 {(m) => (
                   <div class="feature-row drawing-row" data-dimension={m.id} onContextMenu={(e) => rowMenu(e, m.id)}>
@@ -161,12 +162,13 @@ export function DrawingPanels() {
   );
 }
 
-/** The drawing's tools, in the top bar. */
+/** The drawing's tools, in the tool bar. */
 export function DrawingTools() {
   const [menu, setMenu] = createSignal<Menu | null>(null);
   const open = (e: MouseEvent, items: (MenuItem | null)[]) => {
     const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setMenu({ x: b.left, y: b.bottom + 2, items });
+    // Upward, as the tools are at the bottom of the window.
+    setMenu({ x: b.left, y: b.top - 16 - 24 * items.length, items });
   };
   const views = (e: MouseEvent) => open(e, PLAIN_VIEWS.map((t) => ({ label: `${VIEW_NAMES[t]} view`, command: `drawing.view.${t}`, run: () => void addView(t) })));
   const exports = (e: MouseEvent) => open(e, (['pdf', 'svg', 'dxf', 'png'] as DrawingFormat[]).map((f) => ({ label: `Export ${f.toUpperCase()}`, command: `drawing.export.${f}`, run: () => void exportDrawing(f) })));
@@ -179,11 +181,15 @@ export function DrawingTools() {
       </div>
       <div class="tool-group">
         <button class="tool" aria-label="Export" aria-haspopup="menu" data-tip="Export" data-testid="drawing-export" onClick={exports}><Icon name="download" /></button>
+        <button class="tool" aria-label="Fit sheet" data-tip="Fit sheet" data-keys="Double-click" onClick={() => fitSheet()}><Icon name="fit" /></button>
       </div>
       <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
     </div>
   );
 }
+
+/** Fits the sheet on show, for the button among the drawing's tools. */
+let fitSheet = () => {};
 
 /** The sheet, over the 3D view: zoom with the wheel, drag to move it, double-click to fit. */
 export function DrawingSheet() {
@@ -193,10 +199,16 @@ export function DrawingSheet() {
   const fit = () => {
     const r = rendered();
     if (!r || !el) return;
-    const z = Math.min((el.clientWidth - 32) / r.width, (el.clientHeight - 32) / r.height);
+    // The sheet fits in what the panels leave free.
+    const [left, top, right, tools] = covered();
+    // And above the readout, which would otherwise lie across the title block.
+    const bottom = Math.max(tools, innerHeight - (document.querySelector('.readout')?.getBoundingClientRect().top ?? innerHeight));
+    const w = el.clientWidth - left - right, h = el.clientHeight - top - bottom;
+    const z = Math.min((w - 24) / r.width, (h - 24) / r.height);
     setZoom(Math.max(z, 0.05));
-    setPan([(el.clientWidth - r.width * z) / 2, (el.clientHeight - r.height * z) / 2]);
+    setPan([left + (w - r.width * z) / 2, top + (h - r.height * z) / 2]);
   };
+  fitSheet = fit;
   // Fits when a sheet first shows, and when its size changes.
   let fitted = '';
   createEffect(() => {
@@ -222,7 +234,6 @@ export function DrawingSheet() {
     setZoom(z);
   };
   const down = (e: PointerEvent) => {
-    if ((e.target as HTMLElement).closest('.dialog')) return;
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
     const [x0, y0] = [e.clientX, e.clientY], [p0, q0] = pan();
@@ -255,12 +266,17 @@ export function DrawingSheet() {
         </div>
       </Show>
       <Show when={drawingBusy() && !rendered()}><div class="drawing-wait">Drawing…</div></Show>
-      <div class="drawing-zoom">
-        <button class="mini" aria-label="Fit sheet" data-tip="Fit sheet" data-keys="Double-click" onClick={fit}><Icon name="fit" size={14} /></button>
-      </div>
+    </div>
+  );
+}
+
+/** The forms for a section and a dimension. They sit with the app's other dialogs. */
+export function DrawingForms() {
+  return (
+    <>
       <Show when={drawingForm() === 'section'}><SectionForm /></Show>
       <Show when={drawingForm() === 'dimension'}><DimensionForm /></Show>
-    </div>
+    </>
   );
 }
 

@@ -335,13 +335,13 @@ export function asmHint() {
     if (draft.type === 'width' && draft.half) return 'Click the face across from it: the other side of the slot or tab. Click the same face again to use just that one.';
     if (draft.type === 'width' && !draft.first) return 'Click two parallel faces of the part that moves, one each side of it, to put its connector midway between them.';
     if (draft.type === 'width' && !draft.second) return 'Click two parallel faces of the other part, such as a slot’s sides.';
-    if (draft.type === 'tangent' && !draft.first) return 'Click a flat, cylindrical or spherical face of the part that moves. Right drag rotates.';
+    if (draft.type === 'tangent' && !draft.first) return 'Click a flat, cylindrical or spherical face of the part that moves.';
     if (draft.type === 'tangent' && !draft.second) return 'Click the face it touches: flat, cylindrical or spherical.';
-    if (!draft.first) return 'Hover a face or edge and click a connector for the part that moves. Right drag rotates.';
+    if (!draft.first) return 'Hover a face or edge and click a connector for the part that moves.';
     if (!draft.second) return 'Click a connector on the part it goes to. Hold Shift to stay on one face or edge.';
-    return 'Flip or turn it if it’s the wrong way round, then press Enter. Right drag rotates.';
+    return 'Flip or turn it if it’s the wrong way round, then press Enter.';
   }
-  if (!asm().instances.length) return 'Press I to insert a part from a Part Studio. Right drag rotates, middle drag pans.';
+  if (!asm().instances.length) return 'Press I to insert a part from a Part Studio.';
   return 'Click a part to select it, drag to move it. Right drag rotates, middle drag pans. M starts a mate.';
 }
 

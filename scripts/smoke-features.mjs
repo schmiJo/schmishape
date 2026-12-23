@@ -164,6 +164,8 @@ console.log('Extrude: regions of two sketches, and where it ends');
   s = await state();
   check('which stops at its near side', near(s.volume, 100 * 60 * 10 + Math.PI * (64 + 25) * 30, 2e-3) && JSON.stringify(last(s).end) === JSON.stringify({ type: 'up_to_part', part: 'f1' }), `${s.volume} ${JSON.stringify(last(s).end)}`);
   await select('end', 'up_to_vertex');
+  // Fit brings that corner out from under the dialog.
+  await fit();
   await clickWorld(97, 60, 40);
   r = await rows('endVertex');
   s = await state();

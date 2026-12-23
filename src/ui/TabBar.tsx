@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { activateTab, activeTabId, childrenOf, createTab, deleteTab, duplicateTab, folderPath, iconForTab, isInside, moveTab, moveToFolder, openFolder, renameTab, renamingTab, setOpenFolder, setRenamingTab, tabById, tabManagerOpen, tabs, toggleTabManager, unpackFolder, type Tab } from '../store/tabs';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { Icon } from './icons';
@@ -132,8 +132,15 @@ function BarTab(props: { tab: Tab }) {
   );
 }
 
-/** The bottom of the window: a document's Part Studios, Assemblies and folders, as in Onshape. */
+/** A document's Part Studios, Assemblies and folders, beside its name. */
 export function TabBar() {
+  let strip!: HTMLDivElement;
+  // The open tab stays in sight when the window narrows, as when it's switched to.
+  onMount(() => {
+    const ro = new ResizeObserver(() => strip.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    ro.observe(strip);
+    onCleanup(() => ro.disconnect());
+  });
   const shown = createMemo(() => childrenOf(openFolder()));
   const levelClass = (level: string | null) => {
     const d = drop();
@@ -142,26 +149,6 @@ export function TabBar() {
   return (
     <nav class="tabbar" aria-label="Document tabs" data-testid="tabbar">
       <button class="tab-tool" classList={{ held: tabManagerOpen() }} aria-label="Tab manager" aria-pressed={tabManagerOpen()} data-tip="Tab manager" onClick={toggleTabManager} data-testid="tab-manager-toggle"><Icon name="tab-manager" /></button>
-      <button
-        class="tab-tool"
-        aria-label="Insert new tab"
-        aria-haspopup="menu"
-        data-tip="Insert new tab"
-        data-testid="tab-insert"
-        onClick={(e) => {
-          const b = e.currentTarget.getBoundingClientRect();
-          setMenu({
-            x: b.left,
-            y: b.top,
-            items: [
-              { label: 'Create Part Studio', command: 'tab.part-studio', run: () => createTab('part-studio') },
-              { label: 'Create Assembly', command: 'tab.assembly', run: () => createTab('assembly') },
-              { label: 'Create Drawing', command: 'tab.drawing', disabled: !tabs().some((t) => t.kind === 'part-studio'), run: () => createTab('drawing') },
-              { label: 'Create folder', command: 'tab.folder', run: () => createTab('folder') },
-            ],
-          });
-        }}
-      ><Icon name="plus" /></button>
       <Show when={openFolder()}>
         <button class={`tab-tool ${levelClass(null)}`} aria-label="All tabs" data-tip="All tabs" data-tab-level="" onClick={() => setOpenFolder(null)} data-testid="all-tabs"><Icon name="all-tabs" /></button>
         <For each={folderPath(openFolder())}>
@@ -173,10 +160,30 @@ export function TabBar() {
           )}
         </For>
       </Show>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="tablist" ref={strip}>
         <For each={shown()}>{(t) => <BarTab tab={t} />}</For>
         <Show when={openFolder() && !shown().length}><span class="tabs-empty">This folder is empty. Drag tabs onto it, or create one here with +.</span></Show>
       </div>
+      <button
+        class="tab-tool"
+        aria-label="Insert new tab"
+        aria-haspopup="menu"
+        data-tip="Insert new tab"
+        data-testid="tab-insert"
+        onClick={(e) => {
+          const b = e.currentTarget.getBoundingClientRect();
+          setMenu({
+            x: b.left,
+            y: b.bottom + 8,
+            items: [
+              { label: 'Create Part Studio', command: 'tab.part-studio', run: () => createTab('part-studio') },
+              { label: 'Create Assembly', command: 'tab.assembly', run: () => createTab('assembly') },
+              { label: 'Create Drawing', command: 'tab.drawing', disabled: !tabs().some((t) => t.kind === 'part-studio'), run: () => createTab('drawing') },
+              { label: 'Create folder', command: 'tab.folder', run: () => createTab('folder') },
+            ],
+          });
+        }}
+      ><Icon name="plus" /></button>
       <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
     </nav>
   );

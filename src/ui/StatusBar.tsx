@@ -50,20 +50,22 @@ function hint() {
   }
   if (mode() === 'pick-plane') return '';
   if (inAssembly()) return asmHint();
-  if (inDrawing()) return 'Wheel zooms the sheet, drag moves it and double-click fits it. The drawing follows the model: change the part and come back.';
-  if (pickKind() === 'regions') return `Click ${regionsTakeFaces() ? 'a flat face or a region' : 'a region'} to add it or drop it, or a sketch in the list for all of it. Right drag rotates, middle drag pans.`;
-  if (pickKind() === 'sections') return 'Click profiles in the order the loft passes through them: regions in the view, or sketches in the list. Right drag rotates, middle drag pans.';
-  if (pickKind() === 'features') return 'Click a feature in the list, or a face it made in the view, to add it or drop it. Right drag rotates, middle drag pans.';
-  if (pickKind() === 'axis') return 'Click a line of the sketch to turn around it. Right drag rotates, middle drag pans.';
-  if (pickKind() === 'plane' || pickKind() === 'planes') return 'Click a plane or a flat face, in the view or in the list. Click it again to drop it. Right drag rotates, middle drag pans.';
-  if (pickKind() === 'point' || pickKind() === 'points') return 'Point at a corner of the part, a point of a sketch or the origin, and click when it’s ringed. Right drag rotates, middle drag pans.';
-  if (pickKind() === 'line') return 'Click a straight edge or a sketch line, or something round for its axis. Right drag rotates, middle drag pans.';
-  if (pickKind()) return 'Click to pick, click again to drop it, or drag a box. Right drag rotates, middle drag pans.';
+  if (inDrawing()) return 'Wheel zooms, drag moves, double-click fits.';
+  if (pickKind() === 'regions') return `Click ${regionsTakeFaces() ? 'a flat face or a region' : 'a region'} to add it or drop it, or a sketch in the list for all of it.`;
+  if (pickKind() === 'sections') return 'Click profiles in the order the loft passes through them: regions in the view, or sketches in the list.';
+  if (pickKind() === 'features') return 'Click a feature in the list, or a face it made in the view, to add it or drop it.';
+  if (pickKind() === 'axis') return 'Click a line of the sketch to turn around it.';
+  if (pickKind() === 'plane' || pickKind() === 'planes') return 'Click a plane or a flat face, in the view or in the list. Click it again to drop it.';
+  if (pickKind() === 'point' || pickKind() === 'points') return 'Point at a corner of the part, a point of a sketch or the origin, and click when it’s ringed.';
+  if (pickKind() === 'line') return 'Click a straight edge or a sketch line, or something round for its axis.';
+  if (pickKind()) return 'Click to pick, click again to drop it, or drag a box.';
   if (activeDef()) return 'The preview updates as you type. Dimensions can be expressions, like width / 2.';
-  return 'Right drag rotates, middle drag pans, scroll zooms. Click to select, right-click for options, ? for keys.';
+  // Said until there's a model: by then the mouse is known, and ? lists it all.
+  return doc.solid ? '' : 'Right drag rotates, middle drag pans, scroll zooms. ? for keys.';
 }
 
-export function StatusBar() {
+/** In the corner of the view: what a click would do, how big the part is, and, on a card so it stands out, what failed or is running. */
+export function Readout() {
   const [slow, setSlow] = createSignal(false);
   createEffect(() => {
     if (!busy()) return setSlow(false);
@@ -76,24 +78,11 @@ export function StatusBar() {
     return [0, 1, 2].map((i) => n(s.bounds_max[i] - s.bounds_min[i], 1)).join(' × ');
   };
   return (
-    <footer class="statusbar" data-testid="status">
-      <span class="status-left">{hoverText() || hint()}</span>
+    <footer class="readout" data-testid="status">
       <Show when={doc.failed}><span class="status-failed" title={doc.failed!}><Icon name="warn" size={13} />{doc.failed}</span></Show>
       <Show when={doc.solid && !doc.solid.valid}><span class="status-failed"><Icon name="warn" size={13} />This solid failed its checks</span></Show>
-      <span class="status-right">
-        <Show when={bridgeState() !== 'off'}>
-          <button class="status-claude" classList={{ on: bridgeState() === 'connected', busy: working() }} data-testid="status-claude" data-tip={bridgeState() === 'connected' ? 'Claude Code is connected' : 'Waiting for Claude Code'} onClick={() => setClaudeOpen(!claudeOpen())}>
-            {working() ? `Claude: ${deedWords(deeds().find((d) => d.state === 'running')!)}` : 'Claude'}
-          </button>
-        </Show>
-        <Show when={doc.solid}>
-          <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
-            <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
-          </span>
-          <span><b>{n(doc.solid!.area)}</b> mm²</span>
-          <span><b>{size()}</b> mm</span>
-          <span><b>{doc.solid!.faces}</b> faces</span>
-        </Show>
+      <Show when={slow()}>
+        <div class="status-busy">
         {/* A long rebuild says what it's on, as opening a document with a large import in it does. The import card says it for an import. */}
         <Show when={slow() && !importRunning() && progressWords(work())}>
           <span class="status-work" data-testid="status-work">
@@ -105,8 +94,24 @@ export function StatusBar() {
         <Show when={slow() && waiting() > 0}>
           <span class="status-waiting" data-testid="status-waiting">{waiting() === 1 ? '1 change waiting' : `${waiting()} changes waiting`}</span>
         </Show>
-        <Show when={slow()} fallback={<span class="status-time">{doc.ms} ms</span>}>
           <button class="btn stop" onClick={stopEngine}><Icon name="stop" size={11} />Stop rebuild</button>
+        </div>
+      </Show>
+      <span class="status-left">{hoverText() || hint()}</span>
+      <span class="status-right">
+        <Show when={doc.solid}>
+          <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
+            <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
+          </span>
+          <span><b>{n(doc.solid!.area)}</b> mm²</span>
+          <span><b>{size()}</b> mm</span>
+          <span><b>{doc.solid!.faces}</b> faces</span>
+        </Show>
+        <span class="status-time">{doc.ms} ms</span>
+        <Show when={bridgeState() !== 'off'}>
+          <button class="status-claude" classList={{ on: bridgeState() === 'connected', busy: working() }} data-testid="status-claude" data-tip={bridgeState() === 'connected' ? 'Claude Code is connected' : 'Waiting for Claude Code'} onClick={() => setClaudeOpen(!claudeOpen())}>
+            {working() ? `Claude: ${deedWords(deeds().find((d) => d.state === 'running')!)}` : 'Claude'}
+          </button>
         </Show>
       </span>
     </footer>

@@ -117,8 +117,8 @@ await typeLength('3');
 await accept();
 await page.keyboard.press('0');
 await wait(500);
-await page.mouse.move(800, 880);
-await page.mouse.click(800, 880);
+await page.mouse.move(1250, 700);
+await page.mouse.click(1250, 700);
 await settle(150);
 const FULL = PLATE + BOSS + TOP;
 let s = await state();
@@ -303,7 +303,7 @@ check('it has no Final, with nothing after it', !(await page.$('[data-testid=dia
 check('and nothing goes anywhere', (await state()).rollback === null && near((await state()).volume, FULL));
 await page.keyboard.press('Escape');
 await settle(500);
-await page.mouse.click(800, 880);
+await page.mouse.click(1250, 700);
 await settle(150);
 
 console.log('a new feature');

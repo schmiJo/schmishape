@@ -523,7 +523,7 @@ await clickRow('Inside');
 await cmd('extrude');
 await settle(500);
 const thisTab = await page.evaluate(() => window.schmishape.tabs.activeTabId());
-const otherTab = await page.$$eval('.tabbar .tab[data-kind=part-studio]:not(.on)', (t) => { const b = t[0].getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; });
+const otherTab = await page.$$eval('.tabbar .tab[data-kind=part-studio]:not(.on)', (t) => { t[0].scrollIntoView({ inline: 'nearest' }); const b = t[0].getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; });
 await page.mouse.click(otherTab[0], otherTab[1]);
 await settle(500);
 check('switching tabs draws normally', await drawingNormally(), JSON.stringify(await drawing()));

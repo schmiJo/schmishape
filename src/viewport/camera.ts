@@ -25,6 +25,8 @@ export class Camera {
   width = 1;
   height = 1;
   sceneRadius = 100;
+  /** How much of each side is under panels: left, top, right, bottom, in pixels. Fitting centres in what's left. */
+  margins: () => [number, number, number, number] = () => [0, 0, 0, 0];
   private jumped = false;
   private anim: { t0: number; ms: number; from: { target: V3; rot: Quat; halfH: number }; to: { target: V3; rot: Quat; halfH: number } } | null = null;
 
@@ -158,15 +160,19 @@ export class Camera {
     return quatFromBasis(v.right, v.up, v.back);
   }
 
-  /** Frames a box with a margin. */
+  /** Frames a box with a margin, in the part of the view no panel covers. A picture, which has no panels, uses all of it. */
   fitBox(min: V3, max: V3, ms = 320, rot?: Quat) {
     const q = rot ?? this.anim?.to.rot ?? this.rot;
     const r = quatRotate(q, [1, 0, 0]), u = quatRotate(q, [0, 1, 0]);
     const c = scale(add(min, max), 0.5);
     const half = scale(sub(max, min), 0.5);
     const extent = (axis: V3) => Math.abs(axis[0]) * half[0] + Math.abs(axis[1]) * half[1] + Math.abs(axis[2]) * half[2];
-    const aspect = this.width / Math.max(1, this.height);
-    const halfH = Math.max(extent(u), extent(r) / aspect, 1) * 1.45;
-    this.animateTo({ target: c, halfH, rot: q }, ms);
+    let [left, top, right, bottom] = ms === 0 && rot ? [0, 0, 0, 0] : this.margins();
+    if (this.width - left - right < 120 || this.height - top - bottom < 120) left = top = right = bottom = 0;
+    const w = this.width - left - right, h = Math.max(1, this.height - top - bottom);
+    const halfH = Math.max(extent(u), extent(r) / (w / h), 1) * 1.45 * (this.height / h);
+    const k = (halfH * 2) / this.height;
+    const target = add(add(c, scale(r, ((right - left) / 2) * k)), scale(u, ((top - bottom) / 2) * k));
+    this.animateTo({ target, halfH, rot: q }, ms);
   }
 }
