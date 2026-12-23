@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, setDoc, setRollback, sketchRegions, snapshotAt, tidyError, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, tidyError, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -631,7 +631,7 @@ export async function cancelDialog() {
     // The document goes back to how it was, so the bar's old position means what it did.
     setDoc('rollback', held.index);
     try {
-      await mutate('document_open', { text });
+      await returnTo(text);
     } catch (e) {
       toast((e as ToolError).message, 'error');
     }

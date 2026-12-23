@@ -3,13 +3,14 @@ import { checkInterference, exportAssembly, report, setReport } from './assembly
 import { exportFlatDxf, exportStep, exportStl, importStep, loadExample, openFile, openWholeDocument, saveDocument, saveWholeDocument } from './files';
 import { loadVersions, setVersionsOpen, versionsOpen } from './store/versions';
 import { claudeOpen, setClaudeOpen } from './ai/bridge';
+import { onshapeOpen, setOnshapeOpen } from './onshape/open';
 import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch } from './sketch/controller';
 import { PLANES, type Plane } from './sketch/geometry';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
 import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startReplicate } from './assembly/store';
 import { mateTypeName } from './assembly/solver';
-import { canRedo, canUndo, deleteFeature, doc, faceList, mesh, redo, undo } from './store/doc';
+import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
 import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
@@ -177,6 +178,7 @@ export const COMMANDS: Command[] = [
   { id: 'open.document', title: 'Open a document file', icon: 'import', group: 'File', enabled: notSketching, run: openWholeDocument },
   { id: 'versions', title: 'Versions', icon: 'versions', group: 'File', enabled: notSketching, run: () => { if (!versionsOpen()) void loadVersions(); setVersionsOpen(!versionsOpen()); } },
   { id: 'claude', title: 'Connect Claude Code', icon: 'claude', group: 'File', checked: claudeOpen, run: () => { setClaudeOpen(!claudeOpen()); } },
+  { id: 'import.onshape', title: 'Import from Onshape', icon: 'import', group: 'File', enabled: notSketching, checked: onshapeOpen, run: () => { setOnshapeOpen(!onshapeOpen()); } },
   { id: 'import', title: 'Import STEP', icon: 'import', group: 'File', enabled: inPart, run: importStep },
   { id: 'export.step', title: 'Export STEP', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('step') : exportStep()) },
   { id: 'export.stl', title: 'Export STL', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('stl') : exportStl()) },
@@ -329,10 +331,19 @@ export function handleKey(e: KeyboardEvent) {
   if (ctrl || e.altKey) return;
   if ((key === 'delete' || key === 'backspace') && !activeDef()) {
     const id = selectedFeature();
-    if (id !== null) {
-      e.preventDefault();
-      deleteFeature(id).then(clearSelection).catch((err) => toast((err as Error).message, 'error'));
+    // Whole parts, as picking them in the list selects them, go as in Onshape, with a Delete part feature. A face alone
+    // isn't taken as its part, so a stray Delete can't take a whole part away.
+    const picked = new Set(selection().faces);
+    const parts = mesh()?.parts ?? [];
+    const bodies = parts.filter((p) => p.faces.length && p.faces.every((f) => picked.has(f))).map((p) => p.name);
+    if (id === null && !bodies.length) {
+      if (picked.size) toast('Delete takes whole parts. Pick the part in the Parts list, or use Delete part.', 'info');
+      return;
     }
+    e.preventDefault();
+    if (busy()) toast('The model is still working. This happens once it’s done, or press Stop rebuild.', 'info');
+    const done = id !== null ? deleteFeature(id) : deleteParts(bodies);
+    done.then(clearSelection).catch((err) => toast((err as Error).message, 'error'));
     return;
   }
   if (e.shiftKey && key === 'h') return runIfAllowed('view.sketches');

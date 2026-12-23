@@ -1,4 +1,5 @@
-import { Engine, type MeshData } from '../engine/client';
+import { Engine, engine, engineTab, keptEngine, type MeshData } from '../engine/client';
+import { doc, documentText } from '../store/doc';
 import { partLabel } from '../features/words';
 import type { EdgeInfo, FaceInfo, PartLook } from '../store/doc';
 import type { V3 } from '../viewport/math';
@@ -121,15 +122,24 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
       cache.set(tab, none);
       return none;
     }
-    reader ??= new Engine();
+    // The Part Studio's own engine has it built already, if it's been kept, or is the one in use and idle. Opening it
+    // here would build it all again, which with a large import takes minutes.
+    // Not while it's rolled back: the faces it lists follow its last rebuild, which this would change.
+    const own = keptEngine(tab, text) ?? (engineTab() === tab && !engine.busy && doc.rollback === null && documentText() === text ? engine : null);
     let found: StudioParts;
     try {
-      const opened = await reader.call('document_open', { text });
-      if (!opened.ok) throw new Error(opened.text);
-      await reader.call('rebuild');
-      const faces = await reader.call('faces_list');
-      const edges = await reader.call('edges_list');
-      const mesh = await reader.mesh(null);
+      let from: Engine;
+      if (own) from = own;
+      else {
+        from = reader ??= new Engine();
+        const opened = await from.call('document_open', { text });
+        if (!opened.ok) throw new Error(opened.text);
+      }
+      const built = await from.call('rebuild');
+      if (!built.ok) throw new Error(built.text);
+      const faces = await from.call('faces_list');
+      const edges = await from.call('edges_list');
+      const mesh = await from.mesh(null);
       found = { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)) };
     } catch (e) {
       found = { text, parts: [], error: (e as Error).message };

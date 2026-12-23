@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
-import { booted, busy, doc, stopEngine, volumeError, work } from '../store/doc';
+import { booted, busy, doc, stopEngine, volumeError, waiting, work } from '../store/doc';
 import { importRunning, progressWords } from '../store/imports';
 import { glProblem, hoverText, mode } from '../store/ui';
 import { session } from '../sketch/controller';
@@ -100,6 +100,10 @@ export function StatusBar() {
             <span class="status-work-bar"><span style={{ width: `${work()!.total > 0 ? (100 * work()!.done) / work()!.total : 0}%` }} /></span>
             {booted() ? '' : 'Opening · '}{progressWords(work())}
           </span>
+        </Show>
+        {/* Clicks made meanwhile aren't lost: they wait their turn, and this says so. */}
+        <Show when={slow() && waiting() > 0}>
+          <span class="status-waiting" data-testid="status-waiting">{waiting() === 1 ? '1 change waiting' : `${waiting()} changes waiting`}</span>
         </Show>
         <Show when={slow()} fallback={<span class="status-time">{doc.ms} ms</span>}>
           <button class="btn stop" onClick={stopEngine}><Icon name="stop" size={11} />Stop rebuild</button>

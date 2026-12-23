@@ -5,7 +5,7 @@ import { fitView } from './commands';
 import { doc, documentText, insertPosition, mesh, mutate, partLooks, pushUndo, stopEngine, tidyError, ToolError, unaddInKernel, UNTITLED } from './store/doc';
 import { importJob, importRunning, setImportJob, updateImport } from './store/imports';
 import { flatDxf, sheetParts, shownSheet } from './store/sheetmetal';
-import { activeTab, activeTabId, openInTab } from './store/tabs';
+import { activeTab, activeTabId, openBlankStudio, openInTab } from './store/tabs';
 import { toast } from './store/ui';
 import { documentFile, isDocumentFile, openDocumentFile } from './store/versions';
 
@@ -154,6 +154,9 @@ export function cancelImport() {
   if (stage !== 'reading') stopEngine();
 }
 
+/** A STEP file this big takes minutes and gigabytes to build. */
+const BIG_IMPORT = 20e6;
+
 const mb = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(bytes >= 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
 
 /**
@@ -184,10 +187,17 @@ export async function importStep() {
   if (/^\s*ISO-10303-28|<\?xml/i.test(text.slice(0, 400))) return fail('This is a STEP XML file, which can’t be read. Only ordinary STEP files can.');
   const solids = (text.match(/MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS/g) ?? []).length;
   const surfaces = (text.match(/SHELL_BASED_SURFACE_MODEL/g) ?? []).length;
+  const name = f.name.replace(/\.[^.]+$/, '');
+  // A large file goes into a Part Studio of its own, as Onshape imports one, so the one being worked in stays quick to
+  // change and undo, and has its own engine.
+  if (f.size > BIG_IMPORT && doc.features.length > 0) {
+    await openBlankStudio(name);
+    if (activeTab()?.kind !== 'part-studio' || doc.features.length > 0) return fail('A Part Studio for it couldn’t be opened.');
+    toast(`${name} is ${mb(f.size)}, so it’s imported into a Part Studio of its own.`, 'info');
+  }
   updateImport({ stage: 'translating', read: 1, translating: performance.now(), solids });
 
   const before = documentText();
-  const name = f.name.replace(/\.[^.]+$/, '');
   /** What the kernel said when it refused the file, which then never reaches the page. */
   let refused: string | null = null;
   let id = NaN;

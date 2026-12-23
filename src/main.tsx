@@ -3,7 +3,7 @@ import './styles.css';
 import { wholeText } from './engine/blobs';
 import { ErrorBoundary } from 'solid-js';
 import { render } from 'solid-js/web';
-import { engine } from './engine/client';
+import { engine, EngineCrash } from './engine/client';
 import { setValue as dialogSetValue, startFeature, values as dialogValues } from './features/dialog';
 import { doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, stopEngine } from './store/doc';
 import * as assembly from './assembly/store';
@@ -17,7 +17,7 @@ import { Tooltip } from './ui/Tooltip';
 import { sheetParts } from './store/sheetmetal';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { dialogSetValue, engine, stopEngine, wholeText, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, startFeature, tabs, assembly, drawing, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, wholeText, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, startFeature, tabs, assembly, drawing, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

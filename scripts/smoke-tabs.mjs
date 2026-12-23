@@ -91,7 +91,8 @@ check('and its old key has moved', await page.evaluate(() => localStorage.getIte
 check('its dimension labels moved with it', await page.evaluate(() => localStorage.getItem('schmishape.dimension-places') === null && localStorage.getItem('schmishape.dimension-places.t1') === '{"1":{"2":[3,4]}}'));
 
 console.log('a new document');
-await page.evaluate(() => localStorage.clear());
+// As a browser that never had it: the page going away would otherwise keep what it has open.
+await page.evaluate(() => { localStorage.clear(); window.addEventListener('pagehide', () => localStorage.clear()); });
 await page.reload({ waitUntil: 'load' });
 await page.waitForSelector('[data-testid=empty]', { timeout: 20000 });
 await settle(400);

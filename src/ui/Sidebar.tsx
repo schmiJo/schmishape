@@ -390,8 +390,25 @@ export function Parts() {
     setSelectedPart(i);
     setSelection({ faces: [...parts()[i].faces], edges: [] });
   };
+  // Each row stays while its part keeps its name and place, so a change to a model of thousands of parts redraws only
+  // the rows that changed, not every one.
+  type Item = { p: { name: string; sheet: boolean }; i: number };
+  let kept = new Map<string, Item>();
+  const listed = createMemo(() => {
+    const next = new Map<string, Item>();
+    const out = parts().map((p, i) => {
+      const key = `${i} ${p.name} ${p.sheet}`;
+      const item = kept.get(key) ?? { p, i };
+      next.set(key, item);
+      return item;
+    });
+    kept = next;
+    return out;
+  });
   /** Solids, then surfaces, as Onshape lists them, each with its place in the kernel's list for selecting and hiding. */
-  const group = (sheet: boolean) => parts().map((p, i) => ({ p, i })).filter((x) => x.p.sheet === sheet);
+  const solids = createMemo(() => listed().filter((x) => !x.p.sheet));
+  const sheets = createMemo(() => listed().filter((x) => x.p.sheet));
+  const group = (sheet: boolean) => (sheet ? sheets() : solids());
   const row = (item: { p: { name: string; sheet: boolean }; i: number }) => {
     const name = () => partLabel(parts(), item.p.name, partLooks());
     const hidden = () => hiddenParts().has(item.i);

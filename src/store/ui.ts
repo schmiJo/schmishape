@@ -10,10 +10,12 @@ export interface Toast { id: number; text: string; kind: 'info' | 'error'; actio
 export const [toasts, setToasts] = createSignal<Toast[]>([]);
 let nextToast = 1;
 export const dismissToast = (id: number) => setToasts((t) => t.filter((x) => x.id !== id));
-export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) {
+/** Shows a message for a few seconds, or until it's dismissed when `stays`. Returns its id, for dismissing it. */
+export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action'], stays = false) {
   const id = nextToast++;
   setToasts((t) => [...t.slice(-2), { id, text, kind, action }]);
-  setTimeout(() => dismissToast(id), kind === 'error' || action ? 7000 : 3200);
+  if (!stays) setTimeout(() => dismissToast(id), kind === 'error' || action ? 7000 : 3200);
+  return id;
 }
 
 /** What the pointer rests on or the last pick, in words, for the status bar. */

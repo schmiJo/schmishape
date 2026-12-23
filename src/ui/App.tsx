@@ -3,7 +3,7 @@ import { handleKey, command } from '../commands';
 import { AssemblyDialogs, AssemblyEmpty } from '../assembly/ui';
 import { report } from '../assembly/report';
 import { ReportPanel } from '../assembly/Report';
-import { booted, doc, setAsideAutosave } from '../store/doc';
+import { booted, doc, setAsideAutosave, setAutosaveKey } from '../store/doc';
 import { bootTabs, inAssembly, inDrawing, notStudio, tabManagerOpen } from '../store/tabs';
 import { DrawingPanels, DrawingSheet } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
@@ -17,6 +17,8 @@ import { ImportCard } from './ImportCard';
 import { MassPanel, massOpen } from './MassPanel';
 import { VersionsPanel } from './VersionsPanel';
 import { ClaudePanel } from './ClaudePanel';
+import { OnshapePanel } from './OnshapePanel';
+import { onshapeOpen } from '../onshape/open';
 import { bootBridge, claudeOpen } from '../ai/bridge';
 import { versionsOpen } from '../store/versions';
 import { AppearanceDialog } from './Appearance';
@@ -36,7 +38,7 @@ export function Crashed(props: { error: unknown }) {
       <p>{props.error instanceof Error ? props.error.message : String(props.error)}</p>
       <div>
         <button class="btn primary" onClick={() => location.reload()}>Reload</button>
-        <button class="btn" onClick={() => { setAsideAutosave(); location.reload(); }}>Reload with a new part</button>
+        <button class="btn" onClick={() => { setAsideAutosave(); setAutosaveKey(null); location.reload(); }}>Reload with a new part</button>
       </div>
     </div>
   );
@@ -71,6 +73,7 @@ export function App() {
           <Show when={massOpen() && !notStudio() && mode() === 'part'}><MassPanel /></Show>
           <Show when={versionsOpen() && mode() !== 'sketch'}><VersionsPanel /></Show>
           <Show when={claudeOpen()}><ClaudePanel /></Show>
+          <Show when={onshapeOpen()}><OnshapePanel /></Show>
           <AppearanceDialog />
           <ImportCard />
           <Show when={booted() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>

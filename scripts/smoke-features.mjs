@@ -335,6 +335,21 @@ console.log('Transform, boolean and delete part');
   await accept();
   s = await state();
   check('Delete part takes the ball away', s.parts.length === 1 && near(s.volume, 12000, 1e-3) && last(s).type === 'delete_bodies', `${s.parts.length} ${s.volume}`);
+  // The Delete key, as in Onshape: a part picked in the list goes with a Delete part feature. A face alone doesn't.
+  await mutate('feature_add', { feature: { type: 'solid', shape: 'sphere', radius: 5, at: { origin: [60, 0, 0] }, mode: 'new_body' }, name: 'Ball 2' });
+  await settle(300);
+  const features = (await state()).features.length;
+  await clickWorld(60, -4.9, 0);
+  await page.keyboard.press('Delete');
+  await settle(400);
+  s = await state();
+  check('Delete with only a face picked leaves its part', s.parts.length === 2 && s.features.length === features, `${s.parts.length} parts, ${s.features.length} features`);
+  await page.keyboard.press('Escape');
+  await page.$eval('[data-part="1"]', (e) => e.click());
+  await page.keyboard.press('Delete');
+  await settle(600);
+  s = await state();
+  check('Delete takes a part picked in the list away', s.parts.length === 1 && near(s.volume, 12000, 1e-3) && last(s).type === 'delete_bodies' && s.features.length === features + 1, `${s.parts.length} ${s.volume} ${last(s).type}`);
 }
 
 console.log('Variable fillet');

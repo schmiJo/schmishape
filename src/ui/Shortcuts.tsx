@@ -9,7 +9,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['Shift S', 'Sketch'],
       ['Shift E', 'Extrude'],
       ['G', 'Fillet'],
-      ['Delete', 'Delete the selected feature'],
+      ['Delete', 'Delete the selected feature, or the parts picked in the list'],
       ['↑ ↓', 'Move the rollback bar a step, once it has focus'],
       ['Enter', 'Accept the dialog'],
       ['Esc', 'Cancel, then clear the selection'],

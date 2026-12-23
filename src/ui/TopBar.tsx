@@ -36,7 +36,7 @@ function ToolButton(props: { id: string; held?: () => boolean }) {
 type MenuEntry = string | { heading: string } | null;
 const APP_MENU: MenuEntry[] = [
   { heading: 'File' },
-  'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', 'open.document', null, 'import', 'export.step', 'export.stl', 'export.dxf', null, 'example',
+  'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', 'open.document', null, 'import', 'import.onshape', 'export.step', 'export.stl', 'export.dxf', null, 'example',
   { heading: 'Edit' },
   'undo', 'redo', 'palette', null, 'claude',
   { heading: 'View' },

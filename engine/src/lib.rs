@@ -9,7 +9,7 @@ use coreshape_document::json::{self, Value};
 use coreshape_document::Outcome;
 use coreshape_mcp::{Server, Session};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -35,6 +35,12 @@ struct Engine {
     meshes: HashMap<usize, Meshed>,
     draft_meshes: HashMap<usize, Meshed>,
     boxes: HashMap<usize, (Arc<Body>, Aabb)>,
+    /// Whether the session's own outcome is the whole history as it stands, because the last call that changed anything
+    /// rebuilt all of it. Then a mesh takes that, rather than building it all over again, which with a large import is
+    /// most of a second each time.
+    fresh: bool,
+    /// What the buffers above were last filled from, draft or not, so a mesh of the same bodies isn't sent again.
+    filled: Option<(bool, Vec<(usize, [u64; 12], usize, usize)>, String)>,
 }
 
 impl Engine {
@@ -53,28 +59,74 @@ impl Engine {
             meshes: HashMap::new(),
             draft_meshes: HashMap::new(),
             boxes: HashMap::new(),
+            fresh: false,
+            filled: None,
         }
     }
 
     /// The model up to a position, or all of it. The session's own outcome is whatever was rebuilt last, which can be
     /// a rollback, so this asks for exactly what it wants. Features that haven't changed aren't built again.
     fn outcome(&mut self, upto: Option<usize>) -> Outcome {
+        if upto.is_none() && self.fresh {
+            return self.session.outcome().clone();
+        }
         self.session.outcome_upto(upto)
+    }
+
+    /// Lets go of the meshes and boxes of bodies nothing else holds any more, as after opening another document or
+    /// deleting a feature. Kept, they would hold that memory until the next mesh of the same kind.
+    fn prune(&mut self) {
+        // Each body's references here, beside all it has.
+        let mut held: HashMap<usize, (usize, usize)> = HashMap::new();
+        let mut count = |b: &Arc<Body>| held.entry(Arc::as_ptr(b) as usize).or_insert((0, Arc::strong_count(b))).0 += 1;
+        self.meshes.values().chain(self.draft_meshes.values()).for_each(|m| count(&m.body));
+        self.boxes.values().for_each(|(b, _)| count(b));
+        let gone: HashSet<usize> = held.into_iter().filter(|(_, (ours, all))| ours == all).map(|(k, _)| k).collect();
+        if gone.is_empty() {
+            return;
+        }
+        self.meshes.retain(|k, _| !gone.contains(k));
+        self.draft_meshes.retain(|k, _| !gone.contains(k));
+        self.boxes.retain(|k, _| !gone.contains(k));
+        // What the buffers were filled from is known by where its bodies were, which a new body may now take.
+        if self.filled.as_ref().is_some_and(|(_, what, _)| what.iter().any(|w| gone.contains(&w.0))) {
+            self.filled = None;
+        }
     }
 
     fn body(&mut self, upto: Option<usize>) -> Option<Arc<Body>> {
         self.outcome(upto).body
     }
 
-    fn fill_mesh(&mut self, upto: Option<usize>, draft: bool) -> Result<(usize, usize, String), String> {
-        self.positions.clear();
-        self.normals.clear();
-        self.faces.clear();
-        self.indices.clear();
-        self.segments.clear();
-        self.segment_ids.clear();
+    /// Fills the buffers, or says `same` when they already hold this mesh: the same bodies in the same places.
+    fn fill_mesh(&mut self, upto: Option<usize>, draft: bool) -> Result<Filled, String> {
         let outcome = self.outcome(upto);
-        let Some(body) = outcome.body.clone() else { return Ok((0, 0, "[]".to_string())) };
+        let Some(body) = outcome.body.clone() else {
+            self.filled = None;
+            self.clear_buffers();
+            return Ok(Filled::New(0, 0, "[]".to_string()));
+        };
+        let what: Vec<(usize, [u64; 12], usize, usize)> = if outcome.bodies.is_empty() {
+            vec![(Arc::as_ptr(&body) as usize, [0; 12], 0, 0)]
+        } else {
+            outcome
+                .bodies
+                .iter()
+                .map(|b| match &b.copy_of {
+                    Some(c) => (Arc::as_ptr(&c.body) as usize, frame_bits(&c.at), b.first_face, b.first_edge),
+                    None => (Arc::as_ptr(&b.body) as usize, [0; 12], b.first_face, b.first_edge),
+                })
+                .collect()
+        };
+        let listed = parts_json(&outcome, &body);
+        if let Some((d, w, p)) = &self.filled {
+            if *d == draft && *w == what && *p == listed {
+                return Ok(Filled::Same);
+            }
+        }
+        // Whatever happens next, the buffers won't hold what they did.
+        self.filled = None;
+        self.clear_buffers();
         let parts: Vec<(Arc<Body>, Option<Frame>, usize, usize)> = if outcome.bodies.is_empty() {
             vec![(body.clone(), None, 0, 0)]
         } else {
@@ -166,9 +218,40 @@ impl Engine {
             }
         }
         *cache = kept;
-        Ok((body.faces.len(), body.edges.len(), parts_json(&outcome, &body)))
+        // The bodies are held by the session or the mesh cache, so their places in memory stay theirs while this is kept.
+        self.filled = Some((draft, what, listed.clone()));
+        Ok(Filled::New(body.faces.len(), body.edges.len(), listed))
+    }
+
+    fn clear_buffers(&mut self) {
+        self.positions.clear();
+        self.normals.clear();
+        self.faces.clear();
+        self.indices.clear();
+        self.segments.clear();
+        self.segment_ids.clear();
     }
 }
+
+enum Filled {
+    /// Faces, edges, and the parts as JSON.
+    New(usize, usize, String),
+    /// The buffers already hold this mesh.
+    Same,
+}
+
+/// A frame exactly, for telling whether a copy has moved.
+fn frame_bits(f: &Frame) -> [u64; 12] {
+    let v = [f.origin, f.x, f.y, f.z];
+    let mut out = [0u64; 12];
+    for (i, p) in v.iter().enumerate() {
+        out[i * 3] = p.x.to_bits();
+        out[i * 3 + 1] = p.y.to_bits();
+        out[i * 3 + 2] = p.z.to_bits();
+    }
+    out
+}
+
 
 /// One body's display mesh, kept while the body is the same one, at the same fineness.
 #[derive(Clone)]
@@ -254,7 +337,27 @@ pub unsafe extern "C" fn sx_call(p: *mut u8, n: usize) -> *const u8 {
             Ok(message) => {
                 let name = message.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                 let empty = Value::Obj(Vec::new());
-                e.session.call_safely(&name, message.get("arguments").unwrap_or(&empty))
+                let args = message.get("arguments").unwrap_or(&empty);
+                let r = e.session.call_safely(&name, args);
+                let ok = r.get("isError").and_then(Value::as_bool) == Some(false);
+                let reads = matches!(
+                    name.as_str(),
+                    "format_guide" | "document_show" | "document_save" | "features_list" | "bodies_list" | "faces_list" | "edges_list" | "vertices_list"
+                        | "planes_list" | "holes_list" | "flat_pattern" | "sketch_solve" | "sketch_drag" | "sketch_regions" | "sketch_arrangement" | "tab_list"
+                        | "project_show" | "export" | "render"
+                );
+                e.fresh = match name.as_str() {
+                    // Each of these rebuilds the whole history when it works.
+                    "feature_add" | "feature_edit" | "feature_delete" | "feature_move" | "feature_suppress" | "parameter_set" | "document_open" => ok,
+                    "rebuild" => ok && args.get("upto").map_or(true, |u| matches!(u, Value::Null)),
+                    // These only read, and leave the session's outcome as it was.
+                    _ if reads => e.fresh,
+                    _ => false,
+                };
+                if !reads {
+                    e.prune();
+                }
+                r
             }
             Err(why) => Value::obj(vec![
                 ("content", Value::Arr(vec![Value::obj(vec![("type", Value::str("text")), ("text", Value::str(format!("not valid JSON: {why}")))])])),
@@ -298,7 +401,9 @@ pub extern "C" fn sx_mesh(upto: i32, draft: i32) -> *const u32 {
         let e = &mut *e;
         let upto = (upto >= 0).then_some(upto as usize);
         e.info = match e.fill_mesh(upto, draft != 0) {
-            Ok((faces, edges, parts)) => format!("{{\"ok\":true,\"faces\":{faces},\"edges\":{edges},\"parts\":{parts}}}"),
+            Ok(Filled::New(faces, edges, parts)) => format!("{{\"ok\":true,\"faces\":{faces},\"edges\":{edges},\"parts\":{parts}}}"),
+            // The page has this mesh already, so it isn't copied out and sent again.
+            Ok(Filled::Same) => "{\"ok\":true,\"same\":true}".to_string(),
             Err(why) => Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str(why))]).to_text(),
         };
         e.table = [
@@ -319,6 +424,12 @@ pub extern "C" fn sx_mesh(upto: i32, draft: i32) -> *const u32 {
         ];
         e.table.as_ptr()
     })
+}
+
+/// Makes the next mesh come whole, for a page that doesn't have the last one.
+#[no_mangle]
+pub extern "C" fn sx_mesh_reset() {
+    ENGINE.with(|e| e.borrow_mut().filled = None);
 }
 
 /// The solid as binary STL, at export quality. `sx_out_len` of zero means there's no solid.

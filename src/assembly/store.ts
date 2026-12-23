@@ -368,9 +368,12 @@ export async function openInsert() {
   setInsertOpen(true);
   setInsertRows(null);
   const rows: InsertRow[] = [];
+  // Each Part Studio shows as soon as it's read, so a slow one doesn't hold up the rest.
   for (const t of tabs().filter((x) => x.kind === 'part-studio')) {
     const studio = await loadStudio(t.id, tabDocumentText(t.id));
+    if (!insertOpen()) return;
     rows.push({ tab: t.id, name: t.name, parts: studio.parts.map((p) => ({ body: p.body, label: p.label })), error: studio.error });
+    setInsertRows([...rows]);
   }
   setInsertRows(rows);
 }

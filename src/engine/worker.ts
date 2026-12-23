@@ -1,6 +1,6 @@
 // Runs the kernel off the main thread, so a slow rebuild can't freeze the page. A kernel panic traps
 // the instance, so this reports it and starts a fresh one. The caller restores the document.
-import wasmUrl from './engine.wasm?url';
+// The page compiles the kernel once and hands it to each engine's worker, so a new engine starts in moments.
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -11,6 +11,7 @@ interface Exports {
   sx_tools(): number;
   sx_env(): number;
   sx_mesh(upto: number, draft: number): number;
+  sx_mesh_reset(): void;
   sx_stl(): number;
   sx_drawing(p: number, n: number): number;
   sx_assembly(p: number, n: number): number;
@@ -57,6 +58,9 @@ function mesh(upto: number, draft: boolean) {
   const table = at(x.sx_mesh(upto, draft ? 1 : 0));
   const buf = x.memory.buffer;
   const t = new Uint32Array(buf, table, 14).slice();
+  const info = text(t[12], t[13]);
+  // The page has this one already: the same bodies in the same places.
+  if (info.startsWith('{"ok":true,"same":true')) return { out: { same: true, info }, transfer: [] };
   const out = {
     positions: new Float32Array(buf, t[0], t[1]).slice(),
     normals: new Float32Array(buf, t[2], t[3]).slice(),
@@ -64,12 +68,23 @@ function mesh(upto: number, draft: boolean) {
     indices: new Uint32Array(buf, t[6], t[7]).slice(),
     segments: new Float32Array(buf, t[8], t[9]).slice(),
     segmentIds: new Uint32Array(buf, t[10], t[11]).slice(),
-    info: text(t[12], t[13]),
+    info,
   };
   return { out, transfer: [out.positions.buffer, out.normals.buffer, out.faceIds.buffer, out.indices.buffer, out.segments.buffer, out.segmentIds.buffer] };
 }
 
 self.onmessage = (e: MessageEvent) => {
+  if (e.data?.module) {
+    try {
+      compiled = e.data.module;
+      start();
+      self.postMessage({ ready: true });
+    } catch (err) {
+      self.postMessage({ failed: String(err) });
+    }
+    return;
+  }
+  if (e.data?.moduleFailed) return self.postMessage({ failed: e.data.moduleFailed });
   const { id, op, message, upto, draft } = e.data;
   try {
     switch (op) {
@@ -81,6 +96,10 @@ self.onmessage = (e: MessageEvent) => {
         (self as unknown as Worker).postMessage({ id, ok: true, result: m.out }, m.transfer as Transferable[]);
         break;
       }
+      case 'mesh-reset':
+        x.sx_mesh_reset();
+        self.postMessage({ id, ok: true, result: null });
+        break;
       case 'drawing':
         self.postMessage({ id, ok: true, result: call(message, x.sx_drawing) });
         break;
@@ -105,10 +124,3 @@ self.onmessage = (e: MessageEvent) => {
     start();
   }
 };
-
-(async () => {
-  const response = await fetch(wasmUrl);
-  compiled = await WebAssembly.compile(await response.arrayBuffer());
-  start();
-  self.postMessage({ ready: true });
-})().catch((err) => self.postMessage({ failed: String(err) }));

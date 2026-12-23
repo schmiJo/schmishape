@@ -317,6 +317,7 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .status-right { display: flex; align-items: center; gap: 14px; flex: none; }
 .status-right b { font-weight: 500; color: var(--text); }
 .status-time { color: var(--text-2); min-width: 34px; text-align: right; }
+.status-waiting { color: var(--text-2); white-space: nowrap; }
 
 /* Keyboard shortcuts */
 .shortcuts { width: min(760px, 92vw); max-height: 76vh; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 24px; padding: 14px 16px; background: #fff; border: 1px solid var(--alloy-3); border-radius: 4px; box-shadow: 0 14px 40px rgba(28, 34, 39, .22); }
@@ -530,6 +531,13 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .claude-deeds li { display: flex; gap: 6px; align-items: start; padding: 2px 0; }
 .claude-deeds li > span { min-width: 0; overflow-wrap: anywhere; }
 .claude-deeds .refused { color: var(--oxide); }
+.onshape-panel { z-index: 4; width: 330px; }
+.onshape-panel ol.steps { margin: 6px 0; padding-left: 18px; color: var(--text-2); line-height: 1.45; }
+.onshape-panel ol.steps > li { margin: 6px 0; }
+.onshape-panel input[type=text], .onshape-panel textarea { width: 100%; margin-top: 4px; box-sizing: border-box; }
+.onshape-panel textarea { height: 44px; resize: vertical; font: 11px/1.45 ui-monospace, monospace; }
+.onshape-ids { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 6px; align-items: center; margin-top: 4px; }
+.onshape-ids code { overflow: hidden; text-overflow: ellipsis; font: 11px ui-monospace, monospace; }
 .claude-why { display: block; color: var(--text-2); font-size: 11px; user-select: text; }
 .status-claude { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: none; border: 0; color: var(--text-2); font: inherit; cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .status-claude::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--text-2); }

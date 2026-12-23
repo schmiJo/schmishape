@@ -2,14 +2,16 @@ import { createSignal } from 'solid-js';
 import { cancelDialog } from '../features/dialog';
 import { finishSketch, session } from '../sketch/controller';
 import { copyPlaces, dropPlaces, keepPlacesOf, readPlaces, restorePlaces, setPlacesScope } from '../sketch/dimension';
+import { dropEngine, useEngine } from '../engine/client';
 import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
 import { boot, doc, documentText, flushAutosave, mesh, rememberDoc, serial, setAutosaveKey, showDoc, storage, type DocMemory } from './doc';
 import { clearSelection, mode, setHiddenParts, setMode, toast } from './ui';
 
 /**
- * A document's tabs, as in Onshape. The kernel holds one document at a time, so each Part Studio is its own kernel
- * document, and switching tabs puts the one you left away and opens the other.
+ * A document's tabs, as in Onshape. A kernel holds one document at a time, so each Part Studio is its own kernel
+ * document, worked on in an engine of its own while it's one of the last few open. Switching tabs puts the one you left
+ * aside, built, and opens the other only if its engine was let go.
  */
 export type TabKind = 'part-studio' | 'assembly' | 'drawing' | 'folder';
 export interface Tab { id: string; kind: TabKind; name: string; parent: string | null }
@@ -85,6 +87,7 @@ const hooksFor = (kind: TabKind | undefined) => (kind === 'assembly' ? assemblyH
 interface Camera { target: V3; rot: Quat; halfH: number }
 /** What a tab was doing when you left it. Undo and the view last until the page closes, the document for good. */
 const memory = new Map<string, { doc: DocMemory; camera?: Camera }>();
+const engineKeyOf = (t: Tab) => (t.kind === 'part-studio' ? t.id : '');
 const docOf = (id: string): DocMemory => memory.get(id)?.doc ?? { text: tabById(id)?.kind === 'part-studio' ? storage.get(docKey(id)) : null, rollback: null, undo: [], redo: [] };
 
 /** A Part Studio's document, wherever it is just now, for an assembly to read its parts from. */
@@ -137,16 +140,18 @@ async function switchTo(id: string, opened?: string) {
   save();
   clearSelection();
   setHiddenParts(new Set<number>());
-  if (opened !== undefined) await showDoc({ text: opened, rollback: null, undo: [], redo: [] });
+  // Each Part Studio works in an engine of its own while it's one of the last few open. Others share one.
+  const key = engineKeyOf(t);
+  if (opened !== undefined) await showDoc({ text: opened, rollback: null, undo: [], redo: [] }, key);
   else {
     const mem = docOf(id);
     try {
-      await showDoc(mem);
+      await showDoc(mem, key);
     } catch (e) {
       // Keep what was stored: a new document's autosave would otherwise overwrite it.
       if (mem.text) storage.set(`${docKey(id)}.unopened`, mem.text);
       toast(`${t.name} couldn't be opened, so it's empty for now. ${(e as Error).message}`, 'error');
-      await showDoc({ text: null, rollback: null, undo: [], redo: [] });
+      await showDoc({ text: null, rollback: null, undo: [], redo: [] }, key);
     }
   }
   await hooksFor(t.kind)?.enter(id);
@@ -203,7 +208,7 @@ export function openBlankStudio(name: string) {
 export function openInTab(text: string, name: string) {
   return inTurn(async () => {
     if (activeIsEmpty()) {
-      await showDoc({ text, rollback: null, undo: [], redo: [] });
+      await showDoc({ text, rollback: null, undo: [], redo: [] }, activeTabId());
       renameTab(activeTabId(), name);
       return;
     }
@@ -256,6 +261,7 @@ export function deleteTab(id: string) {
     const places = readPlaces(id);
     const hooked = hooksFor(t.kind)?.take(id) ?? null;
     memory.delete(id);
+    dropEngine(id);
     storage.remove(docKey(id));
     dropPlaces(id);
     setTabs(tabs().filter((x) => x.id !== id));
@@ -344,6 +350,7 @@ function restoreTabs() {
 export async function bootTabs() {
   restoreTabs();
   const t = activeTab()!;
+  useEngine(engineKeyOf(t), null);
   setAutosaveKey(t.kind === 'part-studio' ? docKey(t.id) : null);
   setPlacesScope(t.id);
   await boot();

@@ -1,12 +1,12 @@
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regions';
-import { engine, EngineCrash, type MeshData, type Progress, type ToolResult } from '../engine/client';
-import { BIG_TEXT, learnBlobs, pruneBlobs } from '../engine/blobs';
+import { engine, EngineCrash, heavyText, listenToEngine, useEngine, type MeshData, type Progress, type ToolResult } from '../engine/client';
+import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
-import { setSelectedFeature, setSelectedRegions, toast } from './ui';
+import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
 
 export interface Step { id: number; name: string; type: string; state: string; error?: string; notes?: string[] }
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
@@ -113,11 +113,11 @@ export const [booted, setBooted] = createSignal(false);
 
 /** What the kernel last said it was on, during a long call: a STEP import, or opening a document with one in it. */
 export const [work, setWork] = createSignal<Progress | null>(null);
-engine.onBusyChange = (b) => {
+const onBusy = (b: boolean) => {
   setBusy(b);
   if (!b) setWork(null);
 };
-engine.onProgress = (p) => {
+const onProgress = (p: Progress) => {
   setWork(p);
   if (importRunning()) updateImport({ kernel: p });
 };
@@ -191,9 +191,16 @@ async function upgradeAxes() {
 }
 
 let tail: Promise<unknown> = Promise.resolve();
+/** How many changes are waiting their turn behind the one being worked on, for the status bar to say. */
+export const [waiting, setWaiting] = createSignal(0);
 /** Calls that belong together stay together, whatever else the UI asks for meanwhile. */
 export function serial<T>(fn: () => Promise<T>): Promise<T> {
-  const run = tail.then(fn, fn);
+  setWaiting((n) => n + 1);
+  const go = () => {
+    setWaiting((n) => n - 1);
+    return fn();
+  };
+  const run = tail.then(go, go);
   tail = run.catch(() => {});
   return run;
 }
@@ -233,10 +240,13 @@ function plainRegionErrors(features: any[], summary: any) {
   }
 }
 
-async function syncFrom(r: ToolResult | null, t0: number): Promise<void> {
+/** Top, Front and Right, as the kernel places them. */
+let basePlanes: PlaneInfo[] | null = null;
+
+async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): Promise<void> {
   // An imported file's text stays in the kernel and in the blob store: the page keeps a document without it, so an
   // edit after importing a 114 MB file doesn't copy it back, nor into each step of undo.
-  const shown = await engine.call('document_show', { omit_texts_over: BIG_TEXT });
+  const shown = known ?? (await engine.call('document_show', { omit_texts_over: BIG_TEXT }));
   await learnBlobs(shown.text, async () => (await engine.call('document_show')).text);
   lastGood = shown.text;
   const parsed = JSON.parse(shown.text);
@@ -248,13 +258,17 @@ async function syncFrom(r: ToolResult | null, t0: number): Promise<void> {
   plainRegionErrors(parsed.features ?? [], summary);
   const env = await engine.env();
   const regions = await loadRegions(parsed.features ?? [], env);
-  const listed = await engine.call('planes_list', rollbackArgs());
+  // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the
+  // model again, which with a large import is a second's wait on every change.
+  const placed = (parsed.features ?? []).some((f: any) => f.type === 'plane' || isSketchFeature(f));
+  const listed = !placed && basePlanes ? { ok: true, text: JSON.stringify(basePlanes) } : await engine.call('planes_list', rollbackArgs());
   const holeMap = new Map<number, HoleInfo[]>();
   if ((parsed.features ?? []).some((f: any) => f.type === 'hole' && !f.suppressed)) {
     const h = await engine.call('holes_list', rollbackArgs());
     if (h.ok) for (const x of JSON.parse(h.text) as HoleInfo[]) holeMap.set(x.feature, [...(holeMap.get(x.feature) ?? []), x]);
   }
   const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [];
+  if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
   const m = await engine.mesh(rollback);
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
@@ -273,7 +287,8 @@ async function syncFrom(r: ToolResult | null, t0: number): Promise<void> {
     setSketchRegions(regions);
     setHoles(holeMap);
     setSheetParts(sheets);
-    setMesh(m);
+    // The engine hands back the mesh the page has when nothing in it changed, so the view isn't sent it again.
+    if (m !== mesh()) setMesh(m);
   });
   if (m.error) toast(`The solid couldn't be meshed: ${m.error}`, 'error');
   clearTimeout(saveTimer);
@@ -304,7 +319,9 @@ let opening: string | null = null;
 /** A feature in a document whose text was kept apart for its size: an import, the one thing slow to open. */
 function bigImportIn(text: string): number | null {
   try {
-    const f = (JSON.parse(text).features ?? []).find((x: any) => !x.suppressed && x.text && typeof x.text === 'object' && typeof x.text.sha256 === 'string');
+    const kept = ((JSON.parse(text).features ?? []) as any[]).filter((x) => !x.suppressed && x.text && typeof x.text === 'object' && typeof x.text.sha256 === 'string');
+    // The largest, which is the likeliest to be too much.
+    const f = kept.sort((a, b) => (Number(b.text.bytes) || 0) - (Number(a.text.bytes) || 0))[0];
     return f ? Number(f.id) : null;
   } catch {
     return null;
@@ -313,9 +330,36 @@ function bigImportIn(text: string): number | null {
 
 const stoppedWords = (name: string) => `Stopped. ${name} is suppressed, so the rest of the model can be worked on. Unsuppress it to build it again.`;
 
+/** Restores in a row that crashed too, as opening a large import that runs out of memory would, each time. */
+let failedRestores = 0;
+
 async function restore() {
   await engine.ready;
-  const on = stoppedOn;
+  failedRestores++;
+  try {
+    await restoreOnce(failedRestores - 1);
+    failedRestores = 0;
+  } catch (e) {
+    // A crash restores again by itself. Anything else ends it here.
+    if (!(e instanceof EngineCrash)) failedRestores = 0;
+    throw e;
+  }
+}
+
+async function restoreOnce(failed: number) {
+  // The same thing isn't tried over and over: once with a large import left off, then empty, with what was kept aside.
+  if (failed >= 2) {
+    const held = lastGood;
+    setAsideAutosave();
+    await engine.call('document_new');
+    if (held) pushUndo(held);
+    await syncFrom(null, performance.now());
+    toast('The model couldn’t be opened again after the kernel crashed, so this Part Studio is empty for now. Undo brings it back to try again.', 'error');
+    return;
+  }
+  const big = failed === 1 && lastGood ? bigImportIn(lastGood) : null;
+  const on = stoppedOn ?? big;
+  const stopped = stoppedOn !== null;
   stoppedOn = null;
   const off = on !== null && lastGood ? suppressedIn(lastGood, on) : null;
   if (off) {
@@ -323,7 +367,8 @@ async function restore() {
     await engine.call('document_open', { text: off });
     pushUndo(lastGood);
     await syncFrom(null, performance.now());
-    toast(stoppedWords(name), 'info');
+    if (stopped) toast(stoppedWords(name), 'info');
+    else toast(`${name} is suppressed: building it crashed the kernel again. Unsuppress it to try once more.`, 'error');
     return;
   }
   if (lastGood) await engine.call('document_open', { text: lastGood });
@@ -332,13 +377,15 @@ async function restore() {
 }
 
 // A crash or a stop can come from any call, including the sketch solver, and either one empties the kernel.
-engine.onCrash = (message) => {
+const onCrash = (message: string) => {
   // A stop while opening a document is taken care of by the open that was stopped.
   if (message === 'Stopped' && opening !== null) return;
-  void serial(restore).catch((e) => toast(`The model couldn't be restored. ${(e as Error).message}`, 'error'));
+  // A restore that crashes is followed by another, which tries less.
+  void serial(restore).catch((e) => { if (!(e instanceof EngineCrash)) toast(`The model couldn't be restored. ${(e as Error).message}`, 'error'); });
   // An import says what happened in its own card.
   if (message !== 'Stopped' && !importRunning()) toast(`The kernel crashed, so the model went back to its last good state. ${message}`, 'error');
 };
+listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash });
 
 /** The kernel's words, without the category it files them under. */
 export function tidyError(text: string) {
@@ -351,16 +398,181 @@ export function tidyError(text: string) {
  * it can say how things are going, or take the change back in the kernel and throw, and then nothing on the page moves.
  */
 export function mutate(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
-  return serial(async () => {
+  return serial(() => mutateNow(tool, args, called));
+}
+
+/**
+ * One step of bringing the kernel's document to another text, as a tool call. `rebuilds` when the tool says how the build
+ * went. `adds` is the id a feature had, put back under the id the kernel gives it now.
+ */
+interface Change { tool: string; args: object; rebuilds: boolean; adds?: number; suppress?: boolean }
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** A document as it reads for comparing: the next free id isn't part of what it is. */
+const comparable = (d: any) => {
+  const { next_id: _n, ...rest } = d;
+  return JSON.stringify(rest);
+};
+
+/**
+ * The tool calls that make the document `from` into `to`, or null when that takes something only opening it can do.
+ * Undo, redo and cancelling a dialog go between documents a step or two apart, and opening one builds every feature
+ * again, which with a large import takes minutes. These calls build only what changed. A feature that comes back, as
+ * redo puts one back, gets a new id from the kernel, so that's done only when nothing else names it.
+ */
+function stepsBetween(fromText: string, toText: string): Change[] | null {
+  let from: any, to: any;
+  try {
+    from = JSON.parse(fromText);
+    to = JSON.parse(toText);
+  } catch {
+    return null;
+  }
+  if (from.format !== to.format || from.version !== to.version || from.units !== to.units) return null;
+  const was: any[] = from.features ?? [];
+  const will: any[] = to.features ?? [];
+  const wasById = new Map(was.map((f) => [f.id, f]));
+  const added = will.filter((f) => !wasById.has(f.id));
+  // A large text the page keeps apart can't be sent back in an add. Opening the document puts it back instead, and the
+  // kernel still has what it built.
+  if (added.some((f) => blobHashes(JSON.stringify(f)).length)) return null;
+  const steps: Change[] = [];
+  // Variables first, as features may use new ones. Those that go, go last, once nothing uses them.
+  const wasParams: any[] = from.parameters ?? [];
+  const willParams: any[] = to.parameters ?? [];
+  const order = wasParams.map((p) => p.name).filter((n) => willParams.some((p) => p.name === n));
+  for (const p of willParams) if (!order.includes(p.name)) order.push(p.name);
+  if (!sameJson(order, willParams.map((p) => p.name))) return null;
+  for (const p of willParams) {
+    const old = wasParams.find((x) => x.name === p.name);
+    if (!old || !sameJson(old.value, p.value)) steps.push({ tool: 'parameter_set', args: { name: p.name, value: p.value }, rebuilds: true });
+  }
+  // Later features first, as one may use an earlier one that goes too.
+  const keep = new Set(will.map((f) => f.id));
+  for (const f of [...was].reverse()) if (!keep.has(f.id)) steps.push({ tool: 'feature_delete', args: { id: f.id }, rebuilds: true });
+  // Those that stay into order from the top, which is always allowed: whatever a feature uses is above it in the end,
+  // and so already in place.
+  const staying = will.filter((f) => wasById.has(f.id));
+  const now = was.filter((f) => keep.has(f.id)).map((f) => f.id);
+  staying.forEach((f, i) => {
+    if (now[i] === f.id) return;
+    now.splice(now.indexOf(f.id), 1);
+    now.splice(i, 0, f.id);
+    steps.push({ tool: 'feature_move', args: { id: f.id, position: i }, rebuilds: true });
+  });
+  // Then those that come back, each where it goes and under the id it had, from the top, so all above it are in place.
+  // The kernel still has what it built for one deleted lately.
+  will.forEach((f, i) => {
+    if (wasById.has(f.id)) return;
+    const { app, ...op } = opOf(f);
+    steps.push({ tool: 'feature_add', args: { feature: { ...op, ...(app === undefined ? {} : { app }) }, name: f.name, position: i, id: f.id }, rebuilds: true, adds: f.id, suppress: !!f.suppressed });
+  });
+  for (const f of staying) {
+    const old = wasById.get(f.id);
+    if (old.name !== f.name) steps.push({ tool: 'feature_rename', args: { id: f.id, name: f.name }, rebuilds: false });
+    const { app: oldApp, ...oldOp } = opOf(old);
+    const { app: newApp, ...newOp } = opOf(f);
+    if (!sameJson(oldOp, newOp)) {
+      // An edit keeps the parts it doesn't mention, so going back to all of them says so.
+      steps.push({ tool: 'feature_edit', args: { id: f.id, feature: { ...newOp, ...(newOp.bodies ? {} : { bodies: [] }) } }, rebuilds: true });
+    }
+    if (!sameJson(oldApp, newApp)) steps.push({ tool: 'app_set', args: newApp === undefined ? { id: f.id } : { id: f.id, app: newApp }, rebuilds: false });
+    if (!!old.suppressed !== !!f.suppressed) steps.push({ tool: 'feature_suppress', args: { id: f.id, suppressed: !!f.suppressed }, rebuilds: true });
+  }
+  for (const p of wasParams) if (!willParams.some((x) => x.name === p.name)) steps.push({ tool: 'parameter_remove', args: { name: p.name }, rebuilds: false });
+  if (!sameJson(from.app, to.app)) steps.push({ tool: 'app_set', args: to.app === undefined ? {} : { app: to.app }, rebuilds: false });
+  return steps;
+}
+
+/**
+ * Brings the document to a text it was a moment ago, as undo, redo and cancelling a dialog do. It changes only what
+ * differs, so what's built stays built, and opens the text whole only when that can't be done or doesn't come out the same.
+ */
+export function returnTo(text: string): Promise<ToolResult> {
+  return serial(() => returnNow(text));
+}
+
+async function returnNow(text: string): Promise<ToolResult> {
+  if (lastGood && text === lastGood) {
+    setSelectedFeature(null);
+    setSelectedRegions(null);
+    await syncFrom(null, performance.now());
+    return { ok: true, text: '', content: [] };
+  }
+  // Each step builds what it changed and all after it, so many of them, as a configuration that sets every variable, take
+  // longer than opening it, where the kernel builds only what differs.
+  const found = lastGood ? stepsBetween(lastGood, text) : null;
+  const steps = found && found.filter((s) => s.rebuilds).length <= 12 ? found : null;
+  if (steps) {
+    const t0 = performance.now();
+    let last: ToolResult | null = null;
+    let ok = true;
+    const call = async (tool: string, args: object) => {
+      try {
+        return await engine.call(tool, args);
+      } catch (e) {
+        if (e instanceof EngineCrash) throw new ToolError(e.message === 'Stopped' ? 'Stopped. The model is back to its last good state.' : 'The kernel crashed on this step, so that change was undone.', e.message);
+        throw e;
+      }
+    };
+    for (const s of steps) {
+      let r = await call(s.tool, s.args);
+      if (r.ok && s.adds !== undefined) {
+        const id = Number(/\(id (\d+)\)/.exec(r.text)?.[1]);
+        // It comes back under the id it had, or not at all.
+        if (id !== s.adds) ok = false;
+        else if (s.suppress) r = await call('feature_suppress', { id, suppressed: true });
+      }
+      if (!r.ok || !ok) {
+        ok = false;
+        break;
+      }
+      // A summary is only good if nothing changed after it.
+      last = s.rebuilds ? r : null;
+    }
+    if (ok) {
+      const shown = await engine.call('document_show', { omit_texts_over: BIG_TEXT });
+      try {
+        const expected = JSON.parse(text);
+        if (comparable(JSON.parse(shown.text)) === comparable(expected)) {
+          // As opening it would: what was selected may be gone.
+          setSelectedFeature(null);
+          setSelectedRegions(null);
+          await syncFrom(last, t0, shown);
+          return last ?? shown;
+        }
+      } catch {
+        // Then it's opened whole, below.
+      }
+    }
+  }
+  return mutateNow('document_open', { text });
+}
+
+async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
+  {
     const t0 = performance.now();
     try {
       const deleting = tool === 'feature_delete' ? doc.features.findIndex((f) => f.id === (args as { id: number }).id) : -1;
-      if (tool === 'document_open') opening = typeof (args as { text?: unknown }).text === 'string' ? (args as { text: string }).text : '';
+      let notice: number | null = null;
+      let slow = 0;
+      if (tool === 'document_open') {
+        const text = typeof (args as { text?: unknown }).text === 'string' ? (args as { text: string }).text : '';
+        opening = text;
+        // Building a large import again takes minutes, where the kernel has it built already it's moments, so this is
+        // said only once it's taking a while. Stop rebuild does it too, but it isn't plain that it can.
+        if (heavyText(text)) {
+          slow = window.setTimeout(() => {
+            if (opening === text) notice = toast('This Part Studio has a large import, which takes a few minutes to build.', 'info', { label: 'Open without it', run: () => { if (opening !== null) stopEngine(); } }, true);
+          }, 3000);
+        }
+      }
       let r: ToolResult;
       try {
         r = await engine.call(tool, args);
       } finally {
         opening = null;
+        clearTimeout(slow);
+        if (notice !== null) dismissToast(notice);
       }
       if (!r.ok) throw new ToolError(tidyError(r.text));
       await called?.(r);
@@ -397,7 +609,7 @@ export function mutate(tool: string, args: object = {}, called?: (r: ToolResult)
       if (e instanceof EngineCrash) throw new ToolError(e.message === 'Stopped' ? 'Stopped. The model is back to its last good state.' : 'The kernel crashed on this step, so that change was undone.', e.message);
       throw e;
     }
-  });
+  }
 }
 
 export function pushUndo(before: string) {
@@ -459,7 +671,7 @@ export async function applyConfiguration(name: string) {
 }
 
 async function openText(text: string) {
-  await mutate('document_open', { text });
+  await returnTo(text);
 }
 
 export async function undo() {
@@ -485,6 +697,8 @@ export function flushAutosave() {
   clearTimeout(saveTimer);
   if (lastGood && saveKey) storage.set(saveKey, lastGood);
 }
+// A change made just before the page is closed or reloaded would otherwise wait for a timer that never fires.
+window.addEventListener('pagehide', () => flushAutosave());
 
 /** Sets aside whatever is autosaved for this tab, so the next load starts clean even if the saved part is what breaks. */
 export function setAsideAutosave() {
@@ -499,9 +713,16 @@ export interface DocMemory { text: string | null; rollback: number | null; undo:
 export const rememberDoc = (): DocMemory => ({ text: lastGood, rollback: doc.rollback, undo: undoStack, redo: redoStack });
 
 /** Replaces the open document with a tab's. If it can't be read this throws, and the kernel keeps what it had. */
-export async function showDoc(m: DocMemory) {
+export async function showDoc(m: DocMemory, tab?: string) {
   setDoc('rollback', m.rollback);
-  await mutate(m.text ? 'document_open' : 'document_new', m.text ? { text: m.text } : {});
+  await serial(async () => {
+    // The tab's own engine, if it's been kept, still has its document built: only what changed since is done again.
+    const held = tab !== undefined ? useEngine(tab, lastGood || null).text : null;
+    if (held !== null && m.text) {
+      lastGood = held;
+      await returnNow(m.text);
+    } else await mutateNow(m.text ? 'document_open' : 'document_new', m.text ? { text: m.text } : {});
+  });
   undoStack = m.undo;
   redoStack = m.redo;
   setCanUndo(undoStack.length > 0);
@@ -655,6 +876,7 @@ export async function deleteFeature(id: number) {
   const users = doc.features.filter((x) => x.id !== id && takesFrom(x)).map((x) => x.name);
   if (users.length) throw new ToolError(`${f?.name} can't be deleted while ${users.join(', ')} ${users.length === 1 ? 'uses' : 'use'} it.`);
   try {
+    // The kernel keeps what it built for the last few deleted, so undoing this puts it back at once, a large import too.
     await mutate('feature_delete', { id });
   } catch (e) {
     // The kernel names features by id, as in "f2 can't be deleted while f3 refer to it".
@@ -664,8 +886,15 @@ export async function deleteFeature(id: number) {
   pushUndo(before);
 }
 
+/** Deletes parts with a Delete part feature, as pressing Delete with parts selected does in Onshape. Undo takes it back. */
+export async function deleteParts(bodies: string[]) {
+  const before = lastGood;
+  await mutate('feature_add', { feature: { type: 'delete_bodies', bodies }, name: nextName('Delete part'), position: insertPosition() });
+  pushUndo(before);
+}
+
 /** The kernel names features by id. On screen they go by their names. */
-const byName = (text: string) => text.replace(/\b[fF](\d+)\b/g, (all, n) => doc.features.find((x) => x.id === Number(n))?.name ?? all);
+const byName =(text: string) => text.replace(/\b[fF](\d+)\b/g, (all, n) => doc.features.find((x) => x.id === Number(n))?.name ?? all);
 
 /**
  * Moves a feature to another place in the history, as dragging it in Onshape's list does. The kernel refuses a move that

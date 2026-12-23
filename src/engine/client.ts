@@ -1,5 +1,19 @@
 import type { V3 } from '../viewport/math';
 import { blobsFor } from './blobs';
+import wasmUrl from './engine.wasm?url';
+
+/** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. */
+let compiled: Promise<WebAssembly.Module> | null = null;
+function kernelModule(): Promise<WebAssembly.Module> {
+  compiled ??= WebAssembly.compileStreaming(fetch(wasmUrl))
+    // Served as something other than application/wasm, it can't be compiled as it arrives.
+    .catch(() => fetch(wasmUrl).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)))
+    .catch((e) => {
+      compiled = null;
+      throw e;
+    });
+  return compiled;
+}
 
 export interface ToolResult {
   ok: boolean;
@@ -68,7 +82,12 @@ export class Engine {
   }
 
   private spawn() {
-    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    this.lastMesh?.clear();
+    const worker = (this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }));
+    kernelModule().then(
+      (module) => worker.postMessage({ module }),
+      (e) => worker.postMessage({ moduleFailed: String(e) }),
+    );
     this.ready = new Promise((resolve, reject) => {
       this.worker.onmessage = (e) => {
         const m = e.data;
@@ -114,6 +133,8 @@ export class Engine {
     const a = args as { text?: unknown; blobs?: unknown };
     if (name === 'document_open' && typeof a.text === 'string' && !a.blobs) {
       const blobs = await blobsFor(a.text);
+      // The kernel keeps what this instance built for each feature that comes back the same, so opening it here,
+      // rather than in a fresh instance, builds only what changed.
       if (blobs) args = { ...args, blobs };
     }
     const raw = await this.send<string>('call', { message: JSON.stringify({ name, arguments: args }) });
@@ -125,9 +146,19 @@ export class Engine {
     };
   }
 
+  /** The last mesh sent, draft or not. The engine says when a mesh would be the same again, and it isn't sent. */
+  private lastMesh = new Map<boolean, MeshData>();
+
   async mesh(upto: number | null, draft = false): Promise<MeshData> {
     const m = await this.send<any>('mesh', { upto: upto ?? -1, draft });
     const info = JSON.parse(m.info);
+    if (info.same) {
+      const kept = this.lastMesh.get(draft);
+      if (kept) return kept;
+      // Not kept here, which can't happen while it's the same engine: ask for it whole.
+      this.resetMesh();
+      return this.mesh(upto, draft);
+    }
     const min: V3 = [Infinity, Infinity, Infinity];
     const max: V3 = [-Infinity, -Infinity, -Infinity];
     const p: Float32Array = m.positions;
@@ -137,7 +168,16 @@ export class Engine {
         if (p[i + k] > max[k]) max[k] = p[i + k];
       }
     }
-    return { ...m, faces: info.faces ?? 0, edges: info.edges ?? 0, parts: info.parts ?? [], min, max, error: info.ok ? undefined : info.error };
+    const out: MeshData = { ...m, faces: info.faces ?? 0, edges: info.edges ?? 0, parts: info.parts ?? [], min, max, error: info.ok ? undefined : info.error };
+    if (info.ok) this.lastMesh.set(draft, out);
+    else this.lastMesh.delete(draft);
+    return out;
+  }
+
+  /** Makes the next mesh come whole. */
+  private resetMesh() {
+    this.lastMesh.clear();
+    void this.send('mesh-reset');
   }
 
   async env(): Promise<Record<string, number>> {
@@ -163,6 +203,19 @@ export class Engine {
     return this.send<Uint8Array>('stl');
   }
 
+  /** Whether a call is running or waiting. */
+  get busy() {
+    return this.pending.size > 0;
+  }
+
+  /** Ends the instance for good, as an engine no tab needs any more. */
+  dispose() {
+    this.worker.terminate();
+    const stopped = [...this.pending.values()];
+    this.pending.clear();
+    for (const p of stopped) p.reject(new EngineCrash('Stopped'));
+  }
+
   /** Stops whatever is running by replacing the worker. The caller has to restore the document. */
   stop() {
     this.worker.terminate();
@@ -175,4 +228,100 @@ export class Engine {
   }
 }
 
-export const engine = new Engine();
+/** Imports this many bytes and more take gigabytes in an engine, and minutes to build in a fresh one. */
+const BIG_OPEN = 20e6;
+
+/**
+ * The engine the open Part Studio works in. Each Part Studio keeps its own while it's among the last few open, so
+ * going back to one finds it built, where opening it again would build it all, a large import included. Assemblies
+ * and drawings share one of their own, so visiting them doesn't empty a Part Studio's.
+ */
+export let engine = new Engine();
+let engineKey: string | null = null;
+/** Engines by tab, the one used longest ago first, with what each one's document was as it was left. */
+const pool = new Map<string, { engine: Engine; text: string | null }>();
+const KEPT = 3;
+
+type Events = { busy?: (b: boolean) => void; crash?: (message: string) => void; progress?: (p: Progress) => void };
+let events: Events = {};
+
+/** Only the engine in use speaks to the page. One set aside doesn't run anything, but if it crashes, it's dropped. */
+function hook(e: Engine) {
+  e.onBusyChange = (b) => { if (e === engine) events.busy?.(b); };
+  e.onProgress = (p) => { if (e === engine) events.progress?.(p); };
+  e.onCrash = (m) => {
+    if (e === engine) return events.crash?.(m);
+    for (const [k, v] of pool) if (v.engine === e) pool.delete(k);
+    e.dispose();
+  };
+}
+hook(engine);
+
+/** What the page does when the engine in use is busy, crashes or says how far it's got. */
+export function listenToEngine(h: Events) {
+  events = h;
+}
+
+/**
+ * Makes a tab's engine the one in use, and says what document it holds: its text as it was left, or null when it's
+ * new or its document isn't known. `leaving` is the document the engine in use holds now, to find it by later.
+ */
+export function useEngine(key: string, leaving: string | null): { text: string | null } {
+  if (engineKey === key) return { text: leaving };
+  if (engineKey !== null) pool.set(engineKey, { engine, text: leaving });
+  const held = pool.get(key);
+  pool.delete(key);
+  if (held) engine = held.engine;
+  else if (engineKey !== null) {
+    engine = new Engine();
+    hook(engine);
+  }
+  // The first engine, made before any tab was open, becomes the first tab's.
+  engineKey = key;
+  evict();
+  events.busy?.(engine.busy);
+  return { text: held?.text ?? null };
+}
+
+/**
+ * Part Studios beyond the last few give their engines up, the one used longest ago first, and of those with a large
+ * import, which take gigabytes, only one is kept aside.
+ */
+function evict() {
+  let studios = [...pool.keys()].filter((k) => k !== '').length;
+  let heavy = [...pool.values()].filter((v) => heavyText(v.text)).length;
+  for (const [k, v] of [...pool]) {
+    if (k === '') continue;
+    if (studios <= KEPT - 1 && heavy <= 1) break;
+    if (studios <= KEPT - 1 && !heavyText(v.text)) continue;
+    v.engine.dispose();
+    pool.delete(k);
+    studios--;
+    if (heavyText(v.text)) heavy--;
+  }
+}
+
+/** Whether a document names imports big enough that its engine holds gigabytes. */
+export function heavyText(text: string | null) {
+  let bytes = 0;
+  for (const m of (text ?? '').matchAll(/"bytes"\s*:\s*(\d+)/g)) bytes += Number(m[1]);
+  return bytes > BIG_OPEN;
+}
+
+/**
+ * An engine that already holds this tab's document as `text`, built, set aside and doing nothing: reading parts from it
+ * takes moments, where opening the text again would build it all.
+ */
+export function keptEngine(tab: string, text: string): Engine | null {
+  const held = pool.get(tab);
+  return held && held.text === text && !held.engine.busy ? held.engine : null;
+}
+
+/** The tab whose engine is in use. */
+export const engineTab = () => engineKey;
+
+/** Forgets a tab's engine, as when the tab is deleted. */
+export function dropEngine(key: string) {
+  pool.get(key)?.engine.dispose();
+  pool.delete(key);
+}
