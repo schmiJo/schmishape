@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
+import { desktop } from './desktop';
 import { wholeText } from './engine/blobs';
 import { ErrorBoundary } from 'solid-js';
 import { render } from 'solid-js/web';
@@ -36,6 +37,6 @@ render(
   document.getElementById('root')!,
 );
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && !desktop && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }

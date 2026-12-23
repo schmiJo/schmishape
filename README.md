@@ -21,6 +21,23 @@ file `engine/kernel-rev`, or with `KERNEL_REV=<commit> pnpm engine`: it's export
 
 Open it in a real browser. An editor's built-in preview may have no WebGL: VS Code's does not on a snap install with NVIDIA, which reports `webgl: disabled_off` under `code --status`. The app says so in the viewport.
 
+## As an app on Linux
+
+```sh
+pnpm desktop:deb                                      # builds release/schmishape_<version>_amd64.deb
+sudo apt install ./release/schmishape_*_amd64.deb     # installs it, or the newer one over it
+pnpm desktop                                          # runs it without installing
+node scripts/desktop-test.mjs                         # tests it, from dist/, without showing a window
+```
+
+It's the same app in a window of its own, with Electron. `.coreshape` and `.schmishape` files open in it with a
+double-click, a Part Studio beside what's open and a whole document in place of it, which is kept as a version. Ctrl S
+saves a Part Studio into the file it came from while the app is open, and Ctrl Shift S the whole document into its file,
+after a restart too. "Save the whole document as another file" in the menu asks for a new one. F11 is full screen.
+
+It keeps its own documents, apart from the browser's. To bring one over, save the whole document to a file in the
+browser and open that in the app. Claude Code connects to it as it does to the browser.
+
 ## Modelling with Claude Code
 
 Claude Code can work in the open app: you see each change as it's made, and Undo takes it back.
@@ -118,6 +135,7 @@ work lands in the same history. `window.schmishape.engine.call(tool, args)` is t
 | `src/sketch/` | The sketch session, its tools and snapping, the overlay that draws it, and each sketch's regions |
 | `src/viewport/` | Camera and the hand-written WebGL2 renderer, with GPU picking |
 | `src/ui/DialogFrame.tsx` | The movable, resizable window around every dialog |
+| `desktop/` | The desktop app: its window, and the files the page may read and write. `src/desktop.ts` is the page's side |
 | `src/ui/` | The interface. `src/commands.ts` is the list behind the toolbar, palette and shortcuts |
 
 ## Design
@@ -148,4 +166,4 @@ What the kernel would have to change for some of these is in [docs/kernel-reques
 - **Mass properties come from the mesh,** scaled to the kernel's exact volume, so the center of mass and inertia are as close as the mesh is to the part.
 - **Plain `sketch` features,** which only an AI or a file can make, show in the history but can't be edited or drawn in the view.
 - **A large STEP import is slow, and so is reopening it.** A 114 MB assembly of 711 solids (2,218 parts) takes 2½ to 3½ minutes, more than half of it the kernel measuring every part for its summary, and the same again each time the page opens it, as the kernel translates the file again. It peaks at about 3.4 GB of the browser's 4 GB for WebAssembly, so a much bigger file will run out of memory, which the card says.
-- **Checked in Chrome only,** with software rendering and on an NVIDIA RTX 3060. It hasn't run in Firefox or Safari, or been installed as an app.
+- **Checked in Chrome only,** with software rendering and on an NVIDIA RTX 3060. It hasn't run in Firefox or Safari. The desktop app is Linux only so far.

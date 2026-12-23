@@ -17,7 +17,7 @@ const PORT = Number(process.env.SCHMISHAPE_PORT ?? 47824);
 const here = dirname(fileURLToPath(import.meta.url));
 const defs = JSON.parse(readFileSync(join(here, '../src/ai/tools.json'), 'utf8'));
 
-const INSTRUCTIONS = `schmishape is a parametric CAD app, like Onshape, open in the person's browser. These tools work in it live: they see each change as it's made, and can undo it. Units are mm and degrees.
+const INSTRUCTIONS = `schmishape is a parametric CAD app, like Onshape, open on the person's screen, in their browser or as an app. These tools work in it live: they see each change as it's made, and can undo it. Units are mm and degrees.
 
 Start with tabs_list. Before modelling, read format_guide once. Build parts the way a person would want to edit them: parameters for the sizes that matter, sketches of type constrained_sketch, which the app can open (it can't open the plain sketch type), and features with names. After a few features, look at the part with render or look, and check its size and volume against what was asked for.`;
 
@@ -53,7 +53,7 @@ const localPage = (origin) => {
   }
 };
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) });
-const NOT_OPEN = 'schmishape isn\'t connected. Ask the person to open it in the browser and turn on "Connect Claude Code" in its menu, then try again. If it is on already, a look at its tab connects it.';
+const NOT_OPEN = 'schmishape isn\'t connected. Ask the person to open it, in the browser or as the app, and turn on "Connect Claude Code" in its menu, then try again. If it is on already, a look at its tab connects it.';
 
 async function ask(name, args) {
   // An app that has just been opened, or is coming back after a restart, takes a few seconds.

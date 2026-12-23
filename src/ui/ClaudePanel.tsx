@@ -1,11 +1,13 @@
 import { For, Show } from 'solid-js';
 import { bridgeState, deeds, deedWords, setClaudeOpen, turnBridge } from '../ai/bridge';
+import { desktop } from '../desktop';
 import { toast } from '../store/ui';
 import { Icon } from './icons';
 
 /** Set by vite.config.ts. */
 declare const __BRIDGE__: string;
-const COMMAND = `claude mcp add --scope user schmishape -- node ${/\s/.test(__BRIDGE__) ? `"${__BRIDGE__}"` : __BRIDGE__}`;
+const SCRIPT = desktop?.bridge || __BRIDGE__;
+const COMMAND = `claude mcp add --scope user schmishape -- node ${/\s/.test(SCRIPT) ? `"${SCRIPT}"` : SCRIPT}`;
 
 /** Lets Claude Code, running in a terminal on this computer, model in the open document, and says what it has done. */
 export function ClaudePanel() {

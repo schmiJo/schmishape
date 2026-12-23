@@ -1,5 +1,6 @@
 import { createSignal, For, Show } from 'solid-js';
 import { command } from '../commands';
+import { desktop } from '../desktop';
 import { doc, setTitle, UNTITLED } from '../store/doc';
 import { setPaletteOpen } from '../store/ui';
 import { versionsOpen } from '../store/versions';
@@ -10,7 +11,7 @@ import { TabBar } from './TabBar';
 type MenuEntry = string | { heading: string } | null;
 const APP_MENU: MenuEntry[] = [
   { heading: 'File' },
-  'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', 'open.document', null, 'import', 'import.onshape', 'export.step', 'export.stl', 'export.dxf', null, 'example',
+  'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', ...(desktop ? ['save.document.as'] : []), 'open.document', null, 'import', 'import.onshape', 'export.step', 'export.stl', 'export.dxf', null, 'example',
   { heading: 'Edit' },
   'undo', 'redo', 'palette', null, 'claude',
   { heading: 'View' },

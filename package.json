@@ -9,7 +9,9 @@
     "build": "node scripts/build-engine.mjs && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/test-all.mjs"
+    "test": "node scripts/test-all.mjs",
+    "desktop": "pnpm build && electron .",
+    "desktop:deb": "pnpm build && electron-builder --linux deb"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
@@ -17,9 +19,78 @@
     "solid-js": "^1.9.18"
   },
   "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "puppeteer-core": "^25.16.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.6",
     "vite-plugin-solid": "^2.11.15"
-  }
+  },
+  "description": "Parametric CAD with an exact kernel, in the browser or as an app.",
+  "main": "desktop/main.mjs",
+  "build": {
+    "appId": "io.github.schmijo.schmishape",
+    "productName": "schmishape",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "desktop/**",
+      "!desktop/test-main.mjs",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts/claude-bridge.mjs",
+        "to": "bridge/scripts/claude-bridge.mjs"
+      },
+      {
+        "from": "src/ai/tools.json",
+        "to": "bridge/src/ai/tools.json"
+      },
+      {
+        "from": "src/engine/engine.wasm",
+        "to": "bridge/src/engine/engine.wasm"
+      }
+    ],
+    "electronLanguages": [
+      "en-US",
+      "de"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "coreshape",
+        "name": "CoreShape part",
+        "mimeType": "application/x-coreshape"
+      },
+      {
+        "ext": "schmishape",
+        "name": "schmishape document",
+        "mimeType": "application/x-schmishape"
+      }
+    ],
+    "linux": {
+      "target": [
+        "deb"
+      ],
+      "icon": "public/icon-512.png",
+      "category": "Graphics;Engineering",
+      "maintainer": "schmishape <schmishape@localhost>",
+      "synopsis": "Parametric CAD",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "schmishape",
+          "Keywords": "CAD;3D;STEP;"
+        }
+      },
+      "syncDesktopName": true
+    },
+    "deb": {
+      "artifactName": "schmishape_${version}_${arch}.deb"
+    },
+    "publish": null
+  },
+  "desktopName": "schmishape.desktop"
 }

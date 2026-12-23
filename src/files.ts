@@ -1,3 +1,4 @@
+import { desktop, desktopHandle, openPicker, savePicker } from './desktop';
 import { engine } from './engine/client';
 import { expectBlob, wholeText } from './engine/blobs';
 import { partLabel } from './features/words';
@@ -19,7 +20,7 @@ const safeName = () => [doc.title === UNTITLED ? '' : doc.title, activeTab()?.na
 export const base64Bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 export async function saveBlob(blob: Blob, name: string, description: string, ext: string) {
-  const picker = (window as any).showSaveFilePicker;
+  const picker = savePicker();
   if (picker) {
     try {
       const h = await picker({ suggestedName: name, types: [{ description, accept: { 'application/octet-stream': [ext] } }] });
@@ -29,6 +30,7 @@ export async function saveBlob(blob: Blob, name: string, description: string, ex
       return h;
     } catch (e) {
       if ((e as Error).name === 'AbortError') return null;
+      if (desktop) throw e;
     }
   }
   const a = document.createElement('a');
@@ -40,7 +42,7 @@ export async function saveBlob(blob: Blob, name: string, description: string, ex
 }
 
 function pickFile(accept: string, types: { description: string; accept: Record<string, string[]> }[]): Promise<File | null> {
-  const picker = (window as any).showOpenFilePicker;
+  const picker = openPicker();
   if (picker) {
     return picker({ types })
       .then(async ([h]: any[]) => {
@@ -73,8 +75,9 @@ export async function saveDocument() {
       await w.close();
       toast(`Saved ${handle.name}`);
       return;
-    } catch {
+    } catch (e) {
       handles.delete(tab);
+      if (desktop) toast(`${handle.name} couldn't be written. ${(e as Error).message}`, 'error');
     }
   }
   const h = await saveBlob(new Blob([text], { type: 'application/json' }), `${safeName()}.coreshape`, 'CoreShape document', '.coreshape');
@@ -87,11 +90,20 @@ export async function saveDocument() {
 const docName = () => (doc.title === UNTITLED ? 'document' : doc.title).replace(/[^\w\- ]+/g, '').trim() || 'document';
 
 /** The whole document, every tab of it, as one file, or a version of it. */
-export async function saveWholeDocument(version?: { id: string; name: string }) {
+export async function saveWholeDocument(version?: { id: string; name: string }, as = false) {
   try {
     const text = await documentFile(version?.id);
+    // The desktop app knows which file the document is, and saves into it. A browser can't keep that over a reload.
+    const known = desktop && !version && !as ? await desktop.document() : null;
+    if (known) {
+      await desktop!.write(known.id, text);
+      toast(`Saved ${known.name}`);
+      return;
+    }
     const name = `${docName()}${version ? ` - ${version.name.replace(/[^\w\- ]+/g, '').trim()}` : ''}.schmishape`;
     const h = await saveBlob(new Blob([text], { type: 'application/json' }), name, 'schmishape document', '.schmishape');
+    if (desktop && !h) return;
+    if (desktop && !version) await desktop.setDocument(h.id);
     toast(`Saved ${h?.name ?? name}`);
   } catch (e) {
     toast(`The document couldn't be saved. ${(e as Error).message}`, 'error');
@@ -102,8 +114,10 @@ export async function saveWholeDocument(version?: { id: string; name: string }) 
 export async function openWholeDocument() {
   const f = await pickFile('.schmishape,.json', [{ description: 'schmishape document', accept: { 'application/json': ['.schmishape', '.json'] } }]);
   if (!f) return;
+  const picked = lastPicked;
   try {
     await openDocumentFile(await f.text(), f.name);
+    if (desktop) await desktop.setDocument(picked.id);
   } catch (e) {
     toast(`${f.name} couldn't be opened. ${(e as Error).message}`, 'error');
   }
@@ -112,13 +126,29 @@ export async function openWholeDocument() {
 export async function openFile() {
   lastPicked = null;
   const f = await pickFile('.coreshape,.schmishape,.json', [{ description: 'CoreShape or schmishape document', accept: { 'application/json': ['.coreshape', '.schmishape', '.json'] } }]);
-  if (!f) return;
+  if (f) await openGiven(f, lastPicked);
+}
+
+/** Files opened with the desktop app, as by a double-click, one after the other. */
+export function takeOpened() {
+  let last: Promise<unknown> = Promise.resolve();
+  return desktop?.onOpen((given) => {
+    const h = desktopHandle(given);
+    last = last.then(async () => openGiven(await h.getFile(), h)).catch((e) => toast(`${h.name} couldn't be opened. ${(e as Error).message}`, 'error'));
+  });
+}
+
+async function openGiven(f: File, handle: any) {
   try {
     const text = await f.text();
     // A whole document, not one Part Studio, opens in place of this one.
-    if (isDocumentFile(text)) return void (await openDocumentFile(text, f.name));
+    if (isDocumentFile(text)) {
+      await openDocumentFile(text, f.name);
+      if (desktop) await desktop.setDocument(handle.id);
+      return;
+    }
     await openInTab(text, f.name.replace(/\.[^.]+$/, ''));
-    if (lastPicked) handles.set(activeTabId(), lastPicked);
+    if (handle) handles.set(activeTabId(), handle);
   } catch (e) {
     toast(`${f.name} couldn't be opened. ${(e as Error).message}`, 'error');
   }
