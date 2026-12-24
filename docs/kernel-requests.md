@@ -5,6 +5,7 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
 ## Done
 
 - **Drawings:** where each view went, and a section that misses the part left off with a note (0f5817e, 2026-12-23).
+- **Offsets, shells and Extend:** a cut filled in, a boss left solid or a wrong length is now refused or right (9b8b6f7, 2026-12-24).
 - **Lofts:** a guide's sharp corner splits the faces there, where it used to be meshed without end (ccb63ae, 2026-12-04).
 
 ## Large imports

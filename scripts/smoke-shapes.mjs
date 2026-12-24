@@ -353,4 +353,82 @@ console.log('Lofts');
   await cancel();
 }
 
+console.log('Lofts between open curves along rails and to a point, and a thin one to a point');
+{
+  await t.fresh();
+  const arc = (r) => [{ id: 1, type: 'arc', center: [0, 0], radius: r, start: [r, 0], end: [-r, 0] }];
+  const rail = (side) => [{ id: 1, type: 'line', start: [20 * side, 0], end: [12 * side, 16] }];
+  const area = () => page.evaluate(() => window.schmishape.doc.solid?.area);
+  await add(sketch(arc(20)), 'Low');
+  await add(sketch(arc(12), { origin: [0, 0, 16] }), 'High');
+  await add(sketch(rail(1), FRONT), 'Right rail');
+  await add(sketch(rail(-1), FRONT), 'Left rail');
+  await add({ type: 'loft', sections: [1, 2], mode: 'surface' }, 'Loft');
+  await settle(300);
+  await iso();
+  await t.edit(5);
+  for (const id of [3, 4]) await page.$eval(`[data-field=guides] [data-sketch="${id}"]`, (e) => e.click());
+  await settle(300);
+  let s = await state();
+  const half = (Math.PI / 2) * (20 + 12) * Math.hypot(8, 16);
+  check('a surface goes between two curves along two rails', JSON.stringify(last(s).guides) === '[3,4]' && s.parts[0]?.sheet && near(await area(), half, 1e-4) && !(await error()), `${await area()}, half a cone is ${half} ${await error()}`);
+  await t.shot('loft-rails');
+  await t.accept();
+  await unchanged('a surface loft along rails');
+
+  await mutate('feature_edit', { id: 5, feature: { type: 'loft', sections: [1], to: [0, 0, 30], mode: 'surface' } });
+  s = await state();
+  const cone = (Math.PI / 2) * 20 * Math.hypot(20, 30);
+  check('an open curve goes to a point', !s.failed && near(await area(), cone, 1e-3), `${await area()}, half a cone is ${cone} ${s.steps.at(-1).error}`);
+  await unchanged('a surface loft to a point');
+
+  await t.fresh();
+  await add(sketch([circle(1, 0, 0, 10)]), 'Rim');
+  await add({ type: 'loft', sections: [1], to: [0, 0, 30], mode: 'new_body' }, 'Loft');
+  await settle(300);
+  await iso();
+  await t.edit(2);
+  await tick('thinOn');
+  s = await state();
+  const wall = (Math.PI / 3) * (100 * 30 - 64 * 24);
+  check('a thin loft goes to a point, as a cone in a cone', last(s).thin?.thickness === 2 && near(s.volume, wall, 1e-4) && !(await error()), `${s.volume}, by formula ${wall} ${await error()}`);
+  await t.accept();
+  await unchanged('a thin loft to a point');
+}
+
+console.log('A bite or a boss on a rim, under an offset and a shell');
+{
+  // A ball at the rim of an elliptical block. Offset out past it, the kernel used to fill the bite in without a word, and
+  // a shell used to leave the boss solid.
+  const R = 4, at = [14.4, 0, 25];
+  const ball = { regions: [{ outer: { type: 'path', start: [0, -R], moves: [{ arc_to: [0, R], center: [0, 0], ccw: true }, { line_to: [0, -R] }] } }] };
+  const build = async (mode) => {
+    await t.fresh();
+    await add({ type: 'sketch', regions: [{ outer: { type: 'ellipse', rx: 14.4, ry: 11.55 } }] }, 'Outline');
+    await add({ type: 'extrude', sketch: 1, length: 25 }, 'Block');
+    const block = (await state()).volume;
+    await add({ type: 'sketch', plane: { origin: at, z: [0, -1, 0], x: [1, 0, 0] }, ...ball }, 'Half disc');
+    await add({ type: 'revolve', sketch: 3, axis: { point: at, direction: [0, 0, 1] }, mode }, 'Ball');
+    return block;
+  };
+  await build('remove');
+  const bitten = (await state()).volume;
+  await add({ type: 'offset', distance: 1.7 }, 'Offset').catch(() => {});
+  let s = await state();
+  const said = s.steps.at(-1)?.error ?? '';
+  const row = await page.$eval('[data-feature="5"]', (e) => e.textContent).catch(() => '');
+  check('an offset that would fill the bite in is refused, saying where', /should still be there/.test(said) && /near \(/.test(said) && near(s.volume, bitten), `${s.volume} of ${bitten}: ${said}`);
+  check('and it stays in the list to be changed', /Offset/.test(row), row);
+  await t.shot('offset-refused');
+
+  const block = await build('add');
+  const boss = (await state()).volume - block;
+  await add({ type: 'shell', thickness: 2 }, 'Shell');
+  s = await state();
+  const shelled = s.volume;
+  await mutate('feature_delete', { id: 4 });
+  const plain = (await state()).volume;
+  check('a shell hollows the boss out too', !s.failed && shelled - plain < boss * 0.9 && shelled > plain, `the boss adds ${shelled - plain} to the wall, and is ${boss} solid`);
+}
+
 await t.done();

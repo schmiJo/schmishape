@@ -392,7 +392,7 @@ await open('break');
 check('its form starts with the middle third', (await page.$eval('[data-testid=break-from]', (e) => e.value)) === '66.7' && (await page.$eval('[data-testid=break-to]', (e) => e.value)) === '133.3');
 await type('break-to', '400');
 await add('break');
-check('one past the view is refused with the kernel\'s reason', !(await viewsNow())[0].breaks && /That break can't be made: it isn't between two places inside the view, which goes from 0 to 200/.test(await lastToast()), await lastToast());
+check('one past the view is refused with the kernel\'s reason', !(await viewsNow())[0].breaks && /That break can't be made: it isn't between two places inside the view, which goes from x = 0 to 200/.test(await lastToast()), await lastToast());
 await type('break-from', '40');
 await type('break-to', '160');
 was = JSON.stringify((await data()).drawing);
