@@ -3,6 +3,22 @@
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
+/**
+ * Waits until the kernel has nothing left to do and the view stands still, for as long as a loaded machine takes. A
+ * rebuild is several calls, so it has to be quiet for a moment and not just between two of them.
+ */
+export async function quiet(page) {
+  await page.evaluate(() => { window.__quietSince = 0; });
+  await page.waitForFunction(() => {
+    const s = window.schmishape, now = performance.now();
+    if (document.querySelector('.spinner') || s?.busy?.() || s?.view?.renderer?.camera?.anim) window.__quietSince = 0;
+    else window.__quietSince ||= now;
+    return !!window.__quietSince && now - window.__quietSince >= 100;
+  }, { timeout: 180000, polling: 25 });
+}
+/** Waits until the page has dealt with what was just done to it and drawn it. */
+export const drawn = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))));
+
 export async function open(suite) {
   const url = process.argv[2] ?? 'http://localhost:5183/';
   const out = process.argv[3] ?? `/tmp/schmishape-${suite}`;
@@ -21,7 +37,7 @@ export async function open(suite) {
   const failures = [];
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const settle = async (ms = 250) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(60); };
+  const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
   const mutate = (tool, args) => page.evaluate((t, a) => window.schmishape.mutate(t, a).then((r) => r.text), tool, args);
   const toScreen = (x, y, z = 0) => page.evaluate((p) => {
     const b = document.querySelector('[data-testid=viewport]').getBoundingClientRect();
@@ -33,6 +49,7 @@ export async function open(suite) {
     await wait(16);
     await page.mouse.down(options);
     await page.mouse.up(options);
+    await drawn(page);
     await wait(40);
   };
   const t = {

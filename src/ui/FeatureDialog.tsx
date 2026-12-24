@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
-import { removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogMissing, dialogName, editingId, hasLaterFeatures, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
-import { AXIS_CHOICES, newStep, SINGLE_KINDS, type FieldDef, type PathStep, type Section } from '../features/defs';
+import { clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogMissing, dialogName, editingId, hasLaterFeatures, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { AXIS_CHOICES, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
 import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
@@ -13,7 +13,7 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
   const key = props.field.key;
   const scrub = (e: PointerEvent) => {
     const start = Number(values[key]);
-    if (props.off || !Number.isFinite(start)) return;
+    if (props.off || !Number.isFinite(start) || String(values[key] ?? '').trim() === '') return;
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
@@ -39,12 +39,13 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
             data-field={key}
             aria-label={props.field.label}
             value={String(values[key] ?? '')}
+            placeholder={props.field.blank}
             disabled={props.off}
             spellcheck={false}
             autocomplete="off"
             onInput={(e) => {
               const text = e.currentTarget.value;
-              if (numberOr(text) !== '') setValue(key, text);
+              if (numberOr(text) !== '' || props.field.blank) setValue(key, text);
             }}
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -282,7 +283,7 @@ function PickField(props: { field: FieldDef }) {
     parts: 'Click parts in the view', vertex: 'Click an edge near its end', features: 'Click features in the list, or a face they made',
     plane: 'Click a plane or a flat face, in the view or the list', planes: `Click ${many}planes or flat faces`, point: 'Click a corner, a sketch point or the origin',
     points: `Click ${many}points: corners, sketch points or the origin`, line: 'Click an edge, a sketch line, or something round for its axis', edge: 'Click an edge in the view',
-    path: 'Click a sketch’s curves, or a part’s edges',
+    path: props.field.sketchOnly ? 'Click a sketch’s curves' : 'Click a sketch’s curves, or a part’s edges',
   }[kind as string] ?? '';
   // A box that takes a set number says how many are still wanted.
   const waiting = () => rows().length < (props.field.max ?? 1);
@@ -356,30 +357,66 @@ function AxisField(props: { field: FieldDef }) {
   );
 }
 
-/** A sweep's path: straight runs and bends, each carrying on from where the last one ends. */
-function StepsField(props: { field: FieldDef }) {
-  const key = props.field.key;
-  const steps = () => (values[key] ?? []) as PathStep[];
-  const change = (i: number, k: keyof PathStep, v: string) => setValueAt(key, i, k, v);
-  const input = (i: number, k: keyof PathStep, label: string, unit: string) => (
+/** One number in a row of a list, such as a bend's radius in a sweep's path. */
+function RowInput(props: { list: string; at: number; part: string; label: string; what: string; unit: string }) {
+  return (
     <label class="step-input">
-      <span>{label}</span>
+      <span>{props.label}</span>
       <input
-        aria-label={`${label}, step ${i + 1}`}
-        data-step={`${i}.${k}`}
-        value={String(steps()[i]?.[k] ?? '')}
+        aria-label={`${props.label}, ${props.what} ${props.at + 1}`}
+        data-step={`${props.at}.${props.part}`}
+        value={String(values[props.list]?.[props.at]?.[props.part] ?? '')}
         spellcheck={false}
         autocomplete="off"
-        onInput={(e) => { if (numberOr(e.currentTarget.value) !== '') change(i, k, e.currentTarget.value); }}
+        onInput={(e) => { if (numberOr(e.currentTarget.value) !== '') setValueAt(props.list, props.at, props.part, e.currentTarget.value); }}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Enter') void acceptDialog();
           if (e.key === 'Escape') void cancelDialog();
         }}
       />
-      <span class="unit">{unit}</span>
+      <span class="unit">{props.unit}</span>
     </label>
   );
+}
+
+/** Where a hole goes on a round face: the face, clicked where a hole should be, then how far along and round it each is. */
+function PlacesField(props: { field: FieldDef }) {
+  const key = props.field.key;
+  const places = () => (values[key] ?? []) as HolePlace[];
+  const rows = createMemo<PickRow[]>(() => {
+    if (!values.face) return [];
+    const f = pickBase()?.faces.find((x) => x.name === values.face || x.key === values.face);
+    return [{ name: faceWord(f?.surface ?? 'cylinder'), size: f?.radius ? `R ${fmtNum(f.radius)} mm` : '', remove: clearPlaces }];
+  });
+  const put = (next: HolePlace[]) => setValue(key, next.map((x) => ({ ...x })));
+  return (
+    <>
+      <PickBox field={{ ...props.field, hint: undefined }} prompt="Click a round face where a hole goes" rows={rows()} waiting={!values.face} clear={clearPlaces} />
+      <Show when={values.face}>
+        <div class="steps" data-testid="hole-places">
+          <For each={places()}>
+            {(_, i) => (
+              <div class="step-row">
+                <span class="step-kind">{`${i() + 1}.`}</span>
+                <RowInput list={key} at={i()} part="along" label="Along" what="hole" unit="mm" />
+                <RowInput list={key} at={i()} part="around" label="Around" what="hole" unit="°" />
+                <button class="pick-remove" aria-label={`Remove hole ${i() + 1}`} data-tip="Remove" onClick={() => put(places().filter((_, at) => at !== i()))}><Icon name="close" /></button>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={props.field.hint}><p class="field-hint">{props.field.hint}</p></Show>
+    </>
+  );
+}
+
+/** A sweep's path: straight runs and bends, each carrying on from where the last one ends. */
+function StepsField(props: { field: FieldDef }) {
+  const key = props.field.key;
+  const steps = () => (values[key] ?? []) as PathStep[];
+  const input = (i: number, k: keyof PathStep, label: string, unit: string) => <RowInput list={key} at={i} part={k} label={label} what="step" unit={unit} />;
   return (
     <div class="steps" data-testid="path-steps">
       <span class="field-label">{props.field.label}</span>
@@ -421,6 +458,7 @@ function FieldList(props: { fields: FieldDef[]; off?: boolean }) {
             <Match when={f.kind === 'regions'}><RegionField field={f} /></Match>
             <Match when={f.kind === 'sections'}><SectionsField field={f} /></Match>
             <Match when={f.kind === 'axis'}><AxisField field={f} /></Match>
+            <Match when={f.kind === 'places'}><PlacesField field={f} /></Match>
             <Match when={f.kind === 'steps'}><StepsField field={f} /></Match>
           </Switch>
         </Show>

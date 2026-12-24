@@ -1,5 +1,6 @@
 // Drives the real app in headless Chrome: start a sketch, draw, dimension, extrude, fillet, undo,
 // and read the numbers back from the UI. Usage: node scripts/smoke.mjs <url> <screenshot folder>
+import { drawn, quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -26,13 +27,13 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 250) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(60); };
+const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
 const docState = () => page.evaluate(() => {
   const d = window.schmishape.doc;
   return { features: d.features.map((f) => ({ id: f.id, name: f.name, type: f.type })), steps: d.steps.map((s) => ({ id: s.id, state: s.state, error: s.error })), solid: d.solid && { volume: d.solid.volume, valid: d.solid.valid, faces: d.solid.faces }, failed: d.failed, ms: d.ms };
 });
 const viewBox = () => page.$eval('[data-testid=viewport]', (e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
-const clickAt = async (x, y) => { await page.mouse.move(x, y); await wait(16); await page.mouse.down(); await page.mouse.up(); await wait(40); };
+const clickAt = async (x, y) => { await page.mouse.move(x, y); await wait(16); await page.mouse.down(); await page.mouse.up(); await drawn(page); await wait(40); };
 const cmd = (id) => page.$eval(`[data-command="${id}"]`, (e) => e.click());
 
 await page.goto(url, { waitUntil: 'load' });
@@ -81,7 +82,7 @@ const planeCount = () => page.evaluate(() => window.schmishape.view.renderer.pla
 check('the planes stay on screen while sketching', (await planeCount()) === 3, `${await planeCount()}`);
 await shot('02b-sketch-in-3d');
 await page.mouse.click(cx + 240, cy + 170, { button: 'right' });
-await page.waitForSelector('.menu [data-command="view.normal"]', { timeout: 3000 });
+await page.waitForSelector('.menu [data-command="view.normal"]', { timeout: 30000 });
 await shot('02c-sketch-context-menu');
 await page.$eval('.menu [data-command="view.normal"]', (e) => e.click());
 await wait(600);
@@ -106,7 +107,7 @@ await page.mouse.move(cx + 200, cy + 190, { steps: 3 });
 await wait(60);
 await shot('05a-dimension-preview');
 await clickAt(cx + 220, cy + 200);
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
 await page.keyboard.type('60');
 await page.keyboard.press('Enter');
@@ -251,7 +252,7 @@ const sketchOn = async (index) => {
   await page.$eval(`[data-plane="${index + 1}"]`, (e) => e.click());
   check(`selecting the ${['top', 'front', 'right'][index]} plane doesn’t start a sketch`, await page.evaluate(() => !window.schmishape.session()));
   await cmd('sketch');
-  await wait(650);
+  await settle(650);
 };
 const sketchData = () => page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.session().data)));
 const finish = async () => { await page.$eval('[data-testid=sketch-done]', (e) => e.click()); await settle(800); };
@@ -316,7 +317,7 @@ check('a circle goes in', !!circle && near(circle.radius, 10), JSON.stringify(ci
 await page.keyboard.press('d');
 await clickSketch(70, 20);
 await clickSketch(95, 40);
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
 await page.keyboard.type('12');
 await page.keyboard.press('Enter');
@@ -382,7 +383,7 @@ await shot('24-edit-sketch');
 await page.keyboard.press('d');
 await clickSketch(15, 0);
 await clickSketch(28, -8);
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
 await page.keyboard.type('5');
 await page.keyboard.press('Enter');
@@ -929,7 +930,7 @@ check('pulled away at a corner, it measures along the line', pv?.type === 'dista
 await shot('62-dimension-preview-along');
 pv = await previewAt(25, 55);
 { const [a, b] = await at2(25, 55); await clickAt(a, b); }
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 const shownValue = await page.$eval('[data-testid=dim-input]', (e) => e.value);
 check('placing it opens with the current value', near(Number(shownValue), 30), shownValue);
 await shot('63-dimension-editing');
@@ -959,7 +960,7 @@ await press('c');
 { await clickAt(cx0, cy0); const [a, b] = await at2(-30, -40); await clickAt(a, b); await wait(250); }
 await press('d');
 { const [a, b] = await at2(-30, -40); await page.mouse.move(a, b); await wait(30); await page.mouse.down(); const [c, d] = await at2(-15, -25); await page.mouse.move(c, d, { steps: 5 }); await wait(40); await page.mouse.up(); }
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 check('press, pull and release places it', (await page.$eval('[data-testid=dim-input]', (e) => e.value)) === '20', await page.$eval('[data-testid=dim-input]', (e) => e.value));
 await page.keyboard.press('Enter');
 await wait(250);
@@ -978,7 +979,7 @@ await press('m');
 const lines2 = await ses(`(s) => s.data.entities.filter((e) => e.type === 'line').map((e) => e.id)`);
 await press('d');
 { const [a, b] = await at2(12, 12); await clickAt(a, b); await wait(40); const [c, d] = await at2(12, -12); await clickAt(c, d); await wait(40); const [e, f] = await at2(30, 0); await page.mouse.move(e, f, { steps: 3 }); await wait(40); await shot('66-angle-preview'); await clickAt(e, f); }
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 const stored = await ses(`(s) => s.data.constraints.find((c) => c.type === 'angle')`);
 check('the angle between them is stored with its direction', near(stored.value, -90), JSON.stringify(stored));
 check('but it reads as 90', (await page.$eval('[data-testid=dim-input]', (e) => e.value)) === '90');
@@ -995,9 +996,8 @@ await shot('67-angle-placed');
 await press('v');
 await settle(120);
 const angleLabel = await ses(`(s) => { const l = s.labels.find((x) => x.key.startsWith('c') && s.data.constraints.find((c) => 'c' + c.id === x.key)?.type === 'angle'); return { x: l.x + l.w / 2, y: l.y + l.h / 2 }; }`);
-await clickAt(vp2.x + angleLabel.x, vp2.y + angleLabel.y);
-await clickAt(vp2.x + angleLabel.x, vp2.y + angleLabel.y);
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.mouse.click(vp2.x + angleLabel.x, vp2.y + angleLabel.y, { count: 2 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 check('double-clicking a dimension opens it', (await page.$eval('[data-testid=dim-input]', (e) => e.value)) === '90');
 await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
 await page.keyboard.type('-90');
@@ -1210,14 +1210,14 @@ await clickOn(40, 30);
 await wait(300);
 await press('d');
 await clickOn(20, 0); await clickOn(20, -12);
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 await page.keyboard.press('Enter'); await wait(200);
 await clickOn(40, 15); await clickOn(55, 15);
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 await page.keyboard.press('Enter'); await wait(250);
 await press('f', ['Shift']);
 await clickOn(40, 30);
-await page.waitForSelector('[data-testid=dim-input]', { timeout: 3000 });
+await page.waitForSelector('[data-testid=dim-input]', { timeout: 30000 });
 await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
 await page.keyboard.type('5');
 await page.keyboard.press('Enter');

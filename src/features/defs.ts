@@ -10,9 +10,9 @@ import type { V2 } from '../sketch/geometry';
 export type FieldKind =
   | 'expr' | 'segment' | 'tabs' | 'check' | 'group' | 'select' | 'sketch' | 'sketches' | 'steps'
   | 'edges' | 'faces' | 'face' | 'part' | 'parts' | 'vertex' | 'regions' | 'sections' | 'axis' | 'features'
-  | 'plane' | 'planes' | 'point' | 'points' | 'line' | 'edge' | 'path';
+  | 'plane' | 'planes' | 'point' | 'points' | 'line' | 'edge' | 'path' | 'places';
 /** Fields filled by clicking in the view. One at a time takes the clicks, as in Onshape. */
-export const PICK_KINDS = new Set<FieldKind>(['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'regions', 'sections', 'axis', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge', 'path']);
+export const PICK_KINDS = new Set<FieldKind>(['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'regions', 'sections', 'axis', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge', 'path', 'places']);
 /**
  * References the way the kernel names them wherever a feature takes one: a plane (Top, Front, Right, a plane feature or a
  * flat face), a point (the origin, a part's corner or a sketch's point), a line (a straight edge, a sketch's line or the
@@ -50,12 +50,14 @@ export interface FieldDef {
   max?: number;
   /** For a face: only its surface matters, a plane or an axis, so a name covering several pieces of it will do. */
   surface?: boolean;
-  /** For points: only a sketch's points, not the origin or a part's corners. */
+  /** For points or a path: only a sketch's, not the origin, or a part's corners or edges. */
   sketchOnly?: boolean;
   /** For faces: one whose name covers others too goes in by its own key, so a click never takes more than was clicked. */
   keyed?: boolean;
   /** For a group without a checkbox: it starts open when this says so, as when something in it is set. */
   opens?: (v: Values) => boolean;
+  /** For an expr: it can be left empty, and this says in the box what that means. */
+  blank?: string;
 }
 export type Values = Record<string, any>;
 
@@ -142,6 +144,30 @@ function withScope(def: FeatureDef): FeatureDef {
       delete json.bodies;
       if (!someParts(v)) return json;
       return v.scope?.length ? { ...json, bodies: [...v.scope] } : { ...json, mode: 'new_body' };
+    },
+  };
+}
+
+/**
+ * Saves back what a feature already said in its own words, such as a region that's all of its sketch, a size's spelling or
+ * a default written out, for whatever the dialog didn't change.
+ */
+function keepsWords(def: FeatureDef): FeatureDef {
+  return {
+    ...def,
+    read: (f) => ({ ...def.read(f), was: JSON.stringify(f) }),
+    make(v) {
+      const json = def.make(v);
+      if (!json || !v.was) return json;
+      const { id, name, suppressed, app, ...was } = JSON.parse(v.was);
+      const read = def.read({ ...was, id });
+      // With no part before it, the dialog shows Add as New.
+      if (!hasBase() && read.mode === 'add') read.mode = 'new_body';
+      const same = def.make(read);
+      if (!same) return json;
+      const text = (x: unknown) => JSON.stringify(x);
+      if (text(json) === text(same)) return was;
+      return Object.fromEntries(Object.entries(json).flatMap(([k, x]) => (text(x) !== text(same[k]) ? [[k, x]] : k in was ? [[k, was[k]]] : [])));
     },
   };
 }
@@ -398,6 +424,39 @@ export interface PathStep { kind: 'line' | 'bend'; length: string; radius: strin
 export const newStep = (kind: PathStep['kind']): PathStep => ({ kind, length: '30', radius: '20', degrees: '90', toward: '0' });
 const stepJson = (s: PathStep) => (s.kind === 'line' ? { line: num(s.length) } : { arc_radius: num(s.radius), degrees: num(s.degrees), toward_degrees: num(s.toward) });
 const readStep = (s: any): PathStep => ('line' in s ? { ...newStep('line'), length: str(s.line) } : { ...newStep('bend'), radius: str(s.arc_radius), degrees: str(s.degrees), toward: str(s.toward_degrees ?? 0) });
+
+/** How a sweep's profile turns along its path, as Onshape's Profile control and Twist. The kernel takes one of them. */
+const turning = (...kinds: string[]) => (v: Values) => kinds.includes(v.turn);
+const TURNING: FieldDef[] = [
+  {
+    key: 'turn', label: 'Profile control', kind: 'select',
+    options: [{ value: 'none', label: 'Follow the path' }, { value: 'keep', label: 'Keep profile orientation' }, { value: 'twist', label: 'Twist' }, { value: 'guide', label: 'Follow a guide sketch' }, { value: 'face', label: 'Keep to a face' }],
+  },
+  { key: 'twistBy', label: 'Twist by', kind: 'segment', when: turning('twist'), options: [{ value: 'degrees', label: 'Angle' }, { value: 'turns', label: 'Turns' }] },
+  { key: 'twistDegrees', label: 'Twist', kind: 'expr', unit: '°', scrub: 5, when: (v) => v.turn === 'twist' && v.twistBy !== 'turns' },
+  { key: 'twistTurns', label: 'Turns', kind: 'expr', scrub: 0.25, when: (v) => v.turn === 'twist' && v.twistBy === 'turns' },
+  { key: 'guidePick', label: 'Guide sketch', kind: 'path', sketchOnly: true, when: turning('guide'), hint: 'Smooth curves that start on the profile’s outline and run alongside the path. The profile turns and grows to keep to them.' },
+  { key: 'keepFace', label: 'Face to keep to', kind: 'face', when: turning('face'), hint: 'A face the path runs along. The profile keeps its angle to it.' },
+];
+const TURN_DEFAULTS = { turn: 'none', twistBy: 'degrees', twistDegrees: '90', twistTurns: '1', guidePick: [], keepFace: null };
+const turnMissing = (v: Values) => (v.turn === 'guide' && !v.guidePick?.length ? 'Click the guide sketch’s curves' : v.turn === 'face' && !v.keepFace ? 'Click the face to keep to' : null);
+function turnJson(v: Values) {
+  switch (v.turn) {
+    case 'keep': return { orientation: 'keep' };
+    case 'twist': return v.twistBy === 'turns' ? { twist_turns: num(v.twistTurns) } : { twist_degrees: num(v.twistDegrees) };
+    case 'guide': return { guide: v.guidePick[0].sketch };
+    case 'face': return { keep_to_face: v.keepFace };
+    default: return {};
+  }
+}
+function readTurn(f: any): Values {
+  if (f.orientation === 'keep') return { ...TURN_DEFAULTS, turn: 'keep' };
+  if (f.twist_degrees !== undefined) return { ...TURN_DEFAULTS, turn: 'twist', twistDegrees: str(f.twist_degrees) };
+  if (f.twist_turns !== undefined) return { ...TURN_DEFAULTS, turn: 'twist', twistBy: 'turns', twistTurns: str(f.twist_turns) };
+  if (f.guide !== undefined) return { ...TURN_DEFAULTS, turn: 'guide', guidePick: [{ sketch: f.guide }] };
+  if (f.keep_to_face !== undefined) return { ...TURN_DEFAULTS, turn: 'face', keepFace: f.keep_to_face };
+  return { ...TURN_DEFAULTS };
+}
 
 const readOther = (f: any, ...keys: string[]) => {
   const out = { ...(f.app ?? {}) };
@@ -1149,7 +1208,49 @@ const thinSketchChosen = (v: Values) => thinOn(v) && !picks(v).length && has(v.s
 
 /** The metric sizes the kernel's hole tables have. */
 export const HOLE_SIZES = ['M1.6', 'M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8', 'M10', 'M12', 'M14', 'M16', 'M20', 'M24', 'M30', 'M36'];
-const custom = (v: Values) => v.size === 'custom';
+/** Its inch sizes, each with the threads per inch of its coarse thread and its fine one, where there's one. */
+const INCH_SIZES: [string, string | null, string | null][] = [
+  ['#0', null, '80'], ['#1', '64', '72'], ['#2', '56', '64'], ['#3', '48', '56'], ['#4', '40', '48'], ['#5', '40', '44'], ['#6', '32', '40'], ['#8', '32', '36'],
+  ['#10', '24', '32'], ['#12', '24', '28'], ['1/4', '20', '28'], ['5/16', '18', '24'], ['3/8', '16', '24'], ['7/16', '14', '20'], ['1/2', '13', '20'],
+  ['9/16', '12', '18'], ['5/8', '11', '18'], ['3/4', '10', '16'], ['7/8', '9', '14'], ['1', '8', '12'], ['1 1/8', '7', '12'], ['1 1/4', '7', '12'],
+  ['1 3/8', '6', '12'], ['1 1/2', '6', '12'], ['1 3/4', '5', null], ['2', '4.5', null],
+];
+/** Its pipe threads: American taper, and Whitworth parallel for a gasket (G) or for sealing on the thread (Rp). */
+const PIPE_SIZES = [
+  ...['1/8', '1/4', '3/8', '1/2', '3/4', '1', '1 1/4', '1 1/2', '2', '2 1/2', '3', '3 1/2', '4'].map((x) => `${x} NPT`),
+  ...['1/8', '1/4', '3/8', '1/2', '5/8', '3/4', '7/8', '1', '1 1/4', '1 1/2', '1 3/4', '2'].map((x) => `G ${x}`),
+  ...['1/8', '1/4', '3/8', '1/2', '3/4', '1', '1 1/4', '1 1/2', '2'].map((x) => `Rp ${x}`),
+];
+const custom = (v: Values) => v.standard === 'custom';
+const sized = (v: Values) => !custom(v);
+const inchRow = (v: Values) => INCH_SIZES.find(([name]) => name === v.inchSize);
+/** An inch size with only one thread has that one, whatever was chosen for another. */
+const bothThreads = (v: Values) => !!inchRow(v)?.[1] && !!inchRow(v)?.[2];
+const inchThread = (v: Values) => (bothThreads(v) ? v.inchThread : inchRow(v)?.[1] ? 'UNC' : 'UNF');
+/** A pipe thread is only for a tapped hole. */
+const tappedHole = (v: Values) => v.standard === 'pipe' || (sized(v) && !!v.tapped);
+
+/** The size as the kernel names it: an inch one with its thread if it's tapped. */
+function sizeJson(v: Values): string {
+  if (v.standard === 'pipe') return v.pipeSize;
+  if (v.standard !== 'inch') return v.size;
+  const thread = inchThread(v);
+  return v.tapped ? `${v.inchSize}-${inchRow(v)?.[thread === 'UNF' ? 2 : 1]} ${thread}` : v.inchSize;
+}
+
+/** A size in any of the ways the kernel reads one, such as "1/4-28", "1-1/4 UNC" or "1/4-18 NPT". */
+function readSize(text: string): Values {
+  const t = text.trim().toUpperCase();
+  const npt = /^(\d+(?:[ -]\d+\/\d+|\/\d+)?)(?:\s*-\s*[\d. /]+)?\s*NPT$/.exec(t);
+  if (npt) return { standard: 'pipe', pipeSize: `${npt[1].replace('-', ' ')} NPT` };
+  const pipe = /^(G|RP)\s*(\d.*)$/.exec(t);
+  if (pipe) return { standard: 'pipe', pipeSize: `${pipe[1] === 'G' ? 'G' : 'Rp'} ${pipe[2].replace('-', ' ')}` };
+  const inch = /^(#?\d+(?:[ -]\d+\/\d+|\/\d+)?)(?:\s*-\s*([\d.]+))?.*?(UNC|UNF)?$/.exec(t);
+  if (!inch) return { standard: 'metric', size: t };
+  const inchSize = inch[1].replace('-', ' ');
+  return { standard: 'inch', inchSize, inchThread: inch[3] ?? (inch[2] && INCH_SIZES.find(([name]) => name === inchSize)?.[2] === inch[2] ? 'UNF' : 'UNC') };
+}
+
 /**
  * A point of a sketch, as a hole takes one: a point entity's id, or a curve's end or centre such as "9.center". Or a
  * place on a plane, which a file or an AI can give by its coordinates.
@@ -1163,12 +1264,23 @@ function sketchPointsOf(sketch: number | null): HolePoint[] {
 }
 
 const HOLE_DEFAULTS = {
-  style: 'simple', sketch: null as number | null, at: [] as HolePoint[], size: 'M6', fit: 'normal', tapped: false, diameter: '6', cboreDiameter: '11', cboreDepth: '6',
-  csinkDiameter: '13', csinkAngle: '90', end: 'blind', depth: '10', flat: false, opposite: false, fromSketch: false, bodies: [] as string[],
+  style: 'simple', on: 'sketch', sketch: null as number | null, at: [] as HolePoint[], face: null as string | null, places: [] as HolePlace[],
+  standard: 'metric', size: 'M6', inchSize: '1/4', inchThread: 'UNC', pipeSize: '1/4 NPT', fit: 'normal', tapped: false, pitch: '', threadDepth: '',
+  diameter: '6', cboreDiameter: '11', cboreDepth: '6', csinkDiameter: '13', csinkAngle: '90', spotDepth: '', cdrillDiameter: '11', cdrillDepth: '5', cdrillAngle: '118',
+  ownDiameter: '', ownCboreDiameter: '', ownCboreDepth: '', ownCsinkDiameter: '', ownCsinkAngle: '',
+  end: 'blind', endFace: null, endPart: null, endVertex: null, depth: '10', flat: false, tipAngle: '118', opposite: false, fromSketch: false, bodies: [] as string[],
+};
+/** A place on a round face: how far along its axis, and how many degrees round it, as the kernel counts them. */
+export interface HolePlace { along: string; around: string }
+const onFace = (v: Values) => v.on === 'face';
+/** A dimension typed for a custom hole, or for a sized one left empty to come from the size's table. */
+const holeDim = (field: FieldDef, own: string, style?: string[]): FieldDef[] => {
+  const fits = (v: Values) => !style || style.includes(v.style);
+  return [{ ...field, when: (v) => custom(v) && fits(v) }, { ...field, key: own, blank: 'Standard', when: (v) => sized(v) && fits(v) }];
 };
 /**
- * Onshape's Hole: a hole at each point of a sketch, cut from the parts it reaches. A metric size fills in the
- * clearance, tap drill, counterbore and countersink from the kernel's tables; Custom takes the sizes typed.
+ * Onshape's Hole: a hole at each point of a sketch, or at places on a round face, cut from the parts it reaches. A size
+ * fills in the clearance, tap drill, counterbore and countersink from the kernel's tables; Custom takes the sizes typed.
  */
 const HOLE_DEF: FeatureDef = {
   id: 'hole',
@@ -1178,26 +1290,43 @@ const HOLE_DEF: FeatureDef = {
   needsBody: true,
   startPick: 'at',
   fields: [
-    { key: 'style', label: 'Style', kind: 'tabs', options: [{ value: 'simple', label: 'Simple' }, { value: 'counterbore', label: 'Counterbore' }, { value: 'countersink', label: 'Countersink' }] },
-    { key: 'at', label: 'Sketch points', kind: 'points', sketchOnly: true, hint: 'Click points of one sketch: points, circle centres or line ends. A hole goes in at each, against the sketch’s normal.' },
-    { key: 'size', label: 'Size', kind: 'select', options: [...HOLE_SIZES.map((x) => ({ value: x, label: x })), { value: 'custom', label: 'Custom' }] },
-    { key: 'tapped', label: 'Tapped', kind: 'check', when: (v) => !custom(v), hint: 'Drilled at the tap drill. The thread is noted, not modelled.' },
-    { key: 'fit', label: 'Fit', kind: 'segment', when: (v) => !custom(v) && !v.tapped, options: [{ value: 'close', label: 'Close' }, { value: 'normal', label: 'Normal' }, { value: 'loose', label: 'Loose' }] },
-    { ...dim('diameter', 'Hole diameter'), when: custom },
-    { ...dim('cboreDiameter', 'Counterbore diameter'), when: (v) => custom(v) && v.style === 'counterbore' },
-    { ...dim('cboreDepth', 'Counterbore depth'), when: (v) => custom(v) && v.style === 'counterbore' },
-    { ...dim('csinkDiameter', 'Countersink diameter'), when: (v) => custom(v) && v.style === 'countersink' },
-    { ...angle('csinkAngle', 'Countersink angle'), when: (v) => custom(v) && v.style === 'countersink' },
+    { key: 'style', label: 'Style', kind: 'select', options: [{ value: 'simple', label: 'Simple' }, { value: 'counterbore', label: 'Counterbore' }, { value: 'countersink', label: 'Countersink' }, { value: 'spot_face', label: 'Spot face' }, { value: 'counterdrill', label: 'Counterdrill' }] },
+    { key: 'on', label: 'Holes at', kind: 'segment', options: [{ value: 'sketch', label: 'Sketch points' }, { value: 'face', label: 'Round face' }] },
+    { key: 'places', label: 'Places on a round face', kind: 'places', when: onFace, hint: 'Along its axis and round it. Each hole goes in square to the face.' },
+    { key: 'at', label: 'Sketch points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Click points of one sketch: points, circle centres or line ends. A hole goes in at each, against the sketch’s normal.' },
+    { key: 'standard', label: 'Standard', kind: 'segment', options: [{ value: 'metric', label: 'Metric' }, { value: 'inch', label: 'Inch' }, { value: 'pipe', label: 'Pipe' }, { value: 'custom', label: 'Custom' }] },
+    { key: 'size', label: 'Size', kind: 'select', when: (v) => v.standard === 'metric', options: HOLE_SIZES.map((x) => ({ value: x, label: x })) },
+    { key: 'inchSize', label: 'Size', kind: 'select', when: (v) => v.standard === 'inch', options: INCH_SIZES.map(([x]) => ({ value: x, label: x.startsWith('#') ? x : `${x} in` })) },
+    { key: 'pipeSize', label: 'Size', kind: 'select', when: (v) => v.standard === 'pipe', options: PIPE_SIZES.map((x) => ({ value: x, label: x })) },
+    { key: 'tapped', label: 'Tapped', kind: 'check', when: (v) => v.standard === 'metric' || v.standard === 'inch', hint: 'Drilled at the tap drill. The thread is noted, not modelled.' },
+    { key: 'inchThread', label: 'Thread', kind: 'segment', when: (v) => v.standard === 'inch' && !!v.tapped && bothThreads(v), options: [{ value: 'UNC', label: 'UNC, coarse' }, { value: 'UNF', label: 'UNF, fine' }] },
+    { ...dim('pitch', 'Pitch'), scrub: 0.05, blank: 'Coarse', when: (v) => v.standard === 'metric' && !!v.tapped },
+    { ...dim('threadDepth', 'Thread depth'), blank: 'As deep as the hole', when: tappedHole },
+    { key: 'fit', label: 'Fit', kind: 'segment', when: (v) => sized(v) && !tappedHole(v), options: [{ value: 'close', label: 'Close' }, { value: 'normal', label: 'Normal' }, { value: 'loose', label: 'Loose' }] },
+    ...holeDim(dim('diameter', 'Hole diameter'), 'ownDiameter'),
+    ...holeDim(dim('cboreDiameter', 'Counterbore diameter'), 'ownCboreDiameter', ['counterbore']),
+    ...holeDim(dim('cboreDepth', 'Counterbore depth'), 'ownCboreDepth', ['counterbore']),
+    ...holeDim(dim('csinkDiameter', 'Countersink diameter'), 'ownCsinkDiameter', ['countersink']),
+    ...holeDim(angle('csinkAngle', 'Countersink angle'), 'ownCsinkAngle', ['countersink']),
+    ...holeDim(dim('cboreDiameter', 'Spot face diameter'), 'ownCboreDiameter', ['spot_face']),
+    { ...dim('spotDepth', 'Spot face depth'), blank: 'Until it’s flat', when: (v) => v.style === 'spot_face' },
+    { ...dim('cdrillDiameter', 'Counterdrill diameter'), when: (v) => v.style === 'counterdrill' },
+    { ...dim('cdrillDepth', 'Counterdrill depth'), when: (v) => v.style === 'counterdrill' },
+    { ...angle('cdrillAngle', 'Counterdrill angle'), when: (v) => v.style === 'counterdrill' },
     {
       key: 'end',
       label: 'Termination',
       kind: 'select',
-      options: [{ value: 'blind', label: 'Blind' }, { value: 'up_to_next', label: 'Up to next' }, { value: 'through_all', label: 'Through all' }],
+      options: END_TYPES,
       flip: { key: 'opposite', label: 'Flip direction' },
     },
+    { key: 'endFace', label: 'Up to face', kind: 'face', takesPlanes: true, when: (v) => v.end === 'up_to_face' },
+    { key: 'endPart', label: 'Up to part', kind: 'part', when: (v) => v.end === 'up_to_part' },
+    { key: 'endVertex', label: 'Up to vertex', kind: 'vertex', when: (v) => v.end === 'up_to_vertex' },
     { ...dim('depth', 'Depth'), when: (v) => v.end === 'blind' },
+    { ...angle('tipAngle', 'Drill point'), when: (v) => v.end === 'blind' && !v.flat },
     { key: 'flat', label: 'Flat bottom', kind: 'check', when: (v) => v.end === 'blind' },
-    { key: 'fromSketch', label: 'Start from sketch plane', kind: 'check' },
+    { key: 'fromSketch', label: 'Start from sketch plane', kind: 'check', when: (v) => !onFace(v) },
     { key: 'bodies', label: 'Parts to cut', kind: 'parts', hint: 'None picked means every part it reaches.' },
   ],
   defaults: () => {
@@ -1205,49 +1334,69 @@ const HOLE_DEF: FeatureDef = {
     return { ...HOLE_DEFAULTS, sketch, at: sketchPointsOf(sketch) };
   },
   missing: (v) => {
+    const stop = endJson(v) === null ? `Click ${v.end === 'up_to_vertex' ? 'near the end of an edge' : v.end === 'up_to_part' ? 'a part' : 'a face or a plane'} to stop at` : null;
+    if (onFace(v)) return !v.face ? 'Click a round face where the holes go' : v.places.length ? stop : 'Add a place on the face';
     const at = (v.at ?? []) as HolePoint[];
     if (!at.length) return 'Click the sketch points to drill at';
-    if (new Set(at.map(holeOn)).size === 1) return null;
+    if (new Set(at.map(holeOn)).size === 1) return stop;
     return at.some((p) => p.plane !== undefined) ? 'These points aren’t all in the same place. Remove the typed ones, or the sketch’s.' : 'A hole takes the points of one sketch. Remove the others, or add a hole for each sketch.';
   },
   make(v) {
     if (this.missing!(v)) return null;
-    const at = v.at as HolePoint[];
-    const sketch = at[0].sketch;
+    const at = (onFace(v) ? [] : v.at) as HolePoint[];
+    const sketch = at[0]?.sketch;
     const out: any = { type: 'hole', style: v.style };
     // Every point of the sketch is the sketch by itself, so points drawn later get holes too, and none renumber.
     const all = sketchPointsOf(sketch ?? null).map((p) => p.point);
     const names = at.map((p) => p.point);
-    if (sketch === undefined) Object.assign(out, { plane: at[0].plane, points: at.map((p) => p.at) });
+    if (onFace(v)) Object.assign(out, { face: v.face, points: (v.places as HolePlace[]).map((p) => [num(p.along), num(p.around)]) });
+    else if (sketch === undefined) Object.assign(out, { plane: at[0].plane, points: at.map((p) => p.at) });
     else out.sketch = sketch;
     if (sketch !== undefined && !(names.length === all.length && all.every((n) => names.includes(n)))) out.points = names;
-    if (custom(v)) {
-      out.diameter = num(v.diameter);
-      if (v.style === 'counterbore') Object.assign(out, { cbore_diameter: num(v.cboreDiameter), cbore_depth: num(v.cboreDepth) });
-      if (v.style === 'countersink') Object.assign(out, { csink_diameter: num(v.csinkDiameter), csink_angle: num(v.csinkAngle) });
-    } else {
-      out.size = v.size;
-      if (v.tapped) out.tapped = true;
-      else out.fit = v.fit;
+    // One left empty is the kernel's to say, from the size's table or from the face.
+    const say = (list: [string, string][]) => { for (const [key, from] of list) if (str(v[from]).trim() !== '') out[key] = num(v[from]); };
+    const own = (key: string) => (custom(v) ? key : `own${key[0].toUpperCase()}${key.slice(1)}`);
+    if (sized(v)) {
+      out.size = sizeJson(v);
+      out.fit = v.fit;
+      if (tappedHole(v)) {
+        const thread: any = {};
+        if (v.standard === 'metric' && str(v.pitch).trim() !== '') thread.pitch = num(v.pitch);
+        if (str(v.threadDepth).trim() !== '') thread.depth = num(v.threadDepth);
+        out.tapped = Object.keys(thread).length ? thread : true;
+      }
     }
-    out.end = v.end;
+    say([['diameter', own('diameter')]]);
+    if (v.style === 'counterbore') say([['cbore_diameter', own('cboreDiameter')], ['cbore_depth', own('cboreDepth')]]);
+    if (v.style === 'countersink') say([['csink_diameter', own('csinkDiameter')], ['csink_angle', own('csinkAngle')]]);
+    if (v.style === 'spot_face') say([['cbore_diameter', own('cboreDiameter')], ['cbore_depth', 'spotDepth']]);
+    if (v.style === 'counterdrill') say([['cbore_diameter', 'cdrillDiameter'], ['cbore_depth', 'cdrillDepth'], ['csink_angle', 'cdrillAngle']]);
+    out.end = endJson(v);
     if (v.end === 'blind') {
       out.depth = num(v.depth);
       if (v.flat) out.tip_angle = 180;
+      else if (num(v.tipAngle) !== 118) out.tip_angle = num(v.tipAngle);
     }
     if (v.opposite) out.opposite = true;
-    if (v.fromSketch) out.from_sketch = true;
+    if (v.fromSketch && !onFace(v)) out.from_sketch = true;
     if (v.bodies?.length) out.bodies = [...v.bodies];
     return out;
   },
   read(f) {
     const at: HolePoint[] = f.plane !== undefined && f.plane !== null && Array.isArray(f.points) ? f.points.map((p: unknown[]) => ({ plane: f.plane, at: p }))
-      : Array.isArray(f.points) ? f.points.map((p: unknown) => ({ sketch: f.sketch, point: String(p) })) : sketchPointsOf(f.sketch ?? null);
-    const v: Values = { ...HOLE_DEFAULTS, sketch: f.sketch ?? null, at, style: f.style ?? 'simple', end: f.end ?? 'blind', opposite: !!f.opposite, fromSketch: !!f.from_sketch, bodies: f.bodies ?? [] };
-    if (f.size) Object.assign(v, { size: f.size, tapped: !!f.tapped, fit: f.fit ?? 'normal' });
-    else v.size = 'custom';
-    for (const [k, key] of [['diameter', 'diameter'], ['cboreDiameter', 'cbore_diameter'], ['cboreDepth', 'cbore_depth'], ['csinkDiameter', 'csink_diameter'], ['csinkAngle', 'csink_angle'], ['depth', 'depth']]) if (has(f[key])) v[k] = str(f[key]);
+      : f.face ? [] : Array.isArray(f.points) ? f.points.map((p: unknown) => ({ sketch: f.sketch, point: String(p) })) : sketchPointsOf(f.sketch ?? null);
+    const v: Values = { ...HOLE_DEFAULTS, sketch: f.sketch ?? null, at, style: f.style ?? 'simple', opposite: !!f.opposite, fromSketch: !!f.from_sketch, bodies: f.bodies ?? [] };
+    Object.assign(v, { end: typeof f.end === 'string' ? f.end : f.end?.type ?? 'blind', endFace: f.end?.face ?? null, endPart: f.end?.part ?? null, endVertex: f.end?.vertex ?? null });
+    if (f.face) Object.assign(v, { on: 'face', face: f.face, places: (f.points ?? []).map((p: unknown[]): HolePlace => ({ along: str(p[0]), around: str(p[1]) })) });
+    if (f.size) Object.assign(v, readSize(f.size), { tapped: !!f.tapped, pitch: str(f.tapped?.pitch), threadDepth: str(f.tapped?.depth) });
+    else v.standard = 'custom';
+    v.fit = f.fit ?? 'normal';
+    const dims = f.size ? [['ownDiameter', 'diameter'], ['ownCboreDiameter', 'cbore_diameter'], ['ownCboreDepth', 'cbore_depth'], ['ownCsinkDiameter', 'csink_diameter'], ['ownCsinkAngle', 'csink_angle']]
+      : [['diameter', 'diameter'], ['cboreDiameter', 'cbore_diameter'], ['cboreDepth', 'cbore_depth'], ['csinkDiameter', 'csink_diameter'], ['csinkAngle', 'csink_angle']];
+    const top = f.style === 'counterdrill' ? [['cdrillDiameter', 'cbore_diameter'], ['cdrillDepth', 'cbore_depth'], ['cdrillAngle', 'csink_angle']] : f.style === 'spot_face' ? [['spotDepth', 'cbore_depth']] : [];
+    for (const [k, key] of [...dims, ...top, ['depth', 'depth']]) if (has(f[key])) v[k] = str(f[key]);
     v.flat = Number(f.tip_angle) === 180;
+    if (has(f.tip_angle) && !v.flat) v.tipAngle = str(f.tip_angle);
     return v;
   },
 };
@@ -1412,18 +1561,19 @@ export const DEFS: FeatureDef[] = ([
       CREATION,
       MODE,
       { key: 'sketch', label: 'Profile', kind: 'sketch' },
-      { key: 'pathPick', label: 'Sweep path', kind: 'path', when: (v) => v.pathBy !== 'steps', hint: 'A sketch’s curves, or a part’s edges, end to end. The profile has to be square to the path where it starts.' },
+      { key: 'pathPick', label: 'Sweep path', kind: 'path', when: (v) => v.pathBy !== 'steps', hint: 'A sketch’s curves, or a part’s edges, end to end: lines, arcs, splines and corners. It starts in the profile’s plane.' },
       { key: 'path', label: 'Path', kind: 'steps', when: (v) => v.pathBy === 'steps', hint: 'The path starts at the sketch, heading straight out of it, and each step carries on from the last.' },
+      ...TURNING,
       THIN,
     ],
     // The profile is a closed outline, and the path is usually the open sketch drawn for it.
-    defaults: () => ({ sketch: lastSketchId(true) ?? lastSketchId(), pathBy: 'curves', pathPick: [], path: [newStep('line'), newStep('bend')], mode: 'add', body: 'solid', ...THIN_DEFAULTS }),
-    missing: (v) => (!has(v.sketch) ? 'Choose a sketch' : v.pathBy === 'steps' ? (!v.path?.length ? 'Add a step to the path' : null) : !v.pathPick?.length ? 'Click the path: a sketch’s curves or a part’s edges' : null),
+    defaults: () => ({ sketch: lastSketchId(true) ?? lastSketchId(), pathBy: 'curves', pathPick: [], path: [newStep('line'), newStep('bend')], ...TURN_DEFAULTS, mode: 'add', body: 'solid', ...THIN_DEFAULTS }),
+    missing: (v) => (!has(v.sketch) ? 'Choose a sketch' : v.pathBy === 'steps' ? (!v.path?.length ? 'Add a step to the path' : null) : !v.pathPick?.length ? 'Click the path: a sketch’s curves or a part’s edges' : turnMissing(v)),
     make(v) {
       if (this.missing!(v)) return null;
-      return { type: 'sweep', sketch: Number(v.sketch), path: v.pathBy === 'steps' ? (v.path as PathStep[]).map(stepJson) : pathJson(v.pathPick), mode: modeOf(v), ...thinJson(v) };
+      return { type: 'sweep', sketch: Number(v.sketch), path: v.pathBy === 'steps' ? (v.path as PathStep[]).map(stepJson) : pathJson(v.pathPick), ...turnJson(v), mode: modeOf(v), ...thinJson(v) };
     },
-    read: (f) => ({ sketch: f.sketch, ...readPath(f.path), ...readMode(f), ...readThin(f) }),
+    read: (f) => ({ sketch: f.sketch, ...readPath(f.path), ...readTurn(f), ...readMode(f), ...readThin(f) }),
   },
   {
     id: 'helix',
@@ -1530,13 +1680,13 @@ export const DEFS: FeatureDef[] = ([
     fields: [
       CREATION,
       MODE,
-      { key: 'sections', label: 'Profiles', kind: 'sections', hint: 'In the order the loft passes through them: regions in the view, or sketches in the list.' },
+      { key: 'sections', label: 'Profiles', kind: 'sections', hint: 'In the order the loft passes through them: regions in the view, or sketches in the list. A surface or a thin wall can go between open curves.' },
       { key: 'closed', label: 'Closed loft', kind: 'check', hint: 'Goes on from the last profile back round to the first, as a ring, with no ends. Three profiles or more.' },
       { key: 'startPoint', label: 'Start at a point', kind: 'check', when: (v) => !v.closed },
       { key: 'from', label: 'Start point', kind: 'point', when: (v) => !v.closed && v.startPoint, hint: 'Before the first profile, as a cone starts at its tip: a sketch point, a part’s corner or the origin.' },
       { key: 'endPoint', label: 'End at a point', kind: 'check', when: (v) => !v.closed },
       { key: 'to', label: 'End point', kind: 'point', when: (v) => !v.closed && v.endPoint, hint: 'After the last profile.' },
-      { key: 'guides', label: 'Guides', kind: 'sketches', when: (v) => !v.closed, hint: 'Sketches of open curves, each running through every profile and any point. The sides follow them.' },
+      { key: 'guides', label: 'Guides', kind: 'sketches', hint: 'Sketches of curves, each running through every profile and any point, or all the way round a closed loft. The sides follow them.' },
       { key: 'start', label: 'Start', kind: 'segment', options: loftEnds('startPoint'), when: (v) => !v.closed },
       { key: 'startPull', label: 'Start pull', kind: 'expr', scrub: 0.1, when: (v) => !v.closed && v.start !== 'free', hint: 'How hard the end pulls: at 1, as fast as going straight from end to end.' },
       { key: 'end', label: 'End', kind: 'segment', options: loftEnds('endPoint'), when: (v) => !v.closed },
@@ -1559,10 +1709,10 @@ export const DEFS: FeatureDef[] = ([
     make(v) {
       if (this.missing!(v)) return null;
       const out: any = { type: 'loft', sections: (v.sections as Section[]).map(sectionJson), mode: modeOf(v), ...thinJson(v) };
+      if (v.guides?.length) out.guides = v.guides;
       if (v.closed) return { ...out, closed: true };
       if (v.startPoint) out.from = v.from;
       if (v.endPoint) out.to = v.to;
-      if (v.guides?.length) out.guides = v.guides;
       // A pull of 1 is the kernel's own, so it's left out.
       const end = (kind: string, pull: string) => { const n = num(pull); return n === 1 ? kind : { [kind]: n }; };
       if (v.start !== 'free') out.start = end(v.start, v.startPull);
@@ -1870,7 +2020,7 @@ export const DEFS: FeatureDef[] = ([
   keeping(BEND_DEF, [['sketch', 'bodies']]),
   keeping(JOIN_DEF),
   keeping(RIP_DEF, [['sketch', 'bodies']]),
-] as FeatureDef[]).map((d) => (d.fields.includes(MODE) ? withScope(d) : d));
+] as FeatureDef[]).map((d) => (['sweep', 'loft', 'hole'].includes(d.id) ? keepsWords(d) : d)).map((d) => (d.fields.includes(MODE) ? withScope(d) : d));
 
 export const defById = (id: string) => DEFS.find((d) => d.id === id);
 

@@ -1,7 +1,7 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { fitView, setView } from '../commands';
 import { covered } from './layout';
-import { activeDef, setValue, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
+import { activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
@@ -487,7 +487,7 @@ export function Viewport() {
   const [hoverRef, setHoverRef] = createSignal<{ point?: V3; line?: [V3, V3]; lines?: [V3, V3][] } | null>(null);
   // A used sketch stays on show while it's chosen in a dialog, or one of its regions, points or lines is, or while one of
   // its regions is selected.
-  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [values.sketch, ...regionPicksShown().map((p) => p.sketch), ...sketchesIn({ ...values })] : [selectedRegions()?.sketch]);
+  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch]);
   let renderer!: Renderer;
   let labels: { name: string; plane: Plane; half: number; anyCorner?: boolean }[] = [];
   let marks: Marks | null = null;
@@ -637,6 +637,8 @@ export function Viewport() {
           });
           // Those a file or an AI asked for by a rule, such as every edge of a face.
           if (found.size < chosen.size) for (const x of list) if (!found.has(canonical(x)) && !(x && typeof x.sketch === 'number')) for (const i of edgesPicked(x, base.edges)) edges.set(i, 2);
+        } else if (kind === 'places') {
+          base.faces.forEach((f, i) => { if (f.name === values.face || f.key === values.face) faces.set(i, 2); });
         } else if (kind === 'part' || kind === 'parts') {
           for (const p of base.mesh.parts) if (list.includes(p.name)) p.faces.forEach((i) => faces.set(i, 2));
         } else if (kind === 'features') {
@@ -670,7 +672,7 @@ export function Viewport() {
       // for a point, which is marked on its own, or a face with no axis for a line.
       const kindNow = pickKind();
       const pointing = kindNow === 'point' || kindNow === 'points';
-      const faceOff = (i: number) => !!base && ((kindNow === 'regions' && (!regionsTakeFaces() || !flatFace(base, i))) || ((kindNow === 'plane' || kindNow === 'planes') && !flatFace(base, i)) || pointing || (kindNow === 'line' && !base.faces[i]?.axis));
+      const faceOff = (i: number) => !!base && ((kindNow === 'regions' && (!regionsTakeFaces() || !flatFace(base, i))) || ((kindNow === 'plane' || kindNow === 'planes') && !flatFace(base, i)) || pointing || (kindNow === 'line' && !base.faces[i]?.axis) || (kindNow === 'places' && base.faces[i]?.surface !== 'cylinder'));
       const edgeOff = (i: number) => !!base && (pointing || (kindNow === 'line' && !['line', 'circle', 'ellipse'].includes(base.edges[i]?.curve)));
       if (hit?.kind === 'face' && !faces.has(hit.id) && !faceOff(hit.id)) faces.set(hit.id, 1);
       if (hit?.kind === 'edge' && !edges.has(hit.id) && !edgeOff(hit.id)) edges.set(hit.id, 1);
@@ -723,9 +725,9 @@ export function Viewport() {
       const key = pickKey();
       const hover = hoverRef();
       doc.planes;
-      if (activeDef() && key && kind === 'path') {
-        // A sketch picked as a path is drawn whole, as the curves it gives.
-        const list = [values[key]].flat().filter((x: any) => x && typeof x.sketch === 'number');
+      if (activeDef() && key && (kind === 'path' || kind === 'sections')) {
+        // A sketch picked as a path is drawn whole, as the curves it gives, and so is a loft's profile of open curves.
+        const list = [values[key]].flat().filter((x: any) => x && typeof x.sketch === 'number' && (kind === 'path' || openSketch(x.sketch)));
         const segs = list.flatMap((x: any) => {
           const f = doc.features.find((y) => y.id === x.sketch);
           return f ? sketchCurveSegments(f).map((g) => [g.a, g.b] as [V3, V3]) : [];
@@ -1158,6 +1160,26 @@ export function Viewport() {
     return best === null ? null : { sketch: best, lines: all.get(best)! };
   };
 
+  /** A sketch with nothing closed in it, whose curves are what a surface or thin loft goes between. */
+  const openSketch = (id: number) => !sketchRegions().get(id)?.length;
+  /** The open curves under the pointer, as a loft's profile. */
+  const openProfileAt = (x: number, y: number) => {
+    const spot = pathSpotAt(x, y);
+    return spot && openSketch(spot.sketch) ? spot : null;
+  };
+
+  /** Where the pointer is on a round face, as a hole on it takes a place: along the axis, and degrees round it. */
+  const placeAt = (hit: PickHit | null, x: number, y: number): { face: string; along: number; around: number } | null => {
+    const base = pickBase();
+    const f = hit?.kind === 'face' ? base?.faces[hit.id] : null;
+    const at = base && f?.surface === 'cylinder' && f.axis?.zero ? surfaceHit(base.mesh, renderer, x, y)?.point : null;
+    const face = at && base && hit ? surfaceRef(base, hit.id) : null;
+    if (!at || !face || !f?.axis?.zero) return null;
+    const { point, direction, zero } = f.axis;
+    const off = sub(at, point);
+    return { face, along: Math.round(dot(off, direction) * 10) / 10, around: Math.round((Math.atan2(dot(off, cross(direction, zero)), dot(off, zero)) * 180) / Math.PI) };
+  };
+
   /** A plane or flat face under the pointer, as a box taking planes names it. */
   const planeRefAt = (hit: PickHit | null): unknown => {
     if (hit?.kind === 'plane') return refOfPlaneQuad(hit.id);
@@ -1195,13 +1217,20 @@ export function Viewport() {
     if (activeDef() && kind === 'path') {
       const spot = pathSpotAt(x, y);
       const hit = spot ? null : renderer.pick(x, y);
-      const edge = hit?.kind === 'edge' ? hit : null;
+      const edge = hit?.kind === 'edge' && !pickField()?.sketchOnly ? hit : null;
       setHoverRef(spot ? { lines: spot.lines } : null);
       setHoverHit(edge);
       setHoverPlane(null);
       const base = pickBase();
       const w = spot ? pathWords({ sketch: spot.sketch }) : edge && base ? pathWords(base.edges[edge.id]?.select, base.edges) : null;
       setHoverText(w ? `${w.name}${w.size ? `  ${w.size}` : ''}` : '');
+      return;
+    }
+    if (activeDef() && kind === 'sections' && renderer.pick(x, y)?.kind !== 'region') {
+      const spot = openProfileAt(x, y);
+      setHoverRef(spot ? { lines: spot.lines } : null);
+      setHoverHit(null);
+      setHoverText(spot ? pathWords({ sketch: spot.sketch }).name : '');
       return;
     }
     if (activeDef() && kind === 'line') {
@@ -1266,7 +1295,14 @@ export function Viewport() {
     }
     if (pickKind() === 'sections') {
       const r = hit?.kind === 'region' ? shownRegions()[hit.id] : null;
+      const open = r ? null : openProfileAt(x, y);
       if (r) toggleSection({ sketch: r.sketch, id: r.region.id });
+      else if (open) toggleSection({ sketch: open.sketch });
+      return;
+    }
+    if (pickKind() === 'places') {
+      const place = placeAt(hit, x, y);
+      if (place) pickPlace(place.face, { along: String(place.along), around: String(place.around) });
       return;
     }
     const kind = pickKind();
@@ -1277,7 +1313,7 @@ export function Viewport() {
       else if (kind === 'path') {
         const spot = pathSpotAt(x, y);
         const base = pickBase();
-        ref = spot ? { sketch: spot.sketch } : hit?.kind === 'edge' && base ? base.edges[hit.id]?.select ?? null : null;
+        ref = spot ? { sketch: spot.sketch } : hit?.kind === 'edge' && base && !pickField()?.sketchOnly ? base.edges[hit.id]?.select ?? null : null;
       }
       else if (kind === 'edge') {
         const base = pickBase();
@@ -1509,7 +1545,7 @@ export function Viewport() {
       drag.arrow = { ...arrow };
       drag.grab = (arrowDepth(arrow, x, y) ?? arrow.depth) - arrow.depth;
     }
-    if (sketch) s!.pointerDown(x, y, e.shiftKey);
+    if (sketch) s!.pointerDown(x, y, e.shiftKey, e.timeStamp);
     if (inAssembly() && e.button === 0) drag.assembly = asmDown(renderer, x, y, e.shiftKey);
     e.preventDefault();
   };

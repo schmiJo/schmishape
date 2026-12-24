@@ -5,7 +5,7 @@ import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, 
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
-import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type Section, type Values } from './defs';
+import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
 
@@ -47,7 +47,7 @@ let touched = false;
 const shown = (f: FieldDef) => !f.when || f.when(values);
 const pickFields = (def: FeatureDef) => def.fields.filter((f) => PICK_KINDS.has(f.kind));
 /** Picks from the model before the feature, rather than from sketches. */
-const MODEL_KINDS = new Set<FieldKind>(['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge']);
+const MODEL_KINDS = new Set<FieldKind>(['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge', 'path', 'places']);
 const takesModelPicks = (def: FeatureDef) => def.fields.some((f) => MODEL_KINDS.has(f.kind));
 
 const activeField = () => {
@@ -215,7 +215,7 @@ export function applyPickMask() {
   if (!r || !activeDef()) return;
   const kind = pickKind();
   // A point is found near the face or edge under the pointer, and a line can be the axis of a round face.
-  const faces = kind === 'faces' || kind === 'face' || kind === 'part' || kind === 'parts' || kind === 'features' || kind === 'plane' || kind === 'planes' || kind === 'point' || kind === 'points' || kind === 'line' || kind === 'axis';
+  const faces = kind === 'faces' || kind === 'face' || kind === 'part' || kind === 'parts' || kind === 'features' || kind === 'plane' || kind === 'planes' || kind === 'point' || kind === 'points' || kind === 'line' || kind === 'axis' || kind === 'places';
   const edges = kind === 'edges' || kind === 'vertex' || kind === 'point' || kind === 'points' || kind === 'line' || kind === 'edge' || kind === 'path' || kind === 'axis';
   // Extrude's box takes a part's flat faces as well as regions, as Onshape's does.
   r.pickMask = { faces: faces || (kind === 'regions' && regionsTakeFaces() && !!pickBase()), edges, planes: pickTakesPlanes(), regions: kind === 'regions' || kind === 'sections' };
@@ -357,6 +357,7 @@ function pickPath(key: string, ref: unknown): boolean {
     setValue(key, again ? [] : [{ sketch }]);
     return true;
   }
+  if (activeField()?.sketchOnly) return false;
   const edges = list.filter((x) => !isSketchPath(x));
   const c = canonical(ref);
   const at = edges.findIndex((x) => canonical(x) === c);
@@ -364,6 +365,19 @@ function pickPath(key: string, ref: unknown): boolean {
   else edges.push(JSON.parse(c));
   setValue(key, edges);
   return true;
+}
+
+/** A place clicked on a round face for a hole. A hole goes on one face, so another takes the place of the one it had. */
+export function pickPlace(face: string, place: HolePlace) {
+  const list = values.face === face ? ((values.places ?? []) as HolePlace[]).map((p) => ({ ...p })) : [];
+  setValues(produce((v) => { v.face = face; v.places = [...list, place]; }));
+  void applyPreview();
+}
+
+/** Lets the round face go, with the places on it. */
+export function clearPlaces() {
+  setValues(produce((v) => { v.face = null; v.places = []; }));
+  void applyPreview();
 }
 
 /** A box that has all it takes hands the clicks to the next empty one after it, as a point normal's point to its line. */

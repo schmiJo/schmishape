@@ -1423,7 +1423,7 @@ export class SketchSession {
     void this.addBuilt(built);
   }
 
-  pointerDown(sx: number, sy: number, shift: boolean) {
+  pointerDown(sx: number, sy: number, shift: boolean, at = performance.now()) {
     // With a constraint tool on, each click picks one thing for it, and nothing gets dragged or boxed.
     if (this.constraintTool[0]()) {
       const h = this.hit(sx, sy);
@@ -1445,10 +1445,9 @@ export class SketchSession {
         }
         this.toggleSelect(h, shift);
         if (isConstraintKey(h) && this.data.constraints.find((c) => c.id === conIdOf(h))?.value !== undefined) {
-          // Twice quickly edits it. Otherwise it can be dragged somewhere better.
-          const now = performance.now();
-          const twice = this.lastLabelClick.key === h && now - this.lastLabelClick.at < 400;
-          this.lastLabelClick = { key: h, at: now };
+          // Twice quickly edits it, by when the clicks were made: a busy computer can be late to get to them. Otherwise it can be dragged somewhere better.
+          const twice = this.lastLabelClick.key === h && at - this.lastLabelClick.at < 400;
+          this.lastLabelClick = { key: h, at };
           if (twice) this.openEditor(conIdOf(h));
           else this.draft = { kind: 'dimdrag', id: conIdOf(h), press: [sx, sy], moved: false, editOnClick: false };
           break;
@@ -1456,9 +1455,8 @@ export class SketchSession {
         // A text: twice quickly types new words, and a drag moves it by its start, its other point following.
         const text = /^\d+$/.test(h) ? this.textOf(Number(h)) : undefined;
         if (text) {
-          const now = performance.now();
-          const twice = this.lastLabelClick.key === h && now - this.lastLabelClick.at < 400;
-          this.lastLabelClick = { key: h, at: now };
+          const twice = this.lastLabelClick.key === h && at - this.lastLabelClick.at < 400;
+          this.lastLabelClick = { key: h, at };
           if (twice) this.openTextEditor(text.id);
           else this.draft = { kind: 'drag', grab: `${text.at}`, last: this.local(sx, sy), moved: false };
           break;

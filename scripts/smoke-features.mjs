@@ -1,6 +1,7 @@
 // The kernel's newer features through their dialogs: extrude ends and regions from several sketches, revolve about a
 // line, sweep, helix, transform, boolean, surfaces, and older documents' hidden sketch copies being upgraded.
 // Usage: node scripts/smoke-features.mjs <url> <screenshot folder>
+import { drawn, quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -27,10 +28,10 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 250) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner'), { timeout: 180000 }); await wait(60); };
+const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const cmd = async (id) => { await page.$eval(`[data-command="${id}"]`, (e) => e.click()); await settle(500); };
-const clickAt = async (x, y) => { await page.mouse.move(x, y); await wait(16); await page.mouse.down(); await page.mouse.up(); await wait(40); };
+const clickAt = async (x, y) => { await page.mouse.move(x, y); await wait(16); await page.mouse.down(); await page.mouse.up(); await drawn(page); await wait(40); };
 const state = () => page.evaluate(() => {
   const d = window.schmishape.doc;
   return {
@@ -718,7 +719,7 @@ console.log('Loft to a point, closed, along guides, with set ends');
   await clickSegment('Start', 'Normal');
   s = await state();
   const both = await dialogError();
-  check('the kernel says a loft can’t yet follow guides and set its ends', !!both || s.failed, `${both}`);
+  check('a guide that leaves at a slant can’t leave square, and the kernel says how far off it is', /degrees from square/.test(both ?? ''), `${both}`);
   await clickSegment('Start', 'Free');
   await page.$eval('[data-field=guides] [data-sketch="3"]', (e) => e.click());
   await clickSegment('Start', 'Normal');
@@ -739,7 +740,7 @@ console.log('Loft to a point, closed, along guides, with set ends');
   const torus = 2 * Math.PI * Math.PI * 30 * 25;
   check('a closed loft makes a ring', near(s.volume, torus, 0.04) && s.valid, `${s.volume} vs ${torus}`);
   await edit(5);
-  check('its dialog shows it closed, with no ends to set', (await page.$eval('[data-field=closed]', (e) => e.checked)) && !(await page.$('[aria-label="Start"]')) && !(await page.$('[data-field=guides]')));
+  check('its dialog shows it closed, with no ends to set', (await page.$eval('[data-field=closed]', (e) => e.checked)) && !(await page.$('[aria-label="Start"]')) && !!(await page.$('[data-field=guides]')));
   await page.$eval('[data-field=closed]', (e) => e.click());
   await settle(500);
   s = await state();
@@ -1358,7 +1359,7 @@ console.log('Hole, rib, split, thin walls, scale and stretch');
   s = await state();
   const bore = Math.PI * 3.3 ** 2 * 20;
   check('through all drills an M6 clearance hole, 6.6 mm, at each point', near(s.volume, 24000 - 2 * bore, 1e-3), `${s.volume} vs ${24000 - 2 * bore}`);
-  await clickTab('Counterbore');
+  await select('style', 'counterbore');
   const cb = (await state()).volume;
   check('a counterbore takes out more, DIN 974-1’s 6.4 deep for M6', near(cb, s.volume - 2 * Math.PI * (5.5 ** 2 - 3.3 ** 2) * 6.4, 1e-3), `${cb}`);
   await accept();
@@ -1375,8 +1376,8 @@ console.log('Hole, rib, split, thin walls, scale and stretch');
   check('its row says what a drawing would, once for alike holes', holeTip === '2 × M6 clearance, ⌀6.6 through, counterbore ⌀11 6.4 deep', holeTip);
   await edit(last(s).id);
   check('editing it shows what it was', (await page.$eval('[data-field=size]', (e) => e.value)) === 'M6' && (await page.$eval('[data-field=end]', (e) => e.value)) === 'through_all');
-  await clickTab('Simple');
-  await select('size', 'custom');
+  await select('style', 'simple');
+  await clickSegment('Standard', 'Custom');
   await typeInto('diameter', '4');
   s = await state();
   check('a custom size takes the diameter typed', near(s.volume, 24000 - 2 * Math.PI * 4 * 20, 1e-3), `${s.volume}`);

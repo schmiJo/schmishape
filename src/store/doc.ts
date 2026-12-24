@@ -16,7 +16,7 @@ export interface SolidInfo {
   valid: boolean; shells?: number; holes_through?: number[]; defects?: string[]; touching_points?: number;
 }
 export interface Parameter { name: string; value: number | string }
-export interface FaceInfo { name: string; key: string; surface: string; area: number; center: V3; normal: V3; radius?: number; axis?: { point: V3; direction: V3 } }
+export interface FaceInfo { name: string; key: string; surface: string; area: number; center: V3; normal: V3; radius?: number; axis?: { point: V3; direction: V3; zero?: V3 } }
 /** A corner, as an extrude's Up to vertex takes it: the faces that meet there. */
 export interface VertexRef { faces: string[]; near?: V3; point?: V3 }
 export interface EdgeInfo { name: string; select: unknown; length: number; midpoint: V3; start: V3; end: V3; curve: string; radius?: number; body?: string; start_vertex?: VertexRef; end_vertex?: VertexRef }
