@@ -7,7 +7,9 @@
 use coreshape::{export, tessellate, v3, Aabb, Body, Frame, Mesh, TessParams, Vec3};
 use coreshape_document::json::{self, Value};
 use coreshape_document::Outcome;
-use coreshape_mcp::{Server, Session};
+use coreshape::saved::{self, SavedError};
+use coreshape_document::FeatureId;
+use coreshape_mcp::{ImportSource, Server, Session};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -175,13 +177,7 @@ impl Engine {
                 Some(m) => m.clone(),
                 None => {
                     let mesh = tessellate(&source, &params).map_err(|e| e.to_string())?;
-                    // Closed surfaces are split into half faces, for robustness. The seam between two pieces of one
-                    // surface isn't a real edge: it would only clutter the view and offer a fillet that means nothing.
-                    let uses = source.edge_uses();
-                    let seam = (0..source.edges.len())
-                        .map(|e| matches!(uses[e].as_slice(), [a, b] if source.faces[a.0].surface == source.faces[b.0].surface))
-                        .collect();
-                    Meshed { body: source.clone(), chord: params.chord, mesh: Arc::new(mesh), seam: Arc::new(seam) }
+                    Meshed::new(source.clone(), params.chord, Arc::new(mesh))
                 }
             };
             kept.insert(key, meshed.clone());
@@ -261,6 +257,18 @@ struct Meshed {
     mesh: Arc<Mesh>,
     /// Edges that are only the seam of a closed surface, not drawn.
     seam: Arc<Vec<bool>>,
+}
+
+impl Meshed {
+    fn new(body: Arc<Body>, chord: f64, mesh: Arc<Mesh>) -> Meshed {
+        // Closed surfaces are split into half faces, for robustness. The seam between two pieces of one surface isn't a
+        // real edge: it would only clutter the view and offer a fillet that means nothing.
+        let uses = body.edge_uses();
+        let seam = (0..body.edges.len())
+            .map(|e| matches!(uses[e].as_slice(), [a, b] if body.faces[a.0].surface == body.faces[b.0].surface))
+            .collect();
+        Meshed { body, chord, mesh, seam: Arc::new(seam) }
+    }
 }
 
 /// Each body, as `[{"name": "f3", "label": "Wheel hub", "sheet": false, "faces": [...], "edges": [...]}]`, oldest first. The kernel puts them
@@ -366,6 +374,97 @@ pub unsafe extern "C" fn sx_call(p: *mut u8, n: usize) -> *const u8 {
         };
         answer(&mut e, result.to_text().into_bytes())
     })
+}
+
+// Saved imports: what a STEP import built, as bytes the page keeps and hands to a new engine, which then has it in moments.
+
+/// The version of the bytes this engine writes and reads.
+#[no_mangle]
+pub extern "C" fn sx_saved_version() -> u32 {
+    saved::VERSION
+}
+
+/// The open document's STEP imports, and where each one's parts came from: `[{"feature": 1, "from": "built"}]`, or
+/// `"saved"` for one taken from bytes handed in, or `"no"` for one that can't be saved, with `why`.
+#[no_mangle]
+pub extern "C" fn sx_saved_sources() -> *const u8 {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let rows = e.session.import_sources().into_iter().map(|(id, from)| {
+            let mut row = vec![("feature", Value::Num(id.0 as f64))];
+            match from {
+                ImportSource::Saved => row.push(("from", Value::str("saved"))),
+                ImportSource::Built => row.push(("from", Value::str("built"))),
+                ImportSource::NotSaveable(why) => row.extend([("from", Value::str("no")), ("why", Value::str(why))]),
+            }
+            Value::obj(row)
+        });
+        let text = Value::Arr(rows.collect()).to_text();
+        answer(&mut e, text.into_bytes())
+    })
+}
+
+/// A built import as bytes, with the display meshes there are. The answer is a JSON text's length in four bytes, the
+/// text, and the bytes: `{"ok": true, "key", "text"}`, where `text` is the SHA-256 of the STEP text and `key` all that
+/// the bytes depend on, or `{"ok": false, "error"}` and no bytes.
+#[no_mangle]
+pub extern "C" fn sx_saved_take(feature: u32) -> *const u8 {
+    ENGINE.with(|e| {
+        let e = &mut *e.borrow_mut();
+        let meshes = &e.meshes;
+        let mesh_of = |b: &Arc<Body>| meshes.get(&(Arc::as_ptr(b) as usize)).filter(|m| Arc::ptr_eq(&m.body, b)).map(|m| (m.chord, m.mesh.clone()));
+        let made = e.session.saved_import(FeatureId(feature), &mesh_of).and_then(|bytes| Ok((saved::header(&bytes)?, bytes)));
+        let (info, bytes) = match made {
+            Ok((h, bytes)) => {
+                let key = format!("{}:{}:{}", h.sha256, h.feature, h.mode);
+                (Value::obj(vec![("ok", Value::Bool(true)), ("key", Value::str(key)), ("text", Value::str(h.sha256))]), bytes)
+            }
+            Err(why) => (refused(why), Vec::new()),
+        };
+        let info = info.to_text().into_bytes();
+        let mut out = Vec::with_capacity(4 + info.len() + bytes.len());
+        out.extend_from_slice(&(info.len() as u32).to_le_bytes());
+        out.extend_from_slice(&info);
+        out.extend_from_slice(&bytes);
+        answer(e, out)
+    })
+}
+
+fn refused(why: SavedError) -> Value {
+    Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str(why.to_string()))])
+}
+
+/// Hands in what `sx_saved_take` gave, for the next `document_open` to use in place of building the import, and puts its
+/// meshes with the ones kept here. Takes ownership of the bytes. Answers `{"ok": true}` or `{"ok": false, "error"}`.
+///
+/// # Safety
+/// `p` must come from `sx_alloc(n)` and hold `n` initialised bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sx_saved_offer(p: *mut u8, n: usize) -> *const u8 {
+    let bytes = Vec::from_raw_parts(p, n, n);
+    ENGINE.with(|e| {
+        let e = &mut *e.borrow_mut();
+        let offered = e.session.offer_saved_import(&bytes);
+        drop(bytes);
+        let said = match offered {
+            Ok(offered) => {
+                for (body, mesh) in offered.parts {
+                    if let Some((chord, mesh)) = mesh {
+                        e.meshes.insert(Arc::as_ptr(&body) as usize, Meshed::new(body, chord, mesh));
+                    }
+                }
+                Value::obj(vec![("ok", Value::Bool(true))])
+            }
+            Err(why) => refused(why),
+        };
+        answer(e, said.to_text().into_bytes())
+    })
+}
+
+/// Lets go of the last answer, as after a large one has been copied out.
+#[no_mangle]
+pub extern "C" fn sx_out_free() {
+    ENGINE.with(|e| e.borrow_mut().out = Vec::new());
 }
 
 /// The MCP tool list, with each tool's description and schema, ready to offer to a model.

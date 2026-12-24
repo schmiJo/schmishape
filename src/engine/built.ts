@@ -103,12 +103,14 @@ export async function keepBuilt(of: { key: string; text: string; version: number
 
 /**
  * Everything built from these texts that's kept in the version the kernel reads, unpacked one at a time: a large one is
- * a hundred megabytes and more, so each should be handed on and let go of before the next. What can't be used is dropped.
+ * a hundred megabytes and more, so each should be handed on and let go of before the next. What can't be used is dropped,
+ * and those in `skip` are left alone.
  */
-export async function* findBuilt(texts: string[], version: number): AsyncGenerator<{ key: string; bytes: Uint8Array<ArrayBuffer> }> {
+export async function* findBuilt(texts: string[], version: number, skip: ReadonlySet<string> = new Set()): AsyncGenerator<{ key: string; bytes: Uint8Array<ArrayBuffer> }> {
   for (const text of new Set(texts)) {
     const entries = (await change<BuiltAbout[]>('readonly', (a) => a.index('text').getAll(text)))?.found ?? [];
     for (const { key, version: v } of entries) {
+      if (skip.has(key)) continue;
       const bytes = v === version ? await unpack(key) : null;
       if (!bytes) {
         await dropBuilt([key]);

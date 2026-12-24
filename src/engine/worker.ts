@@ -15,6 +15,11 @@ interface Exports {
   sx_stl(): number;
   sx_drawing(p: number, n: number): number;
   sx_assembly(p: number, n: number): number;
+  sx_saved_version(): number;
+  sx_saved_sources(): number;
+  sx_saved_take(feature: number): number;
+  sx_saved_offer(p: number, n: number): number;
+  sx_out_free(): void;
 }
 
 const dec = new TextDecoder();
@@ -46,7 +51,10 @@ const at = (p: number) => p >>> 0;
 const text = (p: number, n: number) => dec.decode(new Uint8Array(x.memory.buffer, at(p), at(n)));
 
 function call(message: string, fn: (p: number, n: number) => number = x.sx_call): string {
-  const bytes = enc.encode(message);
+  return hand(enc.encode(message), fn);
+}
+
+function hand(bytes: Uint8Array, fn: (p: number, n: number) => number): string {
   const p = at(x.sx_alloc(bytes.length));
   new Uint8Array(x.memory.buffer, p, bytes.length).set(bytes);
   const r = fn(p, bytes.length);
@@ -85,7 +93,7 @@ self.onmessage = (e: MessageEvent) => {
     return;
   }
   if (e.data?.moduleFailed) return self.postMessage({ failed: e.data.moduleFailed });
-  const { id, op, message, upto, draft } = e.data;
+  const { id, op, message, upto, draft, feature, bytes } = e.data;
   try {
     switch (op) {
       case 'call':
@@ -111,6 +119,25 @@ self.onmessage = (e: MessageEvent) => {
         break;
       case 'tools':
         self.postMessage({ id, ok: true, result: text(x.sx_tools(), x.sx_out_len()) });
+        break;
+      case 'saved-version':
+        self.postMessage({ id, ok: true, result: x.sx_saved_version() });
+        break;
+      case 'saved-sources':
+        self.postMessage({ id, ok: true, result: text(x.sx_saved_sources(), x.sx_out_len()) });
+        break;
+      case 'saved-take': {
+        const p = at(x.sx_saved_take(feature));
+        const all = at(x.sx_out_len());
+        const n = new DataView(x.memory.buffer, p, 4).getUint32(0, true);
+        const info = text(p + 4, n);
+        const taken = new Uint8Array(x.memory.buffer, p + 4 + n, all - 4 - n).slice();
+        x.sx_out_free();
+        (self as unknown as Worker).postMessage({ id, ok: true, result: { info, bytes: taken } }, [taken.buffer] as Transferable[]);
+        break;
+      }
+      case 'saved-offer':
+        self.postMessage({ id, ok: true, result: hand(bytes, x.sx_saved_offer) });
         break;
       case 'stl': {
         const p = at(x.sx_stl());

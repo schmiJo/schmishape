@@ -1,6 +1,7 @@
 import type { PlacedView } from '../drawing/place';
 import type { V3 } from '../viewport/math';
-import { blobsFor } from './blobs';
+import { blobHashes, blobsFor, wholeHashes } from './blobs';
+import { dropBuilt, findBuilt, keepBuilt } from './built';
 import wasmUrl from './engine.wasm?url';
 
 /** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. */
@@ -67,6 +68,15 @@ export interface Progress {
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void };
 
+/** An import from a text at least this long is worth keeping built: a smaller one is translated again in about a second. */
+const WORTH_KEEPING = 1e6;
+/** How long an engine has to have nothing to do before what it built is taken out, which takes it a moment. */
+const KEEP_AFTER = 1500;
+/** Kept imports being opened right now. One still here crashed the kernel, so it isn't tried again. */
+const trying = new Set<string>();
+/** Taking an import out crashed the kernel, which loses what was built. It isn't tried again on this visit. */
+let keepingFailed = false;
+
 export class Engine {
   private worker!: Worker;
   private next = 1;
@@ -82,8 +92,21 @@ export class Engine {
     this.spawn();
   }
 
+  /** The large texts whose imports this instance has built, so nothing needs handing in for them, nor taking out. */
+  private holds = new Set<string>();
+  /** There may be an import built here that isn't kept yet. */
+  private toKeep = false;
+  private keepTimer: ReturnType<typeof setTimeout> | undefined;
+  private savedVersion: Promise<number> | null = null;
+  /** The document being opened had its imports handed in, so it takes seconds where building them takes minutes. */
+  quickOpen = false;
+
   private spawn() {
     this.lastMesh?.clear();
+    this.holds?.clear();
+    this.toKeep = false;
+    this.savedVersion = null;
+    clearTimeout(this.keepTimer);
     const worker = (this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }));
     kernelModule().then(
       (module) => worker.postMessage({ module }),
@@ -116,14 +139,14 @@ export class Engine {
     });
   }
 
-  private send<T>(op: string, extra: object = {}): Promise<T> {
+  private send<T>(op: string, extra: object = {}, transfer: Transferable[] = []): Promise<T> {
     return this.ready.then(
       () =>
         new Promise<T>((resolve, reject) => {
           const id = this.next++;
           if (this.pending.size === 0) this.onBusyChange?.(true);
           this.pending.set(id, { resolve, reject });
-          this.worker.postMessage({ id, op, ...extra });
+          this.worker.postMessage({ id, op, ...extra }, transfer);
         }),
     );
   }
@@ -138,8 +161,29 @@ export class Engine {
       // rather than in a fresh instance, builds only what changed.
       if (blobs) args = { ...args, blobs };
     }
-    const raw = await this.send<string>('call', { message: JSON.stringify({ name, arguments: args }) });
+    const opened = name === 'document_open' && typeof a.text === 'string' ? [...blobHashes(a.text), ...(await wholeHashes(a.text, WORTH_KEEPING))] : null;
+    const offered = opened ? await this.offer(opened.filter((h) => !this.holds.has(h))) : [];
+    let raw: string;
+    this.quickOpen = offered.length > 0;
+    try {
+      raw = await this.send<string>('call', { message: JSON.stringify({ name, arguments: args }) });
+      offered.forEach((k) => trying.delete(k));
+    } catch (e) {
+      if (e instanceof EngineCrash && e.message === 'Stopped') offered.forEach((k) => trying.delete(k));
+      else void dropBuilt(offered);
+      throw e;
+    } finally {
+      this.quickOpen = false;
+    }
     const parsed = JSON.parse(raw);
+    if (!parsed.isError) {
+      const f = (args as { feature?: { type?: string; text?: unknown } }).feature;
+      if (opened) {
+        if (opened.some((h) => !this.holds.has(h)) && ((a.text as string).length >= WORTH_KEEPING || largestText(a.text as string) >= WORTH_KEEPING)) this.toKeep = true;
+        this.holds = new Set(opened);
+      } else if (name === 'document_new') this.holds.clear();
+      else if (f?.type === 'import_step' && typeof f.text === 'string' && f.text.length >= WORTH_KEEPING) this.toKeep = true;
+    }
     return {
       ok: !parsed.isError,
       content: parsed.content,
@@ -147,11 +191,63 @@ export class Engine {
     };
   }
 
+  /** Hands in what's kept of these texts' imports, for the open that follows. Gives the keys of those the kernel took. */
+  private async offer(texts: string[]): Promise<string[]> {
+    const taken: string[] = [];
+    if (!texts.length) return taken;
+    this.savedVersion ??= this.send<number>('saved-version');
+    for await (const { key, bytes } of findBuilt(texts, await this.savedVersion, trying)) {
+      trying.add(key);
+      const r = JSON.parse(await this.send<string>('saved-offer', { bytes }, [bytes.buffer]).catch((e) => {
+        if (e instanceof EngineCrash && e.message === 'Stopped') trying.delete(key);
+        throw e;
+      }));
+      if (r.ok) taken.push(key);
+      else {
+        trying.delete(key);
+        await dropBuilt([key]);
+      }
+    }
+    return taken;
+  }
+
+  /** Keeps the large imports built here for the next visit, once nothing else is going on. */
+  private keepSoon() {
+    clearTimeout(this.keepTimer);
+    if (!this.toKeep || keepingFailed) return;
+    this.keepTimer = setTimeout(() => {
+      if (this.busy) return this.keepSoon();
+      this.toKeep = false;
+      // It's only a shortcut for later, so a failure is nothing to show. A crash is told and put right as any other is.
+      this.keep().catch((e) => { if (e instanceof EngineCrash && e.message !== 'Stopped') keepingFailed = true; });
+    }, KEEP_AFTER);
+  }
+
+  private async keep() {
+    this.savedVersion ??= this.send<number>('saved-version');
+    const version = await this.savedVersion;
+    for (const s of JSON.parse(await this.send<string>('saved-sources')) as { feature: number; from: string }[]) {
+      if (s.from !== 'built') continue;
+      const { info, bytes } = await this.send<{ info: string; bytes: Uint8Array<ArrayBuffer> }>('saved-take', { feature: s.feature });
+      const about = JSON.parse(info);
+      if (!about.ok) continue;
+      this.holds.add(about.text);
+      await keepBuilt({ key: about.key, text: about.text, version }, bytes);
+    }
+  }
+
+  /** Where each STEP import's parts came from: built from the file, or handed in as they were kept. */
+  async importSources(): Promise<{ feature: number; from: 'built' | 'saved' | 'no'; why?: string }[]> {
+    return JSON.parse(await this.send<string>('saved-sources'));
+  }
+
   /** The last mesh sent, draft or not. The engine says when a mesh would be the same again, and it isn't sent. */
   private lastMesh = new Map<boolean, MeshData>();
 
   async mesh(upto: number | null, draft = false): Promise<MeshData> {
     const m = await this.send<any>('mesh', { upto: upto ?? -1, draft });
+    // Now that it has its meshes too, which are kept along with it.
+    if (upto === null && !draft) this.keepSoon();
     const info = JSON.parse(m.info);
     if (info.same) {
       const kept = this.lastMesh.get(draft);
@@ -211,6 +307,7 @@ export class Engine {
 
   /** Ends the instance for good, as an engine no tab needs any more. */
   dispose() {
+    clearTimeout(this.keepTimer);
     this.worker.terminate();
     const stopped = [...this.pending.values()];
     this.pending.clear();
@@ -300,6 +397,13 @@ function evict() {
     studios--;
     if (heavyText(v.text)) heavy--;
   }
+}
+
+/** The largest text a document names by its hash, in bytes. */
+function largestText(text: string) {
+  let most = 0;
+  for (const m of text.matchAll(/"bytes"\s*:\s*(\d+)/g)) most = Math.max(most, Number(m[1]));
+  return most;
 }
 
 /** Whether a document names imports big enough that its engine holds gigabytes. */

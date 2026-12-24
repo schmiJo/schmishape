@@ -75,6 +75,23 @@ async function text(hash: string): Promise<string | undefined> {
 
 const HASH = /"sha256"\s*:\s*"([0-9a-f]{64})"/g;
 export const blobHashes = (doc: string) => [...new Set([...doc.matchAll(HASH)].map((m) => m[1]))];
+
+/** The hashes of the imports a document still has whole, as a `.coreshape` file does, if they're at least this long. */
+export async function wholeHashes(doc: string, least: number): Promise<string[]> {
+  if (doc.length < least) return [];
+  try {
+    const texts = ((JSON.parse(doc).features ?? []) as { type?: string; text?: unknown }[])
+      .flatMap((f) => (f.type === 'import_step' && typeof f.text === 'string' && f.text.length >= least ? [f.text] : []));
+    return await Promise.all(texts.map(async (t) => {
+      const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+      return [...sum].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }));
+  } catch {
+    // Not a document, or no hashing here: the kernel says what's wrong, and the import is built from its text.
+    return [];
+  }
+}
+
 const isRef = (v: any) => v && typeof v === 'object' && !Array.isArray(v) && typeof v.sha256 === 'string' && typeof v.bytes === 'number' && Object.keys(v).length === 2;
 
 /** Says that this text is about to go into the document, so the sync after it knows it without asking the kernel for it. */

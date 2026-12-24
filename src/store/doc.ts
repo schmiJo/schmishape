@@ -562,7 +562,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         // said only once it's taking a while. Stop rebuild does it too, but it isn't plain that it can.
         if (heavyText(text)) {
           slow = window.setTimeout(() => {
-            if (opening === text) notice = toast('This Part Studio has a large import, which takes a few minutes to build.', 'info', { label: 'Open without it', run: () => { if (opening !== null) stopEngine(); } }, true);
+            if (opening === text && !engine.quickOpen) notice = toast('This Part Studio has a large import, which takes a few minutes to build.', 'info', { label: 'Open without it', run: () => { if (opening !== null) stopEngine(); } }, true);
           }, 3000);
         }
       }
