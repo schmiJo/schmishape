@@ -477,6 +477,10 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .flat-table td { height: 22px; padding: 0 4px; text-align: right; white-space: nowrap; }
 .flat-table th:first-child, .flat-table td:first-child, .flat-table th:nth-child(2), .flat-table td:nth-child(2) { text-align: left; }
 .flat-table tbody tr:hover, .flat-table tr.lit { background: #fff3dc; }
+.flat-table tbody tr { cursor: pointer; }
+.flat-table tr.open { background: var(--selected); }
+.flat-own { display: flex; flex: none; flex-direction: column; gap: 4px; padding-bottom: 10px; border-top: 1px solid var(--alloy-2); }
+.flat-own-row { display: grid; grid-template-columns: 70px 84px 24px; align-items: center; gap: 6px; margin: 0 10px; }
 .flat-key { display: flex; align-items: center; gap: 4px; margin: 6px 10px 10px; color: var(--text-2); font-size: 11px; }
 .flat-key span { display: inline-block; width: 18px; height: 0; border-top: 1px dashed #4b5359; }
 .flat-key .key-down { margin-left: 8px; border-top-style: dotted; }

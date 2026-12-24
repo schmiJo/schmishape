@@ -1,8 +1,11 @@
 import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js';
 import { command } from '../commands';
 import { fmtNum, partLabel } from '../features/words';
-import { mesh, partLooks } from '../store/doc';
-import { flatBounds, flatLoops, litBend, setFlatBody, setFlatOpen, setLitBend, sheetParts, shownSheet, type FlatEdge, type FlatPattern, type P2 } from '../store/sheetmetal';
+import { activeDef } from '../features/dialog';
+import { session } from '../sketch/controller';
+import { doc, documentText, mesh, mutate, numberOr, partLooks, pushUndo, returnTo, tidyError } from '../store/doc';
+import { toast } from '../store/ui';
+import { flatBounds, flatLoops, litBend, setFlatBody, setFlatOpen, setLitBend, sheetParts, shownSheet, type FlatBend, type FlatEdge, type FlatPattern, type P2 } from '../store/sheetmetal';
 import { Icon } from './icons';
 
 /** Screen y runs down, and the flat pattern's y up. */
@@ -112,6 +115,79 @@ function Drawing(props: { flat: FlatPattern }) {
   );
 }
 
+/** The bend whose own sizes are open under the table, by its name, which outlasts a change. */
+const [openBend, setOpenBend] = createSignal<string | null>(null);
+
+/** Gives a bend a size of its own, or with null goes back to its feature's or part's. One the kernel refuses changes nothing. */
+async function setBendSize(name: string, key: 'bend_radius' | 'k_factor', value: number | string | null) {
+  const before = documentText();
+  const id = Number(/^f(\d+)/.exec(name)?.[1]);
+  const step = () => doc.steps.find((s) => s.id === id);
+  const failed = step()?.state === 'failed';
+  try {
+    await mutate('bend_edit', { bend: name, [key]: value });
+    const now = step();
+    if (now?.state === 'failed' && !failed) {
+      const why = tidyError(now.error ?? 'This feature failed.');
+      await returnTo(before);
+      toast(why, 'error');
+    } else pushUndo(before);
+  } catch (e) {
+    toast((e as Error).message, 'error');
+  }
+}
+
+/** One bend's inner radius and K factor, its own or its feature's, as Onshape's sheet metal table lets you type them. */
+function BendSizes(props: { bend: FlatBend; label: string }) {
+  const at = () => /^f(\d+):bend\.(\d+)/.exec(props.bend.bend);
+  const feature = () => doc.features.find((f) => f.id === Number(at()?.[1]));
+  const own = () => (feature()?.bends ?? []).find((b: any) => b.bend === Number(at()?.[2])) ?? {};
+  // A dialog or a sketch is in the middle of a change of its own.
+  const busy = () => !!activeDef() || !!session();
+  const size = (key: 'bend_radius' | 'k_factor', label: string, now: () => number, unit?: string) => {
+    const shown = () => String(own()[key] ?? Number(now().toFixed(6)));
+    return (
+      <div class="flat-own-row">
+        <label class="field-label" for={`own-${key}`}>{label}</label>
+        <span class="field-input">
+          <input
+            id={`own-${key}`}
+            data-own={key}
+            value={shown()}
+            disabled={busy()}
+            spellcheck={false}
+            autocomplete="off"
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') { e.currentTarget.value = shown(); e.currentTarget.blur(); }
+            }}
+            onChange={(e) => {
+              const el = e.currentTarget;
+              const value = numberOr(el.value);
+              if (value === '' || String(value) === shown()) { el.value = shown(); return; }
+              void setBendSize(props.bend.bend, key, value).then(() => { el.value = shown(); });
+            }}
+          />
+          <Show when={unit}><span class="unit">{unit}</span></Show>
+        </span>
+        <Show when={own()[key] !== undefined}>
+          <button class="mini" aria-label={`Use the model’s ${label.toLowerCase()}`} data-tip={`Use the model’s ${label.toLowerCase()}`} data-reset={key} disabled={busy()} onClick={() => void setBendSize(props.bend.bend, key, null)}><Icon name="undo" /></button>
+        </Show>
+      </div>
+    );
+  };
+  return (
+    <Show when={at() && feature()}>
+      <div class="flat-own" data-testid="flat-own">
+        <h3 class="flat-subhead">{props.label}, {feature()!.name}</h3>
+        {size('bend_radius', 'Radius', () => props.bend.radius, 'mm')}
+        {size('k_factor', 'K factor', () => props.bend.k_factor)}
+      </div>
+    </Show>
+  );
+}
+
 /**
  * Onshape's flat view and sheet metal table, beside the model: the part laid out flat, its size, and a row for each
  * bend. It follows the rollback bar, and a dialog's preview, as the model does.
@@ -120,6 +196,8 @@ export function FlatPanel() {
   const parts = () => mesh()?.parts ?? [];
   const label = (body: string) => partLabel(parts(), body, partLooks());
   const sheet = shownSheet;
+  /** The open bend's number in the table, from 1, if this part has it. */
+  const opened = (flat: FlatPattern) => flat.bends.findIndex((b) => b.bend === openBend()) + 1;
   return (
     <section class="flat-panel" aria-label="Flat pattern" data-testid="flat-panel">
       <header class="flat-head">
@@ -161,8 +239,8 @@ export function FlatPanel() {
                     <tbody>
                       <For each={flat().bends}>
                         {(b, i) => (
-                          <tr classList={{ lit: litBend() === i() }} data-bend={i()} onPointerEnter={() => setLitBend(i())}>
-                            <td>Bend {i() + 1}</td>
+                          <tr classList={{ lit: litBend() === i(), open: openBend() === b.bend }} data-bend={i()} onPointerEnter={() => setLitBend(i())} onClick={() => setOpenBend(openBend() === b.bend ? null : b.bend)}>
+                            <td><button aria-expanded={openBend() === b.bend} data-tip="Change this bend’s own radius and K factor">Bend {i() + 1}</button></td>
                             <td>{b.direction === 'up' ? 'Up' : 'Down'}</td>
                             <td>{fmtNum(b.degrees)}°</td>
                             <td>{fmtNum(b.radius)} mm</td>
@@ -173,6 +251,7 @@ export function FlatPanel() {
                     </tbody>
                   </table>
                   <p class="flat-key"><span class="key-up" />Up <span class="key-down" />Down</p>
+                  <Show when={opened(flat())}>{(i) => <BendSizes bend={flat().bends[i() - 1]} label={`Bend ${i()}`} />}</Show>
                 </Show>
               </>
             )}

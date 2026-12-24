@@ -1489,7 +1489,7 @@ console.log('Hole, rib, split, thin walls, scale and stretch');
   await page.keyboard.press('Escape');
   await settle(400);
 
-  // A volume the kernel can't measure closely says how far out it can be.
+  // A volume the kernel can't measure closely says how far out it can be, and any other says nothing.
   await fresh();
   await mutate('feature_add', { feature: { type: 'sketch', regions: [{ outer: { type: 'rect', x: -30, y: -22.5, w: 60, h: 45 } }] } });
   await mutate('feature_add', { feature: { type: 'sketch', plane: { origin: [0, 0, 44], z: [0, 0, 1], x: [1, 0, 0] }, regions: [{ outer: { type: 'circle', r: 14 } }] } });
@@ -1500,7 +1500,8 @@ console.log('Hole, rib, split, thin walls, scale and stretch');
   await mutate('feature_add', { feature: { type: 'offset', distance: 0.25 } });
   await settle(300);
   const vol = await page.$eval('[data-testid=volume]', (e) => e.textContent);
-  check('taken out a quarter, the status bar says how far out its volume can be', /±/.test(vol) && !!(await page.$('[data-testid=volume].status-rough')), vol);
+  // The kernel couldn't measure this one closely until 2026-12-23. No shape is known now that it can't, to show the ± on.
+  check('taken out a quarter, its volume is measured closely, so it has no ± either', !vol.includes('±') && /83,201\.65/.test(vol), vol);
 
   await fresh();
   const L = [[0, 0], [40, 0], [40, 4], [4, 4], [4, 40], [0, 40]].map((p, i, a) => ({ id: i + 1, type: 'line', start: p, end: a[(i + 1) % a.length] }));

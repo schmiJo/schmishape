@@ -11,7 +11,8 @@ export type FlatEdge =
   | { line: [P2, P2] }
   | { arc: [P2, P2]; center: P2; radius: number; ccw: boolean }
   | { points: P2[] };
-export interface FlatBend { line: [P2, P2]; degrees: number; radius: number; direction: 'up' | 'down'; width: number }
+/** A bend's name, `f3:bend.0`, says which feature made it, and stays the same when dimensions change. */
+export interface FlatBend { bend: string; k_factor: number; line: [P2, P2]; degrees: number; radius: number; direction: 'up' | 'down'; width: number }
 export interface FlatPattern {
   frame: { origin: number[]; x: number[]; y: number[]; z: number[] };
   thickness: number;
@@ -21,7 +22,7 @@ export interface FlatPattern {
   outline: FlatEdge[];
   bends: FlatBend[];
 }
-/** A part a sheet metal feature made, by the kernel's name for it, with its flat pattern or why there's none. */
+/** A part a sheet metal feature made, or turned into sheet metal, by the kernel's name for it, with its flat pattern or why there's none. */
 export interface SheetPart { body: string; flat: FlatPattern | null; error: string | null }
 
 /** The sheet metal parts as the history stands at the rollback bar. */
@@ -33,21 +34,30 @@ export const [flatBody, setFlatBody] = createSignal<string | null>(null);
 /** The bend lit in the drawing and the table, by its place in the list. */
 export const [litBend, setLitBend] = createSignal<number | null>(null);
 
-export const isSheetMetalFeature = (f: { type?: string } | undefined) => f?.type === 'sheet_metal';
+/** Whether a feature makes a sheet metal part, from a sketch or out of another part. */
+export const isSheetMetalFeature = (f: { type?: string } | undefined) => f?.type === 'sheet_metal' || f?.type === 'convert';
 
 /** The part a feature made is named for it, f2, or f2.1 when it made several. */
 const madeBy = (body: string) => Number(/^f(\d+)/.exec(body)?.[1] ?? NaN);
 
-/** Which parts sheet metal features made, in the order they're listed. */
-export function sheetMetalBodies(features: any[], parts: { name: string }[]): string[] {
-  const ids = new Set(features.filter((f) => isSheetMetalFeature(f) && !f.suppressed).map((f) => f.id as number));
-  return parts.map((p) => p.name).filter((name) => ids.has(madeBy(name)));
+type Listed = { name: string; faces: number[] };
+/**
+ * Which parts sheet metal features made, in the order they're listed. A part turned into sheet metal keeps the name it
+ * had, so it's told by its faces, which are only listed when there's a feature that turns one.
+ */
+export async function sheetMetalBodies(features: any[], parts: Listed[]): Promise<string[]> {
+  const made = features.filter((f) => isSheetMetalFeature(f) && !f.suppressed);
+  const ids = new Set(made.map((f) => f.id as number));
+  const turned = new Set(made.filter((f) => f.type === 'convert').map((f) => f.id as number));
+  const r = turned.size ? await engine.call('faces_list') : null;
+  const faces: { name: string }[] = r?.ok ? JSON.parse(r.text) : [];
+  return parts.filter((p) => ids.has(madeBy(p.name)) || p.faces.some((i) => turned.has(madeBy(faces[i]?.name ?? '')))).map((p) => p.name);
 }
 
 /** Each sheet metal part laid flat, as the history stood after `upto`, or at its end. */
-export async function loadSheetParts(features: any[], parts: { name: string }[], upto: number | null): Promise<SheetPart[]> {
+export async function loadSheetParts(features: any[], parts: Listed[], upto: number | null): Promise<SheetPart[]> {
   const out: SheetPart[] = [];
-  for (const body of sheetMetalBodies(features, parts)) {
+  for (const body of await sheetMetalBodies(features, parts)) {
     const r = await engine.call('flat_pattern', { body, ...(upto !== null ? { upto } : {}) });
     if (r.ok) out.push({ body, flat: JSON.parse(r.text), error: null });
     else out.push({ body, flat: null, error: r.text.replace(/^invalid (input|profile): /i, '').replace(/^\w/, (c) => c.toUpperCase()) });

@@ -141,7 +141,8 @@ const PART_GROUPS: ToolGroup[] = [
   { label: 'Copy and move', ids: ['mirror', 'pattern-linear', 'pattern-circular', 'transform'] },
   { label: 'Parts', ids: ['boolean', 'split', 'delete-bodies'] },
   { label: 'Surfaces', ids: ['fill', 'sew', 'trim-surface'] },
-  { label: 'Sheet metal', ids: ['sheet-metal', 'flange', 'hem', 'tab', 'bend', 'flat-pattern'] },
+  { label: 'Trim and extend surfaces', ids: ['mutual-trim', 'extend-surface'] },
+  { label: 'Sheet metal', ids: ['sheet-metal', 'convert', 'flange', 'hem', 'tab', 'bend', 'join', 'rip', 'flat-pattern'] },
   { label: 'Inspect', ids: ['view.section', 'mass'] },
 ];
 /** Tools that show something stay pressed in while it's on show. */

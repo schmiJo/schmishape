@@ -109,7 +109,7 @@ export const iconForFeature = (f: { type?: string; shape?: string; direction?: u
   if (f.type === 'constrained_sketch' || f.type === 'sketch') return 'sketch';
   if (f.type === 'pattern') return f.direction ? 'pattern-linear' : 'pattern-circular';
   if (f.type === 'extrude' && (f as { app?: { tab?: boolean } }).app?.tab) return 'tab';
-  const named: Record<string, string> = { sheet_metal: 'sheet-metal', delete_face: 'delete-face', delete_bodies: 'delete-part', copy_faces: 'copy-faces', fillet_radii: 'fillet', trim: 'trim-surface', import_step: 'import', import_step_parts: 'import' };
+  const named: Record<string, string> = { sheet_metal: 'sheet-metal', delete_face: 'delete-face', delete_bodies: 'delete-part', copy_faces: 'copy-faces', fillet_radii: 'fillet', trim: 'trim-surface', extend: 'extend-surface', mutual_trim: 'mutual-trim', import_step: 'import', import_step_parts: 'import' };
   if (f.type && named[f.type]) return named[f.type];
   const name = f.type ?? 'box';
   return TOOL_ICONS[`./tool-icons/${name}.svg`] || ICONS[name] ? name : 'box';

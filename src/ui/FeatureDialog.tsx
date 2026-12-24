@@ -146,7 +146,7 @@ function CheckField(props: { field: FieldDef; off?: boolean; changed?: (on: bool
 /** A row that opens to more fields, as Onshape's have, and can have a checkbox that turns them on. */
 function GroupField(props: { field: FieldDef; off?: boolean }) {
   const turnedOn = () => !props.field.checkable || (!!values[props.field.key] && !props.field.disabled?.(values));
-  const [open, setOpen] = createSignal(!!props.field.checkable && !!values[props.field.key]);
+  const [open, setOpen] = createSignal(props.field.checkable ? !!values[props.field.key] : !!props.field.opens?.(values));
   // A group ticked by what's read in, as when editing, opens to show it.
   createEffect(() => { if (props.field.checkable && values[props.field.key]) setOpen(true); });
   const shown = () => open() && !props.field.disabled?.(values);

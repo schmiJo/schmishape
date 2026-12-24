@@ -2,8 +2,9 @@ import { createSignal } from 'solid-js';
 import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, isHidden, numberOr, sketchRegions } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
-import { sheetParts } from '../store/sheetmetal';
-import type { FaceInfo } from '../store/doc';
+import { isSheetMetalFeature, sheetParts } from '../store/sheetmetal';
+import { canonical, edgesPicked } from './refs';
+import type { EdgeInfo, FaceInfo } from '../store/doc';
 import type { V2 } from '../sketch/geometry';
 
 export type FieldKind =
@@ -51,6 +52,10 @@ export interface FieldDef {
   surface?: boolean;
   /** For points: only a sketch's points, not the origin or a part's corners. */
   sketchOnly?: boolean;
+  /** For faces: one whose name covers others too goes in by its own key, so a click never takes more than was clicked. */
+  keyed?: boolean;
+  /** For a group without a checkbox: it starts open when this says so, as when something in it is set. */
+  opens?: (v: Values) => boolean;
 }
 export type Values = Record<string, any>;
 
@@ -531,10 +536,213 @@ const readPlane = (f: any, signed: boolean) => (has(f.plane) ? f.plane : planeFr
 const DIRECTION_OPTIONS = [{ value: 'x', label: 'X' }, { value: 'y', label: 'Y' }, { value: 'z', label: 'Z' }, { value: 'line', label: 'Line' }];
 const lineOr = (v: Values, key: string, line: string) => (v[key] === 'line' ? v[line] : AXES[v[key] as AxisName]);
 
+/** The model before the feature in the dialog, for a tab to find the wall it's drawn on. The dialog hands it over. */
+interface ModelBefore { faces: FaceInfo[]; edges: EdgeInfo[]; parts: { name: string; faces: number[]; edges: number[] }[] }
+let modelBefore: () => ModelBefore | null = () => null;
+export const setModelBefore = (fn: typeof modelBefore) => { modelBefore = fn; };
+
+/** A dialog's values as text, for telling whether anything has been changed. */
+function settled(v: Values) {
+  const { was: _was, ...rest } = JSON.parse(JSON.stringify(v));
+  return JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 /**
- * Onshape's Sheet metal model, from a sketch: a closed outline makes a flat plate, and a chain of lines makes walls as
- * deep as Depth, with a bend at each corner. The part keeps its thickness, bend radius and K factor for the flanges and
- * the flat pattern after it.
+ * The bends a flange, a hem or a converted part numbers, in the kernel's order, each by what it's on: an edge, two faces
+ * or a round face. Edges count in the model's order, and a converted part's by where their faces are in its list.
+ */
+function bendOrder(f: any, base: ModelBefore): string[] {
+  const picked = (sel: unknown) => edgesPicked(sel, base.edges).sort((a, b) => a - b);
+  if (f.type === 'flange' || f.type === 'hem') {
+    const on = f.bodies?.length ? new Set(base.parts.filter((p) => f.bodies.includes(p.name)).flatMap((p) => p.edges)) : null;
+    return picked(f.edges).filter((e) => !on || on.has(e)).map(String);
+  }
+  if (f.type !== 'convert') return [];
+  const faces: string[] = f.faces ?? [];
+  const named = (ref: string) => base.faces.find((x) => x.name === ref || x.key === ref);
+  const pairs = picked(f.bend_edges ?? { any: [] }).map((e) => base.edges[e].name.split('|').map((name) => faces.findIndex((ref) => named(ref)?.name === name)).sort((a, b) => a - b));
+  const joined = pairs.filter((p) => p[0] >= 0).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((p) => p.map((i) => faces[i]).join('|'));
+  return [...new Set(joined), ...faces.filter((ref) => (named(ref)?.surface ?? 'plane') !== 'plane')];
+}
+
+/**
+ * What goes by the picks, once they've changed. A part one is newly on joins the parts the feature acts on, if it lists
+ * them, and what's said about one bend or corner stays with it when others come and go, though its number changes.
+ */
+function followPicks(now: any, was: any): any {
+  const base = modelBefore();
+  if (!base) return now;
+  const key = now.type === 'convert' ? 'faces' : 'edges';
+  const out = { ...now };
+  if (now.bodies?.length && canonical(now[key]) !== canonical(was[key])) {
+    const bodies = new Set<string>(now.bodies);
+    for (const pick of key === 'faces' ? now.faces : edgeList(now.edges)) {
+      const at = key === 'faces' ? base.faces.flatMap((x, i) => (x.name === pick || x.key === pick ? [i] : [])) : edgesPicked(pick, base.edges);
+      const on = base.parts.filter((p) => at.some((i) => p[key].includes(i))).map((p) => p.name);
+      if (!on.some((name) => bodies.has(name))) for (const name of on) bodies.add(name);
+    }
+    out.bodies = [...bodies];
+  }
+  if (!now.bends && !now.corners) return out;
+  const before = bendOrder(was, base), after = bendOrder(out, base);
+  if (!before.length || before.join() === after.join()) return out;
+  const moved = (n: number) => after.indexOf(before[n]);
+  if (now.bends) {
+    out.bends = now.bends.map((b: any) => ({ ...b, bend: moved(b.bend) })).filter((b: any) => b.bend >= 0).sort((a: any, b: any) => a.bend - b.bend);
+    if (!out.bends.length) delete out.bends;
+  }
+  if (now.corners) {
+    // Another feature's bend goes by its name, which stays.
+    const to = (n: unknown) => (typeof n === 'number' ? moved(n) : n);
+    out.corners = now.corners.map((c: any) => ({ ...c, between: c.between.map(to), ...('over' in c ? { over: to(c.over) } : {}) })).filter((c: any) => !c.between.includes(-1));
+    if (!out.corners.length) delete out.corners;
+  }
+  return out;
+}
+
+/**
+ * Keeps what a feature had in the file: opened and saved with nothing edited it's written just as it was, and an edit
+ * changes only what it touches. So a size left to its default stays so, and what the dialog doesn't show, such as one
+ * bend's own radius, isn't lost. Fields in one of `together` say one thing between them, and change as one.
+ */
+function keeping(def: FeatureDef, together: string[][] = []): FeatureDef {
+  const untouched = (v: Values) => !!v.was && settled(v) === JSON.parse(v.was).values;
+  return {
+    ...def,
+    missing: (v) => (untouched(v) ? null : def.missing?.(v) ?? null),
+    read(f) {
+      const { id: _id, name: _name, suppressed: _off, ...fields } = JSON.parse(JSON.stringify(f));
+      const v = def.read(f);
+      return { ...v, was: JSON.stringify({ fields, made: def.make(v), values: settled(v) }) };
+    },
+    make(v) {
+      if (!v.was) return def.make(v);
+      const { fields, made } = JSON.parse(v.was);
+      if (untouched(v)) return fields;
+      const now = def.make(v);
+      if (!now) return null;
+      const out: any = {};
+      for (const key of new Set([...Object.keys(fields), ...Object.keys(now)])) {
+        const same = (together.find((t) => t.includes(key)) ?? [key]).every((k) => canonical(made?.[k]) === canonical(now[k]));
+        const value = (same ? fields : now)[key];
+        if (value !== undefined) out[key] = value;
+      }
+      return followPicks(out, fields);
+    },
+  };
+}
+
+/** The last feature that set a sheet metal part's sizes, which those after it go by. */
+const modelSheet = () => [...doc.features].reverse().find(isSheetMetalFeature);
+const modelThickness = () => str(modelSheet()?.thickness ?? 2);
+
+/**
+ * What's cut out of a wall beside a bend that stops partway along it, and at a corner between two bends. `unset` is
+ * what not asking for a bend relief means here, and with `model` a corner relief can be left to the part too.
+ */
+const reliefSized = (v: Values) => v.relief === 'rectangle' || v.relief === 'obround';
+const cornerSized = (v: Values) => v.cornerRelief === 'square' || v.cornerRelief === 'round';
+const BEND_RELIEF = (unset: string): FieldDef[] => [
+  { key: 'relief', label: 'Bend', kind: 'select', options: [{ value: 'unset', label: unset }, { value: 'rectangle', label: 'Rectangle' }, { value: 'obround', label: 'Obround' }, { value: 'tear', label: 'Tear' }] },
+  { key: 'reliefAuto', label: 'Sized by the thickness', kind: 'check', when: reliefSized },
+  { ...dim('reliefWidth', 'Width'), when: (v) => reliefSized(v) && !v.reliefAuto },
+  { ...dim('reliefDepth', 'Depth'), when: (v) => reliefSized(v) && !v.reliefAuto, hint: 'How far into the wall it goes past the start of the bend.' },
+];
+const RELIEFS = (unset: string, model: boolean): FieldDef => ({
+  key: 'reliefs',
+  label: 'Reliefs',
+  kind: 'group',
+  opens: (v) => v.relief !== 'unset' || v.cornerRelief !== (model ? 'model' : 'simple'),
+  fields: [
+    ...BEND_RELIEF(unset),
+    { key: 'cornerRelief', label: 'Corner', kind: 'select', options: [...(model ? [{ value: 'model', label: unset }] : []), { value: 'simple', label: 'Simple' }, { value: 'square', label: 'Square' }, { value: 'round', label: 'Round' }] },
+    { key: 'cornerAuto', label: 'Sized by the bend radius', kind: 'check', when: cornerSized },
+    { ...dim('cornerSize', 'Size'), when: (v) => cornerSized(v) && !v.cornerAuto, hint: 'A square’s side, or a round one’s diameter.' },
+  ],
+});
+const bendReliefDefaults = () => ({ relief: 'unset', reliefAuto: true, reliefWidth: modelThickness(), reliefDepth: modelThickness() });
+const reliefDefaults = (model: boolean) => ({ ...bendReliefDefaults(), cornerRelief: model ? 'model' : 'simple', cornerAuto: true, cornerSize: '6' });
+const bendReliefJson = (v: Values) =>
+  v.relief === 'unset' ? {} : { relief: reliefSized(v) && !v.reliefAuto ? { type: v.relief, width: num(v.reliefWidth), depth: num(v.reliefDepth) } : v.relief };
+const reliefJson = (v: Values, model: boolean) => ({
+  ...bendReliefJson(v),
+  ...(v.cornerRelief === (model ? 'model' : 'simple') ? {} : { corner_relief: cornerSized(v) && !v.cornerAuto ? { type: v.cornerRelief, size: num(v.cornerSize) } : v.cornerRelief }),
+});
+/** A relief is its name, or that with sizes, of which one left out is the sheet's thickness. */
+function readBendRelief(f: any): Values {
+  const r = typeof f.relief === 'string' ? { type: f.relief } : f.relief;
+  const d = bendReliefDefaults();
+  return r ? { relief: r.type, reliefAuto: !has(r.width) && !has(r.depth), reliefWidth: str(r.width ?? d.reliefWidth), reliefDepth: str(r.depth ?? d.reliefDepth) } : d;
+}
+function readReliefs(f: any, model: boolean): Values {
+  const c = typeof f.corner_relief === 'string' ? { type: f.corner_relief } : f.corner_relief;
+  const d = reliefDefaults(model);
+  return { ...readBendRelief(f), cornerRelief: c?.type ?? d.cornerRelief, cornerAuto: !has(c?.size), cornerSize: str(c?.size ?? d.cornerSize) };
+}
+
+/** Onshape's Partial flange: how much of each edge a flange or hem takes, by how far it stays from its ends or how wide it is. */
+const spanTakes = (...by: string[]) => (v: Values) => by.includes(v.spanBy);
+const SPAN = (label: string): FieldDef => ({
+  key: 'spanOn',
+  label,
+  kind: 'group',
+  checkable: true,
+  fields: [
+    { key: 'spanBy', label: 'Extent', kind: 'select', options: [{ value: 'ends', label: 'In from each end' }, { value: 'width', label: 'Width, centered' }, { value: 'left', label: 'Width from the left' }, { value: 'right', label: 'Width from the right' }] },
+    { ...dim('spanLeft', 'From left'), when: spanTakes('ends', 'left') },
+    { ...dim('spanRight', 'From right'), when: spanTakes('ends', 'right') },
+    { ...dim('spanWidth', 'Width'), when: spanTakes('width', 'left', 'right'), hint: 'Left and right are as seen from outside the part, with the side it bends toward up.' },
+  ],
+});
+const SPAN_DEFAULTS = { spanOn: false, spanBy: 'ends', spanLeft: '5', spanRight: '5', spanWidth: '20' };
+function spanJson(v: Values) {
+  if (!v.spanOn) return {};
+  const takes = (...by: string[]) => spanTakes(...by)(v);
+  return { span: { ...(takes('ends', 'left') ? { left: num(v.spanLeft) } : {}), ...(takes('ends', 'right') ? { right: num(v.spanRight) } : {}), ...(takes('ends') ? {} : { width: num(v.spanWidth) }) } };
+}
+function readSpan(f: any): Values {
+  const s = f.span;
+  if (!s) return { ...SPAN_DEFAULTS };
+  const spanBy = !has(s.width) ? 'ends' : has(s.left) ? 'left' : has(s.right) ? 'right' : 'width';
+  return { spanOn: true, spanBy, spanLeft: str(s.left ?? 0), spanRight: str(s.right ?? 0), spanWidth: str(s.width ?? SPAN_DEFAULTS.spanWidth) };
+}
+
+/** A part's sheet metal sizes, which what comes after goes by, whichever way the part was made. */
+const SHEET_FIELDS: FieldDef[] = [
+  { ...dim('thickness', 'Thickness'), flip: { key: 'flip', label: 'Thicken the other side' } },
+  dim('bendRadius', 'Bend radius'),
+  { key: 'kFactor', label: 'K factor', kind: 'expr', scrub: 0.01, hint: 'Where the neutral line lies across the sheet, 0 at the inside of a bend and 1 at the outside.' },
+  {
+    key: 'corner',
+    label: 'Flange corners',
+    kind: 'segment',
+    options: [{ value: 'open', label: 'Open' }, { value: 'closed', label: 'Closed' }],
+    hint: 'Where two flanges of one feature meet: Open leaves the corner open, Closed runs one wall over the other’s end, for 90° flanges.',
+  },
+  { ...dim('minimalGap', 'Minimal gap'), scrub: 0.05, hint: 'Between walls that close a corner, and between hems that meet at one.' },
+  RELIEFS('Automatic', false),
+];
+const sheetDefaults = () => ({ thickness: '2', flip: false, bendRadius: '2', kFactor: '0.45', corner: 'open', minimalGap: '0.2', ...reliefDefaults(false), reliefWidth: '2', reliefDepth: '2' });
+const sheetJson = (v: Values) => ({
+  thickness: num(v.thickness),
+  bend_radius: num(v.bendRadius),
+  k_factor: num(v.kFactor),
+  ...(v.flip ? { flip: true } : {}),
+  minimal_gap: num(v.minimalGap),
+  ...(v.corner === 'closed' ? { corner: 'closed' } : {}),
+  ...reliefJson(v, false),
+});
+/** A bend radius and gap left out go by the thickness, so changing that writes them as the dialog shows them. */
+const SHEET_TOGETHER = ['thickness', 'bend_radius', 'minimal_gap'];
+const readSheet = (f: any): Values => ({
+  thickness: str(f.thickness ?? 2), flip: !!f.flip, bendRadius: str(f.bend_radius ?? f.thickness ?? 2), kFactor: str(f.k_factor ?? 0.45), corner: f.corner ?? 'open',
+  minimalGap: str(f.minimal_gap ?? (typeof f.thickness === 'number' ? Math.round(f.thickness * 100) / 1000 : 0.2)), ...readReliefs(f, false),
+});
+
+/**
+ * Onshape's Sheet metal model, from a sketch: a closed outline makes a flat plate, and a chain of lines and arcs makes
+ * walls as deep as Depth, with a bend at each corner and arc. The part keeps its thickness, bend radius and K factor for
+ * the flanges and the flat pattern after it.
  */
 const chainSketch = (v: Values) => has(v.sketch) && !sketchRegions().get(Number(v.sketch))?.length;
 const SHEET_METAL_DEF: FeatureDef = {
@@ -543,21 +751,11 @@ const SHEET_METAL_DEF: FeatureDef = {
   icon: 'sheet-metal',
   namePrefix: 'Sheet metal',
   fields: [
-    { key: 'sketch', label: 'Sketch', kind: 'sketch', hint: 'A closed outline makes a flat plate. A chain of lines makes walls, with a bend at each corner.' },
+    { key: 'sketch', label: 'Sketch', kind: 'sketch', hint: 'A closed outline makes a flat plate. A chain of lines and arcs makes walls, with a bend at each corner and arc.' },
     { ...dim('depth', 'Depth'), when: chainSketch },
-    { ...dim('thickness', 'Thickness'), flip: { key: 'flip', label: 'Thicken the other side' } },
-    dim('bendRadius', 'Bend radius'),
-    { key: 'kFactor', label: 'K factor', kind: 'expr', scrub: 0.01, hint: 'Where the neutral line lies across the sheet, 0 at the inside of a bend and 1 at the outside.' },
-    {
-      key: 'corner',
-      label: 'Flange corners',
-      kind: 'segment',
-      options: [{ value: 'open', label: 'Open' }, { value: 'closed', label: 'Closed' }],
-      hint: 'Where two flanges of one feature meet: Open leaves the corner open, Closed runs one wall over the other’s end, for 90° flanges.',
-    },
-    { ...dim('minimalGap', 'Minimal gap'), scrub: 0.05, hint: 'Between walls that close a corner, and between hems that meet at one.' },
+    ...SHEET_FIELDS,
   ],
-  defaults: () => ({ sketch: lastSketchId(), depth: '30', thickness: '2', flip: false, bendRadius: '2', kFactor: '0.45', corner: 'open', minimalGap: '0.2' }),
+  defaults: () => ({ sketch: lastSketchId(), depth: '30', ...sheetDefaults() }),
   missing: (v) => (has(v.sketch) ? null : 'Choose a sketch'),
   make(v) {
     if (this.missing!(v)) return null;
@@ -565,24 +763,35 @@ const SHEET_METAL_DEF: FeatureDef = {
       type: 'sheet_metal',
       sketch: Number(v.sketch),
       ...(chainSketch(v) ? { depth: num(v.depth) } : {}),
-      thickness: num(v.thickness),
-      bend_radius: num(v.bendRadius),
-      k_factor: num(v.kFactor),
-      ...(v.flip ? { flip: true } : {}),
-      minimal_gap: num(v.minimalGap),
-      ...(v.corner === 'closed' ? { corner: 'closed' } : {}),
+      ...sheetJson(v),
     };
   },
-  read: (f) => ({
-    sketch: f.sketch, depth: str(f.depth ?? 30), thickness: str(f.thickness ?? 2), flip: !!f.flip,
-    bendRadius: str(f.bend_radius ?? f.thickness ?? 2), kFactor: str(f.k_factor ?? 0.45), corner: f.corner ?? 'open',
-    minimalGap: str(f.minimal_gap ?? (typeof f.thickness === 'number' ? Math.round(f.thickness * 100) / 1000 : 0.2)),
-  }),
+  read: (f) => ({ sketch: f.sketch, depth: str(f.depth ?? 30), ...readSheet(f) }),
 };
 
-/** The model before the feature in the dialog, for a tab to find the wall it's drawn on. The dialog hands it over. */
-let modelBefore: () => { faces: FaceInfo[]; parts: { name: string; faces: number[] }[] } | null = () => null;
-export const setModelBefore = (fn: typeof modelBefore) => { modelBefore = fn; };
+/**
+ * Onshape's Convert, turning a part into sheet metal by the faces kept: each becomes a wall, with a bend along the edges
+ * picked between them, and the rest of the part goes.
+ */
+const CONVERT_DEF: FeatureDef = {
+  id: 'convert',
+  title: 'Convert to sheet metal',
+  icon: 'convert',
+  namePrefix: 'Convert',
+  needsBody: true,
+  fields: [
+    { key: 'faces', label: 'Faces to keep as walls', kind: 'faces', keyed: true, hint: 'Where two meet without a bend, the one picked first keeps its edge. A round face between two is a bend.' },
+    { key: 'bendEdges', label: 'Edges to bend', kind: 'edges', hint: 'Edges between those faces. The others are ripped open.' },
+    ...SHEET_FIELDS,
+  ],
+  defaults: () => ({ faces: [], bendEdges: [], ...sheetDefaults() }),
+  missing: (v) => (v.faces.length ? null : 'Click the faces to keep'),
+  make(v) {
+    if (this.missing!(v)) return null;
+    return { type: 'convert', faces: [...v.faces], ...(v.bendEdges.length ? { bend_edges: edgeField(v.bendEdges) } : {}), ...sheetJson(v) };
+  },
+  read: (f) => ({ faces: f.faces ?? [], bendEdges: edgeList(f.bend_edges), ...readSheet(f) }),
+};
 
 /**
  * Where a tab goes: the sheet metal wall face its sketch lies on, the part that face is on, and which way into the sheet
@@ -606,7 +815,7 @@ function tabWall(v: Values): { body: string; inward: boolean; thickness: unknown
     const sheet = sheetParts().find((p) => p.body === body);
     if (!body || !sheet?.flat) continue;
     // The sheet is behind its face: the tab goes the way the face looks away from.
-    const made = doc.features.find((x) => x.id === Number(/^f(\d+)/.exec(body)?.[1]));
+    const made = doc.features.find((x) => x.id === Number(/^f(\d+)/.exec(body)?.[1]) && x.type === 'sheet_metal');
     return { body, inward: along < 0, thickness: made?.thickness ?? sheet.flat.thickness };
   }
   return null;
@@ -623,8 +832,11 @@ const TAB_DEF: FeatureDef = {
   namePrefix: 'Tab',
   needsBody: true,
   needsModel: true,
-  fields: [{ key: 'regions', label: 'Tab profiles', kind: 'regions', hint: 'Regions of a sketch drawn on a flat wall of sheet metal, touching the wall.' }],
-  defaults: () => ({ sketch: null, regions: [], faces: [] }),
+  fields: [
+    { key: 'regions', label: 'Tab profiles', kind: 'regions', hint: 'Regions of a sketch drawn on a flat wall of sheet metal, touching the wall.' },
+    { key: 'reliefs', label: 'Reliefs', kind: 'group', when: (v) => !regionsJson(v).regions, opens: (v) => v.relief !== 'unset', fields: BEND_RELIEF('As the model says') },
+  ],
+  defaults: () => ({ sketch: null, regions: [], faces: [], ...bendReliefDefaults() }),
   missing(v) {
     if (!regionsChosen(v)) return 'Click regions sketched on a wall';
     return tabWall(v) ? null : 'Sketch the tab on a flat face of a sheet metal wall';
@@ -633,17 +845,17 @@ const TAB_DEF: FeatureDef = {
     if (this.missing!(v)) return null;
     const json = regionsJson(v);
     // The kernel's own tab takes a whole sketch, and follows the sheet's thickness. Some of a sketch's regions are an extrude.
-    if (!json.regions) return { type: 'tab', ...json, ...(Object.keys(v.otherApp ?? {}).length ? { app: v.otherApp } : {}) };
+    if (!json.regions) return { type: 'tab', ...json, ...bendReliefJson(v), ...(Object.keys(v.otherApp ?? {}).length ? { app: v.otherApp } : {}) };
     const wall = tabWall(v)!;
     const t = wall.thickness as number | string;
     return { type: 'extrude', ...json, start: wall.inward ? 0 : typeof t === 'number' ? -t : `-(${t})`, length: t, mode: 'add', bodies: [wall.body], app: { ...v.otherApp, tab: true } };
   },
-  read: (f) => ({ ...readRegions(f), otherApp: readOther(f, 'tab') }),
+  read: (f) => ({ ...readRegions(f), ...readBendRelief(f), otherApp: readOther(f, 'tab') }),
 };
 
 /** The bend radius a flange takes when it has none of its own: the last sheet metal model's. */
 function modelBendRadius(): string {
-  const f = [...doc.features].reverse().find((x) => x.type === 'sheet_metal');
+  const f = modelSheet();
   return str(f?.bend_radius ?? f?.thickness ?? 2);
 }
 
@@ -677,8 +889,12 @@ const FLANGE_DEF: FeatureDef = {
       options: [{ value: 'model', label: 'As the model says' }, { value: 'open', label: 'Open' }, { value: 'closed', label: 'Closed' }],
       hint: 'Where two of its flanges meet. Closed runs one wall over the other’s end, for 90° flanges at an outside corner.',
     },
+    { key: 'modelGap', label: 'Use model minimal gap', kind: 'check' },
+    { ...dim('gap', 'Minimal gap'), scrub: 0.05, when: (v) => !v.modelGap },
+    SPAN('Partial flange'),
+    RELIEFS('As the model says', true),
   ],
-  defaults: () => ({ edges: [], alignment: 'outer', length: '20', flip: false, degrees: '90', modelRadius: true, bendRadius: modelBendRadius(), corner: 'model' }),
+  defaults: () => ({ edges: [], alignment: 'outer', length: '20', flip: false, degrees: '90', modelRadius: true, bendRadius: modelBendRadius(), corner: 'model', modelGap: true, gap: modelGap(), ...SPAN_DEFAULTS, ...reliefDefaults(true) }),
   missing: (v) => (v.edges.length ? null : 'Click edges along the side of a wall'),
   make(v) {
     if (this.missing!(v)) return null;
@@ -691,17 +907,21 @@ const FLANGE_DEF: FeatureDef = {
       ...(v.flip ? { flip: true } : {}),
       ...(v.modelRadius ? {} : { bend_radius: num(v.bendRadius) }),
       ...(v.corner === 'model' ? {} : { corner: v.corner }),
+      ...(v.modelGap ? {} : { gap: num(v.gap) }),
+      ...spanJson(v),
+      ...reliefJson(v, true),
     };
   },
   read: (f) => ({
     edges: edgeList(f.edges), alignment: f.alignment ?? 'outer', length: str(f.length), flip: !!f.flip, degrees: str(f.degrees ?? 90),
     modelRadius: f.bend_radius === undefined, bendRadius: str(f.bend_radius ?? modelBendRadius()), corner: f.corner ?? 'model',
+    modelGap: f.gap === undefined, gap: str(f.gap ?? modelGap()), ...readSpan(f), ...readReliefs(f, true),
   }),
 };
 
 /** The minimal gap a hem takes when it has none of its own: the last sheet metal model's, or a tenth of its thickness. */
 function modelGap(): string {
-  const f = [...doc.features].reverse().find((x) => x.type === 'sheet_metal');
+  const f = modelSheet();
   if (f?.minimal_gap !== undefined) return str(f.minimal_gap);
   return typeof f?.thickness === 'number' ? str(Math.round(f.thickness * 100) / 1000) : '0.2';
 }
@@ -734,12 +954,15 @@ const HEM_DEF: FeatureDef = {
     { ...angle('teardropDegrees', 'Angle'), when: hemKind('teardrop'), hint: 'How far round it turns: more than 180°.' },
     { ...angle('rolledDegrees', 'Angle'), when: hemKind('rolled'), hint: 'How far round it turns: more than 180° and less than 360°.' },
     { key: 'flip', label: 'Fold the other way', kind: 'check', when: hemKind('rolled') },
-    { key: 'modelGap', label: 'Use model minimal gap', kind: 'check', when: hemKind('straight') },
-    { ...dim('gap', 'Gap'), when: (v) => v.kind === 'straight' && !v.modelGap, hint: 'Between the wall and what folds back over it.' },
+    { key: 'shut', label: 'Fold it shut', kind: 'check', when: hemKind('straight') },
+    { key: 'modelGap', label: 'Use model minimal gap', kind: 'check', when: (v) => v.kind === 'straight' && !v.shut },
+    { ...dim('gap', 'Gap'), when: (v) => v.kind === 'straight' && !v.shut && !v.modelGap, hint: 'Between the wall and what folds back over it.' },
     { key: 'modelRadius', label: 'Use model bend radius', kind: 'check', when: (v) => v.kind !== 'straight' },
     { ...dim('bendRadius', 'Bend radius'), when: (v) => v.kind !== 'straight' && !v.modelRadius },
+    SPAN('Partial hem'),
+    RELIEFS('As the model says', true),
   ],
-  defaults: () => ({ edges: [], kind: 'straight', alignment: 'outer', length: '10', flip: false, teardropDegrees: HEM_DEGREES.teardrop, rolledDegrees: HEM_DEGREES.rolled, modelGap: true, gap: modelGap(), modelRadius: true, bendRadius: modelBendRadius() }),
+  defaults: () => ({ edges: [], kind: 'straight', alignment: 'outer', length: '10', flip: false, teardropDegrees: HEM_DEGREES.teardrop, rolledDegrees: HEM_DEGREES.rolled, shut: false, modelGap: true, gap: modelGap(), modelRadius: true, bendRadius: modelBendRadius(), ...SPAN_DEFAULTS, ...reliefDefaults(true) }),
   missing: (v) => (v.edges.length ? null : 'Click edges along the side of a wall'),
   make(v) {
     if (this.missing!(v)) return null;
@@ -747,18 +970,19 @@ const HEM_DEF: FeatureDef = {
     if (v.kind !== 'rolled') out.length = num(v.length);
     if (v.kind === 'teardrop') out.degrees = num(v.teardropDegrees);
     if (v.kind === 'rolled') out.degrees = num(v.rolledDegrees);
-    if (v.kind === 'straight' && !v.modelGap) out.gap = num(v.gap);
+    // Folded shut is a gap of nothing: what comes back over the wall lies on it.
+    if (v.kind === 'straight' && (v.shut || !v.modelGap)) out.gap = v.shut ? 0 : num(v.gap);
     if (v.kind !== 'straight' && !v.modelRadius) out.bend_radius = num(v.bendRadius);
     if (v.flip) out.flip = true;
-    return out;
+    return { ...out, ...spanJson(v), ...reliefJson(v, true) };
   },
   read: (f) => {
     const kind = f.kind ?? 'straight';
     return {
       edges: edgeList(f.edges), kind, alignment: f.alignment ?? 'outer', length: str(f.length ?? 10), flip: !!f.flip,
       teardropDegrees: kind === 'teardrop' && f.degrees !== undefined ? str(f.degrees) : HEM_DEGREES.teardrop,
-      rolledDegrees: kind === 'rolled' && f.degrees !== undefined ? str(f.degrees) : HEM_DEGREES.rolled, modelGap: f.gap === undefined, gap: str(f.gap ?? modelGap()),
-      modelRadius: f.bend_radius === undefined, bendRadius: str(f.bend_radius ?? modelBendRadius()),
+      rolledDegrees: kind === 'rolled' && f.degrees !== undefined ? str(f.degrees) : HEM_DEGREES.rolled, shut: f.gap === 0, modelGap: !f.gap, gap: str(f.gap || modelGap()),
+      modelRadius: f.bend_radius === undefined, bendRadius: str(f.bend_radius ?? modelBendRadius()), ...readSpan(f), ...readReliefs(f, true),
     };
   },
 };
@@ -802,6 +1026,102 @@ const BEND_DEF: FeatureDef = {
     sketch: f.sketch, degrees: str(f.degrees ?? 90), flip: !!f.flip, position: f.position ?? 'center', otherSide: f.moves === 'right',
     modelRadius: f.bend_radius === undefined, bendRadius: str(f.bend_radius ?? modelBendRadius()),
   }),
+};
+
+/**
+ * Onshape's Make joint, as a bend: two walls, of one part or of two, carried on or cut back to meet in a bend, and one
+ * part from then on. Walls in line with each other are joined flat.
+ */
+const JOIN_DEF: FeatureDef = {
+  id: 'join',
+  title: 'Join walls',
+  icon: 'join',
+  namePrefix: 'Join',
+  needsBody: true,
+  fields: [
+    { key: 'edges', label: 'Edges to join', kind: 'edges', hint: 'One at the end of each of two walls, parallel to each other.' },
+    { key: 'modelRadius', label: 'Use model bend radius', kind: 'check' },
+    { ...dim('bendRadius', 'Bend radius'), when: (v) => !v.modelRadius },
+  ],
+  defaults: () => ({ edges: [], modelRadius: true, bendRadius: modelBendRadius() }),
+  missing: (v) => (v.edges.length > 1 ? null : v.edges.length ? 'Click an edge at the end of the other wall' : 'Click an edge at the end of each wall'),
+  make(v) {
+    if (this.missing!(v)) return null;
+    return { type: 'join', edges: edgeField(v.edges), ...(v.modelRadius ? {} : { bend_radius: num(v.bendRadius) }) };
+  },
+  read: (f) => ({ edges: edgeList(f.edges), modelRadius: f.bend_radius === undefined, bendRadius: str(f.bend_radius ?? modelBendRadius()) }),
+};
+
+/** Onshape's Rip: a slit through a wall along lines sketched on it, such as to open a tube so that it can be laid flat. */
+const RIP_DEF: FeatureDef = {
+  id: 'rip',
+  title: 'Rip',
+  icon: 'rip',
+  namePrefix: 'Rip',
+  needsBody: true,
+  fields: [
+    { key: 'sketch', label: 'Rip lines', kind: 'sketch', hint: 'A sketch of straight lines, drawn on a wall’s face. Each goes down the middle of the slit.' },
+    { key: 'modelGap', label: 'Use model minimal gap', kind: 'check' },
+    { ...dim('gap', 'Gap'), scrub: 0.05, when: (v) => !v.modelGap },
+  ],
+  defaults: () => ({ sketch: lastSketchId(), modelGap: true, gap: modelGap() }),
+  missing: (v) => (has(v.sketch) ? null : 'Choose a sketch with lines on a wall'),
+  make(v) {
+    if (this.missing!(v)) return null;
+    return { type: 'rip', sketch: Number(v.sketch), ...(v.modelGap ? {} : { gap: num(v.gap) }) };
+  },
+  read: (f) => ({ sketch: f.sketch, modelGap: f.gap === undefined, gap: str(f.gap ?? modelGap()) }),
+};
+
+/** Onshape's Extend surface: edges of a surface's boundary moved along it, by a distance or until they meet something. */
+const EXTEND_DEF: FeatureDef = {
+  id: 'extend',
+  title: 'Extend surface',
+  icon: 'extend-surface',
+  namePrefix: 'Extend',
+  needsBody: true,
+  fields: [
+    { key: 'edges', label: 'Edges to extend', kind: 'edges', hint: 'Edges round the outside of a surface, or round a hole in it.' },
+    { key: 'end', label: 'Extend', kind: 'select', options: [{ value: 'distance', label: 'By a distance' }, { value: 'up_to_face', label: 'Up to face' }, { value: 'up_to_part', label: 'Up to part' }] },
+    { ...dim('distance', 'Distance'), when: (v) => v.end === 'distance', hint: 'Along the surface. A negative one pulls the edges back in.' },
+    { key: 'endFace', label: 'Up to face', kind: 'face', takesPlanes: true, when: (v) => v.end === 'up_to_face' },
+    { key: 'endPart', label: 'Up to part', kind: 'part', when: (v) => v.end === 'up_to_part', hint: 'A solid, or another surface.' },
+  ],
+  defaults: () => ({ edges: [], end: 'distance', distance: '10', endFace: null, endPart: null }),
+  missing: (v) => (!v.edges.length ? 'Click edges round a surface' : v.end === 'up_to_face' && !has(v.endFace) ? 'Click the face to go up to' : v.end === 'up_to_part' && !v.endPart ? 'Click the part to go up to' : null),
+  make(v) {
+    if (this.missing!(v)) return null;
+    const to = v.end === 'up_to_face' ? { up_to_face: v.endFace } : v.end === 'up_to_part' ? { up_to_part: v.endPart } : { distance: num(v.distance) };
+    return { type: 'extend', edges: edgeField(v.edges), ...to };
+  },
+  read: (f) => ({
+    edges: edgeList(f.edges), end: has(f.up_to_face) ? 'up_to_face' : has(f.up_to_part) ? 'up_to_part' : 'distance',
+    distance: str(f.distance ?? 10), endFace: f.up_to_face ?? null, endPart: f.up_to_part ?? null,
+  }),
+};
+
+/** Onshape's Mutual trim: two crossing surfaces cut by each other, and one side of each joined into one surface. */
+const SIDES = [{ value: 'outside', label: 'Outside' }, { value: 'inside', label: 'Inside' }];
+const MUTUAL_TRIM_DEF: FeatureDef = {
+  id: 'mutual-trim',
+  title: 'Mutual trim',
+  icon: 'mutual-trim',
+  namePrefix: 'Mutual trim',
+  needsBody: true,
+  fields: [
+    { key: 'first', label: 'First surface', kind: 'part' },
+    { key: 'keep', label: 'Keep of it', kind: 'segment', options: SIDES },
+    { key: 'tool', label: 'Second surface', kind: 'part', hint: 'Outside is in front of the other surface, the way its faces face.' },
+    { key: 'keepTool', label: 'Keep of it', kind: 'segment', options: SIDES },
+  ],
+  defaults: () => ({ first: null, keep: 'outside', tool: null, keepTool: 'outside' }),
+  // With no first surface, as a file can leave it out, it's the only other one there is.
+  missing: (v) => (!v.first && !v.was ? 'Click the first surface' : !v.tool ? 'Click the second surface' : null),
+  make(v) {
+    if (this.missing!(v)) return null;
+    return { type: 'mutual_trim', tool: v.tool, keep: v.keep, keep_tool: v.keepTool, ...(v.first ? { bodies: [v.first] } : {}) };
+  },
+  read: (f) => ({ first: f.bodies?.[0] ?? null, keep: f.keep ?? 'outside', tool: f.tool ?? null, keepTool: f.keep_tool ?? 'outside' }),
 };
 
 /**
@@ -1506,7 +1826,7 @@ export const DEFS: FeatureDef[] = ([
     make: (v) => ({ type: 'sew', ...(v.bodies.length ? { bodies: v.bodies } : {}), ...(v.tolOn ? { tolerance: num(v.tolerance) } : {}) }),
     read: (f) => ({ bodies: f.bodies ?? [], tolOn: f.tolerance !== undefined, tolerance: str(f.tolerance ?? '0.01') }),
   },
-  {
+  keeping({
     id: 'trim',
     title: 'Trim surface',
     icon: 'trim-surface',
@@ -1515,17 +1835,18 @@ export const DEFS: FeatureDef[] = ([
     fields: [
       { key: 'bodies', label: 'Surfaces to trim', kind: 'parts', hint: 'None picked means every surface.' },
       { key: 'by', label: 'Trim with', kind: 'select', options: [{ value: 'part', label: 'A part' }, { value: 'plane', label: 'A plane' }, { value: 'sketch', label: 'A sketch' }] },
-      { key: 'tool', label: 'Part', kind: 'part', when: (v) => v.by === 'part' },
+      { key: 'tool', label: 'Part', kind: 'part', when: (v) => v.by === 'part', hint: 'A solid, or another surface.' },
+      { key: 'extend', label: 'Extend the surface to cut across', kind: 'check', when: (v) => v.by === 'part' },
       planeField('plane', 'Plane', { when: (v) => v.by === 'plane' }),
       { key: 'sketch', label: 'Sketch', kind: 'sketch', when: (v) => v.by === 'sketch', hint: 'Cuts straight through along the sketch’s normal.' },
       { key: 'keep', label: 'Keep', kind: 'segment', options: [{ value: 'outside', label: 'Outside' }, { value: 'inside', label: 'Inside' }, { value: 'both', label: 'Both' }] },
     ],
-    defaults: () => ({ bodies: [], by: 'plane', tool: null, plane: 'top', sketch: lastSketchId(), keep: 'outside' }),
+    defaults: () => ({ bodies: [], by: 'plane', tool: null, extend: false, plane: 'top', sketch: lastSketchId(), keep: 'outside' }),
     missing: (v) => (v.by === 'part' && !v.tool ? 'Click the part to trim with' : v.by === 'sketch' && (v.sketch === null || v.sketch === undefined) ? 'Choose a sketch' : v.by === 'plane' && !has(v.plane) ? 'Click a plane or a flat face' : null),
     make(v) {
       if (this.missing!(v)) return null;
       const out: any = { type: 'trim', keep: v.keep, ...(v.bodies.length ? { bodies: v.bodies } : {}) };
-      if (v.by === 'part') out.tool = v.tool;
+      if (v.by === 'part') Object.assign(out, { tool: v.tool }, v.extend ? { extend: true } : {});
       else if (v.by === 'sketch') out.sketch = Number(v.sketch);
       else out.plane = v.plane;
       return out;
@@ -1533,17 +1854,22 @@ export const DEFS: FeatureDef[] = ([
     read(f) {
       const by = f.tool ? 'part' : f.sketch !== undefined ? 'sketch' : 'plane';
       // Which side is outside depends on which way the plane faces, so only a plane facing the same way will do.
-      return { bodies: f.bodies ?? [], by, tool: f.tool ?? null, plane: by === 'plane' ? readPlane(f, true) : 'top', sketch: f.sketch ?? lastSketchId(), keep: f.keep ?? 'outside' };
+      return { bodies: f.bodies ?? [], by, tool: f.tool ?? null, extend: !!f.extend, plane: by === 'plane' ? readPlane(f, true) : 'top', sketch: f.sketch ?? lastSketchId(), keep: f.keep ?? 'outside' };
     },
-  },
+  }, [['tool', 'extend', 'plane', 'point', 'normal', 'sketch']]),
+  keeping(EXTEND_DEF, [['distance', 'up_to_face', 'up_to_part']]),
+  keeping(MUTUAL_TRIM_DEF),
   HOLE_DEF,
   RIB_DEF,
   SPLIT_DEF,
-  SHEET_METAL_DEF,
-  FLANGE_DEF,
-  HEM_DEF,
-  TAB_DEF,
-  BEND_DEF,
+  keeping(SHEET_METAL_DEF, [['sketch', 'bodies'], SHEET_TOGETHER]),
+  keeping(CONVERT_DEF, [SHEET_TOGETHER]),
+  keeping(FLANGE_DEF),
+  keeping(HEM_DEF),
+  keeping(TAB_DEF, [['sketch', 'bodies']]),
+  keeping(BEND_DEF, [['sketch', 'bodies']]),
+  keeping(JOIN_DEF),
+  keeping(RIP_DEF, [['sketch', 'bodies']]),
 ] as FeatureDef[]).map((d) => (d.fields.includes(MODE) ? withScope(d) : d));
 
 export const defById = (id: string) => DEFS.find((d) => d.id === id);
@@ -1556,6 +1882,7 @@ export function defForFeature(f: any): FeatureDef | undefined {
   if (f.type === 'delete_bodies') return defById('delete-bodies');
   if (f.type === 'copy_faces') return defById('copy-faces');
   if (f.type === 'sheet_metal') return defById('sheet-metal');
+  if (f.type === 'mutual_trim') return defById('mutual-trim');
   if (f.type === 'extrude' && f.app?.tab) return defById('tab');
   // Only what the Fillet dialog writes: one set of edges, at one radius or going from one to another, maybe by one halfway.
   const along = f.sets?.[0]?.along;

@@ -29,7 +29,7 @@ export const [pickBase, setPickBase] = createSignal<PickBase | null>(null);
 export const [previewBase, setPreviewBase] = createSignal<MeshData | null>(null);
 setModelBefore(() => {
   const b = pickBase();
-  return b ? { faces: b.faces, parts: b.mesh.parts } : null;
+  return b ? { faces: b.faces, edges: b.edges, parts: b.mesh.parts } : null;
 });
 
 let featureId: number | null = null;
@@ -409,6 +409,9 @@ export function faceRef(base: PickBase, i: number) {
   return base.faces.filter((x) => x.name === f.name).length === 1 ? f.name : f.key;
 }
 
+/** A face for the list taking clicks: by its name, or by its own key where the field wants only the one clicked. */
+const facePick = (base: PickBase, i: number) => (activeField()?.keyed ? faceRef(base, i) : base.faces[i]?.name ?? null);
+
 const same = (a: RegionPick, b: RegionPick) => a.sketch === b.sketch && a.id === b.id;
 const regionPicks = () => ((values.regions ?? []) as RegionPick[]).map((p) => ({ ...p }));
 
@@ -525,7 +528,7 @@ export function togglePick(hit: { kind: string; id: number }, end: 'start' | 'en
     const vertex = e?.[end === 'start' ? 'start_vertex' : 'end_vertex'];
     if (vertex) setValue(key, { faces: vertex.faces, near: e[end] });
   } else if (hit.kind === 'face' && kind === 'faces') {
-    const name = base.faces[hit.id]?.name;
+    const name = facePick(base, hit.id);
     if (name) setValue(key, toggled([...(values[key] ?? [])], name));
   } else if (hit.kind === 'face' && kind === 'face') {
     const ref = activeField()?.surface ? surfaceRef(base, hit.id) : faceRef(base, hit.id);
@@ -538,8 +541,11 @@ export function togglePick(hit: { kind: string; id: number }, end: 'start' | 'en
   } else if (hit.kind === 'face' && (kind === 'part' || kind === 'parts')) {
     const part = partOfFace(base, hit.id);
     if (!part) return;
-    if (kind === 'part') setValue(key, values[key] === part ? null : part);
-    else setValue(key, toggled([...(values[key] ?? [])], part));
+    if (kind === 'part') {
+      const again = values[key] === part;
+      setValue(key, again ? null : part);
+      if (!again) moveOn(activeField()!);
+    } else setValue(key, toggled([...(values[key] ?? [])], part));
   }
 }
 
@@ -576,7 +582,7 @@ export function addPicks(found: { faces: number[]; edges: number[] }) {
     setValue(key, list);
   } else if (kind === 'faces') {
     const names = new Set<string>(values[key] ?? []);
-    for (const i of found.faces) if (base.faces[i]) names.add(base.faces[i].name);
+    for (const i of found.faces) if (base.faces[i]) names.add(facePick(base, i)!);
     setValue(key, [...names]);
   } else if (kind === 'regions' && regionsTakeFaces()) {
     const refs = new Set<string>(values.faces ?? []);
@@ -682,6 +688,6 @@ export async function startFeature(defId: string) {
     if (refs.length) setValue('faces', refs);
   }
   if (field.kind === 'edges' && sel.edges.length) setValue(field.key, sel.edges.map((i) => base.edges[i]?.select).filter(Boolean));
-  if (field.kind === 'faces' && sel.faces.length) setValue(field.key, [...new Set(sel.faces.map((i) => base.faces[i]?.name).filter(Boolean))]);
+  if (field.kind === 'faces' && sel.faces.length) setValue(field.key, [...new Set(sel.faces.map((i) => facePick(base, i)).filter(Boolean))]);
   if (field.kind === 'parts' && sel.faces.length) setValue(field.key, [...new Set(sel.faces.map((i) => partOfFace(base, i)).filter(Boolean))]);
 }
