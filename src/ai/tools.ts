@@ -3,7 +3,7 @@ import type { ConnectorRef } from '../assembly/model';
 import { assemblyFile, checkInterference, clashes, partsRows, readPartsList } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
 import { loadStudio } from '../assembly/parts';
-import { changeDrawing, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, type DrawingFormat, type KernelDrawing } from '../drawing/store';
+import { changeDrawing, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT } from '../engine/blobs';
 import { MATE_LIMITS } from '../assembly/solver';
@@ -192,7 +192,7 @@ function findExplode(ref: unknown) {
 /** Sheet, views and dimensions as they'd be given back, with what couldn't be drawn. */
 const showDrawing = () => {
   const d = drawingData()!;
-  return { of: d.source, ...d.drawing, next_id: undefined, drawn_at: rendered()?.scale, notes: rendered()?.notes ?? [], ...(drawingError() ? { problem: drawingError() } : {}) };
+  return { of: d.source, ...d.drawing, next_id: undefined, drawn_at: rendered()?.scale, placed: rendered()?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: rendered()?.notes ?? [], ...(drawingError() ? { problem: drawingError() } : {}) };
 };
 
 async function editDrawing(a: any) {
@@ -210,7 +210,7 @@ async function editDrawing(a: any) {
     // A dimension goes with its view.
     const there = new Set(to.views.map((v: any) => v.id));
     to.dimensions = to.dimensions.filter((x: any) => there.has(x.view));
-  }, false, (e) => { why = e; });
+  }, false, (e) => { why = e; }, viewLeftOff);
   if (ok === false) throw new Refused(`That couldn't be drawn, so nothing changed. ${why ?? ''}`);
   return showDrawing();
 }

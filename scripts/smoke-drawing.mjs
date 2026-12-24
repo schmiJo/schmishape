@@ -1,6 +1,6 @@
 // Drawing tabs: made from a Part Studio, laid out by the kernel, with views, sections and dimensions added, the sheet and
-// title block changed, undo, following the model, one part or an assembly as the source, export, and coming back after
-// a reload. Usage: node scripts/smoke-drawing.mjs <url> <screenshot folder>
+// title block changed, undo, following the model, one part or an assembly as the source, export, coming back after a
+// reload, details, auxiliary views and breaks, every kind of dimension, and moving views and picking places on the sheet. Usage: node scripts/smoke-drawing.mjs <url> <screenshot folder>
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -229,7 +229,8 @@ check('the drawing is of that part', d.source.body === partOpts[1][0] && !(await
 check('the title block says which', d.drawing.title.part === `${partOpts[1][1]} of Part Studio 1`, d.drawing.title.part);
 await page.select('[data-testid=drawing-part]', partOpts[2][0]);
 await drawn();
-check('a part the section misses says so', /section A's plane misses the part/.test((await error()) ?? ''), await error());
+const said = await page.$eval('[data-testid=drawing-notes]', (e) => e.textContent).catch(() => '');
+check('a part the section misses says so, and the rest is drawn', /Section A-A: section A's plane misses the part/.test(said) && /Diameter near .*: this view sees no circle face on/.test(said) && !(await error()) && texts(await svg()).includes('5'), said);
 await page.select('[data-testid=drawing-part]', '');
 await drawn();
 
@@ -294,6 +295,235 @@ await clickTab('Drawing 1');
 await drawn();
 check('says so rather than failing', /deleted/.test((await error()) ?? ''), await error());
 await shot('d03-deleted-source');
+
+console.log('a long bar with a chamfered corner');
+await page.evaluate(() => localStorage.clear());
+await page.reload({ waitUntil: 'load' });
+await page.waitForSelector('[data-testid=empty]', { timeout: 20000 });
+await settle(400);
+await mutate('feature_add', { name: 'Bar', feature: { type: 'solid', shape: 'box', dx: 200, dy: 40, dz: 20 } });
+const rim = await page.evaluate(async () => JSON.parse((await window.schmishape.engine.call('edges_list')).text).find((e) => [e.start, e.end].every((p) => p[0] === 200 && p[2] === 20)).select);
+await mutate('feature_add', { feature: { type: 'chamfer', edges: rim, distance: 10 } });
+await settle(500);
+check('it is built', await page.evaluate(() => window.schmishape.doc.features.length === 2 && window.schmishape.doc.steps.every((x) => x.state !== 'failed')));
+
+// Where the views are comes from the engine. One built before it passed that on is stood in for here, with the same
+// formulas, for views given their places.
+const own = await page.evaluate(async () => {
+  const kernel = Object.getPrototypeOf(window.schmishape.engine), real = kernel.drawing;
+  const frames = { front: [[1, 0, 0], [0, 0, 1], [0, -1, 0]], top: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] };
+  const dot = (a, b) => a.reduce((n, x, k) => n + x * b[k], 0);
+  const middle = [100, 20, 10], half = [100, 20, 10];
+  window.standIn = (r, drawing) => {
+    const [n, m] = r.scale.split(':').map(Number);
+    return drawing.views.flatMap((v) => {
+      const of = v.type === 'detail' ? drawing.views.find((x) => x.id === v.of) : v;
+      if (!v.at || !frames[of?.type]) return [];
+      const [right, up, toward] = frames[of.type], scale = (n / m) * (v.scale ?? (v.type === 'detail' ? 2 : 1));
+      const center = v.type === 'detail' ? v.center : middle;
+      const cuts = (v.breaks ?? []).map((b) => [dot(b.from, right), dot(b.to, right)].sort((a, b) => a - b));
+      const w = v.type === 'detail' ? v.radius * scale : (Math.abs(dot(half, right)) * 2 * scale - cuts.reduce((t, [a, b]) => t + (b - a) * scale - 3, 0)) / 2;
+      const h = v.type === 'detail' ? v.radius * scale : Math.abs(dot(half, up)) * scale;
+      return [{ id: v.id, type: v.type, at: v.at, scale, center, right, up, toward, box: [[v.at[0] - w, v.at[1] - h], [v.at[0] + w, v.at[1] + h]],
+        ...(cuts.length ? { across: { from: 0, to: 200, breaks: cuts }, upward: { from: 0, to: 20, breaks: [] }, break_gap: 3 } : {}), ...(v.type === 'detail' ? { circle: w } : {}) }];
+    });
+  };
+  const has = !!(await real.call(window.schmishape.engine, { drawing: { views: [{ id: 1, type: 'front' }] }, doc: await window.schmishape.wholeText(window.schmishape.tabs.tabDocumentText('t1')) })).views;
+  if (!has) kernel.drawing = async function (args) { const r = await real.call(this, args); return r.ok ? { ...r, views: window.standIn(r, args.drawing) } : r; };
+  return has;
+});
+console.log(own ? '  the engine says where the views are' : '  this engine doesn\'t say where the views are, so the checks stand in for it');
+await insertTab('tab.drawing');
+await page.waitForSelector('[data-testid=drawing-sheet]', { timeout: 30000 });
+await drawn();
+const plain = { sheet: 'A2', scale: 1, views: [{ id: 1, type: 'front', at: [150, 350] }, { id: 2, type: 'top', at: [150, 270] }], dimensions: [] };
+await page.evaluate((x) => window.schmishape.drawing.changeDrawing((v) => Object.assign(v.drawing, x)), plain);
+await drawn();
+check('two views in places of their own', !(await error()) && (await data()).drawing.views.length === 2, await error());
+if (own) {
+  const off = await page.evaluate(() => { const r = window.schmishape.drawing.rendered(), mine = window.standIn(r, window.schmishape.drawing.drawingData().drawing); return Math.max(...mine.flatMap((m) => { const v = r.views.find((x) => x.id === m.id); return ['at', 'center', 'right', 'up', 'toward', 'box'].flatMap((k) => m[k].flat().map((x, i) => Math.abs(x - v[k].flat()[i]))); })); });
+  check('the engine puts them where its format says', off < 1e-6, String(off));
+}
+
+const type = (testid, value, event = 'input') => page.$eval(`[data-testid=${testid}]`, (e, v, n) => { e.value = v; e.dispatchEvent(new Event(n, { bubbles: true })); }, value, event);
+const press = async (selector) => { await page.$eval(selector, (e) => e.click()); await wait(80); };
+const add = async (testid) => { await press(`[data-testid=${testid}-ok]`); await drawn(); };
+const open = async (name) => { await press(`[data-testid=drawing-${name}]`); await settle(300); };
+const lastToast = async () => (await toasts()).slice(-1)[0] ?? '';
+const viewsNow = async () => (await data()).drawing.views;
+const undoes = async (name, was) => {
+  const now = JSON.stringify((await data()).drawing);
+  await ctrl('z');
+  const before = JSON.stringify((await data()).drawing) === was;
+  await page.keyboard.down('Shift'); await ctrl('z'); await page.keyboard.up('Shift');
+  check(`${name} is one step to undo`, before && JSON.stringify((await data()).drawing) === now);
+};
+let was = JSON.stringify((await data()).drawing);
+
+console.log('a detail');
+await open('detail');
+check('its form starts round the middle of the part', (await page.$eval('[data-testid=detail-center]', (e) => e.value)) === '100, 20, 10' && Number(await page.$eval('[data-testid=detail-radius]', (e) => e.value)) === 26, await page.$eval('[data-testid=detail-radius]', (e) => e.value));
+await type('detail-center', '500, 0, 0');
+await add('detail');
+check('one past the part is refused with the kernel\'s reason', (await viewsNow()).length === 2 && /can't be drawn: its circle misses the part/.test(await lastToast()), await lastToast());
+check('and its form stays open', !!(await page.$('[data-testid=detail-form]')));
+await type('detail-center', '195, 20, 15');
+await type('detail-radius', '8');
+await add('detail');
+const detail = (await viewsNow()).find((v) => v.type === 'detail');
+check('it is added', !!detail && detail.of === 1 && detail.center.join() === '195,20,15' && detail.radius === 8 && detail.letter === 'A' && !(await page.$('[data-testid=detail-form]')), JSON.stringify(detail));
+check('at twice the view\'s scale', texts(await svg()).includes('DETAIL A (2:1)'), texts(await svg()).join('|'));
+check('and listed', (await page.$eval(`[data-view="${detail.id}"] .feature-name`, (e) => e.textContent)) === 'Detail A');
+await undoes('a detail', was);
+was = JSON.stringify((await data()).drawing);
+
+console.log('an auxiliary view');
+await open('auxiliary');
+await type('auxiliary-angle', '45');
+await add('auxiliary');
+const aux = (await viewsNow()).find((v) => v.type === 'auxiliary');
+check('it looks square to the chamfer', !!aux && aux.of === 1 && aux.normal.map((x) => x.toFixed(4)).join() === '0.7071,0.0000,0.7071' && aux.letter === 'B', JSON.stringify(aux));
+check('and is labelled', texts(await svg()).includes('VIEW B'));
+check('its hidden lines are off to start with', (await page.$eval(`[data-view="${aux.id}"] [aria-label^="Hidden"]`, (e) => e.getAttribute('aria-pressed'))) === 'false');
+await undoes('an auxiliary view', was);
+
+console.log('a break');
+await open('break');
+check('its form starts with the middle third', (await page.$eval('[data-testid=break-from]', (e) => e.value)) === '66.7' && (await page.$eval('[data-testid=break-to]', (e) => e.value)) === '133.3');
+await type('break-to', '400');
+await add('break');
+check('one past the view is refused with the kernel\'s reason', !(await viewsNow())[0].breaks && /That break can't be made: it isn't between two places inside the view, which goes from 0 to 200/.test(await lastToast()), await lastToast());
+await type('break-from', '40');
+await type('break-to', '160');
+was = JSON.stringify((await data()).drawing);
+await add('break');
+check('it is kept with its view', JSON.stringify((await viewsNow())[0].breaks) === JSON.stringify([{ along: 'horizontal', from: [40, 0, 0], to: [160, 0, 0] }]), JSON.stringify((await viewsNow())[0].breaks));
+check('the length still reads 200', texts(await svg()).includes('200'));
+check('and it is listed under the view', (await page.$eval('[data-break="1.0"] .feature-name', (e) => e.textContent)) === 'Break, x 40 to 160', await page.$eval('[data-break="1.0"] .feature-name', (e) => e.textContent));
+await undoes('a break', was);
+await shot('d04-detail-auxiliary-break');
+await press('[data-break="1.0"] [aria-label^="Delete"]');
+await drawn();
+check('and comes out again', !(await viewsNow())[0].breaks && !(await page.$('[data-break]')));
+
+console.log('angle, chamfer and ordinate dimensions');
+const place = async (field, at) => { await page.select(`[data-testid=dimension-${field}]`, 'typed'); await wait(60); await type(`dimension-${field}-xyz`, at); await type(`dimension-${field}-xyz`, at, 'change'); await wait(60); };
+const dims = async () => (await data()).drawing.dimensions;
+await open('dimension');
+await press('[data-dimension-type=angle]');
+await press('[data-angle-between=lines]');
+for (const [k, at] of [['a', '0, 0, 0'], ['a2', '200, 0, 0'], ['b', '0, 0, 20'], ['b2', '190, 0, 20']]) await place(k, at);
+await add('dimension');
+check('an angle between parallel lines is refused with the kernel\'s reason', (await dims()).length === 0 && /its two lines are parallel/.test(await lastToast()), await lastToast());
+await press('[data-angle-between=corner]');
+for (const [k, at] of [['vertex', '190, 0, 20'], ['a', '0, 0, 20'], ['b', '200, 0, 10']]) await place(k, at);
+was = JSON.stringify((await data()).drawing);
+await add('dimension');
+check('an angle at a corner', (await dims())[0]?.type === 'angle' && !('a2' in (await dims())[0]) && texts(await svg()).includes('135°'), JSON.stringify(await dims()));
+await undoes('an angle', was);
+await open('dimension');
+await press('[data-dimension-type=chamfer]');
+await place('a', '190, 0, 20');
+await place('b', '200, 0, 10');
+await add('dimension');
+check('a chamfer', (await dims())[1]?.type === 'chamfer' && !('edge' in (await dims())[1]) && texts(await svg()).includes('10 × 45°'), texts(await svg()).join('|'));
+await open('dimension');
+await press('[data-dimension-type=ordinate]');
+await place('origin', '0, 0, 0');
+check('an ordinate dimension needs a point', await page.$eval('[data-testid=dimension-ok]', (e) => e.disabled));
+await place('point-0', '50, 0, 0');
+await place('point-1', '190, 0, 20');
+await type('dimension-offset', '-22');
+await add('dimension');
+const row = (await dims())[2], shownNow = texts(await svg());
+check('ordinates, with a field for each next point', row?.type === 'ordinate' && row.points.length === 2 && row.along === 'horizontal' && row.offset === -22 && ['0', '50', '190'].every((t) => shownNow.includes(t)), JSON.stringify(row));
+check('all are listed', (await page.$$eval('[data-dimension] .feature-name', (e) => e.map((x) => x.textContent))).map((t) => t.split(' ')[0]).join() === 'Angle,Chamfer,Ordinate,', (await page.$$eval('[data-dimension] .feature-name', (e) => e.map((x) => x.textContent))).join('|'));
+await shot('d05-dimensions');
+
+console.log('on the sheet');
+await page.evaluate((x) => window.schmishape.drawing.changeDrawing((v) => Object.assign(v.drawing, x)), plain);
+await drawn();
+await page.$eval('[aria-label="Fit sheet"]', (e) => e.click());
+await wait(100);
+/** Where a place on the sheet is in the window. */
+const onSheet = (x, y) => page.$eval('[data-testid=drawing-sheet]', (e, a, b) => { const r = e.getBoundingClientRect(), { width, height } = window.schmishape.drawing.rendered(); return [r.left + (a / width) * r.width, r.top + ((height - b) / height) * r.height]; }, x, y);
+const drag = async (from, to) => { await page.mouse.move(...await onSheet(...from)); await page.mouse.down(); await page.mouse.move(...await onSheet((from[0] + to[0]) / 2, (from[1] + to[1]) / 2)); await page.mouse.move(...await onSheet(...to)); };
+const clickSheet = async (x, y, off = [0, 0]) => { const [a, b] = await onSheet(x, y); await page.mouse.move(a + off[0], b + off[1]); await wait(30); await page.mouse.click(a + off[0], b + off[1]); await wait(250); };
+was = JSON.stringify((await data()).drawing);
+await drag([150, 350], [250, 320]);
+check('a view being dragged shows where it goes', !!(await page.$('[data-testid=drawing-moving]')));
+await shot('d06-moving');
+await page.mouse.up();
+await drawn();
+let at = (await viewsNow())[0].at;
+check('and goes there', Math.abs(at[0] - 250) < 1 && Math.abs(at[1] - 320) < 1, at.join());
+await undoes('moving a view', was);
+await drag([250, 320], [151, 352]);
+await page.mouse.up();
+await drawn();
+check('it catches in line with the top view', (await viewsNow())[0].at[0] === 150, (await viewsNow())[0].at.join());
+const paper = () => page.$eval('[data-testid=drawing-sheet]', (e) => e.getBoundingClientRect().left);
+const left = await paper();
+was = JSON.stringify((await data()).drawing);
+await drag([400, 200], [380, 200]);
+await page.mouse.up();
+check('dragging the bare sheet moves the sheet only', (await paper()) < left - 5 && JSON.stringify((await data()).drawing) === was, `${left} ${await paper()}`);
+await page.$eval('[data-view="1"]', (e) => e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 300 })));
+await wait(80);
+await press('.menu [data-command="drawing.view.unplace"]');
+await drawn();
+check('a moved view can go back in the layout', !(await viewsNow())[0].at);
+await ctrl('z');
+
+const y0 = (await viewsNow())[0].at[1];
+await open('dimension');
+check('the first point is waited for', (await page.$eval('[data-testid=dimension-a-pick]', (e) => e.getAttribute('aria-pressed'))) === 'true');
+await clickSheet(50, y0 - 10, [4, 3]);
+await clickSheet(240, y0 + 10, [-3, 4]);
+await shot('d07-picked');
+await add('dimension');
+const picked = (await dims())[0];
+check('two clicks near corners measure between them', !!picked && picked.view === 1 && picked.a.faces?.length > 1 && picked.b.faces?.length > 1 && texts(await svg()).includes('190'), JSON.stringify(picked));
+await open('detail');
+await press('[data-testid=detail-center-pick]');
+await clickSheet(250, y0, [3, -3]);
+check('a detail\'s center snaps to a corner', (await page.$eval('[data-testid=detail-center]', (e) => e.value)) === '200, 0, 10', await page.$eval('[data-testid=detail-center]', (e) => e.value));
+await type('detail-radius', '12');
+await add('detail');
+check('and it is drawn there', (await viewsNow())[2]?.center.join() === '200,0,10', JSON.stringify((await viewsNow())[2]));
+await open('auxiliary');
+await press('[data-testid=auxiliary-angle-pick]');
+await clickSheet(245, y0 + 5);
+check('a click on the chamfer turns an auxiliary view square to it', (await page.$eval('[data-testid=auxiliary-angle]', (e) => e.value)) === '45', await page.$eval('[data-testid=auxiliary-angle]', (e) => e.value));
+await add('auxiliary');
+await open('break');
+await press('[data-testid=break-from-pick]');
+await clickSheet(90, y0 + 3);
+await clickSheet(200, y0 + 3);
+const ends = [await page.$eval('[data-testid=break-from]', (e) => Number(e.value)), await page.$eval('[data-testid=break-to]', (e) => Number(e.value))];
+check('a break\'s two places are picked one after the other', Math.abs(ends[0] - 40) < 1 && Math.abs(ends[1] - 150) < 1, ends.join());
+await add('break');
+await open('dimension');
+await clickSheet(150 + 100 - 53.5, y0 - 10, [2, 2]);
+check('and past a break a click still finds its corner', /200, 0, 0/.test(await page.$eval('[data-testid=dimension-a]', (e) => e.selectedOptions[0].textContent)), await page.$eval('[data-testid=dimension-a]', (e) => e.selectedOptions[0].textContent));
+await page.keyboard.press('Escape');
+await wait(100);
+check('Esc closes the form', !(await page.$('[data-testid=dimension-form]')));
+await shot('d08-from-the-sheet');
+
+console.log('what follows and what goes along');
+await clickTab('Part Studio 1');
+const bar1 = await page.evaluate(() => window.schmishape.doc.features[0].id);
+await mutate('feature_edit', { id: bar1, feature: { type: 'solid', shape: 'box', dx: 220, dy: 40, dz: 20 } });
+await settle(500);
+await clickTab('Drawing 1');
+await drawn();
+check('a dimension between picked corners follows the part', texts(await svg()).includes('210') && !texts(await svg()).includes('190'), texts(await svg()).join('|'));
+await press('[data-view="1"] [aria-label^="Delete"]');
+await drawn();
+check('deleting a view takes its detail, auxiliary view and dimensions', (await viewsNow()).map((v) => v.type).join() === 'top' && (await dims()).length === 0, JSON.stringify((await data()).drawing));
+await press('[data-view="2"] [aria-label^="Delete"]');
+check('but not the last one', (await viewsNow()).length === 1);
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 for (const p of problems) console.log(`problem: ${p}`);

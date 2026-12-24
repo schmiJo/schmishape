@@ -1,3 +1,4 @@
+import type { PlacedView } from '../drawing/place';
 import type { V3 } from '../viewport/math';
 import { blobsFor } from './blobs';
 import wasmUrl from './engine.wasm?url';
@@ -40,7 +41,7 @@ export interface MeshData {
 
 /** A drawing as the engine writes it: SVG or DXF text, or a PDF's or PNG's bytes in base64. */
 export type DrawingResult =
-  | { ok: true; data: string; scale: string; width: number; height: number; notes: string[] }
+  | { ok: true; data: string; scale: string; width: number; height: number; notes: string[]; /** Where each view went. An engine from before it was passed on has none. */ views?: PlacedView[] }
   | { ok: false; error: string };
 
 export interface AssemblyResult {

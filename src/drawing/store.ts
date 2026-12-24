@@ -8,16 +8,21 @@ import { base64Bytes, saveBlob } from '../files';
 import { storage } from '../store/doc';
 import { activeTabId, drawingHooks, lastStudioTab, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
-import type { V3 } from '../viewport/math';
+import { add, scale, type V3 } from '../viewport/math';
+import type { PlacedView, V2 } from './place';
 
 /**
  * A Drawing tab, as in Onshape: an engineering drawing of a Part Studio, one of its parts, or an assembly, which the
  * kernel lays out each time it's shown, so it follows the model. What's kept is the kernel's own drawing JSON (see
  * FILE_FORMAT.md, Drawings) and where it's from, by tab.
  */
-export type ViewType = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right' | 'iso' | 'section';
-/** A point: a place, or a sketch's point `{sketch, point}`, which follows the sketch. */
-export type Spot = V3 | { sketch: number; point: string };
+export type ViewType = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right' | 'iso' | 'section' | 'detail' | 'auxiliary';
+/** The views added by their name alone. */
+export type PlainView = Exclude<ViewType, 'section' | 'detail' | 'auxiliary'>;
+/** A point: a place, or a sketch's point or a part's corner by the faces that meet there, which follow the model. */
+export type Spot = V3 | { sketch: number; point: string } | { faces: string[]; near?: V3 };
+/** A stretch of a view left out, between two model points as the view shows them. */
+export interface ViewBreak { along: 'horizontal' | 'vertical'; from: V3; to: V3 }
 export interface DrawingView {
   id: number;
   type: ViewType;
@@ -27,13 +32,26 @@ export interface DrawingView {
   at?: [number, number];
   scale?: number;
   hidden?: boolean;
+  /** The view a detail or an auxiliary view is taken from. */
+  of?: number;
+  center?: V3;
+  radius?: number;
+  breaks?: ViewBreak[];
 }
 export interface DrawingDim {
   id: number;
   view: number;
-  type: 'distance' | 'diameter' | 'radius';
+  type: 'distance' | 'diameter' | 'radius' | 'angle' | 'chamfer' | 'ordinate';
   a?: Spot;
   b?: Spot;
+  /** An angle's corner, or without one, the second point of each of its lines. */
+  vertex?: Spot;
+  a2?: Spot;
+  b2?: Spot;
+  /** Another point on the edge a chamfer cuts. */
+  edge?: Spot;
+  origin?: Spot;
+  points?: Spot[];
   near?: Spot;
   along?: 'horizontal' | 'vertical' | 'aligned';
   offset?: number;
@@ -58,7 +76,7 @@ export interface DrawingData { format: 'schmishape-drawing'; version: 1; source:
 export const SHEETS = ['A4', 'A3', 'A2', 'A1', 'A0', 'ANSI A', 'ANSI B', 'ANSI C', 'ANSI D', 'ANSI E'];
 /** Scales offered besides fitting, as drawings write them. */
 export const SCALES: [string, number][] = [['5:1', 5], ['2:1', 2], ['1:1', 1], ['1:2', 0.5], ['1:5', 0.2], ['1:10', 0.1], ['1:20', 0.05], ['1:50', 0.02]];
-export const VIEW_NAMES: Record<ViewType, string> = { front: 'Front', back: 'Back', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', iso: 'Isometric', section: 'Section' };
+export const VIEW_NAMES: Record<ViewType, string> = { front: 'Front', back: 'Back', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', iso: 'Isometric', section: 'Section', detail: 'Detail', auxiliary: 'Auxiliary' };
 
 const drawingKey = (tab: string) => `schmishape.drawing.${tab}`;
 
@@ -87,14 +105,15 @@ export function parseDrawing(text: string | null): DrawingData | null {
 }
 
 export const [drawingData, setDrawingData] = createSignal<DrawingData | null>(null);
-export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[] }
+export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; views: PlacedView[] }
 export const [rendered, setRendered] = createSignal<Rendered | null>(null);
 export const [drawingError, setDrawingError] = createSignal<string | null>(null);
 export const [drawingBusy, setDrawingBusy] = createSignal(false);
 export const [drawingCanUndo, setDrawingCanUndo] = createSignal(false);
 export const [drawingCanRedo, setDrawingCanRedo] = createSignal(false);
-/** The form open over the sheet: adding a section or a dimension, or none. */
-export const [drawingForm, setDrawingForm] = createSignal<'section' | 'dimension' | null>(null);
+/** The form open over the sheet: adding a view that needs more than its name, a break or a dimension, or none. */
+export type DrawingFormName = 'section' | 'detail' | 'auxiliary' | 'break' | 'dimension';
+export const [drawingForm, setDrawingForm] = createSignal<DrawingFormName | null>(null);
 
 let here = '';
 const stacks = new Map<string, { undo: string[]; redo: string[] }>();
@@ -148,7 +167,7 @@ export async function redraw() {
     if (!r.ok) throw new Error(r.error);
     const old = rendered();
     if (old) URL.revokeObjectURL(old.url);
-    setRendered({ url: URL.createObjectURL(new Blob([r.data], { type: 'image/svg+xml' })), svg: r.data, scale: r.scale, width: r.width, height: r.height, notes: r.notes });
+    setRendered({ url: URL.createObjectURL(new Blob([r.data], { type: 'image/svg+xml' })), svg: r.data, scale: r.scale, width: r.width, height: r.height, notes: r.notes.map((n) => n.replaceAll('invalid input: ', '')), views: r.views ?? [] });
     setDrawingError(null);
   } catch (e) {
     if (mine !== generation) return;
@@ -217,10 +236,14 @@ drawingHooks.create = (tab, source) => {
   });
 };
 
-/** Changes the drawing, as one step to undo, and draws it again. A change the kernel can't lay out is taken back. */
-export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = false, failed = (why: string) => { toast(why, 'error'); }) {
+/**
+ * Changes the drawing, as one step to undo, and draws it again. A change the kernel can't lay out is taken back, and so
+ * is one that `refused` finds a reason against among the notes it brought.
+ */
+export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = false, failed = (why: string) => { toast(why, 'error'); }, refused?: (notes: string[]) => string | undefined) {
   const now = drawingData();
   if (!now) return;
+  const known = [...(rendered()?.notes ?? [])];
   const before = JSON.stringify(now);
   const next: DrawingData = JSON.parse(before);
   fn(next);
@@ -228,11 +251,12 @@ export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = 
   if (after === before) return;
   setDrawingData(next);
   await redraw();
-  if (drawingError() && !keepIfFails) {
-    const why = drawingError();
+  const fresh = (rendered()?.notes ?? []).filter((n) => { const i = known.indexOf(n); if (i >= 0) known.splice(i, 1); return i < 0; });
+  const why = drawingError() ? (keepIfFails ? null : drawingError()) : refused?.(fresh);
+  if (why) {
     setDrawingData(JSON.parse(before));
     await redraw();
-    failed(why ?? 'That change couldn\'t be drawn.');
+    failed(why);
     return false;
   }
   const s = stack();
@@ -266,40 +290,82 @@ const nextId = (d: DrawingData) => {
   return id;
 };
 
-export const addView = (type: Exclude<ViewType, 'section'>) => changeDrawing((d) => { d.drawing.views.push({ id: nextId(d), type }); });
+/** The note that says why the kernel left a view off or didn't break it, for one view or any. */
+export const viewLeftOff = (notes: string[], id?: number) => notes.find((n) => {
+  const m = /^view (\d+): (.*)/s.exec(n);
+  // A mark that can't be drawn on another view leaves this one as it should be.
+  return !!m && (id === undefined || Number(m[1]) === id) && !/^its (circle|cutting line) isn't drawn/.test(m[2]);
+});
 
-/** The next section letter not in use: A, B, ..., skipping I and O, which read as numbers. */
+/** Adds a view. One the kernel leaves off, as a section past the part, is refused with its reason. */
+async function insertView(view: Omit<DrawingView, 'id'>) {
+  let id = 0;
+  return changeDrawing((d) => { id = nextId(d); d.drawing.views.push({ id, ...view }); }, false, undefined, (notes) => viewLeftOff(notes, id)?.replace(/^view \d+: /, 'That view can\'t be drawn: '));
+}
+
+export const addView = (type: PlainView) => insertView({ type });
+
+/** The next view letter not in use: A, B, ..., skipping I and O, which read as numbers. */
 export function nextLetter(d: DrawingData | null) {
   const used = new Set(d?.drawing.views.map((v) => v.letter).filter(Boolean));
   return [...'ABCDEFGHJKLMNPQRSTUVWXYZ'].find((l) => !used.has(l)) ?? 'Z';
 }
 
-export const addSection = (point: V3, normal: V3, letter: string) => changeDrawing((d) => { d.drawing.views.push({ id: nextId(d), type: 'section', point, normal, letter }); });
+export const addSection = (point: V3, normal: V3, letter: string) => insertView({ type: 'section', point, normal, letter });
+/** What's within a circle on another view, larger: twice that view's scale, unless it's given one, times the sheet's. */
+export const addDetail = (of: number, center: V3, radius: number, letter: string, scale?: number) => insertView({ type: 'detail', of, center, radius, letter, ...(scale ? { scale } : {}) });
+/** The part seen against a direction that goes across another view, such as a slanted face's. */
+export const addAuxiliary = (of: number, normal: V3, letter: string) => insertView({ type: 'auxiliary', of, normal, letter });
 
-/** Adds a dimension. One the kernel can't place, as when its point isn't in the view, is refused with its reason. */
-export async function addDimension(dim: Omit<DrawingDim, 'id'>) {
-  let id = 0;
-  const ok = await changeDrawing((d) => { id = nextId(d); d.drawing.dimensions.push({ ...dim, id }); });
-  if (!ok) return ok;
-  const why = rendered()?.notes.find((n) => n.startsWith(`dimension ${id}:`));
-  if (why) {
-    drawingUndo();
-    stack().redo.pop();
-    setDrawingCanRedo(stack().redo.length > 0);
-    toast(why.replace(/^dimension \d+: /, 'That dimension can\'t be drawn: '), 'error');
-    return false;
-  }
-  return true;
+/** Leaves a stretch out of a view. */
+export const addBreak = (id: number, cut: ViewBreak) => changeDrawing((d) => {
+  const v = d.drawing.views.find((x) => x.id === id);
+  if (v) v.breaks = [...(v.breaks ?? []), cut];
+}, false, undefined, (notes) => viewLeftOff(notes, id)?.replace(/^view \d+: its break /, 'That break can\'t be made: it '));
+
+export const removeBreak = (id: number, index: number) => changeDrawing((d) => {
+  const v = d.drawing.views.find((x) => x.id === id);
+  if (!v?.breaks) return;
+  v.breaks.splice(index, 1);
+  if (!v.breaks.length) delete v.breaks;
+});
+
+/** Puts a view's middle at a place on the sheet, in millimetres from its bottom left, or back where the layout has it. */
+export const placeView = (id: number, at: V2 | null) => changeDrawing((d) => {
+  const v = d.drawing.views.find((x) => x.id === id);
+  if (!v) return;
+  if (at) v.at = [Number(at[0].toFixed(2)), Number(at[1].toFixed(2))];
+  else delete v.at;
+});
+
+/** Whether a view has its hidden lines, which a detail takes from the view it's of. */
+export function showsHidden(v: DrawingView, views: DrawingView[], deep = 0): boolean {
+  if (v.hidden !== undefined) return v.hidden;
+  if (v.type !== 'detail') return v.type !== 'iso' && v.type !== 'section' && v.type !== 'auxiliary';
+  const of = views.find((x) => x.id === v.of);
+  return !of || deep > views.length || showsHidden(of, views, deep + 1);
 }
 
-/** Takes out a view, with its dimensions, or a dimension. A drawing keeps at least one view. */
+/** Adds a dimension. One the kernel can't place, as when its point isn't in the view, is refused with its reason. */
+export function addDimension(dim: Omit<DrawingDim, 'id'>) {
+  let id = 0;
+  return changeDrawing((d) => { id = nextId(d); d.drawing.dimensions.push({ ...dim, id }); }, false, undefined,
+    (notes) => notes.find((n) => n.startsWith(`dimension ${id}: `))?.replace(/^dimension \d+: /, 'That dimension can\'t be drawn: '));
+}
+
+/** Takes out a view, with its dimensions and the views taken from it, or a dimension. A drawing keeps at least one view. */
 export function removeItem(id: number) {
   const d = drawingData();
   if (!d) return;
-  if (d.drawing.views.some((v) => v.id === id) && d.drawing.views.length === 1) return toast('A drawing needs at least one view.');
+  const gone = new Set([id]);
+  for (let n = 0; n !== gone.size;) {
+    n = gone.size;
+    for (const v of d.drawing.views) if (v.of !== undefined && gone.has(v.of)) gone.add(v.id);
+  }
+  if (d.drawing.views.every((v) => gone.has(v.id))) return toast('A drawing needs at least one view.');
   void changeDrawing((x) => {
-    x.drawing.views = x.drawing.views.filter((v) => v.id !== id);
-    x.drawing.dimensions = x.drawing.dimensions.filter((m) => m.id !== id && m.view !== id);
+    x.drawing.views = x.drawing.views.filter((v) => !gone.has(v.id));
+    x.drawing.dimensions = x.drawing.dimensions.filter((m) => !gone.has(m.id) && !gone.has(m.view));
   });
 }
 
@@ -324,6 +390,18 @@ export function sketchPoints(source: DrawingSource | undefined): NamedPoint[] {
   }
 }
 
+/** Where a corner is now, by the faces that meet there, if its Part Studio's parts have been read. */
+export function cornerAt(source: DrawingSource | undefined, spot: { faces: string[] }): V3 | null {
+  const name = JSON.stringify(spot);
+  for (const p of knownStudio(source?.tab ?? '')?.parts ?? []) {
+    for (const e of p.edges) {
+      if (JSON.stringify(e.start_vertex) === name) return e.start;
+      if (JSON.stringify(e.end_vertex) === name) return e.end;
+    }
+  }
+  return null;
+}
+
 /** Where the source's parts are, roughly, for a section's default place. */
 export async function sourceBounds(source: DrawingSource): Promise<{ min: V3; max: V3 } | null> {
   const t = tabById(source.tab);
@@ -334,6 +412,37 @@ export async function sourceBounds(source: DrawingSource): Promise<{ min: V3; ma
   const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
   for (const p of parts) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p.min[k]); max[k] = Math.max(max[k], p.max[k]); }
   return { min, max };
+}
+
+/**
+ * The source's corners and circles' centers exactly where they are, for a place picked on the sheet, which is only as
+ * fine as its lines are written. A Part Studio's corners come by name too, so what's measured from them follows it.
+ */
+export async function exactPlaces(source: DrawingSource): Promise<{ at: V3; spot: Spot }[]> {
+  const out: { at: V3; spot: Spot }[] = [];
+  const t = tabById(source.tab);
+  if (t?.kind === 'part-studio') {
+    const s = await loadStudio(t.id, tabDocumentText(t.id));
+    for (const p of s.parts) {
+      if (source.body && p.body !== source.body) continue;
+      for (const e of p.edges) {
+        for (const [at, corner] of [[e.start, e.start_vertex], [e.end, e.end_vertex]] as const) if (at) out.push({ at, spot: corner?.faces?.length ? (corner as Spot) : at });
+        if (e.center) out.push({ at: e.center, spot: e.center });
+      }
+    }
+  } else if (t?.kind === 'assembly') {
+    const placed = await placedParts(parseAssembly(storage.get(`schmishape.assembly.${t.id}`)));
+    for (const { part, at: f } of placed.uses) {
+      for (const e of placed.parts[part].mesh.edges) {
+        for (const p of [e.start, e.end, e.center]) {
+          if (!p) continue;
+          const at = add(add(f.origin, scale(f.x, p[0])), add(scale(f.y, p[1]), scale(f.z, p[2])));
+          out.push({ at, spot: at });
+        }
+      }
+    }
+  }
+  return out;
 }
 
 const FORMATS = { svg: ['image/svg+xml', 'SVG drawing'], pdf: ['application/pdf', 'PDF'], dxf: ['application/dxf', 'DXF drawing'], png: ['image/png', 'PNG image'] } as const;

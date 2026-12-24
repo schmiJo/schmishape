@@ -21,3 +21,15 @@
 .sidebar:has(.drawing-panel) { overflow-y: auto; }
 .sidebar:has(.drawing-panel) .panel { flex: none; }
 .sidebar:has(.drawing-panel) .parts-list { max-height: none; }
+
+/* What's under the mouse, being moved or about to be picked, over the sheet. */
+.drawing-stage.over-view { cursor: move; }
+.drawing-stage.picking { cursor: crosshair; }
+.drawing-marks { position: absolute; overflow: visible; pointer-events: none; }
+.drawing-marks rect, .drawing-marks line { fill: none; vector-effect: non-scaling-stroke; }
+.drawing-marks .around { stroke: #9ea5ab; stroke-dasharray: 3 3; }
+.drawing-marks .moving, .drawing-marks .snap { stroke: var(--icon-accent); stroke-width: 1.5; }
+.drawing-marks .lined { stroke: var(--icon-accent); stroke-dasharray: 6 4; }
+.drawing-pick.on, .drawing-pick.on:hover:not(:disabled) { background: #fff7e6; box-shadow: inset 0 0 0 1px #c77f0a; }
+.drawing-break { padding-left: 26px; }
+.dimension-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: none; }

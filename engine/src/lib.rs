@@ -599,8 +599,8 @@ pub unsafe extern "C" fn sx_assembly(p: *mut u8, n: usize) -> *const u8 {
 /// and without `doc` for the one open in the session. Its dimensions' points can
 /// be sketch points or corners, looked up in a copy of the document so the session is left as it is. Of an assembly:
 /// `{"drawing": {...}, "parts": [{"doc": "<.coreshape text>", "body": "f2", "at": {"origin", "x", "y", "z"}}]}`, whose
-/// dimensions take places only. Answers `{"ok": true, "data", "scale", "notes", "width", "height"}`, with a PDF's or
-/// PNG's bytes in base64, or `{"ok": false, "error"}`.
+/// dimensions take places only. Answers `{"ok": true, "data", "scale", "notes", "width", "height", "views"}`, with a PDF's or
+/// PNG's bytes in base64 and `views` saying where each view went on the sheet, or `{"ok": false, "error"}`.
 fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
     use coreshape_drawing::{out, page, Drawing};
     let spec = args.get("drawing").ok_or("\"drawing\" is needed")?;
@@ -658,6 +658,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         ("width", Value::Num(made.width)),
         ("height", Value::Num(made.height)),
         ("notes", Value::Arr(made.notes.iter().map(Value::str).collect())),
+        ("views", made.views_json()),
     ]))
 }
 
