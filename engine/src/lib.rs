@@ -378,10 +378,49 @@ pub unsafe extern "C" fn sx_call(p: *mut u8, n: usize) -> *const u8 {
 
 // Saved imports: what a STEP import built, as bytes the page keeps and hands to a new engine, which then has it in moments.
 
-/// The version of the bytes this engine writes and reads.
+// The kernel's bytes have each shape's box in front of them, as its exact box takes longer to work out than all the rest
+// takes to read: 10 s and more for a 711-part assembly.
+
+/// Raised when what's written in front of the kernel's bytes changes.
+const BOXES_VERSION: u32 = 1;
+
+/// The version of the bytes this engine writes and reads, which goes up with the kernel's own too.
 #[no_mangle]
 pub extern "C" fn sx_saved_version() -> u32 {
-    saved::VERSION
+    saved::VERSION * 1000 + BOXES_VERSION
+}
+
+/// A shape's faces and edges, counted, to tell that a box is of the shape it's put with, and its box, if it's known.
+type Boxed = (u32, u32, Option<Aabb>);
+const BOXED: usize = 8 + 6 * 8;
+
+fn write_boxes(boxes: &[Boxed]) -> Vec<u8> {
+    let mut out = (boxes.len() as u32).to_le_bytes().to_vec();
+    for (faces, edges, b) in boxes {
+        out.extend_from_slice(&faces.to_le_bytes());
+        out.extend_from_slice(&edges.to_le_bytes());
+        // One that isn't known is written as numbers that aren't any.
+        let n = b.map_or([f64::NAN; 6], |b| [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]);
+        n.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+    }
+    out
+}
+
+/// The boxes, and the kernel's bytes after them.
+fn read_boxes(bytes: &[u8]) -> Option<(Vec<Boxed>, &[u8])> {
+    let count = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let end = count.checked_mul(BOXED)?.checked_add(4)?;
+    let boxes = bytes
+        .get(4..end)?
+        .chunks_exact(BOXED)
+        .map(|c| {
+            let whole = |k: usize| u32::from_le_bytes(c[k..k + 4].try_into().unwrap());
+            let n = |k: usize| f64::from_le_bytes(c[8 + k * 8..16 + k * 8].try_into().unwrap());
+            let known = (0..6).all(|k| n(k).is_finite());
+            (whole(0), whole(4), known.then(|| Aabb { min: v3(n(0), n(1), n(2)), max: v3(n(3), n(4), n(5)) }))
+        })
+        .collect();
+    Some((boxes, &bytes[end..]))
 }
 
 /// The open document's STEP imports, and where each one's parts came from: `[{"feature": 1, "from": "built"}]`, or
@@ -412,7 +451,14 @@ pub extern "C" fn sx_saved_take(feature: u32) -> *const u8 {
     ENGINE.with(|e| {
         let e = &mut *e.borrow_mut();
         let meshes = &e.meshes;
-        let mesh_of = |b: &Arc<Body>| meshes.get(&(Arc::as_ptr(b) as usize)).filter(|m| Arc::ptr_eq(&m.body, b)).map(|m| (m.chord, m.mesh.clone()));
+        // Asked for each shape in the order they're written, which is the order they come back in.
+        let boxes: RefCell<Vec<Boxed>> = RefCell::new(Vec::new());
+        let mesh_of = |b: &Arc<Body>| {
+            let key = Arc::as_ptr(b) as usize;
+            let known = e.boxes.get(&key).filter(|(k, _)| Arc::ptr_eq(k, b)).map(|(_, a)| *a);
+            boxes.borrow_mut().push((b.faces.len() as u32, b.edges.len() as u32, known));
+            meshes.get(&key).filter(|m| Arc::ptr_eq(&m.body, b)).map(|m| (m.chord, m.mesh.clone()))
+        };
         let made = e.session.saved_import(FeatureId(feature), &mesh_of).and_then(|bytes| Ok((saved::header(&bytes)?, bytes)));
         let (info, bytes) = match made {
             Ok((h, bytes)) => {
@@ -422,9 +468,11 @@ pub extern "C" fn sx_saved_take(feature: u32) -> *const u8 {
             Err(why) => (refused(why), Vec::new()),
         };
         let info = info.to_text().into_bytes();
-        let mut out = Vec::with_capacity(4 + info.len() + bytes.len());
+        let front = if bytes.is_empty() { Vec::new() } else { write_boxes(&boxes.borrow()) };
+        let mut out = Vec::with_capacity(4 + info.len() + front.len() + bytes.len());
         out.extend_from_slice(&(info.len() as u32).to_le_bytes());
         out.extend_from_slice(&info);
+        out.extend_from_slice(&front);
         out.extend_from_slice(&bytes);
         answer(e, out)
     })
@@ -444,11 +492,19 @@ pub unsafe extern "C" fn sx_saved_offer(p: *mut u8, n: usize) -> *const u8 {
     let bytes = Vec::from_raw_parts(p, n, n);
     ENGINE.with(|e| {
         let e = &mut *e.borrow_mut();
-        let offered = e.session.offer_saved_import(&bytes);
+        let (boxes, offered) = match read_boxes(&bytes) {
+            Some((boxes, rest)) => (boxes, e.session.offer_saved_import(rest)),
+            None => (Vec::new(), Err(SavedError::CutOff)),
+        };
         drop(bytes);
         let said = match offered {
             Ok(offered) => {
-                for (body, mesh) in offered.parts {
+                let fits = boxes.len() == offered.parts.len()
+                    && boxes.iter().zip(&offered.parts).all(|((f, n, _), (b, _))| *f as usize == b.faces.len() && *n as usize == b.edges.len());
+                for (i, (body, mesh)) in offered.parts.into_iter().enumerate() {
+                    if let Some(known) = boxes.get(i).and_then(|b| b.2).filter(|_| fits) {
+                        e.boxes.insert(Arc::as_ptr(&body) as usize, (body.clone(), known));
+                    }
                     if let Some((chord, mesh)) = mesh {
                         e.meshes.insert(Arc::as_ptr(&body) as usize, Meshed::new(body, chord, mesh));
                     }
