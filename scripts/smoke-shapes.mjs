@@ -417,7 +417,7 @@ console.log('A bite or a boss on a rim, under an offset and a shell');
   let s = await state();
   const said = s.steps.at(-1)?.error ?? '';
   const row = await page.$eval('[data-feature="5"]', (e) => e.textContent).catch(() => '');
-  check('an offset that would fill the bite in is refused, saying where', /should still be there/.test(said) && /near \(/.test(said) && near(s.volume, bitten), `${s.volume} of ${bitten}: ${said}`);
+  check('an offset that would fill the bite in is refused, saying where', /would be filled in/.test(said) && /near \(/.test(said) && near(s.volume, bitten), `${s.volume} of ${bitten}: ${said}`);
   check('and it stays in the list to be changed', /Offset/.test(row), row);
   await t.shot('offset-refused');
 

@@ -7,6 +7,9 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
 - **Drawings:** where each view went, and a section that misses the part left off with a note (0f5817e, 2026-12-23).
 - **Offsets, shells and Extend:** a cut filled in, a boss left solid or a wrong length is now refused or right (9b8b6f7, 2026-12-24).
 - **Lofts:** a guide's sharp corner splits the faces there, where it used to be meshed without end (ccb63ae, 2026-12-04).
+- **Saved imports:** a built STEP import as bytes, taken up in place of reading the file (1457160, 2026-12-24).
+- **Necks:** offsets and shells part a flared, lofted or extruded neck. One with a smooth wall that isn't round, such as
+  an oval loft's, is still refused (fb1a547, 2026-12-24).
 
 ## Large imports
 
@@ -20,8 +23,8 @@ and otherwise open the document in the instance that has it built.
 
 What still builds everything, and what a later change could take on:
 
-1. **A new instance has nothing built.** Reloading the page, a crash and Stop all start a fresh WebAssembly instance, so
-   the rover's import takes its full 100 s or so again. Keeping what's built across instances, such as solids written
-   out compactly and read back, would make a reload take moments. The app keeps each recent Part Studio's instance alive
-   so tab switches don't pay this.
+1. **A new instance has only its large imports built.** Since 1457160 (2026-12-24) a STEP import that makes new parts can
+   be written out as bytes and offered to the next instance, which takes the rover from over 2 minutes to about 10 s
+   (in Node). Every other feature is still built again after a reload, a crash or Stop, and so is an import that adds to
+   or cuts other parts.
 2. **`document_open` after `document_new` keeps nothing,** and a feature deleted more than 8 deletes ago is built again.
