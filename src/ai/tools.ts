@@ -1,11 +1,12 @@
 import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef } from '../assembly/model';
 import { assemblyFile, checkInterference, clashes, partsRows, readPartsList } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, mateDraft, mateFailures, partOf, selectedInstances, startMate, updateDraft, type MateDraft, type PickedConnector } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, goToPosition, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
 import { loadStudio } from '../assembly/parts';
 import { changeDrawing, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT } from '../engine/blobs';
+import { MATE_LIMITS } from '../assembly/solver';
 import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
@@ -95,6 +96,7 @@ function connectorFrom(c: any): PickedConnector {
 }
 
 function showAssembly() {
+  const joints = jointValues();
   return {
     instances: asm().instances.map((i) => ({
       id: i.id,
@@ -117,12 +119,15 @@ function showAssembly() {
       ...(m.quarter ? { quarter: m.quarter } : {}),
       ...(m.offset && Object.keys(m.offset).length ? { offset: m.offset } : {}),
       ...(m.limits && Object.keys(m.limits).length ? { limits: m.limits } : {}),
+      ...(joints.has(m.id) ? { now: rounded(joints.get(m.id)!) } : {}),
       ...(m.suppressed ? { suppressed: true } : {}),
       ...(mateFailures().get(m.id) ? { problem: mateFailures().get(m.id) } : {}),
     })),
     ...(asm().groups?.length ? { groups: asm().groups!.map((g) => ({ id: g.id, name: g.name, instances: Object.keys(g.poses), ...(g.suppressed ? { suppressed: true } : {}), ...(mateFailures().get(g.id) ? { problem: mateFailures().get(g.id) } : {}) })) } : {}),
     ways_to_move: asmFreedom(),
     ...(asm().patterns?.length || asm().replicates?.length ? { patterns: [...(asm().patterns ?? []), ...(asm().replicates ?? [])].map((p) => p.name) } : {}),
+    ...(asm().positions?.length ? { positions: asm().positions!.map((p) => p.name) } : {}),
+    ...(asm().explodes?.length ? { exploded_views: asm().explodes!.map((x) => ({ id: x.id, name: x.name, steps: x.steps })) } : {}),
   };
 }
 
@@ -149,6 +154,37 @@ function setMate(a: any) {
   }
   acceptMate();
   return { mate: draft.id, ...showAssembly() };
+}
+
+const rounded = (v: JointValue) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, r3([x])[0]]));
+
+/** Moves joints to where they're asked to be, within their limits. */
+function moveJoints(list: any) {
+  if (!Array.isArray(list) || !list.length) throw new Refused('Give joints, a list like [{"mate": "m4", "turn": 30}].');
+  const to = new Map<string, JointValue>();
+  for (const j of list) {
+    const m = asm().mates.find((x) => x.id === j?.mate || x.name === j?.mate);
+    if (!m) throw new Refused(`There's no mate ${j?.mate}. assembly_show lists them.`);
+    const takes: readonly string[] = MATE_LIMITS[m.type] ?? [];
+    const given = Object.keys(j).filter((k) => k !== 'mate');
+    if (!given.length || given.some((k) => !takes.includes(k) || !Number.isFinite(j[k]))) throw new Refused(takes.length ? `${m.name} takes ${takes.join(' and ')}, as a number.` : `${m.name} is a ${m.type} mate, which has no turn or travel to set.`);
+    if (m.suppressed || mateFailures().has(m.id)) throw new Refused(`${m.name} isn't holding, so it can't be moved.`);
+    for (const k of given as (keyof JointValue)[]) {
+      const [least, most] = m.limits?.[k] ?? [null, null];
+      if ((least !== null && j[k] < least) || (most !== null && j[k] > most)) throw new Refused(`${m.name} goes from ${least ?? 'anywhere'} to ${most ?? 'anywhere'}, and ${j[k]} is past that.`);
+    }
+    to.set(m.id, Object.fromEntries(given.map((k) => [k, j[k]])));
+  }
+  const why = setJoints(to);
+  if (why) throw new Refused(`The parts can't get there, so nothing changed. ${why}`);
+  return showAssembly();
+}
+
+/** An exploded view, by its id or name. */
+function findExplode(ref: unknown) {
+  const x = asm().explodes?.find((e) => e.id === ref || e.name === ref);
+  if (!x) throw new Refused(`There's no exploded view ${ref}. assembly_show lists them.`);
+  return x;
 }
 
 /** Sheet, views and dimensions as they'd be given back, with what couldn't be drawn. */
@@ -328,6 +364,37 @@ async function runApp(name: string, a: any): Promise<Answer> {
       const ids = [...new Set((a.instances as string[]).map((i) => findInstance(i).id))];
       if (ids.length < 2) throw new Refused('A group needs two instances or more.');
       return say({ group: groupInstances(ids, a.name), ...showAssembly() });
+    }
+    case 'joints_set': needs('assembly'); return say(moveJoints(a.joints));
+    case 'position_save': {
+      needs('assembly');
+      const name = String(a.name ?? '').trim();
+      if (!name) throw new Refused('A position needs a name.');
+      savePosition(name);
+      return say({ positions: asm().positions!.map((p) => p.name) });
+    }
+    case 'position_go': {
+      needs('assembly');
+      const p = asm().positions?.find((x) => x.name === a.name || x.id === a.name);
+      if (!p) throw new Refused(`There's no position ${a.name}. There ${asm().positions?.length ? `are ${asm().positions!.map((x) => x.name).join(', ')}` : 'are none yet'}.`);
+      goToPosition(p.id);
+      return say(showAssembly());
+    }
+    case 'explode_set': {
+      needs('assembly');
+      const was = a.id === undefined ? null : findExplode(a.id);
+      if (!Array.isArray(a.steps) || (!was && !a.steps.length)) throw new Refused('An exploded view needs steps, a list like [{"instances": ["i2"], "shift": [0, 0, 30]}].');
+      const steps = a.steps.map((s: any) => {
+        if (!Array.isArray(s?.instances) || !s.instances.length || !Array.isArray(s.shift) || s.shift.length !== 3 || !s.shift.every(Number.isFinite)) throw new Refused('Each step needs instances, a list of ids, and shift, [x, y, z] in mm.');
+        return { instances: s.instances.map((i: unknown) => findInstance(i).id), shift: s.shift };
+      });
+      return say({ exploded_view: setExplode({ id: was?.id, name: a.name, steps }) });
+    }
+    case 'explode_show': {
+      needs('assembly');
+      if (a.id === null || a.id === undefined) showExplode(null);
+      else showExplode(findExplode(a.id).id, Number.isFinite(a.amount) ? Math.min(1, Math.max(0, a.amount)) : 1);
+      return say(a.id ? 'Shown. Give no id to put the parts back together.' : 'The parts are back together.');
     }
     case 'assembly_check': {
       needs('assembly');

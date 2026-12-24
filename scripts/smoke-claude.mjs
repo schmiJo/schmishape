@@ -173,6 +173,34 @@ await a.call('mate_set', { id: mated.json.mate, offset: { z: 0 } });
 const checked = await a.call('assembly_check');
 check('it can check the assembly and list its parts', checked.ok && checked.json.parts.length === 2 && checked.json.parts.some((p) => p.name === 'Base plate' && near(p.grams_each, 9600 * 7.85e-3, 0.02)), checked.text.slice(0, 300));
 check('it sees the assembly too', (await a.call('look')).content[0]?.type === 'image');
+
+// Its joints, positions and exploded views
+const joint = mated.json.mate, turned = async () => (await a.call('assembly_show')).json.mates.find((m) => m.id === joint).now.turn;
+const at30 = await a.call('joints_set', { joints: [{ mate: joint, turn: 30 }] });
+check('it can turn a joint to an angle', at30.ok && near(await turned(), 30), at30.text.slice(0, 200));
+const past = await a.call('joints_set', { joints: [{ mate: joint, turn: 60 }] });
+check('but not past its limits', !past.ok && /-45 to 45/.test(past.text) && near(await turned(), 30), past.text);
+check('nor move one a way it can\'t', !(await a.call('joints_set', { joints: [{ mate: joint, travel: 5 }] })).ok);
+await a.call('position_save', { name: 'Turned' });
+await a.call('joints_set', { joints: [{ mate: joint, turn: -20 }] });
+const moreThan = (await a.call('position_save', { name: 'Back' })).json;
+await a.call('position_go', { name: 'Turned' });
+check('it can keep a position by name and go back to it', moreThan.positions.join() === 'Turned,Back' && near(await turned(), 30));
+await a.call('joints_set', { joints: [{ mate: joint, turn: 10 }] });
+check('a name used again is changed, not doubled', (await a.call('position_save', { name: 'Back' })).json.positions.length === 2);
+await a.call('undo', { steps: 2 });
+check('each of them is one step to undo', near(await turned(), 30));
+const apart = await a.call('explode_set', { name: 'Apart', steps: [{ instances: [p2], shift: [0, 0, 40] }] });
+const highest = () => page.evaluate(() => window.schmishape.mesh().max[2]);
+const together = await highest();
+await a.call('explode_show', { id: 'Apart' });
+const exploded = await highest();
+await a.call('explode_show', {});
+check('it can make an exploded view, show it and put it back', apart.ok && near(exploded - together, 40) && near(await highest(), together), `${together} ${exploded}`);
+check('a step that isn\'t one is refused', !(await a.call('explode_set', { steps: [{ instances: [p2] }] })).ok);
+await a.call('explode_set', { id: 'Apart', steps: [] });
+check('and one without steps is gone', !(await a.call('assembly_show')).json.exploded_views);
+await a.call('joints_set', { joints: [{ mate: joint, turn: 0 }] });
 await settle(300);
 await shot('claude-assembly');
 

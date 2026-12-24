@@ -2,7 +2,7 @@
 // profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app]
 import puppeteer from 'puppeteer-core';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ const check = (name, ok, detail = '') => { ok ? passed++ : failures.push(name); 
 // The sandbox needs the installed package's rights, which a test has no way to have.
 const flags = ['--no-sandbox', '--ozone-platform=headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--user-data-dir=${join(dir, 'profile')}`];
 const [bin, args] = packaged ? [packaged, []] : [createRequire(import.meta.url)('electron'), [join(root, 'desktop/test-main.mjs')]];
-const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape') };
+const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data') };
 delete env.ELECTRON_RUN_AS_NODE;
 const problems = [];
 
@@ -122,6 +122,31 @@ try {
     check('and is saved into from then on', readFileSync(other, 'utf8').length > 100, (await state(a.page)).toasts.join());
   }
   await a.stop();
+
+  if (packaged) {
+    console.log('updates');
+    const update = () => new Promise((r) => spawn(process.execPath, [join(root, 'scripts/desktop-update.mjs')], { env, stdio: 'ignore' }).once('exit', r));
+    await update();
+    const at = realpathSync(join(dir, 'data/schmishape/current'));
+    const marked = (p) => p.evaluate(() => document.documentElement.dataset.build === 'newer');
+    const index = join(at, 'dist/index.html');
+    writeFileSync(index, readFileSync(index, 'utf8').replace('<html', '<html data-build="newer"'));
+    a = await start();
+    check('a newer build in the person’s folder is what starts', await marked(a.page));
+    check('with its own bridge for Claude Code', (await a.page.evaluate(() => window.schmishapeDesktop.bridge)).startsWith(join(dir, 'data')) && readFileSync(await a.page.evaluate(() => window.schmishapeDesktop.bridge), 'utf8').includes('Claude Code'));
+    check('and what was modelled is still there', (await state(a.page)).tabs.includes('bracket é'));
+    await a.stop();
+    const made = join(at, 'build.json');
+    const built = JSON.parse(readFileSync(made, 'utf8'));
+    writeFileSync(made, JSON.stringify({ ...built, shell: built.shell + 1 }));
+    a = await start();
+    check('one for other window code is left alone', !(await marked(a.page)));
+    await a.stop();
+    writeFileSync(made, JSON.stringify({ ...built, built: 1 }));
+    a = await start();
+    check('and so is one older than the package', !(await marked(a.page)));
+    await a.stop();
+  }
 } catch (e) {
   check('it ran to the end', false, e.message);
 }

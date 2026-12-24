@@ -2,13 +2,32 @@
 // The page gets only what preload.cjs hands it, and only files the person chose in a dialog or opened with the app.
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SHELL } from './shell.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const site = join(root, 'dist');
+
+/**
+ * A newer build of the page than the one packaged, which scripts/desktop-update.mjs puts in the person's own folder, so
+ * an update needs no password. It's only taken if it was made for this window code: otherwise the package is due.
+ */
+function update() {
+  if (!app.isPackaged || process.argv.includes('--packaged')) return null;
+  try {
+    const at = realpathSync(join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'schmishape/current'));
+    const made = JSON.parse(readFileSync(join(at, 'build.json'), 'utf8'));
+    const own = JSON.parse(readFileSync(join(root, 'desktop/build.json'), 'utf8'));
+    return made.shell === SHELL && made.built > own.built && existsSync(join(at, 'dist/index.html')) ? at : null;
+  } catch {
+    return null;
+  }
+}
+const newer = update();
+const site = join(newer ?? root, 'dist');
 // Its host is localhost so that the Claude Code bridge, which lets in only pages of this computer, lets it in.
 const HOME = 'app://localhost/';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
@@ -16,7 +35,7 @@ const POLICY = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-
 const OPENS = new Set(['.coreshape', '.schmishape']);
 
 // Packaged, it's beside the app, as Node outside can't read inside it.
-const bridge = app.isPackaged ? join(process.resourcesPath, 'bridge/scripts/claude-bridge.mjs') : join(root, 'scripts/claude-bridge.mjs');
+const bridge = newer ? join(newer, '../../current/bridge/scripts/claude-bridge.mjs') : app.isPackaged ? join(process.resourcesPath, 'bridge/scripts/claude-bridge.mjs') : join(root, 'scripts/claude-bridge.mjs');
 
 app.setName('schmishape');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }]);

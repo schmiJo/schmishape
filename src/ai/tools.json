@@ -152,6 +152,63 @@
       }
     },
     {
+      "name": "joints_set",
+      "description": "Moves joints of the open assembly to values, as one step to undo: turn in degrees for a revolute, cylindrical or pin-slot mate, and travel in mm for a slider, cylindrical or pin-slot one. assembly_show gives each one's value now. The other joints stay as they are, unless a loop of parts needs them to move. A value past a mate's limits, or one the parts can't reach, is refused and changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "joints": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": { "mate": { "type": "string", "description": "Its id, like m4, or its name." }, "turn": { "type": "number" }, "travel": { "type": "number" } },
+              "required": ["mate"]
+            }
+          }
+        },
+        "required": ["joints"]
+      }
+    },
+    {
+      "name": "position_save",
+      "description": "Keeps where the open assembly's parts are now as a named position, which the person can click to go back to. A name that's taken is changed to where they are now.",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
+    },
+    {
+      "name": "position_go",
+      "description": "Takes the open assembly's parts back to a named position.",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
+    },
+    {
+      "name": "explode_set",
+      "description": "Adds an exploded view to the open assembly, or changes one if given its id. Its steps go one after another, each moving its instances by a shift in mm from where they've got to. It's only for showing: no part moves for good. An empty list of steps deletes it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "An exploded view to change, like x9, or its name." },
+          "name": { "type": "string" },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "instances": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                "shift": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+              },
+              "required": ["instances", "shift"]
+            }
+          }
+        },
+        "required": ["steps"]
+      }
+    },
+    {
+      "name": "explode_show",
+      "description": "Shows an exploded view, or with no id puts the parts back together. look then gives a picture of it.",
+      "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "amount": { "type": "number", "minimum": 0, "maximum": 1, "description": "How far, 1 for all the way, which is the default." } } }
+    },
+    {
       "name": "assembly_check",
       "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, and the parts list with quantities and masses.",
       "inputSchema": { "type": "object", "properties": {} }

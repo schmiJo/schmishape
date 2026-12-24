@@ -26,6 +26,7 @@ Open it in a real browser. An editor's built-in preview may have no WebGL: VS Co
 ```sh
 pnpm desktop:deb                                      # builds release/schmishape_<version>_amd64.deb
 sudo apt install ./release/schmishape_*_amd64.deb     # installs it, or the newer one over it
+pnpm desktop:update                                   # updates the installed app, without a password
 pnpm desktop                                          # runs it without installing
 node scripts/desktop-test.mjs                         # tests it, from dist/, without showing a window
 ```
@@ -34,6 +35,10 @@ It's the same app in a window of its own, with Electron. `.coreshape` and `.schm
 double-click, a Part Studio beside what's open and a whole document in place of it, which is kept as a version. Ctrl S
 saves a Part Studio into the file it came from while the app is open, and Ctrl Shift S the whole document into its file,
 after a restart too. "Save the whole document as another file" in the menu asks for a new one. F11 is full screen.
+
+`pnpm desktop:update` puts a new build in `~/.local/share/schmishape`, where the installed app looks for one newer than its
+own each time it starts. It says so when the window's own code (`desktop/`) has changed, which only the package can bring;
+`desktop/shell.mjs` has the number to raise then. `schmishape --packaged` starts what the package holds.
 
 It keeps its own documents, apart from the browser's. To bring one over, save the whole document to a file in the
 browser and open that in the app. Claude Code connects to it as it does to the browser.
@@ -47,7 +52,7 @@ Claude Code can work in the open app: you see each change as it's made, and Undo
 3. Start Claude Code and ask for something, such as a bracket for a 22 mm bearing with two M5 holes.
 
 Claude can do what the app's own tools do: features and sketches, variables, part names and colors, assemblies with mates
-and groups, the interference check, drawings, and pictures of the model to check its work. It can save STEP, STL, PDF, SVG,
+and groups, joints set to an angle, named positions, exploded views, the interference check, drawings, and pictures of the model to check its work. It can save STEP, STL, PDF, SVG,
 DXF and PNG files, only into the folder Claude Code was started in. It can't change anything while you have a sketch or a
 dialog open, and is told so.
 

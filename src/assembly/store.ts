@@ -470,6 +470,58 @@ export function applyDrag(goal: DragGoal) {
   return true;
 }
 
+/** What a joint can be set to: how far it's turned, in degrees, and how far along it is, in mm. */
+export interface JointValue { turn?: number; travel?: number }
+
+/** Where each mate that moves in one direction or about one axis is now, by its limits' names. */
+export function jointValues(): Map<string, JointValue> {
+  const poses = new Map(asm().instances.map((i) => [i.id, i.pose]));
+  const out = new Map<string, JointValue>();
+  for (const m of asm().mates) {
+    const takes = MATE_LIMITS[m.type];
+    if (!takes || m.suppressed || mateFailures().has(m.id) || !poses.has(m.a) || !poses.has(m.b)) continue;
+    const now = jointValue(toSolverMate(m), poses);
+    out.set(m.id, Object.fromEntries(takes.map((k) => [k, now[k]])));
+  }
+  return out;
+}
+
+/**
+ * Moves joints to values, as one change. The others stay where they are if they can, and only move if the parts are in
+ * a loop that needs them to. It goes there in small steps, so that a big turn ends up the way round it was meant.
+ * Gives why it can't be done, with nothing changed, or null.
+ */
+export function setJoints(to: Map<string, JointValue>): string | null {
+  const data: AssemblyData = JSON.parse(snapshot());
+  const failures = new Map<string, string>();
+  const mates = [...groupMates(data), ...liveMates(data, failures)];
+  const from = jointValues();
+  let most = 1;
+  for (const [id, v] of to) if (v.turn !== undefined) most = Math.max(most, Math.ceil(Math.abs(v.turn - (from.get(id)?.turn ?? 0)) / 15));
+  const go = (holdRest: boolean): string | null => {
+    let bodies = solverBodies(data);
+    for (let n = 1; n <= most; n++) {
+      const held = mates.map((m) => {
+        const now = from.get(m.id), goal = to.get(m.id);
+        if (!now || (!goal && !holdRest)) return m;
+        const hold: JointValue = holdRest ? { ...now } : {};
+        for (const k of ['turn', 'travel'] as const) if (goal?.[k] !== undefined) hold[k] = now[k]! + ((goal[k]! - now[k]!) * n) / most;
+        return { ...m, hold };
+      });
+      const r = solve(bodies, held);
+      const bad = r.failed.find((f) => !failures.has(f.mate) && !mateFailures().has(f.mate.split(':')[0]));
+      if (bad) return bad.reason;
+      bodies = bodies.map((b) => ({ ...b, pose: r.poses.get(b.id) ?? b.pose }));
+    }
+    for (const b of bodies) data.instances.find((i) => i.id === b.id)!.pose = b.pose;
+    return null;
+  };
+  const why = go(true) && go(false);
+  if (why) return why;
+  change((d) => { for (const i of d.instances) i.pose = data.instances.find((x) => x.id === i.id)!.pose; });
+  return null;
+}
+
 export const dragSnapshot = snapshot;
 export function finishDrag(before: string) {
   if (before === snapshot()) return;
@@ -815,12 +867,34 @@ export function showExplode(id: string | null, amount = 1) {
   rebake();
 }
 
-/** Keeps where every instance is now, under a name. */
-export function savePosition() {
+/** Keeps where every instance is now, under a name. One that has the name given already is changed to it. */
+export function savePosition(name?: string) {
   change((data) => {
     const list = (data.positions ??= []);
-    list.push({ id: `n${data.next++}`, name: nextName(list, 'Position'), poses: Object.fromEntries(data.instances.map((i) => [i.id, i.pose])) });
+    const poses = Object.fromEntries(data.instances.map((i) => [i.id, i.pose]));
+    const same = name && list.find((x) => x.name === name);
+    if (same) same.poses = poses;
+    else list.push({ id: `n${data.next++}`, name: name || nextName(list, 'Position'), poses });
   });
+}
+
+/** Adds an exploded view, or changes one, without its dialog. One left without steps is deleted. */
+export function setExplode(to: { id?: string; name?: string; steps: ExplodeData['steps'] }): string {
+  const id = to.id ?? `x${asm().next}`;
+  if (!to.steps.length) {
+    deleteExtra('explode', id);
+    return id;
+  }
+  change((data) => {
+    const list = (data.explodes ??= []);
+    const was = list.find((x) => x.id === id);
+    if (was) Object.assign(was, { steps: to.steps, ...(to.name ? { name: to.name } : {}) });
+    else {
+      list.push({ id, name: to.name || nextName(list, 'Exploded view'), steps: to.steps });
+      data.next++;
+    }
+  });
+  return id;
 }
 
 /** Takes the instances back to a named position, as far as the mates let them: the solve starts from there. */

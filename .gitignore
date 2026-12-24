@@ -5,3 +5,4 @@ src/engine/engine.wasm
 *.log
 engine/.kernel
 release
+desktop/build.json

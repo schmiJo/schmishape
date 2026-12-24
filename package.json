@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "node scripts/test-all.mjs",
     "desktop": "pnpm build && electron .",
-    "desktop:deb": "pnpm build && electron-builder --linux deb"
+    "desktop:deb": "pnpm build && node scripts/desktop-update.mjs --stamp && electron-builder --linux deb",
+    "desktop:update": "pnpm build && node scripts/desktop-update.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
