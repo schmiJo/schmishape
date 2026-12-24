@@ -1,12 +1,13 @@
 import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef } from '../assembly/model';
 import { assemblyFile, checkInterference, clashes, partsRows, readPartsList } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, goToPosition, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
 import { loadStudio } from '../assembly/parts';
 import { changeDrawing, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT } from '../engine/blobs';
 import { MATE_LIMITS } from '../assembly/solver';
+import { goTo, robotFiles, simulating } from '../assembly/motion';
 import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
@@ -38,6 +39,7 @@ function inTheWay(): string | null {
   const s = session();
   if (s) return `The person is editing ${s.name}. They have to finish that sketch first.`;
   if (activeDef()) return `The person has the ${activeDef()!.title} dialog open. They have to close it first.`;
+  if (simulating()) return 'The person has the simulator open. They have to close it first.';
   if (mateDraft() || extraDraft()) return 'The person has a dialog open in the assembly. They have to close it first.';
   return null;
 }
@@ -252,7 +254,7 @@ async function look(from: string): Promise<Answer> {
   return png(r.picture({ rot: r.camera.viewRot(from), min: m.min, max: m.max }));
 }
 
-const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl'], assembly: ['step', 'stl'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
+const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl'], assembly: ['step', 'stl', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
 async function exportFile(path: string): Promise<Answer> {
   const kind = activeTab()?.kind ?? 'folder';
   const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
@@ -260,6 +262,10 @@ async function exportFile(path: string): Promise<Answer> {
   if (kind === 'drawing') {
     const data = await drawingFile(format as DrawingFormat);
     return { content: [], file: format === 'pdf' || format === 'png' ? { base64: data } : { text: data } };
+  }
+  if (kind === 'assembly' && format === 'zip') {
+    const made = robotFiles({ name: activeTab()!.name, paths: 'relative', effort: 10, speed: 3 });
+    return { content: made.notes.length ? [{ type: 'text', text: made.notes.join('\n') }] : [], file: { base64: base64(made.zip) } };
   }
   if (kind === 'assembly') {
     const data = await assemblyFile(format as 'step' | 'stl');
@@ -272,9 +278,13 @@ async function exportFile(path: string): Promise<Answer> {
     return { content: [], file: { text: r.text } };
   }
   const bytes = await serial(() => engine.stl());
+  return { content: [], file: { base64: base64(bytes) } };
+}
+
+function base64(bytes: Uint8Array) {
   let chars = '';
   for (let i = 0; i < bytes.length; i += 0x8000) chars += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return { content: [], file: { base64: btoa(chars) } };
+  return btoa(chars);
 }
 
 async function runApp(name: string, a: any): Promise<Answer> {
@@ -377,7 +387,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
       needs('assembly');
       const p = asm().positions?.find((x) => x.name === a.name || x.id === a.name);
       if (!p) throw new Refused(`There's no position ${a.name}. There ${asm().positions?.length ? `are ${asm().positions!.map((x) => x.name).join(', ')}` : 'are none yet'}.`);
-      goToPosition(p.id);
+      await goTo(p.id);
       return say(showAssembly());
     }
     case 'explode_set': {

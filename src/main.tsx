@@ -1,3 +1,8 @@
+import { equations } from './assembly/dynamics';
+import { linksAt } from './assembly/mechanism';
+import { mechanism } from './assembly/store';
+import { simulation } from './assembly/motion';
+import { urdfFiles, zip } from './assembly/urdf';
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
 import { desktop } from './desktop';
@@ -18,7 +23,7 @@ import { Tooltip } from './ui/Tooltip';
 import { sheetParts } from './store/sheetmetal';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, wholeText, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, startFeature, tabs, assembly, drawing, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, wholeText, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, robot: { mechanism, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, drawing, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

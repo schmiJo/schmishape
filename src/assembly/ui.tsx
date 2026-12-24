@@ -1,3 +1,4 @@
+import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
@@ -8,7 +9,7 @@ import {
   acceptMate, asm, asmFreedom, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
-  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, goToPosition, setExtraSuppressed, showExplode, shownExplode,
+  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup,
 } from './store';
 import { replicatePlaces } from './extras';
@@ -297,9 +298,14 @@ export function AssemblyPanels() {
             </div>
           </Show>
           <Show when={(asm().positions ?? []).length}>
-            <h2>Named positions</h2>
+            <h2 class="with-action">
+              Named positions
+              <Show when={asm().positions!.length > 1 && !simulating()}>
+                <button class="mini" aria-label={touring() ? 'Stop' : 'Play them all'} data-tip={touring() ? 'Stop here' : 'Play them all'} data-testid="positions-play" onClick={() => (touring() ? stopTour() : void playAll())}><Icon name={touring() ? 'stop' : 'play'} size={13} /></button>
+              </Show>
+            </h2>
             <div class="asm-mates" data-testid="positions">
-              <For each={asm().positions ?? []}>{(n) => <ExtraRow kind="position" id={n.id} name={n.name} icon="position" tip="Click to take the parts back there" openMenu={setMenu} click={() => goToPosition(n.id)} />}</For>
+              <For each={asm().positions ?? []}>{(n) => <ExtraRow kind="position" id={n.id} name={n.name} icon="position" tip={simulating() ? 'Click to have the motors go there' : 'Click to take the parts there'} openMenu={setMenu} on={heading() === n.id} click={() => void goTo(n.id)} />}</For>
             </div>
           </Show>
         </section>
@@ -436,7 +442,7 @@ function MateDialog() {
 
 const num = (s: string, fallback: number) => (Number.isFinite(Number(s)) && s.trim() !== '' ? Number(s) : fallback);
 
-function NumberField(props: { label: string; value: number; unit?: string; testid: string; set: (v: number) => void }) {
+export function NumberField(props: { label: string; value: number; unit?: string; testid: string; set: (v: number) => void }) {
   return (
     <label class="field">
       <span class="field-label">{props.label}</span>

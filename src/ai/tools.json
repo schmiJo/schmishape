@@ -236,7 +236,7 @@
     },
     {
       "name": "export_file",
-      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
       "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." } }, "required": ["path"] }
     }
   ]

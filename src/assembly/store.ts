@@ -7,8 +7,9 @@ import { betweenFrame, findSpot, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type MateData, type PatternData, type ReplicateData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
+import { mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
 import { quatRotate } from '../viewport/math';
-import { dragTo, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type SolverBody, type SolverMate } from './solver';
+import { dragTo, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type Pose, type SolverBody, type SolverMate } from './solver';
 
 const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
 
@@ -180,6 +181,41 @@ function resolve(data: AssemblyData, light?: string[]) {
   reportProblems(data, failures);
 }
 
+/** Ends whatever is moving the parts for show, an animation or the simulator, before the assembly is changed. */
+export const motionHooks = { settle: () => {}, simulating: () => false };
+
+/** Puts parts somewhere without it being a change, as a drag does until it ends. */
+export function showPoses(poses: ReadonlyMap<string, Pose>) {
+  for (const i of asm().instances) {
+    const pose = poses.get(i.id);
+    if (pose) i.pose = pose;
+  }
+  rebake();
+}
+
+/** Keeps the parts at `to`, as one change from where they were at `from`. */
+export function keepPoses(from: ReadonlyMap<string, Pose>, to: ReadonlyMap<string, Pose>) {
+  for (const i of asm().instances) i.pose = from.get(i.id) ?? i.pose;
+  change((data) => { for (const i of data.instances) i.pose = to.get(i.id) ?? i.pose; });
+}
+
+export const posesNow = () => new Map(asm().instances.map((i) => [i.id, i.pose]));
+
+/** Where the mates put the parts from a start that needn't hold them, without changing anything. */
+export function heldPoses(start: ReadonlyMap<string, Pose>): Map<string, Pose> {
+  return solve(solverBodies(asm()).map((b) => ({ ...b, pose: start.get(b.id) ?? b.pose })), dragMates()).poses;
+}
+
+/** The assembly as links and joints, as it stands: what animations, the URDF export and the simulator work from. */
+export function mechanism(at: ReadonlyMap<string, Pose> = posesNow()): Mechanism {
+  const now = asm(), failures = mateFailures();
+  const data = { ...now, instances: now.instances.map((i) => ({ ...i, pose: at.get(i.id) ?? i.pose })) };
+  const parts = data.instances.flatMap((i): MechanismPart[] => { const part = partOf(i); return part ? [{ id: i.id, name: i.name ?? part.label, part, pose: i.pose, fixed: i.fixed }] : []; });
+  // A pattern's copies go with what they're copies of.
+  for (const c of derivedCopies(data, partOf)) { const part = partOf(c.of); if (part) parts.push({ id: c.id, name: `${c.of.name ?? part.label} copy`, part, pose: c.pose, fixed: false, with: c.of.id }); }
+  return mechanismOf(parts, dragMates());
+}
+
 const publish = (data: AssemblyData) => setAsm({ ...data, instances: data.instances.map((i) => ({ ...i })), mates: data.mates.map((m) => ({ ...m })) });
 
 /** The exploded view on show, and how far, 0 to 1. Only for showing: nothing is moved for good. */
@@ -263,6 +299,7 @@ const snapshot = () => JSON.stringify(asm());
 
 /** A change to the assembly with its own undo step. */
 function change(edit: (data: AssemblyData) => void, light?: string[]) {
+  motionHooks.settle();
   const before = snapshot();
   const data: AssemblyData = JSON.parse(before);
   edit(data);
@@ -283,6 +320,7 @@ function showSaved(text: string) {
 }
 
 export function asmUndo() {
+  motionHooks.settle();
   const s = stack();
   const text = s.undo.pop();
   if (text === undefined || mateDraft() || extraDraft()) {
@@ -296,6 +334,7 @@ export function asmUndo() {
 }
 
 export function asmRedo() {
+  motionHooks.settle();
   const s = stack();
   const text = s.redo.pop();
   if (text === undefined || mateDraft()) {
@@ -334,6 +373,7 @@ async function enterAssembly(tab: string) {
 }
 
 function leaveAssembly() {
+  motionHooks.settle();
   if (mateDraft()) cancelMate();
   if (extraDraft()) cancelExtra();
   setShownExplode(null);
@@ -454,11 +494,12 @@ function dragMates(): SolverMate[] {
 
 export function isDraggable(id: string) {
   const i = instanceById(id);
-  return !!i && !i.fixed && !!partOf(i);
+  return !!i && !i.fixed && !!partOf(i) && !motionHooks.simulating();
 }
 
 /** One step of a drag. It moves whatever the mates allow, and it doesn't count as a change until the drag ends. */
 export function applyDrag(goal: DragGoal) {
+  if (motionHooks.simulating()) return false;
   const data = asm();
   const poses = dragTo(solverBodies(data), dragMates(), goal);
   if (!poses) return false;
@@ -522,7 +563,7 @@ export function setJoints(to: Map<string, JointValue>): string | null {
   return null;
 }
 
-export const dragSnapshot = snapshot;
+export const dragSnapshot = () => { if (!motionHooks.simulating()) motionHooks.settle(); return snapshot(); };
 export function finishDrag(before: string) {
   if (before === snapshot()) return;
   publish(asm());
@@ -539,6 +580,7 @@ function firstFreeMateName(data: AssemblyData, type: MateType) {
 }
 
 export function startMate(type: MateType) {
+  motionHooks.settle();
   if (mateDraft()) cancelMate();
   setInsertOpen(false);
   selectInstances([]);
@@ -548,6 +590,7 @@ export function startMate(type: MateType) {
 }
 
 export function editMate(id: string) {
+  motionHooks.settle();
   if (mateDraft()) cancelMate();
   const m = asm().mates.find((x) => x.id === id);
   if (!m) return;
@@ -747,6 +790,7 @@ export function updateExtra(change: Record<string, unknown>, picking?: boolean) 
 }
 
 function openExtra(d: ExtraDraft) {
+  motionHooks.settle();
   if (mateDraft()) cancelMate();
   if (extraDraft()) cancelExtra();
   setInsertOpen(false);

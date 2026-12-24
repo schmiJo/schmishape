@@ -1,3 +1,4 @@
+import { simulating } from '../assembly/motion';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { command } from '../commands';
 import { activeDef } from '../features/dialog';
@@ -248,6 +249,7 @@ export function ToolBar() {
             <div class="tool-group"><ToolButton id="asm.pattern.linear" /><ToolButton id="asm.pattern.circular" /><ToolButton id="asm.replicate" /></div>
             <div class="tool-group"><ToolButton id="asm.explode" /><ToolButton id="asm.position" /></div>
             <div class="tool-group"><ToolButton id="asm.parts" held={() => report() === 'parts'} /><ToolButton id="asm.interference" held={() => report() === 'interference'} /></div>
+            <div class="tool-group"><ToolButton id="asm.simulate" held={simulating} /></div>
             <AssemblyStatus />
           </div>
         ) : (

@@ -1,0 +1,216 @@
+import { meshMass, MATERIALS } from '../features/mass';
+import type { MeshData } from '../engine/client';
+import { add, dot, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
+import type { PartMesh } from './parts';
+import { jointValue, secondFrame, type Pose, type SolverMate } from './solver';
+
+/**
+ * An assembly as a robot is described: links, each the parts that move as one, in a tree of joints that turn or slide.
+ * Animations, the URDF export and the simulator all work from it. Pure, so a test can check it without the app.
+ *
+ * Lengths are in metres and masses in kilograms, except for the parts' own poses, which stay in the app's millimetres.
+ * A link's frame has its origin at the joint that moves it, and lies as the assembly's axes do when every joint is at zero.
+ */
+export interface LinkPart { id: string; name: string; part: PartMesh; /** In the link's frame, in millimetres. */ at: Pose }
+export interface Link { name: string; parts: LinkPart[]; mass: number; /** In the link's frame. */ com: V3; /** About the center of mass, along the link's axes. */ inertia: number[][] }
+export interface Joint {
+  name: string;
+  /** The mate it comes from, or null where parts are only held where they are. */
+  mate: string | null;
+  type: 'revolute' | 'prismatic' | 'fixed';
+  parent: number;
+  child: number;
+  /** Where the child's frame is in the parent's, with every joint at zero. */
+  origin: V3;
+  axis: V3;
+  /** Radians or metres, null for no limit. */
+  limits: [number | null, number | null];
+  /** Where the assembly has it now. */
+  value: number;
+}
+/** Joint i moves link i + 1, and comes after the joint that moves its parent. */
+export interface Mechanism { links: Link[]; joints: Joint[]; /** The root's place in the assembly, in metres. */ root: V3; notes: string[]; /** False if the mates tie parts in ways the tree leaves out. */ exact: boolean }
+export interface MechanismPart { id: string; name: string; part: PartMesh; pose: Pose; fixed: boolean; /** Another part it moves with, for a pattern's copies. */ with?: string }
+
+const MOVES: Partial<Record<SolverMate['type'], ('turn' | 'travel')[]>> = { revolute: ['turn'], slider: ['travel'], cylindrical: ['travel', 'turn'] };
+const RAD = Math.PI / 180;
+const zeros = () => [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+const conj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
+const after = (a: Pose, b: Pose): Pose => ({ p: add(a.p, quatRotate(a.q, b.p)), q: quatNormalize(quatMul(a.q, b.q)) });
+const undo = (a: Pose): Pose => ({ p: scale(quatRotate(conj(a.q), a.p), -1), q: conj(a.q) });
+const AT: Pose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
+
+/** A turn about a line, or a slide along it, as a pose that moves things. */
+function move(type: Joint['type'], o: V3, axis: V3, value: number): Pose {
+  if (type === 'prismatic') return { p: scale(axis, value), q: [0, 0, 0, 1] };
+  if (type === 'fixed') return AT;
+  const q = quatAxis(axis, value);
+  return { p: sub(o, quatRotate(q, o)), q };
+}
+
+/** Rotates an inertia matrix: R I Rᵀ. */
+export function turned(inertia: number[][], q: Quat): number[][] {
+  const c = [quatRotate(q, [1, 0, 0]), quatRotate(q, [0, 1, 0]), quatRotate(q, [0, 0, 1])];
+  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => { let s = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) s += c[a][i] * inertia[a][b] * c[b][j]; return s; }));
+}
+/** What a mass away from the center adds to the inertia about it. */
+const steiner = (m: number, d: V3) => [0, 1, 2].map((i) => [0, 1, 2].map((j) => m * ((i === j ? dot(d, d) : 0) - d[i] * d[j])));
+const plus = (a: number[][], b: number[][]) => a.map((r, i) => r.map((x, j) => x + b[i][j]));
+
+const known = new WeakMap<PartMesh, ReturnType<typeof meshMass>>();
+/** Mass in kg, center in mm and inertia in kg m², in the part's own coordinates. */
+function partMass(p: PartMesh) {
+  if (p.sheet) return null;
+  if (!known.has(p)) known.set(p, meshMass(p as unknown as MeshData, new Set(p.faces.map((_, i) => i))));
+  const m = known.get(p);
+  if (!m) return null;
+  // Grams per cm³ is 1e-6 kg per mm³, and mm² is 1e-6 m². What has no material counts as 1 g/cm³, and is said.
+  const density = (MATERIALS.find((x) => x.name === p.material)?.density ?? 1) * 1e-6;
+  return { mass: m.volume * density, center: m.center, inertia: m.inertia.map((r) => r.map((x) => x * density * 1e-6)) };
+}
+
+/** Builds the tree from the parts where they are now and the mates that hold, groups among them as fastened ones. */
+export function mechanismOf(parts: MechanismPart[], mates: SolverMate[]): Mechanism {
+  const notes: string[] = [];
+  let exact = true;
+  const by = new Map(parts.map((p) => [p.id, p]));
+  const poses = new Map(parts.map((p) => [p.id, p.pose]));
+
+  // Parts that never move from each other are one link.
+  const up = new Map(parts.map((p) => [p.id, p.id]));
+  const find = (id: string): string => { let x = id; while (up.get(x) !== x) x = up.get(x)!; return x; };
+  const join = (a: string, b: string) => { up.set(find(a), find(b)); };
+  const still = parts.filter((p) => p.fixed);
+  for (const p of still) join(p.id, still[0].id);
+  for (const p of parts) if (p.with && by.has(p.with)) join(p.id, p.with);
+  const live = mates.filter((m) => by.has(m.a) && by.has(m.b));
+  for (const m of live) if (m.type === 'fastened') join(m.a, m.b);
+  const groups = new Map<string, MechanismPart[]>();
+  for (const p of parts) groups.set(find(p.id), [...(groups.get(find(p.id)) ?? []), p]);
+  const weight = (ps: MechanismPart[]) => ps.reduce((t, p) => t + (partMass(p.part)?.mass ?? 0), 0);
+  if (!parts.length) return { links: [], joints: [], root: [0, 0, 0], notes, exact };
+
+  let rootKey = still.length ? find(still[0].id) : '';
+  if (!rootKey) {
+    rootKey = [...groups].sort((a, b) => weight(b[1]) - weight(a[1]))[0][0];
+    notes.push(`No part is fixed, so ${groups.get(rootKey)![0].name} stands still, as the heaviest.`);
+  }
+
+  // Each link's anchor is where its first part is, now and with every joint at zero.
+  const now = new Map([...groups].map(([k, ps]) => [k, ps[0].pose]));
+  const rest = new Map<string, Pose>([[rootKey, now.get(rootKey)!]]);
+  const index = new Map([[rootKey, 0]]);
+  const origins: V3[] = [[0, 0, 0]];
+  const order = [rootKey];
+  const joints: Joint[] = [];
+  const names = new Set<string>();
+  const unique = (base: string) => { let n = base; for (let k = 2; names.has(n); k++) n = `${base} ${k}`; names.add(n); return n; };
+  /** Links with no part of their own, between the two ways a cylindrical mate moves. */
+  const between = new Set<string>();
+
+  const place = (key: string, origin: V3) => { index.set(key, order.push(key) - 1); origins.push(origin); };
+  const connect = (m: SolverMate | null, from: string, to: string) => {
+    // Where the parent went on the way to zero, the child goes too.
+    const back = after(rest.get(from)!, undo(now.get(from)!));
+    const zeroed = (p: V3): V3 => add(back.p, quatRotate(back.q, p));
+    if (!m) {
+      const at = after(back, now.get(to)!);
+      rest.set(to, at);
+      joints.push({ name: unique(`${groups.get(to)![0].name} held`), mate: null, type: 'fixed', parent: index.get(from)!, child: order.length, origin: sub(scale(at.p, 1e-3), origins[index.get(from)!]), axis: [0, 0, 1], limits: [null, null], value: 0 });
+      place(to, scale(at.p, 1e-3));
+      return;
+    }
+    // The mate measures its first connector from the second, about and along the second's Z.
+    const second = secondFrame(m), pose = poses.get(m.b)!;
+    const o = zeroed(add(pose.p, quatRotate(pose.q, second.o)));
+    const z = quatRotate(back.q, quatRotate(pose.q, second.z));
+    const axis = find(m.b) === from ? z : scale(z, -1);
+    const value = jointValue(m, poses);
+    const ways = MOVES[m.type]!;
+    let at = after(back, now.get(to)!), parent = from;
+    ways.forEach((way, i) => {
+      const type = way === 'turn' ? 'revolute' as const : 'prismatic' as const;
+      const v = way === 'turn' ? value.turn * RAD : value.travel * 1e-3;
+      at = after(move(type, o, axis, type === 'revolute' ? -v : -v * 1e3), at);
+      const last = i === ways.length - 1;
+      const key = last ? to : `${m.id} between`;
+      const unit = type === 'revolute' ? RAD : 1e-3;
+      const lim = m.limits?.[way] ?? [null, null];
+      joints.push({ name: unique(ways.length > 1 ? `${m.name} ${way}` : m.name), mate: m.id, type, parent: index.get(parent)!, child: order.length, origin: sub(scale(o, 1e-3), origins[index.get(parent)!]), axis, limits: [lim[0] === null ? null : lim[0] * unit, lim[1] === null ? null : lim[1] * unit], value: v });
+      place(key, scale(o, 1e-3));
+      if (!last) between.add(key);
+      parent = key;
+    });
+    rest.set(to, at);
+  };
+
+  const used = new Set<string>();
+  for (;;) {
+    const reach = (m: SolverMate) => { const a = index.has(find(m.a)), b = index.has(find(m.b)); return a !== b; };
+    const next = live.find((m) => MOVES[m.type] && reach(m)) ?? live.find((m) => m.type !== 'fastened' && reach(m));
+    if (next) {
+      used.add(next.id);
+      const inA = index.has(find(next.a)), from = find(inA ? next.a : next.b), to = find(inA ? next.b : next.a);
+      if (!MOVES[next.type]) {
+        exact = false;
+        notes.push(`${next.name} is a ${next.type} mate, which has no single axis, so ${groups.get(to)![0].name} is held where it is.`);
+      }
+      connect(MOVES[next.type] ? next : null, from, to);
+      continue;
+    }
+    const loose = [...groups.keys()].find((k) => !index.has(k));
+    if (loose === undefined) break;
+    // Whatever is mated to it follows by its own mates.
+    notes.push(`Nothing mates ${groups.get(loose)![0].name} to the rest, so it stays where it is.`);
+    connect(null, rootKey, loose);
+  }
+  for (const m of live) {
+    if (m.type === 'fastened' || used.has(m.id) || find(m.a) === find(m.b)) continue;
+    exact = false;
+    notes.push(`${m.name} closes a loop, which a tree of joints can't have, so it's left out.`);
+  }
+
+  // Each link's parts and mass, in its frame.
+  const bare = new Set<string>();
+  const links = order.map((key, i): Link => {
+    if (between.has(key)) return { name: unique(`${joints[i - 1].name} carrier`), parts: [], mass: 1e-3, com: [0, 0, 0], inertia: [[1e-7, 0, 0], [0, 1e-7, 0], [0, 0, 1e-7]] };
+    const ps = groups.get(key)!;
+    const o = scale(origins[i], 1e3), back = after(rest.get(key)!, undo(now.get(key)!));
+    const mine = ps.map((p): LinkPart => { const at = after(back, p.pose); return { id: p.id, name: p.name, part: p.part, at: { p: sub(at.p, o), q: at.q } }; });
+    let mass = 0, com: V3 = [0, 0, 0], inertia = zeros();
+    const each = mine.flatMap((p) => {
+      const m = partMass(p.part);
+      if (!m) return [];
+      if (!p.part.material) bare.add(p.part.label);
+      return [{ mass: m.mass, com: scale(add(p.at.p, quatRotate(p.at.q, m.center)), 1e-3), inertia: turned(m.inertia, p.at.q) }];
+    });
+    for (const m of each) { mass += m.mass; com = add(com, scale(m.com, m.mass)); }
+    if (mass) com = scale(com, 1 / mass);
+    for (const m of each) inertia = plus(inertia, plus(m.inertia, steiner(m.mass, sub(m.com, com))));
+    const heaviest = [...ps].sort((a, b) => weight([b]) - weight([a]))[0];
+    return { name: unique(heaviest.name), parts: mine, mass, com, inertia };
+  });
+  if (bare.size) notes.push(`${[...bare].join(', ')} ${bare.size === 1 ? 'has' : 'have'} no material, so ${bare.size === 1 ? 'it weighs' : 'they weigh'} what water would, 1 g/cm³.`);
+  return { links, joints, root: origins[0], notes, exact };
+}
+
+/** Where each link is with the joints at these values: its turn, and its origin in metres. */
+export function linksAt(m: Mechanism, q: ArrayLike<number>): { p: V3; q: Quat }[] {
+  const out: { p: V3; q: Quat }[] = [{ p: m.root, q: [0, 0, 0, 1] }];
+  m.joints.forEach((j, i) => {
+    const a = out[j.parent];
+    let p = add(a.p, quatRotate(a.q, j.origin)), r = a.q;
+    if (j.type === 'revolute') r = quatNormalize(quatMul(a.q, quatAxis(j.axis, q[i])));
+    if (j.type === 'prismatic') p = add(p, quatRotate(a.q, scale(j.axis, q[i])));
+    out.push({ p, q: r });
+  });
+  return out;
+}
+
+/** Where each part is with the joints at these values, as the assembly keeps it. */
+export function partsAt(m: Mechanism, q: ArrayLike<number>): Map<string, Pose> {
+  const at = linksAt(m, q), out = new Map<string, Pose>();
+  m.links.forEach((l, i) => { for (const p of l.parts) out.set(p.id, after({ p: scale(at[i].p, 1e3), q: at[i].q }, p.at)); });
+  return out;
+}
+

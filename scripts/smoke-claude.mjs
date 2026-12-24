@@ -187,6 +187,8 @@ const moreThan = (await a.call('position_save', { name: 'Back' })).json;
 await a.call('position_go', { name: 'Turned' });
 check('it can keep a position by name and go back to it', moreThan.positions.join() === 'Turned,Back' && near(await turned(), 30));
 await a.call('joints_set', { joints: [{ mate: joint, turn: 10 }] });
+const robot = await a.call('export_file', { path: 'robot.zip' });
+check('it can save the assembly as a robot', robot.ok && readFileSync(join(folder, 'robot.zip')).includes('<joint name='), robot.text);
 check('a name used again is changed, not doubled', (await a.call('position_save', { name: 'Back' })).json.positions.length === 2);
 await a.call('undo', { steps: 2 });
 check('each of them is one step to undo', near(await turned(), 30));

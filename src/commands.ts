@@ -18,6 +18,7 @@ import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProble
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, SECTION_PLANES, setSection } from './store/section';
+import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
@@ -184,6 +185,7 @@ export const COMMANDS: Command[] = [
   { id: 'import', title: 'Import STEP', icon: 'import', group: 'File', enabled: inPart, run: importStep },
   { id: 'export.step', title: 'Export STEP', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('step') : exportStep()) },
   { id: 'export.stl', title: 'Export STL', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('stl') : exportStl()) },
+  { id: 'export.urdf', title: 'Export robot (URDF)', icon: 'download', group: 'File', enabled: () => inAsm() && asm().instances.length >= 1, checked: robotOpen, run: () => { setRobotOpen(!robotOpen()); } },
   { id: 'export.dxf', title: 'Export flat pattern as DXF', icon: 'download', group: 'File', enabled: () => inPart() && !!shownSheet()?.flat, run: exportFlatDxf },
   { id: 'example', title: 'Open the example bracket', icon: 'iso', group: 'File', enabled: notSketching, run: async () => { await openBlankStudio('Angle bracket'); await loadExample(); setView('iso'); } },
   { id: 'fit', title: 'Fit to window', icon: 'fit', keys: 'F', group: 'View', run: fitView },
@@ -217,6 +219,7 @@ export const COMMANDS: Command[] = [
       if (report()) void checkInterference();
     },
   },
+  { id: 'asm.simulate', title: 'Simulate', icon: 'simulate', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, checked: simulating, run: () => (simulating() ? closeSimulator() : openSimulator()) },
   { id: 'asm.position', title: 'Save named position', icon: 'position', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => savePosition() },
   ...MATE_TYPES.map((t): Command => ({ id: `asm.mate.${t}`, title: `${mateTypeName(t)} mate`, icon: `mate-${t}`, keys: t === 'fastened' ? 'M' : undefined, group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startMate(t) })),
   { id: 'shortcuts', title: 'Keyboard shortcuts', icon: 'search', keys: '?', group: 'View', run: () => setShortcutsOpen(true) },

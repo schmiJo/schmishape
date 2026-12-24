@@ -46,3 +46,15 @@
 .report-note { margin: 0 0 8px; color: var(--text-2); }
 .limit-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-width: 0; }
 .limit-pair .field-input, .limit-pair input { min-width: 0; }
+h2.with-action { display: flex; align-items: center; justify-content: space-between; }
+.sim-body { display: flex; flex-direction: column; gap: 6px; }
+.sim-row { display: flex; gap: 6px; }
+.sim-body .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.sim-joints { display: flex; flex-direction: column; border-top: 1px solid var(--alloy-2); }
+.sim-joint { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 0 8px; padding: 5px 0; border-bottom: 1px solid var(--alloy-2); }
+.sim-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-value, .sim-load { text-align: right; font-variant-numeric: tabular-nums; }
+.sim-load { color: var(--text-2); }
+.sim-load.weak { color: var(--oxide); font-weight: 500; }
+.sim-joint input { width: 100%; min-width: 0; accent-color: var(--accent); }
+.sim-body .field-input input.left { text-align: left; }

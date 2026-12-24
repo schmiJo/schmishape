@@ -268,6 +268,8 @@ await page.evaluate(() => window.schmishape.assembly.finishDrag(JSON.stringify(w
 await settle(200);
 check('a drag moves the tab away', !nearV((await state()).instances.i4.p, kept));
 await page.$eval(`[data-extra="${s.positions[0].id}"]`, (e) => e.click());
+// The parts move there, which takes as long as the computer is busy.
+for (const until = Date.now() + 8000; Date.now() < until; await wait(100)) { s = await state(); if (nearV(s.instances.i4.p, kept, 1e-3)) break; }
 await settle(300);
 s = await state();
 check('going to the position takes it back', nearV(s.instances.i4.p, kept, 1e-3), JSON.stringify([s.instances.i4.p, kept]));

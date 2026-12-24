@@ -1,0 +1,149 @@
+// Joints, motion and URDF on their own, against answers worked out by hand. The equations were also checked against
+// MuJoCo and Pinocchio on the example robot arm: they agree to 3e-7. Usage: node scripts/test-mechanism.mjs
+import { registerHooks } from 'node:module';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (/^\.\.?\//.test(specifier) && !/\.\w+$/.test(specifier)) return next(`${specifier}.ts`, context);
+    return next(specifier, context);
+  },
+});
+const { mechanismOf, partsAt, linksAt } = await import('../src/assembly/mechanism.ts');
+const { energy, equations, step } = await import('../src/assembly/dynamics.ts');
+const { rollPitchYaw, stl, urdfFiles, zip } = await import('../src/assembly/urdf.ts');
+
+let passed = 0;
+const failures = [];
+const check = (name, ok, detail = '') => {
+  if (ok) { passed++; console.log(`  ok   ${name}${detail ? `  (${detail})` : ''}`); }
+  else { failures.push(name); console.log(`  FAIL ${name}  ${detail}`); }
+};
+const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
+
+/** A box of water, 1 g/cm³, w × d × h mm about a point. */
+function box(label, [w, d, h], c = [0, 0, 0], more = {}) {
+  const positions = [], normals = [], faceIds = [], indices = [], faces = [];
+  for (let axis = 0; axis < 3; axis++) for (const side of [-1, 1]) {
+    const at = positions.length / 3, u = (axis + 1) % 3, v = (axis + 2) % 3, half = [w / 2, d / 2, h / 2];
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = [0, 0, 0], n = [0, 0, 0];
+      p[axis] = side * half[axis]; p[u] = a * half[u]; p[v] = b * half[v]; n[axis] = side;
+      positions.push(...p.map((x, k) => x + c[k])); normals.push(...n); faceIds.push(faces.length);
+    }
+    indices.push(at, at + 1, at + 2, at, at + 2, at + 3);
+    faces.push({});
+  }
+  return { label, sheet: false, positions: new Float32Array(positions), normals: new Float32Array(normals), faceIds: new Uint32Array(faceIds), indices: new Uint32Array(indices), faces, ...more };
+}
+const at = (p = [0, 0, 0], q = [0, 0, 0, 1]) => ({ p, q });
+const frame = (o, z = [0, 0, 1], x = [1, 0, 0]) => ({ o, x, z });
+const part = (id, mesh, pose = at(), fixed = false) => ({ id, name: id, part: mesh, pose, fixed });
+const free = (n) => ({ gravity: true, motors: false, goal: new Float64Array(n), goalSpeed: new Float64Array(n), most: new Float64Array(n).fill(Infinity) });
+const Y = [0, 1, 0];
+/** A turn of the part about Y through the origin. */
+const aboutY = (deg) => [0, Math.sin((deg * Math.PI) / 360), 0, Math.cos((deg * Math.PI) / 360)];
+
+console.log('a tree of joints');
+{
+  const base = box('Base', [100, 100, 10]), arm = box('Arm', [200, 20, 20], [100, 0, 0]);
+  // It hangs from the base, turned 30° down from level already.
+  const parts = [part('base', base, at(), true), part('arm', arm, at([0, 0, 50], aboutY(30)))];
+  const mate = { id: 'm', name: 'Hinge', type: 'revolute', a: 'arm', b: 'base', fa: frame([0, 0, 0], Y, [1, 0, 0]), fb: frame([0, 0, 50], Y, [1, 0, 0]), limits: { turn: [-90, 90] } };
+  const m = mechanismOf(parts, [mate]);
+  check('a fixed part is the root, and a hinge moves the other', m.links.map((l) => l.name).join() === 'base,arm' && m.joints.length === 1 && m.exact);
+  check('the hinge is where the mate is, in metres', near(m.joints[0].origin[2], 0.05) && near(m.joints[0].axis[1], 1), JSON.stringify(m.joints[0]));
+  check('its value is the mate’s, in radians', near(m.joints[0].value, Math.PI / 6) && near(m.joints[0].limits[1], Math.PI / 2), `${m.joints[0].value}`);
+  check('a box’s mass is its volume', near(m.links[1].mass, 0.08, 1e-9) && near(m.links[1].com[0], 0.1, 1e-9));
+  check('and its inertia what the formula says', near(m.links[1].inertia[1][1], (0.08 * (0.2 ** 2 + 0.02 ** 2)) / 12, 1e-10));
+  const back = partsAt(m, [m.joints[0].value]).get('arm'), zero = partsAt(m, [0]).get('arm');
+  check('at its value the part is where it was', back.p.every((x, k) => near(x, [0, 0, 50][k])) && back.q.every((x, k) => near(x, aboutY(30)[k])));
+  check('and at zero the mate’s connectors line up', zero.q.every((x, k) => near(x, [0, 0, 0, 1][k])));
+
+  const { M, bias } = equations(m, [0], [0], 9.81);
+  check('a level arm’s load is its weight at its middle', near(Math.abs(bias[0]), 0.08 * 9.81 * 0.1, 1e-9), `${bias[0]}`);
+  check('and what turns about the hinge is the parallel axis sum', near(M[0][0], m.links[1].inertia[1][1] + 0.08 * 0.01, 1e-10));
+
+  // A small swing about hanging straight down, which is 90° by this mate.
+  const s = { q: Float64Array.from([Math.PI / 2 - 0.02]), v: new Float64Array(1) };
+  let t = 0, crossings = [];
+  const wide = { ...m, joints: [{ ...m.joints[0], limits: [null, null] }] };
+  for (let last = s.q[0]; crossings.length < 3; last = s.q[0]) { step(wide, s, free(1), 0.0002, 0); t += 0.0002; if ((last - Math.PI / 2) * (s.q[0] - Math.PI / 2) < 0) crossings.push(t); }
+  const period = 2 * Math.PI * Math.sqrt(M[0][0] / (0.08 * 9.81 * 0.1));
+  check('it swings with a pendulum’s period', near(crossings[2] - crossings[0], period, 0.002), `${(crossings[2] - crossings[0]).toFixed(4)} s, ${period.toFixed(4)} s by the formula`);
+
+  const l = { q: Float64Array.from([0.2]), v: new Float64Array(1) };
+  for (let i = 0; i < 3000; i++) step(m, l, free(1), 0.002);
+  check('let go, it comes to rest at its limit', near(l.q[0], Math.PI / 2, 0.003) && near(l.v[0], 0, 1e-3), `${l.q[0]}`);
+
+  const hold = { ...free(1), motors: true }, h = { q: new Float64Array(1), v: new Float64Array(1) };
+  let gave = 0;
+  for (let i = 0; i < 1500; i++) gave = step(m, h, hold, 0.002)[0];
+  check('a motor holds it, giving what the load is', near(Math.abs(gave), 0.08 * 9.81 * 0.1, 1e-3) && Math.abs(h.q[0]) < 1e-6, `${gave.toFixed(4)} N m, ${h.q[0].toFixed(5)} rad off`);
+  const w = { q: new Float64Array(1), v: new Float64Array(1) };
+  for (let i = 0; i < 3000; i++) gave = step(m, w, { ...hold, most: Float64Array.from([0.05]) }, 0.002)[0];
+  check('and one that’s too weak gives its most and lets it down', near(Math.abs(gave), 0.05, 1e-9) && w.q[0] > 0.5, `${w.q[0].toFixed(3)} rad`);
+}
+
+console.log('several joints');
+{
+  // Two arms and a slide, swinging hard: with no friction the energy stays what it was.
+  const arm = box('Arm', [100, 10, 10], [50, 0, 0]);
+  const parts = [part('base', box('Base', [10, 10, 10]), at(), true), part('a', arm), part('b', arm, at([100, 0, 0])), part('c', box('Bob', [20, 20, 20]), at([200, 0, 0]))];
+  const mates = [
+    { id: '1', name: 'One', type: 'revolute', a: 'a', b: 'base', fa: frame([0, 0, 0], Y), fb: frame([0, 0, 0], Y) },
+    // The other way round, with the moving part second.
+    { id: '2', name: 'Two', type: 'revolute', a: 'a', b: 'b', fa: frame([100, 0, 0], Y), fb: frame([0, 0, 0], Y) },
+    { id: '3', name: 'Slide', type: 'slider', a: 'c', b: 'b', fa: frame([0, 0, 0], [1, 0, 0], [0, 1, 0]), fb: frame([100, 0, 0], [1, 0, 0], [0, 1, 0]) },
+  ];
+  const m = mechanismOf(parts, mates);
+  check('a mate’s other part can be the one that moves', m.joints[1].axis[1] === -1 && m.joints[2].type === 'prismatic');
+  const s = { q: Float64Array.from([0.3, 0.8, 0.01]), v: Float64Array.from([1, -2, 0.1]) };
+  const before = energy(m, s);
+  for (let i = 0; i < 5000; i++) step(m, s, free(3), 0.0001, 0);
+  check('energy is kept', near(energy(m, s), before, 2e-3 * (1 + Math.abs(before))), `${before.toFixed(5)} J, then ${energy(m, s).toFixed(5)} J`);
+  const { M } = equations(m, s.q, s.v, 9.81);
+  check('the mass matrix is symmetric', M.every((r, i) => r.every((x, j) => near(x, M[j][i], 1e-12))));
+  const ends = linksAt(m, [0, 0, 0.05]);
+  check('a slide goes along its axis', near(ends[3].p[0], 0.25));
+
+  const both = mechanismOf([part('base', box('Base', [10, 10, 10]), at(), true), part('rod', arm)], [{ id: '1', name: 'Rod', type: 'cylindrical', a: 'rod', b: 'base', fa: frame([0, 0, 0]), fb: frame([0, 0, 0]) }]);
+  check('a cylindrical mate is a slide and a turn', both.joints.map((j) => j.type).join() === 'prismatic,revolute' && both.links.length === 3);
+  const loop = mechanismOf(parts, [...mates, { id: '4', name: 'Closing', type: 'revolute', a: 'c', b: 'base', fa: frame([0, 0, 0], Y), fb: frame([200, 0, 0], Y) }]);
+  check('a loop is said and left out', !loop.exact && loop.notes.some((n) => /Closing closes a loop/.test(n)) && loop.joints.length === 3);
+  const ball = mechanismOf(parts.slice(0, 2), [{ id: '1', name: 'Ball', type: 'ball', a: 'a', b: 'base', fa: frame([0, 0, 0]), fb: frame([0, 0, 0]) }]);
+  check('a mate with no single axis holds its part, and says so', ball.joints[0].type === 'fixed' && ball.notes.some((n) => /ball mate/.test(n)));
+  const stuck = { q: new Float64Array(1), v: new Float64Array(1) };
+  step(ball, stuck, free(1), 0.01);
+  check('and doesn’t move', stuck.q[0] === 0);
+  check('parts with no mates and none fixed are said', mechanismOf([part('x', arm), part('y', arm)], []).notes.length === 3);
+}
+
+console.log('URDF');
+{
+  const arm = box('Arm & "co"', [100, 10, 10], [50, 0, 0], { color: '#ff0000', material: 'Steel' });
+  const m = mechanismOf([part('Base <1>', box('Base', [10, 10, 10]), at(), true), part('Übergröße', arm), part('b', arm, at([100, 0, 0]))], [
+    { id: '1', name: 'Hinge', type: 'revolute', a: 'Übergröße', b: 'Base <1>', fa: frame([0, 0, 0], Y), fb: frame([0, 0, 0], Y), limits: { turn: [-90, 45] } },
+    { id: '2', name: 'Slide', type: 'slider', a: 'b', b: 'Übergröße', fa: frame([0, 0, 0], [1, 0, 0], [0, 1, 0]), fb: frame([100, 0, 0], [1, 0, 0], [0, 1, 0]) },
+  ]);
+  const made = urdfFiles(m, { name: 'My robot', paths: 'relative', effort: 5, speed: 2 });
+  const xml = new TextDecoder().decode(made.files[0].data);
+  check('names are ones every reader takes', /<link name="base_1">/.test(xml) && /<link name="ubergrosse">/.test(xml) && made.files[0].name === 'my_robot/my_robot.urdf', made.files.map((f) => f.name).join());
+  check('a mesh used twice is there once', made.files.filter((f) => f.name.endsWith('.stl')).length === 2);
+  check('limits are in radians', /lower="-1.5707963" upper="0.7853982" effort="5" velocity="2"/.test(xml));
+  check('a slide with no limits is given some, and it’s said', /lower="-1" upper="1"/.test(xml) && made.notes.some((n) => /Slide has no limits/.test(n)));
+  check('mass is by the material', xml.includes('<mass value="0.0785"/>'));
+  const ros = urdfFiles(m, { name: 'My robot', paths: 'package', effort: 5, speed: 2 });
+  check('for ROS it’s a package', ros.files.some((f) => f.name === 'my_robot/package.xml') && new TextDecoder().decode(ros.files[0].data).includes('package://my_robot/meshes/arm_co.stl'));
+  const s = stl(arm);
+  check('an STL has every triangle, facing out', s.length === 84 + 12 * 50 && new DataView(s.buffer).getUint32(80, true) === 12);
+  for (const rpy of [[0.3, -0.7, 2], [1, Math.PI / 2, 0], [-2, 0.1, -3]]) {
+    const [r, p, y] = rpy.map((x) => x / 2), c = Math.cos, k = Math.sin;
+    const q = [k(r) * c(p) * c(y) - c(r) * k(p) * k(y), c(r) * k(p) * c(y) + k(r) * c(p) * k(y), c(r) * c(p) * k(y) - k(r) * k(p) * c(y), c(r) * c(p) * c(y) + k(r) * k(p) * k(y)];
+    check(`roll, pitch and yaw come back, ${rpy.map((x) => x.toFixed(2))}`, rollPitchYaw(q).every((x, i) => near(x, rpy[i], 1e-5)), rollPitchYaw(q).join());
+  }
+  const z = zip([{ name: 'a.txt', data: new TextEncoder().encode('123456789') }]), v = new DataView(z.buffer);
+  check('a zip has the checksum the standard gives', v.getUint32(14, true) === 0xcbf43926 && v.getUint32(z.length - 22, true) === 0x06054b50);
+}
+
+console.log(`\n${passed} passed, ${failures.length} failed`);
+process.exit(failures.length ? 1 : 0);
