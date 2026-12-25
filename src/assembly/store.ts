@@ -529,6 +529,9 @@ export function changeable(): boolean {
   return false;
 }
 let onceRead: Promise<unknown> = Promise.resolve();
+/** The tab of the assembly that's open, or '' while none is there. Anything that waits looks whether it's still the one. */
+export const openAssembly = () => here;
+export const LEFT = 'Another tab was opened before that was done, so nothing changed.';
 /** Waits until the open assembly is there and its parts have been read. */
 export const assemblyRead = async () => { while (reading()) { await onceRead; await Promise.resolve(); } };
 
@@ -729,11 +732,12 @@ export async function openInsert() {
  * Puts a part in, or all of a Part Studio's. It lands where it is in the Part Studio, and another of the same part lands
  * a little way off so you can see it. As in Onshape, nothing is fixed until you fix it.
  */
-export async function insertParts(tab: string, body: string | null) {
+export async function insertParts(tab: string, body: string | null): Promise<string | null> {
   const into = here, studio = await loadStudio(tab, tabDocumentText(tab));
-  if (into !== here) return;
+  if (into !== here) return LEFT;
   const parts = studio.parts.filter((p) => body === null || p.body === body);
-  if (!parts.length) return;
+  if (!parts.length) return 'There are no parts in it.';
+  if (!changeable()) return WAIT;
   const added: string[] = [];
   change((data) => {
     for (const part of parts) {
@@ -748,6 +752,7 @@ export async function insertParts(tab: string, body: string | null) {
     }
   });
   selectInstances(added);
+  return null;
 }
 
 // Instances

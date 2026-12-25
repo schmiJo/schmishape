@@ -386,7 +386,7 @@
     },
     {
       "name": "assembly_check",
-      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, how much they share at worst and where, and how close the others come, as measured on their display meshes, so give or take off_by_up_to. No part moves for it.",
+      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, how much they share at worst and where, and how close the closest others come, give or take off_by_up_to, or touching_or_nearly where it can't be told from none. Pairs that turn in place, as a pin in its bearing, are listed apart from those. It may stop before all places are checked: go_on goes on from there. parts or pairs hold it to what you want to know, which is quicker. No part moves for it. total_grams leaves out what's listed in without_a_mass.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -394,7 +394,10 @@
           "along": { "type": "string", "enum": ["turn", "travel"], "description": "For a mate that both turns and slides, which of them." },
           "from": { "type": ["number", "string"], "description": "Where it starts, in degrees or mm, its least limit if left out. Without a joint, a named position." },
           "to": { "type": ["number", "string"], "description": "Where it ends, its most limit if left out. Without a joint, a named position." },
-          "steps": { "type": "integer", "minimum": 2, "maximum": 200, "description": "How many places on the way are checked, both ends with them. 25 if left out. Between two places nothing is known, so take more for small teeth or thin walls." }
+          "steps": { "type": "integer", "minimum": 2, "maximum": 200, "description": "How many places on the way are checked, both ends with them. 25 if left out. Between two places nothing is known, so take more for small teeth or thin walls." },
+          "parts": { "type": "array", "items": { "type": "string" }, "description": "Only pairs with one of these, over a travel: instances by id or name, or a part's name for all of it. A pattern's copies go with what they're of." },
+          "pairs": { "type": "array", "items": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 }, "description": "Only these pairs, over a travel, like [[\"Planet\", \"Ring\"]], named the same way." },
+          "go_on": { "type": "boolean", "description": "Goes on with the last check over a travel where it ended early, and adds to what it found. Give nothing else with it." }
         }
       }
     },

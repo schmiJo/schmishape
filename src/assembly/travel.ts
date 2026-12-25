@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { activeTabId } from '../store/tabs';
 import { quatRotate, type Quat, type V3 } from '../viewport/math';
 import { derivedCopies } from './extras';
-import { boxGap, gapBetween, mayBeInside, treeOf } from './gap';
+import { boxGap, fineTreeOf, gapBetween, mayBeInside, reachOf, roundWithin, treeOf, type Axis, type Gap } from './gap';
 import type { JointValue, MateData, PositionData } from './model';
 import { wayTo } from './motion';
 import type { PartMesh } from './parts';
@@ -14,7 +14,8 @@ import { asm, coupledNow, heldPoses, jointPoses, jointValues, partOf, positionPo
 
 // Which parts run into each other on the way from one place to another. The parts on show never move for it: every place
 // on the way is worked out beside them. Pairs that keep still against each other are left out, and of the rest only
-// those that their display meshes can't show to be apart are asked of the kernel.
+// those that their display meshes can't show to be apart are asked of the kernel. Where they're close the meshes are made
+// finer first, and a pair that turns about an axis one of them is round about is only looked at once, as it stays as it is.
 
 /** The places on the way, each with where the parts are, and the joints that move with their values there. */
 export interface Way { what: string; places: { poses: Map<string, Pose>; joints: Record<string, JointValue> }[] }
@@ -66,7 +67,11 @@ export interface Worst extends Pair { volume: number; offBy?: number; place: num
 export interface Unsure extends Pair { why: string; place: number }
 /** The closest two parts come without running into each other: `gap`, which can be off by `offBy` either way. */
 export interface Close extends Pair { gap: number; offBy: number; place: number }
-export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[]; /** Pairs left out somewhere as a screw in its thread. */ threaded: number }
+/** Whether a gap may as well be none: nothing tells how wide it is, only that it's no wider than twice that. */
+export const touching = (c: Close) => c.gap - c.offBy < 1e-6;
+/** Which pairs a check is of, by their instances, copies going with what they're of: ones with any of `parts`, or just `pairs`. */
+export interface Only { parts?: string[]; pairs?: [string, string][] }
+export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[]; /** Pairs that turn in place, so that what's between them stays the same, with their gaps. */ inPlace: Close[]; /** What it was held to. */ only: Only; /** How many pairs it's of. */ pairs: number; /** Pairs left out somewhere as a screw in its thread. */ threaded: number }
 
 /** What a check holds for: the parts and what joins them, but not where they are, as showing a place it found moves them. */
 const madeOf = () => ({ text: JSON.stringify([asm().instances.map((i) => [i.id, i.hidden, i.fixed]), asm().mates.map((m) => [m.id, m.suppressed, m.flip, m.quarter, m.offset, m.limits]), asm().groups?.map((g) => [g.id, g.suppressed]), asm().relations, asm().patterns, asm().replicates]), parts: asm().instances.map(partOf) });
@@ -81,6 +86,8 @@ export const stopTravel = () => { stopping = true; };
 
 /** How many of the closest pairs are told. The gaps of others aren't worked out, only that they're wider. */
 const CLOSEST = 5;
+/** The widest gap, in mm, that a pair that turns in place is told with. */
+const IN_PLACE = 0.2;
 /** About how long one question to the kernel may take, in ms, as nothing else can be asked of it meanwhile. */
 const ASK = 500;
 
@@ -90,24 +97,62 @@ const stillSame = (a: Pose, b: Pose, size: number) => {
   return Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) + size * Math.min(turned, other) < 1e-6;
 };
 
+type Result = Pick<Travel, 'checked' | 'clashes' | 'unsure' | 'closest' | 'inPlace' | 'threaded' | 'pairs'>;
+/** The last check, if it ended early, to go on with. */
+let begun: { of: Travel; run: Sweep } | null = null;
+/** Whether the check that's shown ended early and can go on from there. */
+export const canGoOn = () => { const t = travel(); return !!t && begun?.of === t && t.checked < t.way.places.length && !travelStale(); };
+
 /** Checks a way, with what it found in `travel`. It ends early if it's stopped, or after `most` ms. Gives why it couldn't, if so. */
-export async function checkTravel(way: Way, most = Infinity): Promise<string | null> {
+export const checkTravel = (way: Way, most = Infinity, only: Only = {}) => check(most, async () => ({ way, only, tab: activeTabId(), of: madeOf(), run: await sweep(way, only) }));
+/** Goes on with one that ended early, and adds to what it found. */
+export async function goOn(most = Infinity): Promise<string | null> {
+  if (!canGoOn()) return travel() && travelStale() ? 'The assembly has changed since, so the check has to start again.' : 'There’s no check that ended early to go on with.';
+  const { of: t, run } = begun!;
+  return check(most, async () => ({ way: t.way, only: t.only, tab: t.tab, of: t.of, run }));
+}
+
+async function check(most: number, start: () => Promise<Pick<Travel, 'way' | 'only' | 'tab' | 'of'> & { run: Sweep }>): Promise<string | null> {
   if (travelling() !== null) return 'A travel is being checked already.';
   stopping = false;
   setTravelling(0);
-  const tab = activeTabId(), of = madeOf(), ends = performance.now() + most;
+  const tab = activeTabId(), ends = performance.now() + most;
   try {
-    const result = await sweep(way, () => stopping || activeTabId() !== tab || performance.now() > ends);
-    setFound({ way, tab, of, ...result });
+    const { run, ...of } = await start();
+    const result = await run(() => stopping || activeTabId() !== tab || performance.now() > ends);
+    const t: Travel = { ...of, ...result };
+    begun = result.checked < of.way.places.length ? { of: t, run } : null;
+    setFound(t);
     return null;
   } catch (e) {
+    begun = null;
     return `The check couldn't finish. ${(e as Error).message}`;
   } finally {
     setTravelling(null);
   }
 }
 
-async function sweep(way: Way, over: () => boolean): Promise<Pick<Travel, 'checked' | 'clashes' | 'unsure' | 'closest' | 'threaded'>> {
+/** The one axis a part turns about as another sees it, going through these places from it, if that's all it does. */
+function turnsAbout(at: Pose[], size: number): Axis | null {
+  const back = (p: Pose): Pose => { const q = conj(p.q); return { q, p: quatRotate(q, [-p.p[0], -p.p[1], -p.p[2]]) }; };
+  const moves = at.map((p) => poseFrom(back(p), back(at[0])));
+  const turn = (m: Pose) => Math.hypot(m.q[0], m.q[1], m.q[2]);
+  const { p, q } = moves.reduce((x, m) => (turn(m) > turn(x) ? m : x)), sine = turn({ p, q });
+  if (sine < 1e-4) return null;
+  // About the axis through o, p is o less o turned, which is solved for o square to the axis.
+  const z = [q[0] / sine, q[1] / sine, q[2] / sine] as V3, along = p[0] * z[0] + p[1] * z[1] + p[2] * z[2], cot = q[3] / sine;
+  if (Math.abs(along) > 1e-6) return null;
+  const o = [p[0] + cot * (z[1] * p[2] - z[2] * p[1]), p[1] + cot * (z[2] * p[0] - z[0] * p[2]), p[2] + cot * (z[0] * p[1] - z[1] * p[0])].map((v) => v / 2) as V3;
+  const stays = (m: Pose) => {
+    const there = quatRotate(m.q, o), dir = quatRotate(m.q, z);
+    return Math.hypot(there[0] + m.p[0] - o[0], there[1] + m.p[1] - o[1], there[2] + m.p[2] - o[2]) < 1e-6 && size * Math.hypot(dir[0] - z[0], dir[1] - z[1], dir[2] - z[2]) < 1e-6;
+  };
+  return moves.every(stays) ? { o, z } : null;
+}
+
+/** Looks at the places from where it had got to, until it's `over`. */
+type Sweep = (over: () => boolean) => Promise<Result>;
+async function sweep(way: Way, only: Only): Promise<Sweep> {
   const data = asm(), placed = await placedParts(data);
   // A surface has no inside, so nothing can be in the same place as one.
   const uses = placed.uses.map((u) => ({ ...u, mesh: placed.parts[u.part].mesh })).filter((u) => !u.mesh.sheet);
@@ -123,19 +168,34 @@ async function sweep(way: Way, over: () => boolean): Promise<Pick<Travel, 'check
     const same = firsts.findIndex((f) => { const was = poseFrom(at[0][f], at[0][i]); return at.every((poses) => stillSame(poseFrom(poses[f], poses[i]), was, u.mesh.size * 2 + Math.hypot(...was.p))); });
     lots.push(same < 0 ? firsts.push(i) - 1 : same);
   });
+  const wanted = (a: string, b: string) => (!only.parts && !only.pairs) || !!only.parts?.some((x) => x === a || x === b) || !!only.pairs?.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
   const pairs: [number, number][] = [];
-  for (let i = 0; i < uses.length; i++) for (let j = i + 1; j < uses.length; j++) if (lots[i] !== lots[j]) pairs.push([i, j]);
+  for (let i = 0; i < uses.length; i++) for (let j = i + 1; j < uses.length; j++) if (lots[i] !== lots[j] && wanted(uses[i].instance, uses[j].instance)) pairs.push([i, j]);
 
   const name = ([i, j]: [number, number]): Pair => ({ a: uses[i].name, b: uses[j].name, instances: [uses[i].instance, uses[j].instance] });
   const clashes = new Map<number, Worst>(), unsure = new Map<number, Unsure>(), close = new Map<number, Close>(), threaded = new Set<number>();
-  const near = (n: number, gap: { least: number; most: number }, place: number) => {
+  const near = (n: number, gap: Gap, place: number) => {
     const c = { gap: (gap.least + gap.most) / 2, offBy: (gap.most - gap.least) / 2 };
     if (c.gap < (close.get(n)?.gap ?? Infinity)) close.set(n, { ...name(pairs[n]), ...c, place });
   };
+  /** Pairs whose turning changes nothing between them, once that's known, and so are looked at in one place only. */
+  const alike = new Map<number, boolean>();
+  const inPlace = (n: number, gap: Gap) => {
+    let is = alike.get(n);
+    if (is === undefined) {
+      const [i, j] = pairs[n], a = uses[i].mesh, b = uses[j].mesh, more = Number.isFinite(gap.most) ? gap.most : 1, wider = (r: ReturnType<typeof reachOf>) => ({ r: r.r + more, from: r.from - more, to: r.to + more });
+      const inA = turnsAbout(at.map((p) => poseFrom(p[i], p[j])), a.size + b.size), inB = inA && turnsAbout(at.map((p) => poseFrom(p[j], p[i])), a.size + b.size);
+      is = !!inA && !!inB && (roundWithin(a, inA, wider(reachOf(b, onto(inA, at[0][i], at[0][j])))) || roundWithin(b, inB, wider(reachOf(a, onto(inB, at[0][j], at[0][i])))));
+      alike.set(n, is);
+    }
+    return is;
+  };
+  /** An axis on one part as the other has it. */
+  const onto = ({ o, z }: Axis, own: Pose, other: Pose): Axis => { const { p, q } = poseFrom(other, own), there = quatRotate(q, o); return { o: [there[0] + p[0], there[1] + p[1], there[2] + p[2]], z: quatRotate(q, z) }; };
   /** Past this a gap isn't among the closest. */
-  const worth = () => { const l = [...close.values()].map((c) => c.gap + c.offBy).sort((a, b) => a - b); return l[CLOSEST - 1] ?? Infinity; };
+  const worth = () => { const l = [...close].filter(([n]) => !alike.get(n)).map(([, c]) => c.gap + c.offBy).sort((a, b) => a - b); return l[CLOSEST - 1] ?? Infinity; };
 
-  interface Question { pair: number; place: number; from: Pose; gap: { least: number; most: number } }
+  interface Question { pair: number; place: number; from: Pose; gap: Gap }
   let queue: Question[] = [], size = 4, last = performance.now();
   const pause = async () => { if (performance.now() - last > 12) { await breathe(); last = performance.now(); } };
   const askKernel = async (some: Question[]) => {
@@ -189,49 +249,83 @@ async function sweep(way: Way, over: () => boolean): Promise<Pick<Travel, 'check
   };
 
   const middle = (mesh: PartMesh, pose: Pose) => { const c = quatRotate(pose.q, mesh.center); return [c[0] + pose.p[0], c[1] + pose.p[1], c[2] + pose.p[2]]; };
-  let checked = 0;
-  for (let place = 0; place < at.length && !over(); place++) {
-    const poses = at[place], middles = uses.map((u, i) => middle(u.mesh, poses[i]));
-    // The nearest by their boxes first, as once the closest are known the rest needn't be looked at.
-    const maybe: { pair: number; apart: number; from: Pose; off: number }[] = [];
-    let limit = worth();
-    for (let n = 0; n < pairs.length; n++) {
-      const [i, j] = pairs[n], a = uses[i].mesh, b = uses[j].mesh, c = middles[i], d = middles[j];
-      if (Math.hypot(c[0] - d[0], c[1] - d[1], c[2] - d[2]) - a.size - b.size > Math.max(limit, 1 + (a.size + b.size) * 0.01)) continue;
-      const from = poseFrom(poses[i], poses[j]);
-      maybe.push({ pair: n, from, apart: boxGap(a, b, from), off: 0 });
-      if (n % 256 === 0) await pause();
+  /** How far apart two are, with finer meshes where those that are drawn can't tell or it's among the closest. */
+  const look = (m: Maybe): Gap | 'ask' | null => {
+    const [i, j] = pairs[m.pair], a = treeOf(uses[i].mesh), b = treeOf(uses[j].mesh), off = a.nodeUnder[0] + b.nodeUnder[0];
+    const limit = worth();
+    if (m.apart > off && m.apart >= limit) return null;
+    const known = close.get(m.pair), below = known ? Math.max(known.gap + known.offBy, off + 1e-6) : Infinity;
+    const gap = gapBetween(a, b, m.from, below);
+    m.gap = gap;
+    if (gap.least > 0 && ((gap.most - gap.least) / 2 < gap.least * 0.05 || gap.least >= limit)) return mayBeInside(a, b, m.from) ? 'ask' : gap;
+    const c = fineTreeOf(uses[i].mesh), d = fineTreeOf(uses[j].mesh), finer = gapBetween(c, d, m.from, Math.max(gap.most, 1e-3) * 1.01);
+    m.gap = { least: Math.max(gap.least, Math.min(finer.least, gap.most)), most: Math.min(gap.most, finer.most) };
+    return finer.least > 0 && !mayBeInside(c, d, m.from) ? m.gap : 'ask';
+  };
+  interface Maybe { pair: number; apart: number; from: Pose; gap: Gap }
+  // Where it has got to: the place, what's left to look at there, and up to where all is known.
+  let place = 0, maybe: Maybe[] | null = null, checked = 0;
+  const once = new Set<number>();
+  const result = (): Result => {
+    const free = [...close].filter(([n]) => !clashes.has(n) && !unsure.has(n)), told = (list: typeof free) => list.map(([, c]) => c).sort((a, b) => a.gap - b.gap);
+    // One that turns in place is as it is at every place, though it was only looked at once.
+    for (const n of once) if (clashes.has(n)) clashes.set(n, { ...clashes.get(n)!, places: checked });
+    return {
+      checked,
+      pairs: pairs.length,
+      threaded: threaded.size,
+      clashes: [...clashes.values()].sort((a, b) => b.volume - a.volume),
+      unsure: [...unsure].filter(([n]) => !clashes.has(n)).map(([, u]) => u),
+      closest: told(free.filter(([n]) => !alike.get(n))).slice(0, CLOSEST),
+      inPlace: told(free.filter(([n]) => alike.get(n))).filter((c) => c.gap - c.offBy < IN_PLACE),
+    };
+  };
+  return async (over) => {
+    last = performance.now();
+    while (place < at.length && !over()) {
+      if (!maybe) {
+        const poses = at[place], middles = uses.map((u, i) => middle(u.mesh, poses[i])), list: Maybe[] = [];
+        // The nearest by their boxes first, as once the closest are known the rest needn't be looked at.
+        const limit = worth();
+        for (let n = 0; n < pairs.length; n++) {
+          const [i, j] = pairs[n], a = uses[i].mesh, b = uses[j].mesh, c = middles[i], d = middles[j];
+          if (once.has(n) || Math.hypot(c[0] - d[0], c[1] - d[1], c[2] - d[2]) - a.size - b.size > Math.max(limit, 1 + (a.size + b.size) * 0.01)) continue;
+          const from = poseFrom(poses[i], poses[j]);
+          list.push({ pair: n, from, apart: boxGap(a, b, from), gap: { least: 0, most: Infinity } });
+          if (n % 256 === 0) await pause();
+        }
+        maybe = list.sort((x, y) => y.apart - x.apart);
+      }
+      while (maybe.length && !over()) {
+        const m = maybe.pop()!, gap = look(m);
+        if (gap) {
+          if (inPlace(m.pair, m.gap)) once.add(m.pair);
+          if (gap === 'ask') queue.push({ pair: m.pair, place, from: m.from, gap: m.gap });
+          else near(m.pair, gap, place);
+        }
+        await pause();
+      }
+      const all = !maybe.length;
+      while (queue.length && (queue.length >= size || (all && place === at.length - 1)) && !over()) {
+        const some = queue.slice(0, size);
+        await askKernel(some);
+        queue = queue.slice(some.length);
+      }
+      if (all) {
+        place++;
+        maybe = null;
+      }
+      // What's still waiting for the kernel hasn't been checked, nor has the place it was stopped in.
+      checked = Math.min(place, queue[0]?.place ?? place);
+      setTravelling(checked / at.length);
     }
-    maybe.sort((x, y) => x.apart - y.apart);
-    for (const m of maybe) {
-      if (over()) break;
-      const [i, j] = pairs[m.pair], a = treeOf(uses[i].mesh), b = treeOf(uses[j].mesh), off = a.nodeUnder[0] + b.nodeUnder[0];
-      limit = worth();
-      if (m.apart > off && m.apart >= limit) continue;
-      const known = close.get(m.pair);
-      const gap = gapBetween(a, b, m.from, known ? Math.max(known.gap + known.offBy, off + 1e-6) : Infinity);
-      if (gap.least > 0 && !mayBeInside(a, b, m.from)) near(m.pair, gap, place);
-      else queue.push({ pair: m.pair, place, from: m.from, gap });
-      await pause();
-    }
-    while (queue.length && (queue.length >= size || place === at.length - 1) && !over()) {
+    // Stopped after the last place was looked at, what was left to ask is asked when it goes on.
+    while (queue.length && place === at.length && !over()) {
       const some = queue.slice(0, size);
       await askKernel(some);
       queue = queue.slice(some.length);
     }
-    if (over() && !(place === at.length - 1 && !queue.length)) {
-      // What's still waiting for the kernel hasn't been checked, nor has the place it was stopped in.
-      checked = Math.min(place, queue[0]?.place ?? place);
-      break;
-    }
-    checked = place + 1;
-    setTravelling(checked / at.length);
-  }
-  return {
-    checked,
-    threaded: threaded.size,
-    clashes: [...clashes.values()].sort((a, b) => b.volume - a.volume),
-    unsure: [...unsure].filter(([n]) => !clashes.has(n)).map(([, u]) => u),
-    closest: [...close].filter(([n]) => !clashes.has(n) && !unsure.has(n)).map(([, c]) => c).sort((a, b) => a.gap - b.gap).slice(0, CLOSEST),
+    checked = Math.min(place, queue[0]?.place ?? place);
+    return result();
   };
 }

@@ -1,8 +1,8 @@
 import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicatePlaces } from '../assembly/extras';
-import { checkTravel, jointWay, positionWay, travel, type Way } from '../assembly/travel';
-import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
+import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
+import { assemblyFile, checkInterference, clashes, clashesStale, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { loadStudio } from '../assembly/parts';
@@ -460,8 +460,34 @@ async function addStandard(a: any) {
 
 /** How long a check over a travel may take when Claude asks for it, in ms, as it waits for the answer. */
 const PATIENCE = 50_000;
+/** The instances a name stands for: one by its id or name, or all of a part's. */
+function instancesCalled(ref: unknown): string[] {
+  const all = asm().instances.filter((x) => x.id === ref || instanceName(x) === ref || x.name === ref);
+  const out = all.length ? all : asm().instances.filter((x) => partOf(x)?.label === ref || copies().some((c) => c.id === ref && c.of.id === x.id));
+  return out.length ? out.map((x) => x.id) : [findInstance(ref).id];
+}
+/** Which pairs a check is asked to be of. */
+function onlyOf(a: any): Only {
+  const out: Only = {};
+  if (a.parts !== undefined) {
+    if (!Array.isArray(a.parts) || !a.parts.length) throw new Refused('Give parts as a list of instances, by their ids or names.');
+    out.parts = a.parts.flatMap(instancesCalled);
+  }
+  if (a.pairs !== undefined) {
+    if (!Array.isArray(a.pairs) || !a.pairs.length || a.pairs.some((p: unknown) => !Array.isArray(p) || p.length !== 2)) throw new Refused('Give pairs as a list of twos, like [["Planet", "Ring"]].');
+    out.pairs = a.pairs.flatMap(([x, y]: unknown[]) => instancesCalled(x).flatMap((i) => instancesCalled(y).map((j): [string, string] => [i, j])));
+  }
+  return out;
+}
 /** Which parts run into each other on the way of a joint, or between two named positions, and how close the others come. */
 async function checkWay(a: any) {
+  if (a.go_on) {
+    if (Object.keys(a).some((k) => k !== 'go_on' && a[k] !== undefined)) throw new Refused('go_on goes on with the last check as it was, so give nothing else with it.');
+    if (!canGoOn()) throw new Refused(travel() && travelStale() ? 'The assembly has changed since that check, so start it again.' : "There's no check that ended early to go on with.");
+    const why = await goOn(PATIENCE);
+    if (why) throw new Refused(why);
+    return toldWay();
+  }
   const steps = a.steps ?? 25;
   if (!Number.isInteger(steps) || steps < 2 || steps > 200) throw new Refused('steps is how many places on the way to check, both ends with them: 2 to 200.');
   let way: Way | string;
@@ -484,17 +510,30 @@ async function checkWay(a: any) {
     way = await jointWay(m, key, await end(a.from, 0), await end(a.to, 1), steps);
   }
   if (typeof way === 'string') throw new Refused(way);
-  const why = await checkTravel(way, PATIENCE);
+  const why = await checkTravel(way, PATIENCE, onlyOf(a));
   if (why) throw new Refused(why);
+  return toldWay();
+}
+/** What the last check over a travel found. */
+function toldWay() {
   const t = travel()!, total = t.way.places.length;
   const joints = (place: number) => ({ place: place + 1, joints: Object.entries(t.way.places[place].joints).map(([mate, v]) => ({ mate, ...rounded(v) })) });
-  const n = t.clashes.length, some = `${t.checked < total ? `Only the first ${t.checked} of ${total}` : `All ${total}`} places were checked${t.checked < total ? ', as it was stopped or took too long. Check the rest from there, or with fewer steps' : ''}.`;
+  const gapOf = (c: Close) => (touching(c) ? { touching_or_nearly: true, gap_mm_at_most: Number(Math.max(c.gap + c.offBy, 1e-4).toFixed(4)) } : { gap_mm: Number(c.gap.toFixed(4)), off_by_up_to: Number(Math.max(c.offBy, 1e-4).toFixed(4)) });
+  const n = t.clashes.length, some = `${t.checked < total ? `Only the first ${t.checked} of ${total}` : `All ${total}`} places were checked${t.checked < total ? ', as it was stopped or took too long. Call assembly_check with only go_on: true for the rest' : ''}.${t.only.parts || t.only.pairs ? ` Only the ${t.pairs === 1 ? 'pair' : `${t.pairs} pairs`} asked for ${t.pairs === 1 ? 'was' : 'were'} looked at.` : ''}`;
   return {
     result: `${n ? `${pairs(n)} ${n === 1 ? 'runs' : 'run'} into each other on the way.` : t.unsure.length ? '' : t.checked ? 'No parts run into each other at the places checked.' : ''} ${t.unsure.length ? `${pairs(t.unsure.length)} couldn't be checked everywhere, so this isn't a clean result.` : ''} ${inThreads(t.threaded)} ${some} The parts are where they were. Pairs that keep still against each other aren't in this: assembly_check without a joint has them.${asm().instances.some((i) => i.hidden) ? ' Nor are hidden instances.' : ''}`.trim().replace(/ {2,}/g, ' '),
     run_into_each_other: t.clashes.map((c) => ({ a: c.a, b: c.b, worst_mm3: r3([c.volume])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}), worst_at: joints(c.place), at_places: c.places })),
     ...(t.unsure.length ? { could_not_be_checked: t.unsure.map((c) => ({ a: c.a, b: c.b, why: c.why, first_at: joints(c.place) })) } : {}),
-    closest_otherwise: t.closest.map((c) => ({ a: c.a, b: c.b, gap_mm: Number(c.gap.toFixed(4)), off_by_up_to: Number(Math.max(c.offBy, 1e-4).toFixed(4)), at: joints(c.place) })),
+    closest_otherwise: t.closest.map((c) => ({ a: c.a, b: c.b, ...gapOf(c), at: joints(c.place) })),
+    // A pin in its bearing is close by design, so these don't push the others out of the closest.
+    ...(t.inPlace.length ? { turn_in_place_with_the_same_gap: t.inPlace.slice(0, MANY).map((c) => ({ a: c.a, b: c.b, ...gapOf(c) })), ...(t.inPlace.length > MANY ? { more_turn_in_place: t.inPlace.length - MANY } : {}) } : {}),
   };
+}
+
+/** What everything weighs together, and what's left out of that for want of a material. */
+function massWords() {
+  const { grams, without } = partsMass();
+  return { total_grams: grams === null ? null : r3([grams])[0], ...(without.length ? { without_a_mass: without.map((r) => ({ name: r.name, part_studio: r.studio, quantity: r.count, why: r.volume ? 'It has no material.' : 'It is a surface, which has no volume.' })), total_leaves_out: `${without.reduce((t, r) => t + r.count, 0)} parts` } : {}) };
 }
 
 /** An exploded view, by its id or name. */
@@ -778,7 +817,8 @@ async function runApp(name: string, a: any): Promise<Answer> {
       const part = a.part === undefined ? null : studio.parts.find((p) => p.body === a.part || p.kernel === a.part || p.label.toLowerCase() === String(a.part).toLowerCase());
       if (part === undefined) throw new Refused(`${t.name} has no part ${a.part}. It has ${studio.parts.map((p) => p.label).join(', ')}.`);
       return assemblyChange(async () => {
-        await insertParts(t.id, part?.body ?? null);
+        const why = await insertParts(t.id, part?.body ?? null);
+        if (why) throw new Refused(why);
         return { added: selectedInstances() };
       });
     }
@@ -862,7 +902,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'assembly_check': {
       needs('assembly');
-      if (['joint', 'along', 'from', 'to', 'steps'].some((k) => a[k] !== undefined)) return say(await checkWay(a));
+      if (['joint', 'along', 'from', 'to', 'steps', 'parts', 'pairs', 'go_on'].some((k) => a[k] !== undefined)) return say(await checkWay(a));
       // One the person started may be of how the parts stood before.
       const why = (await checkInterference()) ?? (clashesStale() ? await checkInterference() : null) ?? (await readPartsList());
       if (why) throw new Refused(why);
@@ -872,6 +912,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
         ...(clashes()!.threaded.length ? { in_their_threads_not_counted: clashes()!.threaded.map((c) => ({ a: c.a, b: c.b })) } : {}),
         ...(unchecked().length ? { could_not_be_checked: unchecked().map((c) => ({ a: c.a, b: c.b, why: c.why })) } : {}),
         parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
+        ...massWords(),
       });
     }
     case 'drawing_show': needs('drawing'); return say(showDrawing());
