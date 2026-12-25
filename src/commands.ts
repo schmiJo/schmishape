@@ -9,7 +9,7 @@ import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch } f
 import { PLANES, type Plane } from './sketch/geometry';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
-import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startReplicate } from './assembly/store';
+import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
@@ -227,6 +227,7 @@ export const COMMANDS: Command[] = [
   { id: 'asm.simulate', title: 'Simulate', icon: 'simulate', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, checked: simulating, run: () => (simulating() ? closeSimulator() : openSimulator()) },
   { id: 'asm.position', title: 'Save named position', icon: 'position', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => savePosition() },
   ...MATE_TYPES.map((t): Command => ({ id: `asm.mate.${t}`, title: `${mateTypeName(t)} mate`, icon: `mate-${t}`, keys: t === 'fastened' ? 'M' : undefined, group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startMate(t) })),
+  { id: 'asm.relation', title: 'Couple two mates', icon: 'relation-gear', group: 'Assembly', enabled: () => inAsm() && asm().mates.length >= 1, run: () => startRelation() },
   { id: 'shortcuts', title: 'Keyboard shortcuts', icon: 'search', keys: '?', group: 'View', run: () => setShortcutsOpen(true) },
   { id: 'palette', title: 'Search commands', icon: 'search', keys: 'Ctrl K', group: 'View', run: () => setPaletteOpen(true) },
 ];

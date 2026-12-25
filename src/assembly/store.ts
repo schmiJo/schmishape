@@ -5,12 +5,13 @@ import { setHoverText, setSelection, toast } from '../store/ui';
 import { pushStep, undoStacks, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, findSpot, shapeOf } from './connectors';
-import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type MateData, type PatternData, type ReplicateData } from './model';
+import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type MateData, type PatternData, type RelationData, type ReplicateData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
 import { mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
+import { canRelate, RELATION_NAMES, relationProblem, relationRatio, relationRests, toSolverRelation, type RelationType } from './relations';
 import { quatRotate } from '../viewport/math';
-import { dragTo, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type Pose, type SolverBody, type SolverMate } from './solver';
+import { dragTo, freedom, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type Pose, type SolverBody, type SolverMate, type SolverRelation, type SolveResult, turnedBy, unwound } from './solver';
 
 const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
 
@@ -103,16 +104,18 @@ function jointOf(m: { type: MateType; offset?: Offset; limits?: Limits }): { off
   const limits = Object.fromEntries((MATE_LIMITS[m.type] ?? []).filter((k) => m.limits?.[k]?.some((v) => v !== null)).map((k) => [k, m.limits![k]]));
   return { ...(Object.keys(offset).length ? { offset } : {}), ...(Object.keys(limits).length ? { limits } : {}) };
 }
-const toSolverMate = (m: MateData): SolverMate => ({ id: m.id, name: m.name, type: m.type, a: m.a, b: m.b, fa: m.ca.frame, fb: m.cb.frame, flip: m.flip, quarter: m.quarter, ...jointOf(m), ...(m.type === 'tangent' ? shapes.get(m.id) : {}) });
+const toSolverMate = (m: MateData): SolverMate => ({ id: m.id, name: m.name, type: m.type, a: m.a, b: m.b, fa: m.ca.frame, fb: m.cb.frame, flip: m.flip, quarter: m.quarter, ...jointOf(m), ...(m.turned !== undefined ? { turned: m.turned } : {}), ...(m.type === 'tangent' ? shapes.get(m.id) : {}) });
 
-/** A group as the solver takes one: each of its parts fastened to the first, where they were when they were grouped. */
+/** Two parts of a group as the solver takes them: one fastened to the other, where they were when they were grouped. */
+function tie(g: GroupData, id: string, to: string): SolverMate {
+  const at = poseFrom(g.poses[to], g.poses[id]);
+  return { id: `${g.id}:${id}`, name: g.name, type: 'fastened', a: id, b: to, fa: { o: [0, 0, 0], x: [1, 0, 0], z: [0, 0, 1] }, fb: { o: at.p, x: quatRotate(at.q, [1, 0, 0]), z: quatRotate(at.q, [0, 0, 1]) } };
+}
+const membersOf = (data: AssemblyData, g: GroupData) => data.instances.filter((i) => g.poses[i.id] && partOf(i)).map((i) => i.id);
 function groupMates(data: AssemblyData): SolverMate[] {
   return (data.groups ?? []).filter((g) => !g.suppressed).flatMap((g) => {
-    const [first, ...rest] = data.instances.filter((i) => g.poses[i.id] && partOf(i));
-    return rest.map((i): SolverMate => {
-      const at = poseFrom(g.poses[first.id], g.poses[i.id]);
-      return { id: `${g.id}:${i.id}`, name: g.name, type: 'fastened', a: i.id, b: first.id, fa: { o: [0, 0, 0], x: [1, 0, 0], z: [0, 0, 1] }, fb: { o: at.p, x: quatRotate(at.q, [1, 0, 0]), z: quatRotate(at.q, [0, 0, 1]) } };
-    });
+    const [first, ...rest] = membersOf(data, g);
+    return rest.map((id) => tie(g, id, first));
   });
 }
 
@@ -163,27 +166,89 @@ function liveMates(data: AssemblyData, failures: Map<string, string>): SolverMat
 
 /** The first thing wrong, in the status bar as a failed feature is, in plain words. */
 function reportProblems(data: AssemblyData, failures: Map<string, string>) {
-  const first = [...data.mates, ...(data.groups ?? [])].find((m) => failures.has(m.id));
+  const first = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((m) => failures.has(m.id));
   const instance = data.instances.find((i) => instanceProblem(i));
   const text = first ? `${first.name}: ${failures.get(first.id)}` : instance ? `${instanceName(instance)}: ${instanceProblem(instance)}` : null;
   setDoc('failed', text);
 }
 
+/** The relations whose two mates can be solved. Why any other can't is put in `failures`, unless it only rests. */
+function liveRelations(data: AssemblyData, mates: SolverMate[], failures: Map<string, string>): RelationData[] {
+  return (data.relations ?? []).filter((r) => {
+    if (r.suppressed || relationRests(data, r)) return false;
+    const lost = data.mates.find((m) => (m.id === r.first || m.id === r.second) && !mates.some((x) => x.id === m.id));
+    const why = relationProblem(data, r) ?? (lost ? `${lost.name} can’t hold, so this can’t either.` : null);
+    if (why) failures.set(r.id, why);
+    return !why;
+  });
+}
+
+/**
+ * Solves the mates and groups together. A group holds what the mates leave loose, and where mates alone put its parts
+ * somewhere else from each other, after the holes they're in have moved, the mates win: the group takes where they are
+ * now as its own. A new mate can't pull a group apart like that, and a changed one only if mates alone held its two parts
+ * together already, by `was`, the assembly before the change: otherwise it's the mate that can't hold.
+ */
+function solveGrouped(data: AssemblyData, mates: SolverMate[], relations: SolverRelation[], light?: string[], was?: { data: AssemblyData; mate: string }): SolveResult {
+  const bodies = solverBodies(data);
+  // Groups go first, so when not everything can hold it's a mate that's named and not the group.
+  const together = solve(bodies, [...groupMates(data), ...mates], { light, relations });
+  const groups = (data.groups ?? []).filter((g) => !g.suppressed);
+  if (!groups.length || !together.failed.length || (was && !was.data.mates.some((m) => m.id === was.mate))) return together;
+  const without = solve(bodies, mates, { light, relations });
+  if (!together.failed.some((f) => !f.mate.includes(':') && !without.failed.some((x) => x.mate === f.mate))) return together;
+  if (was) {
+    const bodies = solverBodies(was.data), mates = liveMates(was.data, new Map()), m = mates.find((x) => x.id === was.mate);
+    const at = (id: string) => bodies.find((b) => b.id === id)!.pose;
+    if (!m || freedom(bodies, mates) !== freedom(bodies, [...mates, tie({ id: '', name: '', suppressed: false, poses: { [m.a]: at(m.a), [m.b]: at(m.b) } }, m.a, m.b)])) return together;
+  }
+  const won = solve(bodies, [...mates, ...groupMates(data)], { light, relations });
+  for (const g of groups) {
+    if (!won.failed.some((f) => f.mate.startsWith(`${g.id}:`))) continue;
+    // A part that's gone for now keeps its place by the first that's there.
+    const [first] = membersOf(data, g), old = g.poses[first];
+    g.poses = Object.fromEntries(Object.entries(g.poses).map(([id, p]) => [id, membersOf(data, g).includes(id) ? won.poses.get(id)! : poseOnto(won.poses.get(first)!, poseFrom(old, p))]));
+  }
+  return solve(bodies.map((b) => ({ ...b, pose: won.poses.get(b.id)! })), [...groupMates(data), ...mates.map((m) => (won.turned.has(m.id) ? { ...m, turned: won.turned.get(m.id) } : m))], { light, relations });
+}
+
 /** Puts every part where its mates say, and gives the mates that can't hold and how much can still move. */
-function settle(data: AssemblyData, light?: string[]) {
+function settle(data: AssemblyData, light?: string[], was?: { data: AssemblyData; mate: string }) {
   const failures = new Map<string, string>();
   const mates = liveMates(data, failures);
-  // Groups go first, so when not everything can hold it's a mate that's named and not the group.
-  const result = solve(solverBodies(data), [...groupMates(data), ...mates], { light });
-  for (const i of data.instances) {
-    const pose = result.poses.get(i.id);
-    if (pose) i.pose = pose;
+  const relations = liveRelations(data, mates, failures);
+  const settled = relations.filter((r) => r.phase !== undefined), fresh = relations.filter((r) => r.phase === undefined);
+  const keep = (result: SolveResult) => {
+    for (const i of data.instances) i.pose = result.poses.get(i.id) ?? i.pose;
+    for (const m of data.mates) {
+      if (result.turned.has(m.id)) m.turned = result.turned.get(m.id);
+      else delete m.turned;
+    }
+  };
+  let result = solveGrouped(data, mates, settled.map(toSolverRelation), light, was);
+  if (fresh.length) {
+    // A new relation takes its phase from where the two are once everything else holds, so coupling them moves nothing.
+    keep(result);
+    const now = liveMates(data, new Map());
+    const turned = new Map(result.turned);
+    const at = (id: string, key: 'turn' | 'travel') => {
+      const m = now.find((x) => x.id === id)!;
+      if (key === 'travel') return jointValue(m, result.poses).travel;
+      if (!turned.has(id)) turned.set(id, turnedBy(m, result.poses));
+      return turned.get(id)!;
+    };
+    for (const r of fresh) {
+      const s = toSolverRelation(r);
+      r.phase = at(s.second.mate, s.second.key) - s.ratio * at(s.first.mate, s.first.key);
+    }
+    result = solve(solverBodies(data), [...groupMates(data), ...now.map((m) => (turned.has(m.id) ? { ...m, turned: turned.get(m.id) } : m))], { relations: relations.map(toSolverRelation) });
   }
+  keep(result);
   for (const f of result.failed) failures.set(f.mate.split(':')[0], f.reason);
   return { failures, dof: result.dof };
 }
-function resolve(data: AssemblyData, light?: string[]) {
-  const { failures, dof } = settle(data, light);
+function resolve(data: AssemblyData, light?: string[], was?: { data: AssemblyData; mate: string }) {
+  const { failures, dof } = settle(data, light, was);
   setMateFailures(failures);
   setAsmFreedom(dof);
   reportProblems(data, failures);
@@ -224,7 +289,7 @@ export const posesNow = () => new Map(asm().instances.map((i) => [i.id, i.pose])
 
 /** Where the mates put the parts from a start that needn't hold them, without changing anything. */
 export function heldPoses(start: ReadonlyMap<string, Pose>): Map<string, Pose> {
-  return solve(solverBodies(asm()).map((b) => ({ ...b, pose: start.get(b.id) ?? b.pose })), dragMates()).poses;
+  return solve(solverBodies(asm()).map((b) => ({ ...b, pose: start.get(b.id) ?? b.pose })), dragMates(), { relations: dragRelations() }).poses;
 }
 
 /** The assembly as links and joints, as it stands: what animations, the URDF export and the simulator work from. */
@@ -234,7 +299,9 @@ export function mechanism(at: ReadonlyMap<string, Pose> = posesNow()): Mechanism
   const parts = data.instances.flatMap((i): MechanismPart[] => { const part = partOf(i); return part ? [{ id: i.id, name: i.name ?? part.label, part, pose: i.pose, fixed: i.fixed }] : []; });
   // A pattern's copies go with what they're copies of.
   for (const c of derivedCopies(data, partOf)) { const part = partOf(c.of); if (part) parts.push({ id: c.id, name: `${c.of.name ?? part.label} copy`, part, pose: c.pose, fixed: false, with: c.of.id }); }
-  return mechanismOf(parts, dragMates());
+  const relations = dragRelations(), mates = dragMates();
+  const turned = unwound(solverBodies(data), mates, relations, new Map(data.instances.map((i) => [i.id, i.pose])));
+  return mechanismOf(parts, mates.map((m) => ({ ...m, turned: turned.get(m.id) })), relations);
 }
 
 const publish = (data: AssemblyData) => setAsm({ ...data, instances: data.instances.map((i) => ({ ...i })), mates: data.mates.map((m) => ({ ...m })) });
@@ -494,11 +561,12 @@ export const renameInstance = (id: string, name: string) => change((data) => {
 /** Deletes instances, and the mates they were in, which can't work without them. */
 export function deleteInstances(ids: string[]) {
   if (!ids.length) return;
-  const gone = asm().mates.filter((m) => ids.includes(m.a) || ids.includes(m.b)).length;
+  const lost = asm().mates.filter((m) => ids.includes(m.a) || ids.includes(m.b)).map((m) => m.id), gone = lost.length;
   const left = (g: GroupData) => ({ ...g, poses: Object.fromEntries(Object.entries(g.poses).filter(([id]) => !ids.includes(id))) });
   change((data) => {
     data.instances = data.instances.filter((i) => !ids.includes(i.id));
     data.mates = data.mates.filter((m) => !ids.includes(m.a) && !ids.includes(m.b));
+    data.relations = data.relations?.filter((r) => !lost.includes(r.first) && !lost.includes(r.second));
     data.groups = data.groups?.map(left).filter((g) => Object.keys(g.poses).length > 1);
     // Patterns, replicates and explode steps let go of them, and go if nothing's left.
     data.patterns = data.patterns?.map((p) => ({ ...p, of: p.of.filter((x) => !ids.includes(x)) })).filter((p) => p.of.length && (typeof p.axis === 'string' || !ids.includes(p.axis.instance)));
@@ -517,6 +585,12 @@ function dragMates(): SolverMate[] {
   return [...groupMates(data).filter((m) => !failures.has(m.id.split(':')[0])), ...data.mates.filter((m) => !m.suppressed && !failures.has(m.id)).map(toSolverMate)];
 }
 
+/** The relations that hold now, between those mates. */
+function dragRelations(): SolverRelation[] {
+  const data = asm(), failures = mateFailures();
+  return (data.relations ?? []).filter((r) => !r.suppressed && r.phase !== undefined && !failures.has(r.id) && !relationRests(data, r)).map(toSolverRelation);
+}
+
 export function isDraggable(id: string) {
   const i = instanceById(id);
   return !!i && !i.fixed && !!partOf(i) && !motionHooks.simulating();
@@ -526,8 +600,10 @@ export function isDraggable(id: string) {
 export function applyDrag(goal: DragGoal) {
   if (motionHooks.simulating()) return false;
   const data = asm();
-  const poses = dragTo(solverBodies(data), dragMates(), goal);
+  const turned = new Map<string, number>();
+  const poses = dragTo(solverBodies(data), dragMates(), goal, undefined, dragRelations(), turned);
   if (!poses) return false;
+  for (const m of data.mates) if (turned.has(m.id)) m.turned = turned.get(m.id);
   for (const i of data.instances) {
     const pose = poses.get(i.id);
     if (pose) i.pose = pose;
@@ -539,52 +615,90 @@ export function applyDrag(goal: DragGoal) {
 /** What a joint can be set to: how far it's turned, in degrees, and how far along it is, in mm. */
 export interface JointValue { turn?: number; travel?: number }
 
-/** Where each mate that moves in one direction or about one axis is now, by its limits' names. */
+/** Where each mate that moves in one direction or about one axis is now, by its limits' names. With relations a turn counts on past a full one. */
 export function jointValues(): Map<string, JointValue> {
   const poses = new Map(asm().instances.map((i) => [i.id, i.pose]));
   const out = new Map<string, JointValue>();
+  const turned = unwound(solverBodies(asm()), dragMates(), dragRelations(), poses);
   for (const m of asm().mates) {
     const takes = MATE_LIMITS[m.type];
     if (!takes || m.suppressed || mateFailures().has(m.id) || !poses.has(m.a) || !poses.has(m.b)) continue;
     const now = jointValue(toSolverMate(m), poses);
-    out.set(m.id, Object.fromEntries(takes.map((k) => [k, now[k]])));
+    out.set(m.id, Object.fromEntries(takes.map((k) => [k, k === 'turn' ? turned.get(m.id) ?? now.turn : now[k]])));
   }
   return out;
 }
 
+/** What relations make of joints going to values: where each joint they reach has to go, or why it can't be. */
+function followed(data: AssemblyData, relations: SolverRelation[], to: Map<string, JointValue>): { at: Map<string, JointValue> } | { why: string } {
+  const at = new Map([...to].map(([id, v]) => [id, { ...v }]));
+  const name = (id: string) => data.mates.find((m) => m.id === id)?.name;
+  for (let more = true; more;) {
+    more = false;
+    for (const r of relations) {
+      const a = at.get(r.first.mate)?.[r.first.key], b = at.get(r.second.mate)?.[r.second.key];
+      if (a === undefined && b === undefined) continue;
+      if (a !== undefined && b !== undefined) {
+        if (Math.abs(b - r.phase - r.ratio * a) > 1e-4 * Math.max(1, Math.abs(r.ratio))) return { why: `${r.name} couples ${r.first.mate === r.second.mate ? `${name(r.first.mate)}’s turn and travel` : `${name(r.first.mate)} and ${name(r.second.mate)}`}, so set only one of them.` };
+        continue;
+      }
+      const j = a === undefined ? r.first : r.second, v = a === undefined ? (b! - r.phase) / r.ratio : r.phase + r.ratio * a;
+      const [least, most] = data.mates.find((m) => m.id === j.mate)?.limits?.[j.key] ?? [null, null];
+      if ((least !== null && v < least - 1e-6) || (most !== null && v > most + 1e-6)) return { why: `${r.name} would take ${name(j.mate)} to ${Math.round(v * 1000) / 1000} ${j.key === 'turn' ? 'degrees' : 'mm'}, and it goes from ${least ?? 'anywhere'} to ${most ?? 'anywhere'}.` };
+      at.set(j.mate, { ...at.get(j.mate), [j.key]: v });
+      more = true;
+    }
+  }
+  return { at };
+}
+
 /**
- * Moves joints to values, as one change. The others stay where they are if they can, and only move if the parts are in
- * a loop that needs them to. It goes there in small steps, so that a big turn ends up the way round it was meant.
- * Gives why it can't be done, with nothing changed, or null.
+ * Moves joints to values, as one change. What relations couple to them goes along, and the others stay where they are if
+ * they can, and only move if the parts are in a loop that needs them to. It goes there in small steps, so that a big
+ * turn ends up the way round it was meant. Gives why it can't be done, with nothing changed, or null.
  */
 export function setJoints(to: Map<string, JointValue>): string | null {
   const data: AssemblyData = JSON.parse(snapshot());
   const failures = new Map<string, string>();
-  const mates = [...groupMates(data), ...liveMates(data, failures)];
+  const start = [...groupMates(data), ...liveMates(data, failures)];
+  const relations = dragRelations();
+  const follow = followed(data, relations, to);
+  if ('why' in follow) return follow.why;
   const from = jointValues();
   let most = 1;
   for (const [id, v] of to) if (v.turn !== undefined) most = Math.max(most, Math.ceil(Math.abs(v.turn - (from.get(id)?.turn ?? 0)) / 15));
-  const go = (holdRest: boolean): string | null => {
-    let bodies = solverBodies(data);
+  const coupled = (id: string, k: 'turn' | 'travel') => relations.some((r) => [r.first, r.second].some((j) => j.mate === id && j.key === k));
+  /** Which of the other joints are held: all that aren't coupled to these, all in no relation, or none. */
+  const go = (hold: 'rest' | 'uncoupled' | 'none'): string | null => {
+    let bodies = solverBodies(data), mates = start;
     for (let n = 1; n <= most; n++) {
       const held = mates.map((m) => {
         const now = from.get(m.id), goal = to.get(m.id);
-        if (!now || (!goal && !holdRest)) return m;
-        const hold: JointValue = holdRest ? { ...now } : {};
-        for (const k of ['turn', 'travel'] as const) if (goal?.[k] !== undefined) hold[k] = now[k]! + ((goal[k]! - now[k]!) * n) / most;
-        return { ...m, hold };
+        if (!now || (!goal && hold === 'none')) return m;
+        const at: JointValue = {};
+        for (const k of ['turn', 'travel'] as const) {
+          if (now[k] === undefined) continue;
+          if (goal?.[k] !== undefined) at[k] = now[k]! + ((goal[k]! - now[k]!) * n) / most;
+          else if (hold !== 'none' && !(hold === 'rest' ? follow.at.get(m.id)?.[k] !== undefined : coupled(m.id, k))) at[k] = now[k];
+        }
+        return { ...m, hold: at };
       });
-      const r = solve(bodies, held);
+      const r = solve(bodies, held, { relations });
       const bad = r.failed.find((f) => !failures.has(f.mate) && !mateFailures().has(f.mate.split(':')[0]));
       if (bad) return bad.reason;
       bodies = bodies.map((b) => ({ ...b, pose: r.poses.get(b.id) ?? b.pose }));
+      if (r.turned.size) mates = mates.map((m) => (r.turned.has(m.id) ? { ...m, turned: r.turned.get(m.id) } : m));
     }
     for (const b of bodies) data.instances.find((i) => i.id === b.id)!.pose = b.pose;
+    for (const m of data.mates) m.turned = mates.find((x) => x.id === m.id)?.turned;
     return null;
   };
-  const why = go(true) && go(false);
+  const why = go('rest') && (relations.length ? go('uncoupled') : 'blocked') && go('none');
   if (why) return why;
-  change((d) => { for (const i of d.instances) i.pose = data.instances.find((x) => x.id === i.id)!.pose; });
+  change((d) => {
+    for (const i of d.instances) i.pose = data.instances.find((x) => x.id === i.id)!.pose;
+    for (const m of d.mates) m.turned = data.mates.find((x) => x.id === m.id)!.turned;
+  });
   return null;
 }
 
@@ -638,6 +752,10 @@ function previewDraft() {
   if (draft.first && draft.second) {
     const mate: MateData = { id: draft.id, name: draft.name, type: draft.type, a: draft.first.instance, b: draft.second.instance, ca: draft.first.connector, cb: draft.second.connector, flip: draft.flip, quarter: draft.quarter, ...jointOf(draft), suppressed: draft.suppressed };
     const a = data.instances.find((i) => i.id === mate.a), b = data.instances.find((i) => i.id === mate.b);
+    const how = (m: MateData) => JSON.stringify([m.type, m.a, m.b, m.ca.ref, m.ca.how, m.cb.ref, m.cb.how, m.flip, m.quarter]);
+    if (was && how(was) === how(mate)) mate.turned = was.turned;
+    // Measured another way, it's coupled again from where it is.
+    else for (const r of data.relations ?? []) if (r.first === mate.id || r.second === mate.id) delete r.phase;
     let light: string[] | undefined;
     if (a && b) {
       // The first part picked goes to the second, unless it's the fixed one. With nothing else holding it, it goes right there.
@@ -649,7 +767,6 @@ function previewDraft() {
         const other = mover === a ? b : a;
         const held = along.has(other.id) || data.instances.some((i) => i.fixed && i !== mover && along.has(i.id)) || data.mates.some((m) => !m.suppressed && (m.a === mover.id || m.b === mover.id || along.has(m.a) !== along.has(m.b)));
         // An edit that leaves the connectors as they were, such as a new limit, leaves the part where it has got to.
-        const how = (m: MateData) => JSON.stringify([m.type, m.a, m.b, m.ca.ref, m.ca.how, m.cb.ref, m.cb.how, m.flip, m.quarter]);
         if (!held && !(was && how(was) === how(mate))) {
           const from = mover.pose;
           const to = mover === a ? snapFirst(toSolverMate(mate), b.pose) : snapSecond(toSolverMate(mate), a.pose);
@@ -659,7 +776,7 @@ function previewDraft() {
     }
     data.mates.splice(place >= 0 ? place : data.mates.length, 0, mate);
     if (!draft.editing) data.next = Math.max(data.next, Number(draft.id.slice(1)) + 1);
-    resolve(data, light);
+    resolve(data, light, { data: parseAssembly(draft.before), mate: draft.id });
     error = mateFailures().get(draft.id) ?? null;
   } else {
     resolve(data);
@@ -743,18 +860,22 @@ export function cancelMate() {
 }
 
 export const setMateSuppressed = (id: string, suppressed: boolean) => change((data) => {
-  const m = [...data.mates, ...(data.groups ?? [])].find((x) => x.id === id);
+  const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
   if (m) m.suppressed = suppressed;
 });
 export const renameMate = (id: string, name: string) => change((data) => {
-  const m = [...data.mates, ...(data.groups ?? [])].find((x) => x.id === id);
+  const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
   if (m && name.trim()) m.name = name.trim();
 });
+/** Deletes a mate, with the relations it was in, or a group or a relation. */
 export function deleteMate(id: string) {
+  const gone = (asm().relations ?? []).filter((r) => r.id !== id && (r.first === id || r.second === id));
   change((data) => {
     data.mates = data.mates.filter((m) => m.id !== id);
     data.groups = data.groups?.filter((g) => g.id !== id);
+    data.relations = data.relations?.filter((r) => r.id !== id && r.first !== id && r.second !== id);
   });
+  if (gone.length) toast(`${gone.map((r) => r.name).join(' and ')} went with it. Ctrl Z brings ${gone.length === 1 ? 'both' : 'them all'} back.`);
   if (selectedMate() === id) setSelectedMate(null);
 }
 
@@ -784,7 +905,9 @@ export { edgeSpots, faceSpots } from './connectors';
 export type ExtraDraft =
   | { kind: 'pattern'; item: PatternData; editing: boolean; before: string; picking: boolean }
   | { kind: 'replicate'; item: ReplicateData | (Omit<ReplicateData, 'connector'> & { connector: ConnectorRef | null }); editing: boolean; before: string; picking: boolean }
-  | { kind: 'explode'; item: ExplodeData; editing: boolean; before: string; picking: false };
+  | { kind: 'explode'; item: ExplodeData; editing: boolean; before: string; picking: false }
+  | { kind: 'relation'; item: RelationDraft; editing: boolean; before: string; picking: false };
+export type RelationDraft = Omit<RelationData, 'first' | 'second'> & { first: string | null; second: string | null };
 export const [extraDraft, setExtraDraft] = createSignal<ExtraDraft | null>(null);
 
 function nextName(list: { name: string }[], base: string) {
@@ -802,6 +925,12 @@ function previewExtra() {
   if (d.kind === 'pattern') data.patterns = [...(data.patterns ?? []).filter((p) => p.id !== d.item.id), d.item];
   if (d.kind === 'replicate' && d.item.connector) data.replicates = [...(data.replicates ?? []).filter((p) => p.id !== d.item.id), d.item as ReplicateData];
   if (d.kind === 'explode') data.explodes = [...(data.explodes ?? []).filter((p) => p.id !== d.item.id), d.item];
+  if (d.kind === 'relation') {
+    const was = data.relations?.find((r) => r.id === d.item.id), whole = wholeRelation(d.item);
+    const how = (r: RelationData) => JSON.stringify([r.type, r.first, r.second, relationRatio(r)]);
+    if (whole) data.relations = was ? data.relations!.map((r) => (r === was ? { ...whole, phase: how(was) === how(whole) ? was.phase : undefined } : r)) : [...(data.relations ?? []), whole];
+    else data.relations = data.relations?.filter((r) => r !== was);
+  }
   resolve(data);
   publish(data);
   rebake();
@@ -844,9 +973,64 @@ export function startExplode() {
   rebake();
 }
 
-export function editExtra(kind: 'pattern' | 'replicate' | 'explode', id: string) {
+/** The draft with both its mates, once it has them. */
+const wholeRelation = (r: RelationDraft): RelationData | null => (r.first && (r.second || r.type === 'screw') ? { ...r, first: r.first, second: r.type === 'screw' ? r.first : r.second! } : null);
+
+/** What a relation starts with, by its type: gears that mesh turn opposite ways, and the rest go the same way. */
+export function relationStart(type: RelationType): Pick<RelationData, 'type' | 'ratio' | 'teeth' | 'radius' | 'perTurn' | 'reverse'> {
+  return { type, ratio: type === 'gear' || type === 'linear' ? 1 : undefined, teeth: undefined, radius: undefined, perTurn: type === 'screw' ? 1 : type === 'rack' ? 10 : undefined, reverse: type === 'gear' };
+}
+
+const relationName = (data: AssemblyData, type: RelationType) => nextName(data.relations ?? [], RELATION_NAMES[type]);
+
+export function startRelation(type?: RelationType) {
+  const data = asm(), mate = data.mates.find((m) => m.id === selectedMate());
+  const of = type ?? (mate?.type === 'slider' ? 'linear' : 'gear');
+  openExtra({ kind: 'relation', editing: false, before: snapshot(), picking: false, item: { id: `k${data.next}`, name: relationName(data, of), ...relationStart(of), first: mate && canRelate(of, 0, mate.type) ? mate.id : null, second: null, suppressed: false } });
+}
+
+/** Another type in the dialog, with the mates that still fit it. */
+export function setRelationType(type: RelationType) {
+  const d = extraDraft();
+  if (d?.kind !== 'relation' || d.item.type === type) return;
+  const fits = (id: string | null, end: 0 | 1) => { const m = asm().mates.find((x) => x.id === id); return m && canRelate(type, end, m.type) ? id : null; };
+  const first = fits(d.item.first, 0), second = type === 'screw' ? null : fits(d.item.second, 1);
+  updateExtra({ ...relationStart(type), first, second: second === first ? null : second, ...(d.editing ? {} : { name: relationName(parseAssembly(d.before), type) }) });
+}
+
+/** A mate clicked in the list goes in the first place that's empty and takes it, or else replaces the second. */
+export function pickRelationMate(id: string) {
+  const d = extraDraft(), m = asm().mates.find((x) => x.id === id);
+  if (d?.kind !== 'relation' || !m) return;
+  const { type, first, second } = d.item;
+  if (type === 'screw') return canRelate(type, 0, m.type) ? updateExtra({ first: id }) : toast('A screw takes a cylindrical mate, which turns and slides.');
+  if (id === first || id === second) return;
+  const fits = [canRelate(type, 0, m.type), canRelate(type, 1, m.type)];
+  if (fits[0] && !first) return updateExtra({ first: id });
+  if (fits[1]) return updateExtra({ second: id });
+  if (fits[0]) return updateExtra({ first: id });
+  toast(type === 'gear' ? 'A gear takes mates that turn: revolute or cylindrical.' : type === 'linear' ? 'A linear relation takes mates that slide: slider or cylindrical.' : 'A rack and pinion takes one mate that turns and one that slides.');
+}
+
+/** Adds a relation or changes one without its dialog. Gives its id, or why it can't be. */
+export function setRelation(id: string | null, to: Partial<RelationDraft>): { id: string } | { why: string } {
+  if (id) editExtra('relation', id);
+  else startRelation(to.type);
+  const d = extraDraft();
+  if (d?.kind !== 'relation') return { why: 'It’s gone.' };
+  updateExtra(to);
+  const why = extraMissing();
+  if (why) {
+    cancelExtra();
+    return { why };
+  }
+  acceptExtra();
+  return { id: d.item.id };
+}
+
+export function editExtra(kind: 'pattern' | 'replicate' | 'explode' | 'relation', id: string) {
   const data = asm();
-  const list = kind === 'pattern' ? data.patterns : kind === 'replicate' ? data.replicates : data.explodes;
+  const list = kind === 'pattern' ? data.patterns : kind === 'replicate' ? data.replicates : kind === 'relation' ? data.relations : data.explodes;
   const item = list?.find((x) => x.id === id);
   if (!item) return;
   openExtra({ kind, editing: true, before: snapshot(), picking: false, item: JSON.parse(JSON.stringify(item)) } as ExtraDraft);
@@ -860,7 +1044,7 @@ export function editExtra(kind: 'pattern' | 'replicate' | 'explode', id: string)
 export function toggleExtraInstance(id: string) {
   const d = extraDraft();
   if (!d || d.picking) return;
-  if (d.kind === 'explode') return;
+  if (d.kind === 'explode' || d.kind === 'relation') return;
   const of = d.item.of.includes(id) ? d.item.of.filter((x) => x !== id) : [...d.item.of, id];
   if (d.kind === 'replicate' && id === d.item.target) return toast('That’s the part the copies go on.');
   updateExtra({ of });
@@ -886,6 +1070,10 @@ export function extraMissing(): string | null {
   const d = extraDraft();
   if (!d) return null;
   if (d.kind === 'explode') return d.item.steps.length ? null : 'Select parts and add a step';
+  if (d.kind === 'relation') {
+    if (!d.item.first || (!d.item.second && d.item.type !== 'screw')) return d.item.type === 'screw' ? 'Click a cylindrical mate in the list' : 'Click two mates in the list';
+    return mateFailures().get(d.item.id) ?? null;
+  }
   if (!d.item.of.length) return 'Click the parts to copy';
   if (d.kind === 'pattern') return d.item.count >= 2 ? null : 'A pattern needs two or more';
   return d.item.connector ? null : 'Click the face the copies go at, such as a hole';
@@ -900,6 +1088,7 @@ export function acceptExtra() {
   publish(data);
   commit(d.before);
   if (d.kind === 'explode') setShownExplode(null);
+  if (d.kind === 'relation') setSelectedMate(d.item.id);
   rebake();
 }
 

@@ -136,7 +136,7 @@
     },
     {
       "name": "assembly_show",
-      "description": "The open assembly: its instances and where they are, its mates with the faces they connect, as mate_set takes them, and any that can't hold, and how many ways its parts can still move. Positions are in mm, and x and z are where the part's own X and Z point.",
+      "description": "The open assembly: its instances and where they are, its mates with the faces they connect, as mate_set takes them, the relations that couple them, and any that can't hold, and how many ways its parts can still move. Positions are in mm, and x and z are where the part's own X and Z point.",
       "inputSchema": { "type": "object", "properties": {} }
     },
     {
@@ -202,12 +202,12 @@
     },
     {
       "name": "mate_delete",
-      "description": "Deletes a mate, or ungroups a group.",
+      "description": "Deletes a mate, with the relations it was in, or a relation, or ungroups a group.",
       "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
     },
     {
       "name": "group_add",
-      "description": "Groups instances of the open assembly: they keep where they are from each other and move as one. Use it for parts that only need holding together, where a mate each would say more than is needed.",
+      "description": "Groups instances of the open assembly: they keep where they are from each other and move as one. Use it for parts that only need holding together, where a mate each would say more than is needed. It holds only what the mates leave loose: when a part's own mates put it somewhere else from the others, as when the holes they're in move, the mates win and the group keeps the new places. A new mate that would pull a group apart is refused.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -218,8 +218,28 @@
       }
     },
     {
+      "name": "relation_set",
+      "description": "Couples two mates of the open assembly so they move together, or changes a relation if given its id. gear: the turns of two mates, by both tooth counts or a ratio. rack: a turning mate and a sliding one, by the pinion's pitch radius or mm per turn. screw: the turn and travel of one cylindrical mate, by mm per turn. linear: two sliding mates, by a ratio. Turning mates are revolute or cylindrical, sliding ones slider or cylindrical. They keep where they are to each other when coupled, so put teeth in mesh first with joints_set. What counts is each mate's own turn or travel, as assembly_show gives it under now: its first connector's from its second. So for gears on a moving carrier, relate the turns from the carrier. In a planetary gearbox, with the turning part first in each mate, mate the sun to the carrier too, with another revolute, and gear that mate to each planet's, and gear the carrier's mate on the housing to each planet's for the fixed ring, with the ring's teeth first and reverse true. mate_delete removes a relation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "A relation to change, like k7. Leave out what stays as it is." },
+          "type": { "type": "string", "enum": ["gear", "rack", "screw", "linear"] },
+          "first": { "type": "string", "description": "A mate's id or name. For a rack, the one that turns; for a screw, its cylindrical mate." },
+          "second": { "type": "string", "description": "The other mate, for a rack the one that slides. A screw has none." },
+          "teeth": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "For a gear, the first's teeth and the second's, like [24, 12]: the second then makes 2 turns for each of the first." },
+          "ratio": { "type": "number", "description": "For a gear without teeth, how many turns the second makes for each of the first. For a linear one, how many mm the second goes for each of the first. Above zero: reverse says the direction." },
+          "radius": { "type": "number", "description": "For a rack, the pinion's pitch radius in mm. It goes 2 pi times that each turn." },
+          "per_turn": { "type": "number", "description": "For a rack or a screw, how many mm it goes each turn." },
+          "reverse": { "type": "boolean", "description": "The second goes the other way as the first's value goes up. If left out it's true for a new gear, as two gears that mesh turn opposite ways when their mates' Z axes point the same way, and false for the others." },
+          "name": { "type": "string" },
+          "suppressed": { "type": "boolean" }
+        }
+      }
+    },
+    {
       "name": "joints_set",
-      "description": "Moves joints of the open assembly to values, as one step to undo: turn in degrees for a revolute, cylindrical or pin-slot mate, and travel in mm for a slider, cylindrical or pin-slot one. assembly_show gives each one's value now. The other joints stay as they are, unless a loop of parts needs them to move. A value past a mate's limits, or one the parts can't reach, is refused and changes nothing.",
+      "description": "Moves joints of the open assembly to values, as one step to undo: turn in degrees for a revolute, cylindrical or pin-slot mate, and travel in mm for a slider, cylindrical or pin-slot one. assembly_show gives each one's value now. A joint that relations couple to it goes along, and its turn counts on past 360. The other joints stay as they are, unless a loop of parts needs them to move. A value past a mate's limits, or one the parts can't reach, is refused and changes nothing.",
       "inputSchema": {
         "type": "object",
         "properties": {

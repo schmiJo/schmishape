@@ -79,8 +79,8 @@ function compareAssembly(t: Tab, was: Parts, now: Parts, stays: string[]) {
   const from = (parts: Parts) => (i: InstanceData): PartMesh | undefined => parts.get(i.tab)?.parts.find((p) => p.body === i.body);
   const before = assemblyOf(t), after = assemblyOf(t);
   const a = suppose(before, from(was)), b = suppose(after, from(now));
-  const word = (id: string) => [...after.mates, ...(after.groups ?? [])].find((m) => m.id === id)?.name ?? id;
-  const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ mate: `${id} ${word(id)}`, why }));
+  const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
+  const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
   for (const id of b.gone) if (!a.gone.includes(id)) breaks.push({ instance: `${id} ${a.names.get(id)}`, why: 'Its part would be gone.' });
   const moved = after.instances.flatMap((i, n) => {
     const p = before.instances[n].pose, q = i.pose;
@@ -91,6 +91,10 @@ function compareAssembly(t: Tab, was: Parts, now: Parts, stays: string[]) {
   for (const m of after.mates) {
     const fixed = [...numbers(m.offset).map((x) => `offset ${x}`), ...numbers(m.limits).map((x) => `limit ${x}`)];
     if (fixed.length && !m.suppressed) stays.push(`${t.name}, ${m.id} ${m.name}: ${fixed.join(', ')}`);
+  }
+  for (const r of after.relations ?? []) {
+    const fixed = numbers({ teeth: r.teeth, ratio: r.ratio, radius: r.radius, per_turn: r.perTurn });
+    if (fixed.length && !r.suppressed) stays.push(`${t.name}, ${r.id} ${r.name}: ${fixed.join(', ')}`);
   }
   if (after.positions?.length) stays.push(`${t.name}, saved positions: ${after.positions.map((p) => p.name).join(', ')}`);
   return { tab: t.name, ...(breaks.length ? { breaks } : {}), moved, ...(a.dof !== b.dof ? { ways_to_move: [a.dof, b.dof] } : {}) };

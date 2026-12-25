@@ -1,5 +1,5 @@
 import { add, cross, dot, quatRotate, scale, sub, type V3 } from '../viewport/math';
-import { linksAt, turned, type Mechanism } from './mechanism';
+import { followed, linksAt, turned, type Mechanism } from './mechanism';
 
 /**
  * A mechanism's motion under gravity and its motors, in joint coordinates, so its parts can't come apart. Parts don't
@@ -95,13 +95,25 @@ export function energy(m: Mechanism, s: Motion, g = 9.81) {
   return e;
 }
 
+/** How each joint's speed comes from those of the joints that lead: one column for each of them. */
+function leading(m: Mechanism): { leads: number[]; G: number[][] } {
+  const follow = new Map(m.follows.map((f) => [f.joint, f]));
+  const leads = m.joints.flatMap((_, i) => (follow.has(i) ? [] : [i]));
+  return { leads, G: m.joints.map((_, i) => leads.map((l) => (follow.has(i) ? follow.get(i)!.of.find((x) => x.joint === l)?.ratio ?? 0 : Number(i === l)))) };
+}
+
 /**
- * One step of h seconds, in place, giving what each motor gave. Motors, friction and limits are taken at the step's end,
+ * One step of h seconds, in place, giving what each motor gave. Joints that relations couple share one motor, on the one
+ * that leads, which feels the others' weight and inertia through their ratios. Motors, friction and limits are taken at the step's end,
  * so however stiff they are it can't blow up.
  */
 export function step(m: Mechanism, s: Motion, d: Drive, h: number, friction = FRICTION): Float64Array {
   const n = m.joints.length;
   const { M, bias } = equations(m, s.q, s.v, d.gravity ? 9.81 : 0);
+  const { leads, G } = leading(m), leads1 = new Map(leads.map((l, k) => [l, k]));
+  /** The mass and the load as the leading joints feel them. */
+  const felt = leads.map((_, k) => { let mass = 0, load = 0; for (let i = 0; i < n; i++) { load += G[i][k] * bias[i]; if (G[i][k]) for (let j = 0; j < n; j++) mass += G[i][k] * M[i][j] * G[j][k]; } return { mass, load }; });
+  const massAt = (i: number) => { const k = leads1.get(i); return k !== undefined ? felt[k].mass : Math.max(M[i][i], ...leads.map((_, c) => (G[i][c] ? felt[c].mass / G[i][c] ** 2 : 0))); };
   const gives = new Float64Array(n);
   /** Motors at their most, and which way. */
   const full = new Map<number, number>();
@@ -113,29 +125,33 @@ export function step(m: Mechanism, s: Motion, d: Drive, h: number, friction = FR
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < n; j++) b[i] += M[i][j] * s.v[j];
       b[i] -= h * bias[i];
-      const mass = M[i][i], j = m.joints[i];
-      A[i][i] += h * friction * mass;
+      const mass = massAt(i), j = m.joints[i], load = leads1.has(i) ? felt[leads1.get(i)!].load : 0;
+      A[i][i] += h * friction * M[i][i];
       const spring = (stiff: number, to: number, fast: number) => { const k = mass * stiff * stiff, c = 2 * mass * stiff; A[i][i] += h * c + h * h * k; b[i] += h * (k * (to - s.q[i]) + c * fast); return { k, c, to, fast }; };
       pull.push({ k: 0, c: 0, to: 0, fast: 0 });
       if (j.type === 'fixed') continue;
-      if (d.motors) {
+      if (d.motors && leads1.has(i)) {
         if (full.has(i)) b[i] += h * full.get(i)!;
         // It knows the load it carries, as a robot's controller does, so it doesn't sag under it.
-        else { pull[i] = spring(STIFF, d.goal[i], d.goalSpeed[i]); b[i] += h * bias[i]; }
+        else { pull[i] = spring(STIFF, d.goal[i], d.goalSpeed[i]); b[i] += h * load; }
       }
       const [least, most] = j.limits;
       if (least !== null && s.q[i] < least) spring(LIMIT, least, 0);
       else if (most !== null && s.q[i] > most) spring(LIMIT, most, 0);
     }
-    v = solveSpd(A, b);
+    if (m.follows.length) {
+      const u = solveSpd(leads.map((_, r) => leads.map((_, c) => { let t = 0; for (let i = 0; i < n; i++) if (G[i][r]) for (let j = 0; j < n; j++) t += G[i][r] * A[i][j] * G[j][c]; return t; })), leads.map((_, r) => b.reduce((t, x, i) => t + G[i][r] * x, 0)));
+      v = G.map((row) => row.reduce((t, x, k) => t + x * u[k], 0));
+    } else v = solveSpd(A, b);
     let again = false;
     for (let i = 0; i < n; i++) {
       const p = pull[i];
-      gives[i] = full.get(i) ?? (p.k ? p.k * (p.to - s.q[i] - h * v[i]) + p.c * (p.fast - v[i]) + bias[i] : 0);
+      gives[i] = full.get(i) ?? (p.k ? p.k * (p.to - s.q[i] - h * v[i]) + p.c * (p.fast - v[i]) + felt[leads1.get(i)!].load : 0);
       if (!full.has(i) && Math.abs(gives[i]) > d.most[i]) { full.set(i, Math.sign(gives[i]) * d.most[i]); again = true; }
     }
     if (!again) break;
   }
   for (let i = 0; i < n; i++) { s.v[i] = m.joints[i].type === 'fixed' ? 0 : v[i]; s.q[i] += h * s.v[i]; }
+  if (m.follows.length) s.q.set(followed(m, s.q));
   return gives;
 }

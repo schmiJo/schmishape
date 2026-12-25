@@ -1,7 +1,8 @@
 import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef } from '../assembly/model';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, setRelation, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { relationRests, relationWords } from '../assembly/relations';
 import { loadStudio } from '../assembly/parts';
 import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
 import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
@@ -141,6 +142,10 @@ function showAssembly() {
       ...(mateFailures().get(m.id) ? { problem: mateFailures().get(m.id) } : {}),
     })),
     ...(asm().groups?.length ? { groups: asm().groups!.map((g) => ({ id: g.id, name: g.name, instances: Object.keys(g.poses), ...(g.suppressed ? { suppressed: true } : {}), ...(mateFailures().get(g.id) ? { problem: mateFailures().get(g.id) } : {}) })) } : {}),
+    ...(asm().relations?.length ? { relations: asm().relations!.map((r) => {
+      const { id, name, type, first, second, teeth, ratio, radius, perTurn, reverse } = r, rests = relationRests(asm(), r), problem = mateFailures().get(id);
+      return { id, name, type, first, ...(type === 'screw' ? {} : { second }), ...(teeth ? { teeth } : {}), ...(ratio !== undefined && !teeth ? { ratio } : {}), ...(radius !== undefined ? { radius } : {}), ...(perTurn !== undefined ? { per_turn: perTurn } : {}), reverse, means: relationWords(r, asm().mates), ...(r.suppressed ? { suppressed: true } : {}), ...(rests ? { rests } : {}), ...(problem ? { problem } : {}) };
+    }) } : {}),
     ways_to_move: asmFreedom(),
     ...(asm().patterns?.length || asm().replicates?.length ? { patterns: [...(asm().patterns ?? []), ...(asm().replicates ?? [])].map((p) => p.name) } : {}),
     ...(asm().positions?.length ? { positions: asm().positions!.map((p) => p.name) } : {}),
@@ -171,6 +176,42 @@ function setMate(a: any) {
   }
   acceptMate();
   return { mate: draft.id, ...showAssembly() };
+}
+
+/** What says how fast, by type, and what each is kept as. */
+const RATES = { gear: ['teeth', 'ratio'], rack: ['radius', 'per_turn'], screw: ['per_turn'], linear: ['ratio'] } as const;
+
+/** Adds a relation between two mates, or changes one. */
+function coupleMates(a: any) {
+  const was = a.id === undefined ? null : asm().relations?.find((r) => r.id === a.id);
+  if (was === undefined) throw new Refused(`There's no relation ${a.id}. assembly_show lists them.`);
+  const type = (a.type ?? was?.type) as keyof typeof RATES;
+  if (!Object.hasOwn(RATES, type ?? '')) throw new Refused('A relation is a gear, a rack, a screw or linear. Say which in type.');
+  const other = !was || was.type !== type;
+  const mate = (ref: unknown) => {
+    const m = asm().mates.find((x) => x.id === ref) ?? asm().mates.find((x) => x.name === ref);
+    if (!m) throw new Refused(`There's no mate ${ref}. assembly_show lists them.`);
+    return m;
+  };
+  if (type === 'screw' && a.second !== undefined && mate(a.second) !== mate(a.first ?? was?.first)) throw new Refused('A screw is one cylindrical mate, which goes in first, so it has no second.');
+  let first = a.first === undefined ? was?.first ?? null : mate(a.first).id, second = type === 'screw' ? null : a.second === undefined ? was?.second ?? null : mate(a.second).id;
+  if (!first || (!second && type !== 'screw')) throw new Refused(type === 'screw' ? 'A screw needs a cylindrical mate, in first.' : 'A relation needs two mates, first and second.');
+  // A rack whose slide is given first is still that rack.
+  if (type === 'rack' && mate(first).type === 'slider' && mate(second).type === 'revolute') [first, second] = [second, first];
+  const rates = RATES[type] as readonly string[], given = ['teeth', 'ratio', 'radius', 'per_turn'].filter((k) => a[k] !== undefined);
+  const wrong = given.find((k) => !rates.includes(k));
+  if (wrong) throw new Refused(`A ${type} relation takes ${rates.join(' or ')}, not ${wrong}.`);
+  if (given.length > 1 || (!given.length && other)) throw new Refused(`A ${type} relation needs ${rates.length > 1 ? `either ${rates.join(' or ')}` : rates[0]}.`);
+  const above = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  if (given.length && !(given[0] === 'teeth' ? Array.isArray(a.teeth) && a.teeth.length === 2 && a.teeth.every(above) : above(a[given[0]]))) throw new Refused(given[0] === 'teeth' ? 'teeth is both counts, like [24, 12].' : `${given[0]} has to be a number above zero. For the other direction, give reverse.`);
+  const to: Partial<RelationDraft> = { type, first, second: type === 'screw' ? first : second };
+  if (given.length) Object.assign(to, { teeth: undefined, ratio: undefined, radius: undefined, perTurn: undefined, [given[0] === 'per_turn' ? 'perTurn' : given[0]]: a[given[0]] });
+  if (a.reverse !== undefined || (other && was)) to.reverse = a.reverse ?? type === 'gear';
+  if (a.name !== undefined && String(a.name).trim()) to.name = String(a.name).trim();
+  if (a.suppressed !== undefined) to.suppressed = a.suppressed;
+  const r = setRelation(was?.id ?? null, to);
+  if ('why' in r) throw new Refused(`That relation can't hold, so nothing changed. ${r.why}`);
+  return { relation: r.id, ...showAssembly() };
 }
 
 const rounded = (v: JointValue) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, r3([x])[0]]));
@@ -483,9 +524,10 @@ async function runApp(name: string, a: any): Promise<Answer> {
       return say(facesOf(a.instance).part.faces.filter(Boolean).map((f) => ({ face: f.key, surface: f.surface, center: r3(f.center), normal: r3(f.normal), ...(f.radius ? { radius: r3([f.radius])[0] } : {}) })));
     }
     case 'mate_set': needs('assembly'); return say(setMate(a));
+    case 'relation_set': needs('assembly'); return say(coupleMates(a));
     case 'mate_delete': {
       needs('assembly');
-      if (![...asm().mates, ...(asm().groups ?? [])].some((m) => m.id === a.id)) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
+      if (![...asm().mates, ...(asm().groups ?? []), ...(asm().relations ?? [])].some((m) => m.id === a.id)) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
       deleteMate(a.id);
       return say(showAssembly());
     }

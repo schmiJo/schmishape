@@ -52,7 +52,7 @@ function stateHere() {
   const t = activeTab()!;
   if (t.kind === 'part-studio') return { tab: t.name, ...(doc.failed ? { wrong: [doc.failed] } : {}), ...(doc.solid ? { volume: doc.solid.volume, size: doc.solid.bounds_max.map((v, i) => Math.round((v - doc.solid!.bounds_min[i]) * 1000) / 1000), ...(doc.solid.valid ? {} : { valid: false }) } : {}) };
   if (t.kind === 'assembly') {
-    const names = new Map([...asm().mates, ...(asm().groups ?? [])].map((m) => [m.id, m.name]));
+    const names = new Map([...asm().mates, ...(asm().groups ?? []), ...(asm().relations ?? [])].map((m) => [m.id, m.name]));
     const wrong = [...[...mateFailures()].map(([id, why]) => `${id} ${names.get(id) ?? ''}: ${why}`), ...asm().instances.filter((i) => instanceProblem(i)).map((i) => `${i.id} ${instanceName(i)}: ${instanceProblem(i)}`)];
     return { tab: t.name, ...(wrong.length ? { wrong } : {}), ways_to_move: asmFreedom() };
   }
