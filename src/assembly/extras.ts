@@ -7,6 +7,7 @@ import { add, cross, dot, quatFromBasis, quatMul, quatNormalize, quatRotate, sca
 import { faceSpots, findSpot } from './connectors';
 import type { AssemblyData, ConnectorRef, InstanceData } from './model';
 import type { PartMesh } from './parts';
+import { outerShape } from '../standard/site';
 import { apply, type Frame, type Pose } from './solver';
 
 /**
@@ -43,9 +44,9 @@ export type PatternAxis = 'x' | 'y' | 'z' | { instance: string; connector: Conne
 /**
  * The places a replicate's copies go on its connector's instance: every other face like the connector's own, a cylinder
  * of the same radius the same way, a ball of the same radius, or a flat face facing the same way, at the same kind of
- * spot on it, in that part's coordinates.
+ * spot on it, in that part's coordinates. With `whole`, only holes that are the same out to where they start.
  */
-export function replicatePlaces(part: PartMesh, c: ConnectorRef): Frame[] {
+export function replicatePlaces(part: PartMesh, c: ConnectorRef, whole = false): Frame[] {
   const own = part.faces.find((f) => f.key === c.ref);
   if (!own || c.kind !== 'face') return [];
   const mine = findSpot(part, c) ?? c.frame;
@@ -72,6 +73,7 @@ export function replicatePlaces(part: PartMesh, c: ConnectorRef): Frame[] {
     }
     if (!best || seen.some((o) => Math.hypot(o[0] - best!.o[0], o[1] - best!.o[1], o[2] - best!.o[2]) < 1e-6)) continue;
     seen.push(best.o);
+    if (whole && outerShape(part, k, best.o) !== outerShape(part, c.ref, mine.o)) continue;
     // Pointing the way the connector does.
     const z = dot(best.z, mine.z) < 0 ? scale(best.z, -1) : best.z;
     out.push({ o: best.o, z, x: mine.x });
@@ -103,7 +105,7 @@ export function derivedCopies(data: AssemblyData, partOf: (i: InstanceData) => P
     const part = target && partOf(target);
     if (!target || !part) continue;
     const at = frameAsPose(findSpot(part, r.connector) ?? r.connector.frame);
-    const places = replicatePlaces(part, r.connector);
+    const places = replicatePlaces(part, r.connector, r.whole);
     places.forEach((f, k) => {
       // Moved in the target part's coordinates from the connector's place to this one, then put back in the assembly.
       const local = compose(frameAsPose(f), inverse(at));

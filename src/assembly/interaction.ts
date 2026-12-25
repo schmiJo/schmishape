@@ -8,6 +8,8 @@ import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
   partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable,
 } from './store';
+import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
+import { standardOf } from '../standard/parts';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
 
 const ARROW = 62, ARC = 40, GRAB = 7;
@@ -199,9 +201,24 @@ function closest(x: number, y: number) {
   return best;
 }
 
+/** The hole or shaft a standard part would go in from here. On a flat face it's the one whose rim is nearest, if it's near. */
+let hole: Place | null = null;
+const holeUnder = (hit: { kind: string; id: number } | null, x: number, y: number) => placeFrom(hit, cam().back(), (i, rims) => {
+  const off = rims.map((r) => { const p = cam().project(apply(i.pose, r.center)); return Math.hypot(p[0] - x, p[1] - y) - (1.6 * r.radius) / cam().worldPerPixel; });
+  const n = off.indexOf(Math.min(...off));
+  return off[n] < 24 ? n : -1;
+});
+
 /** What the pointer's over, with no button down. With a mate open it offers connectors. Shift keeps it on the same face or edge. */
 export function asmHover(hit: { kind: string; id: number } | null, x: number, y: number) {
   const owner = ownerOfHit(hit);
+  if (extraDraft()?.kind === 'standard') {
+    const next = extraDraft()!.picking ? holeUnder(hit, x, y) : null;
+    if (JSON.stringify(next) !== JSON.stringify(hole)) { hole = next; invalidate(); }
+    setHoverText(hole ? 'Click to put it here' : '');
+    return;
+  }
+  hole = null;
   if (mateDraft() || extraDraft()?.picking) {
     if (!shiftHeld || !spots) {
       spots = owner ? { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) } : null;
@@ -237,6 +254,13 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     return;
   }
   const extra = extraDraft();
+  if (extra?.kind === 'standard') {
+    const at = extra.picking ? holeUnder(hit, x, y) : null;
+    if (at) pickPlace(at);
+    hole = null;
+    setHoverText('');
+    return;
+  }
   if (extra?.picking) {
     if (!owner) return;
     if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
@@ -294,6 +318,7 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
     { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
     { label: 'Hide', run: () => setHidden(i.id, true) },
     { label: 'Rename', run: () => setRenamingInstance(i.id) },
+    ...(standardOf(i.tab) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
     null,
     fit,
     null,
@@ -335,6 +360,7 @@ export function asmHint() {
   if (reading()) return 'The assembly can be changed once its parts have been read.';
   if (unreadable()) return '';
   const extra = extraDraft();
+  if (extra?.kind === 'standard') return extra.item.of ? 'Pick another size. What it’s mated to stays as it is.' : extra.item.place ? 'Press Enter to insert it, or click another hole.' : 'Click a hole, or the face around one. Its size is picked to fit.';
   if (extra?.picking) return extra.kind === 'pattern' ? 'Click a face or edge for the axis: the pattern runs along its connector’s Z.' : 'Click the face the copies go at, on the part they go on, such as the hole a screw is in.';
   if (extra?.kind === 'relation') return extra.item.type === 'screw' ? 'Click a cylindrical mate, in the list or its mark in the view.' : 'Click the two mates to couple, in the list or their marks in the view.';
   if (extra?.kind === 'explode') return 'Select parts in the view, then add a step that moves them. The slider shows it part of the way.';
@@ -380,8 +406,13 @@ function drawFrame(ctx: CanvasRenderingContext2D, o: V3, f: Frame, pose: Instanc
 }
 
 function drawConnectors(ctx: CanvasRenderingContext2D) {
-  const draft = mateDraft();
-  if (!draft && !extraDraft()?.picking) return;
+  const draft = mateDraft(), standard = extraDraft();
+  if (standard?.kind === 'standard') {
+    const i = hole && instanceById(hole.instance), seat = hole && seatOf({ spec: standard.item.spec, place: hole });
+    if (i && seat && typeof seat !== 'string') drawFrame(ctx, apply(i.pose, seat.from), { ...seat.connector.frame, z: scale(seat.into, -1) }, i.pose, true);
+    return;
+  }
+  if (!draft && !standard?.picking) return;
   if (spots) {
     const i = instanceById(spots.instance);
     if (i) {

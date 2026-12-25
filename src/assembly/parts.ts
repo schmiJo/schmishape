@@ -166,4 +166,10 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
   return run;
 }
 
+/** Another tab with the same text has the same parts, so they needn't be read again. */
+export function adoptStudio(tab: string, from: string) {
+  const known = cache.get(from);
+  if (known) cache.set(tab, known);
+}
+
 export const knownStudio = (tab: string) => cache.get(tab);

@@ -6,6 +6,7 @@ import { activeTabId, tabById } from '../store/tabs';
 import { toast } from '../store/ui';
 import { placedParts, type Placed } from './placed';
 import { asm } from './store';
+import { besidesThreads } from '../standard/thread';
 
 /** What the panel beside an assembly shows: its parts list, or the parts that run into each other. */
 export type Report = 'parts' | 'interference';
@@ -17,8 +18,10 @@ export interface PartsRow { name: string; studio: string; count: number; materia
 export const [partsRows, setPartsRows] = createSignal<PartsRow[]>([]);
 
 export interface Clash { a: string; b: string; instances: string[]; volume: number | null; why?: string; /** How far off the volume can be, for parts within rounding of only touching. */ offBy?: number }
+/** Two parts that only share the thread one is screwed into the other by, which isn't counted. */
+export interface Threaded { a: string; b: string; instances: string[] }
 /** Null until it's been checked, with which assembly and how its parts stood then. */
-const [checked, setChecked] = createSignal<{ list: Clash[]; of: string; tab: string } | null>(null);
+const [checked, setChecked] = createSignal<{ list: Clash[]; threaded: Threaded[]; of: string; tab: string } | null>(null);
 const shape = () => JSON.stringify(asm().instances.map((i) => [i.id, i.tab, i.body, i.hidden, i.pose]));
 export const clashes = () => (checked()?.tab === activeTabId() ? checked() : null);
 export const clashesStale = () => !!clashes() && clashes()!.of !== shape();
@@ -85,14 +88,16 @@ async function checkNow(): Promise<string | null> {
     const placed = await placedParts(asm());
     const r = placed.uses.length > 1 ? await ask('interference', placed) : { found: [], unknown: [] };
     const pair = (x: { a: number; b: number }) => ({ a: placed.uses[x.a].name, b: placed.uses[x.b].name, instances: [placed.uses[x.a].instance, placed.uses[x.b].instance] });
-    setChecked({
-      of,
-      tab,
-      list: [
-        ...r.found!.map((x) => ({ ...pair(x), volume: x.volume, ...(x.off_by ? { offBy: x.off_by } : {}) })).sort((x, y) => y.volume - x.volume),
-        ...r.unknown!.map((x) => ({ ...pair(x), volume: null, why: x.why })),
-      ],
+    // A screw in its thread shares the thread with what it's in. Whatever else it runs into still counts.
+    const all = [...r.found!, ...r.unknown!], besides = await besidesThreads(placed, all.map((x) => ({ a: placed.uses[x.a], b: placed.uses[x.b] })), ask);
+    const list: Clash[] = [], threaded: Threaded[] = [];
+    all.forEach((x, i) => {
+      const rest = besides[i] ?? ('why' in x ? { why: x.why } : x);
+      if ('why' in rest) list.push({ ...pair(x), volume: null, why: rest.why });
+      else if (rest.volume > 0) list.push({ ...pair(x), volume: rest.volume, ...(rest.off_by ? { offBy: rest.off_by } : {}) });
+      else threaded.push(pair(x));
     });
+    setChecked({ of, tab, threaded, list: list.sort((x, y) => (y.volume ?? -1) - (x.volume ?? -1)) });
   } catch (e) {
     why = `The check couldn't finish. ${(e as Error).message}`;
     toast(why, 'error');

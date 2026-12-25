@@ -15,6 +15,9 @@ import {
 } from './store';
 import { activeTab } from '../store/tabs';
 import { replicatePlaces } from './extras';
+import { StandardDialog } from '../standard/Dialog';
+import { openResize, openStandard } from '../standard/store';
+import { standardOf } from '../standard/parts';
 import type { ConnectorRef } from './model';
 import { MATE_DOF, MATE_LIMITS, MATE_OFFSETS, mateTypeName, tangentFreedom, type MateType, type Range } from './solver';
 import { fmtNum } from '../features/words';
@@ -76,6 +79,7 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
         { label: i.hidden ? 'Show' : 'Hide', run: () => setHidden(i.id, !i.hidden) },
         { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
         { label: 'Rename', run: () => setRenamingInstance(i.id) },
+        ...(standardOf(i.tab) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
         ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
         null,
         { label: several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
@@ -412,6 +416,7 @@ function InsertDialog() {
                 )}
               </For>
               <Show when={!rows().length}><p class="field-hint">This document has no Part Studios.</p></Show>
+              <button class="link" data-testid="insert-standard" onClick={openStandard}>Insert a standard part instead</button>
             </>
           )}
         </Show>
@@ -677,7 +682,7 @@ function ExtraDialog() {
             const places = () => {
               const t = r().target && instanceById(r().target);
               const part = t && partOf(t);
-              return part && r().connector ? replicatePlaces(part, r().connector!).length : 0;
+              return part && r().connector ? replicatePlaces(part, r().connector!, r().whole).length : 0;
             };
             return (
               <>
@@ -744,7 +749,7 @@ export function AssemblyDialogs() {
   return (
     <>
       <Show when={mateDraft()}><MateDialog /></Show>
-      <Show when={extraDraft() && !mateDraft()}><ExtraDialog /></Show>
+      <Show when={extraDraft() && !mateDraft()}><Show when={extraDraft()?.kind === 'standard'} fallback={<ExtraDialog />}><StandardDialog /></Show></Show>
       <Show when={insertOpen() && !mateDraft() && !extraDraft()}><InsertDialog /></Show>
     </>
   );
