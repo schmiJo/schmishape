@@ -1,15 +1,17 @@
-import { createSignal } from 'solid-js';
+import { createEffect, createRoot, createSignal, on } from 'solid-js';
 import { setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
+import { assemblies, namesIn, renameIn, shared, workOut } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, findSpot, shapeOf } from './connectors';
-import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type MateData, type PatternData, type ReplicateData } from './model';
+import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type ReplicateData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
 import { mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
+import { fmtNum } from '../features/words';
 import { quatRotate } from '../viewport/math';
-import { dragTo, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type Pose, type SolverBody, type SolverMate } from './solver';
+import { dragTo, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type Pose, type Range, type SolverBody, type SolverMate } from './solver';
 
 const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
 
@@ -40,6 +42,8 @@ export interface MateDraft {
   quarter: number;
   offset: Offset;
   limits: Limits;
+  /** What was typed for those that are expressions, as a mate keeps it. */
+  typed: Record<string, string>;
   suppressed: boolean;
   /** The whole assembly as it was, for Cancel. */
   before: string;
@@ -99,6 +103,95 @@ function jointOf(m: { type: MateType; offset?: Offset; limits?: Limits }): { off
   const limits = Object.fromEntries((MATE_LIMITS[m.type] ?? []).filter((k) => m.limits?.[k]?.some((v) => v !== null)).map((k) => [k, m.limits![k]]));
   return { ...(Object.keys(offset).length ? { offset } : {}), ...(Object.keys(limits).length ? { limits } : {}) };
 }
+/** The same for the expressions typed for them. */
+function typedOf(m: { type: MateType; typed?: Record<string, string> }): { typed?: Record<string, string> } {
+  const takes = (key: string) => { const [what, k] = key.split('.'); return ((what === 'offset' ? MATE_OFFSETS : MATE_LIMITS)[m.type] as string[] | undefined)?.includes(k); };
+  const typed = Object.fromEntries(Object.entries(m.typed ?? {}).filter(([key]) => takes(key)));
+  return Object.keys(typed).length ? { typed } : {};
+}
+
+// Expressions of the shared variables. The number each came to last is kept beside it, so that everything else only has
+// numbers to do with, and is put right when the assembly is opened and when a variable changes.
+
+/** Expressions that can't be worked out now, with why. */
+const untold = new Map<string, string>();
+const mayBeTyped = (text: string) => text.includes('"typed"');
+const typedIn = (data: AssemblyData) => [...data.mates, ...(data.positions ?? [])].filter((x) => x.typed);
+
+function putNumber(x: MateData | PositionData, key: string, v: number) {
+  const [a, b, c] = key.split('.');
+  if ('poses' in x) (((x.joints ??= {})[a] ??= {}) as Record<string, number>)[b] = v;
+  else if (a === 'offset') (x.offset ??= {})[b as keyof Offset] = v;
+  else ((x.limits ??= {})[b as keyof Limits] ??= [null, null])[Number(c)] = v;
+}
+
+/** Works out every expression in these again, and puts its number beside it. One that can't be keeps the number it had. */
+async function freshen(list: AssemblyData[]) {
+  const all = list.flatMap(typedIn);
+  if (!all.length) return;
+  const now = await workOut(all.flatMap((x) => Object.values(x.typed!)));
+  for (const [e, v] of now) {
+    if (typeof v === 'number') untold.delete(e);
+    else untold.set(e, v.why);
+  }
+  for (const x of all) for (const [key, e] of Object.entries(x.typed!)) { const v = now.get(e); if (typeof v === 'number') putNumber(x, key, v); }
+}
+
+/** The same for an assembly and the steps of undo it has. */
+async function freshenAll(data: AssemblyData, tab: string) {
+  const s = stacks.get(tab);
+  const steps = [s?.undo ?? [], s?.redo ?? []].flatMap((texts) => texts.flatMap((text, i) => (mayBeTyped(text) ? [{ texts, i, data: parseAssembly(text) }] : [])));
+  await freshen([data, ...steps.map((x) => x.data)]);
+  for (const x of steps) x.texts[x.i] = JSON.stringify(x.data);
+}
+
+const usesName = (data: AssemblyData, name: string) => typedIn(data).some((x) => Object.values(x.typed!).some((e) => namesIn(e).includes(name)));
+const textOf = (tab: string) => (tab === here ? JSON.stringify(asm()) : storage.get(assemblyKey(tab)) ?? '');
+assemblies.using = (name) => tabs().filter((t) => t.kind === 'assembly').filter((t) => { const text = textOf(t.id); return mayBeTyped(text) && usesName(parseAssembly(text), name); }).map((t) => t.name);
+assemblies.renamed = (from, to) => {
+  const put = (text: string) => {
+    if (!mayBeTyped(text)) return text;
+    const data = parseAssembly(text);
+    for (const x of typedIn(data)) for (const [key, e] of Object.entries(x.typed!)) x.typed![key] = renameIn(e, from, to);
+    return JSON.stringify(data);
+  };
+  for (const s of stacks.values()) for (const texts of [s.undo, s.redo]) texts.forEach((text, i) => { texts[i] = put(text); });
+  for (const t of tabs()) {
+    if (t.kind !== 'assembly') continue;
+    const was = textOf(t.id), now = put(was);
+    if (now === was) continue;
+    if (t.id === here) setAsm(parseAssembly(now));
+    storage.set(assemblyKey(t.id), now);
+  }
+};
+// Changed while an assembly is open, it follows at once. Undoing that is undoing the variable's change.
+createRoot(() => createEffect(on(shared, async () => {
+  const tab = here;
+  if (!tab || mateDraft() || extraDraft() || !typedIn(asm()).length) return;
+  motionHooks.settle();
+  let data: AssemblyData, was: string;
+  do {
+    was = snapshot();
+    data = parseAssembly(was);
+    await freshenAll(data, tab);
+    if (tab !== here || mateDraft() || extraDraft()) return;
+    // Something else changed it meanwhile, which has to stay.
+  } while (snapshot() !== was);
+  resolve(data);
+  publish(data);
+  rebake();
+  save();
+}, { defer: true })));
+
+/** What's wrong with a mate's own numbers, if something is. */
+function wrongNumbers(m: MateData): string | null {
+  const { typed } = typedOf(m);
+  for (const e of Object.values(typed ?? {})) if (untold.has(e)) return `“${e}” can’t be worked out. ${untold.get(e)}`;
+  for (const [k, r] of Object.entries(jointOf(m).limits ?? {})) if (r[0] !== null && r[1] !== null && r[0] > r[1]) return `Its least ${k}, ${withUnit(k, r[0])}, is past its most, ${withUnit(k, r[1])}.`;
+  return null;
+}
+const withUnit = (k: string, v: number) => `${fmtNum(v)}${k === 'turn' ? '°' : ' mm'}`;
+
 const toSolverMate = (m: MateData): SolverMate => ({ id: m.id, name: m.name, type: m.type, a: m.a, b: m.b, fa: m.ca.frame, fb: m.cb.frame, flip: m.flip, quarter: m.quarter, ...jointOf(m), ...(m.type === 'tangent' ? shapes.get(m.id) : {}) });
 
 /** A group as the solver takes one: each of its parts fastened to the first, where they were when they were grouped. */
@@ -142,6 +235,11 @@ function liveMates(data: AssemblyData, failures: Map<string, string>): SolverMat
     }
     m.ca = { ...m.ca, frame: fa };
     m.cb = { ...m.cb, frame: fb };
+    const wrong = wrongNumbers(m);
+    if (wrong) {
+      failures.set(m.id, wrong);
+      continue;
+    }
     if (m.type === 'tangent') {
       const sa = shapeOf(pa, m.ca), sb = shapeOf(pb, m.cb);
       if (!sa || !sb) {
@@ -363,6 +461,7 @@ async function enterAssembly(tab: string) {
   setMateDraft(null);
   setInsertOpen(false);
   await loadAll(data);
+  await freshenAll(data, tab);
   resolve(data);
   publish(data);
   const s = stack();
@@ -511,12 +610,8 @@ export function applyDrag(goal: DragGoal) {
   return true;
 }
 
-/** What a joint can be set to: how far it's turned, in degrees, and how far along it is, in mm. */
-export interface JointValue { turn?: number; travel?: number }
-
 /** Where each mate that moves in one direction or about one axis is now, by its limits' names. */
-export function jointValues(): Map<string, JointValue> {
-  const poses = new Map(asm().instances.map((i) => [i.id, i.pose]));
+export function jointValues(poses = posesNow()): Map<string, JointValue> {
   const out = new Map<string, JointValue>();
   for (const m of asm().mates) {
     const takes = MATE_LIMITS[m.type];
@@ -528,15 +623,16 @@ export function jointValues(): Map<string, JointValue> {
 }
 
 /**
- * Moves joints to values, as one change. The others stay where they are if they can, and only move if the parts are in
- * a loop that needs them to. It goes there in small steps, so that a big turn ends up the way round it was meant.
- * Gives why it can't be done, with nothing changed, or null.
+ * Where the parts are with joints at values, or why they can't be there. The others stay where they are if they can, and
+ * only move if the parts are in a loop that needs them to. It goes there in small steps, so that a big turn ends up the
+ * way round it was meant. Nothing is moved.
  */
-export function setJoints(to: Map<string, JointValue>): string | null {
+export function jointPoses(to: ReadonlyMap<string, JointValue>, start = posesNow()): Map<string, Pose> | string {
   const data: AssemblyData = JSON.parse(snapshot());
+  for (const i of data.instances) i.pose = start.get(i.id) ?? i.pose;
   const failures = new Map<string, string>();
   const mates = [...groupMates(data), ...liveMates(data, failures)];
-  const from = jointValues();
+  const from = jointValues(start);
   let most = 1;
   for (const [id, v] of to) if (v.turn !== undefined) most = Math.max(most, Math.ceil(Math.abs(v.turn - (from.get(id)?.turn ?? 0)) / 15));
   const go = (holdRest: boolean): string | null => {
@@ -558,8 +654,14 @@ export function setJoints(to: Map<string, JointValue>): string | null {
     return null;
   };
   const why = go(true) && go(false);
-  if (why) return why;
-  change((d) => { for (const i of d.instances) i.pose = data.instances.find((x) => x.id === i.id)!.pose; });
+  return why || new Map(data.instances.map((i) => [i.id, i.pose]));
+}
+
+/** Moves joints to values, as one change. Gives why it can't be done, with nothing changed, or null. */
+export function setJoints(to: Map<string, JointValue>): string | null {
+  const poses = jointPoses(to);
+  if (typeof poses === 'string') return poses;
+  change((d) => { for (const i of d.instances) i.pose = poses.get(i.id)!; });
   return null;
 }
 
@@ -586,7 +688,7 @@ export function startMate(type: MateType) {
   selectInstances([]);
   const before = snapshot();
   const data = asm();
-  setMateDraft({ id: `m${data.next}`, editing: false, name: firstFreeMateName(data, type), type, first: null, second: null, flip: false, quarter: 0, offset: {}, limits: {}, suppressed: false, before, error: null });
+  setMateDraft({ id: `m${data.next}`, editing: false, name: firstFreeMateName(data, type), type, first: null, second: null, flip: false, quarter: 0, offset: {}, limits: {}, typed: {}, suppressed: false, before, error: null });
 }
 
 export function editMate(id: string) {
@@ -596,7 +698,7 @@ export function editMate(id: string) {
   if (!m) return;
   setInsertOpen(false);
   selectInstances([]);
-  setMateDraft({ id, editing: true, name: m.name, type: m.type, first: { instance: m.a, connector: m.ca }, second: { instance: m.b, connector: m.cb }, flip: m.flip, quarter: m.quarter, offset: m.offset ?? {}, limits: m.limits ?? {}, suppressed: m.suppressed, before: snapshot(), error: null });
+  setMateDraft({ id, editing: true, name: m.name, type: m.type, first: { instance: m.a, connector: m.ca }, second: { instance: m.b, connector: m.cb }, flip: m.flip, quarter: m.quarter, offset: m.offset ?? {}, limits: m.limits ?? {}, typed: m.typed ?? {}, suppressed: m.suppressed, before: snapshot(), error: null });
   previewDraft();
 }
 
@@ -611,7 +713,7 @@ function previewDraft() {
   data.mates = data.mates.filter((m) => m.id !== draft.id);
   let error: string | null = null;
   if (draft.first && draft.second) {
-    const mate: MateData = { id: draft.id, name: draft.name, type: draft.type, a: draft.first.instance, b: draft.second.instance, ca: draft.first.connector, cb: draft.second.connector, flip: draft.flip, quarter: draft.quarter, ...jointOf(draft), suppressed: draft.suppressed };
+    const mate: MateData = { id: draft.id, name: draft.name, type: draft.type, a: draft.first.instance, b: draft.second.instance, ca: draft.first.connector, cb: draft.second.connector, flip: draft.flip, quarter: draft.quarter, ...jointOf(draft), ...typedOf(draft), suppressed: draft.suppressed };
     const a = data.instances.find((i) => i.id === mate.a), b = data.instances.find((i) => i.id === mate.b);
     let light: string[] | undefined;
     if (a && b) {
@@ -660,6 +762,47 @@ export function updateDraft(change: Partial<MateDraft>) {
   if (change.type) next.half = null;
   setMateDraft(next);
   previewDraft();
+}
+
+/** An expression's number, for a box or a tool that takes one, or why there's none. */
+export async function numberFor(e: string): Promise<number | { why: string }> {
+  const v = (await workOut([e])).get(e)!;
+  if (typeof v === 'number') untold.delete(e);
+  return v;
+}
+
+/** What's being worked out for a box in a dialog, which OK waits for. */
+let typing: Promise<unknown> = Promise.resolve();
+export const whenTyped = (then: () => void) => void typing.then(then);
+
+/** Takes what was typed in one of the mate dialog's boxes, a number or an expression, or nothing. False if it can't be. */
+export function typeInMate(key: string, text: string): Promise<boolean> {
+  const run = (async () => {
+    const e = text.trim(), id = mateDraft()?.id;
+    const v = e === '' ? null : Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const draft = mateDraft();
+    if (!draft || draft.id !== id) return false;
+    if (v !== null && typeof v !== 'number') {
+      toast(`“${e}” can’t be worked out. ${v.why}`, 'error');
+      return false;
+    }
+    const typed = { ...draft.typed };
+    delete typed[key];
+    if (v !== null && !Number.isFinite(Number(e))) typed[key] = e;
+    const [what, k, end] = key.split('.');
+    if (what === 'offset') {
+      updateDraft({ offset: { ...draft.offset, [k]: v ?? 0 }, typed });
+      return true;
+    }
+    const range = [...(draft.limits[k as keyof Limits] ?? [null, null])] as Range;
+    range[Number(end)] = v;
+    // Two numbers the wrong way round are what was meant, the other way round. An expression stays where it was typed.
+    if (range[0] !== null && range[1] !== null && range[0] > range[1] && !typed[`limits.${k}.0`] && !typed[`limits.${k}.1`]) range.reverse();
+    updateDraft({ limits: { ...draft.limits, [k]: range }, typed });
+    return true;
+  })();
+  typing = run.catch(() => {});
+  return run;
 }
 
 /** The next connector goes in the first empty place, or replaces the second. It has to be on another part from the first. */
@@ -734,14 +877,14 @@ export function deleteMate(id: string) {
 }
 
 /** Keeps parts where they are from each other, so they move as one. Returns the group's id. */
-export function groupInstances(ids: string[], name?: string) {
+export function groupInstances(ids: string[], name?: string, select = true) {
   const id = `g${asm().next}`;
   change((data) => {
     data.next++;
     const list = (data.groups ??= []);
     list.push({ id, name: name?.trim() || nextName(list, 'Group'), poses: Object.fromEntries(data.instances.filter((i) => ids.includes(i.id)).map((i) => [i.id, i.pose])), suppressed: false });
   });
-  selectGroup(id);
+  if (select) selectGroup(id);
   return id;
 }
 
@@ -759,7 +902,8 @@ export { edgeSpots, faceSpots } from './connectors';
 export type ExtraDraft =
   | { kind: 'pattern'; item: PatternData; editing: boolean; before: string; picking: boolean }
   | { kind: 'replicate'; item: ReplicateData | (Omit<ReplicateData, 'connector'> & { connector: ConnectorRef | null }); editing: boolean; before: string; picking: boolean }
-  | { kind: 'explode'; item: ExplodeData; editing: boolean; before: string; picking: false };
+  | { kind: 'explode'; item: ExplodeData; editing: boolean; before: string; picking: false }
+  | { kind: 'position'; item: PositionData; editing: true; before: string; picking: false };
 export const [extraDraft, setExtraDraft] = createSignal<ExtraDraft | null>(null);
 
 function nextName(list: { name: string }[], base: string) {
@@ -777,6 +921,11 @@ function previewExtra() {
   if (d.kind === 'pattern') data.patterns = [...(data.patterns ?? []).filter((p) => p.id !== d.item.id), d.item];
   if (d.kind === 'replicate' && d.item.connector) data.replicates = [...(data.replicates ?? []).filter((p) => p.id !== d.item.id), d.item as ReplicateData];
   if (d.kind === 'explode') data.explodes = [...(data.explodes ?? []).filter((p) => p.id !== d.item.id), d.item];
+  if (d.kind === 'position') {
+    data.positions = (data.positions ?? []).map((p) => (p.id === d.item.id ? d.item : p));
+    const poses = positionPoses(d.item);
+    for (const i of data.instances) i.pose = poses.get(i.id) ?? i.pose;
+  }
   resolve(data);
   publish(data);
   rebake();
@@ -819,9 +968,9 @@ export function startExplode() {
   rebake();
 }
 
-export function editExtra(kind: 'pattern' | 'replicate' | 'explode', id: string) {
+export function editExtra(kind: 'pattern' | 'replicate' | 'explode' | 'position', id: string) {
   const data = asm();
-  const list = kind === 'pattern' ? data.patterns : kind === 'replicate' ? data.replicates : data.explodes;
+  const list = { pattern: data.patterns, replicate: data.replicates, explode: data.explodes, position: data.positions }[kind] as { id: string }[] | undefined;
   const item = list?.find((x) => x.id === id);
   if (!item) return;
   openExtra({ kind, editing: true, before: snapshot(), picking: false, item: JSON.parse(JSON.stringify(item)) } as ExtraDraft);
@@ -835,7 +984,7 @@ export function editExtra(kind: 'pattern' | 'replicate' | 'explode', id: string)
 export function toggleExtraInstance(id: string) {
   const d = extraDraft();
   if (!d || d.picking) return;
-  if (d.kind === 'explode') return;
+  if (d.kind === 'explode' || d.kind === 'position') return;
   const of = d.item.of.includes(id) ? d.item.of.filter((x) => x !== id) : [...d.item.of, id];
   if (d.kind === 'replicate' && id === d.item.target) return toast('That’s the part the copies go on.');
   updateExtra({ of });
@@ -860,6 +1009,7 @@ export function pickExtraConnector(picked: PickedConnector) {
 export function extraMissing(): string | null {
   const d = extraDraft();
   if (!d) return null;
+  if (d.kind === 'position') return null;
   if (d.kind === 'explode') return d.item.steps.length ? null : 'Select parts and add a step';
   if (!d.item.of.length) return 'Click the parts to copy';
   if (d.kind === 'pattern') return d.item.count >= 2 ? null : 'A pattern needs two or more';
@@ -911,14 +1061,112 @@ export function showExplode(id: string | null, amount = 1) {
   rebake();
 }
 
-/** Keeps where every instance is now, under a name. One that has the name given already is changed to it. */
-export function savePosition(name?: string) {
+/** The end of a mate's limits a joint's value is at, if it's at one. */
+function endAt(m: MateData, k: keyof JointValue, v: number): 0 | 1 | undefined {
+  const range = jointOf(m).limits?.[k];
+  const at = range?.findIndex((x) => x !== null && Math.abs(offLimit(k, v, [x, x])) < 1e-4) ?? -1;
+  return at < 0 ? undefined : (at as 0 | 1);
+}
+/** How far a value is past a joint's limits, below zero under the least. A turn counts whichever way round it's given. */
+function offLimit(k: string, v: number, [least, most]: Range): number {
+  const off = (x: number) => (least !== null && x < least ? x - least : most !== null && x > most ? x - most : 0);
+  return (k === 'turn' ? [v, v - 360, v + 360] : [v]).map(off).reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+}
+
+/**
+ * Keeps where every instance is now, under a name. One that has the name given already is changed to it. `to` is for
+ * keeping some joints somewhere else, by a number or an expression: where the parts are then, and what was typed.
+ */
+export function savePosition(name?: string, to?: { poses: ReadonlyMap<string, Pose>; typed: Record<string, string> }) {
+  const at = to?.poses ?? posesNow(), joints = Object.fromEntries(jointValues(new Map(at)));
+  const ends: PositionData['ends'] = {};
+  for (const m of asm().mates) for (const [k, v] of Object.entries(joints[m.id] ?? {}) as [keyof JointValue, number][]) {
+    const end = endAt(m, k, v);
+    if (end !== undefined) (ends[m.id] ??= {})[k] = end;
+  }
+  const typed = to && Object.keys(to.typed).length ? to.typed : undefined;
   change((data) => {
     const list = (data.positions ??= []);
-    const poses = Object.fromEntries(data.instances.map((i) => [i.id, i.pose]));
+    const kept = { poses: Object.fromEntries(data.instances.map((i) => [i.id, at.get(i.id) ?? i.pose])), joints, ends, typed };
     const same = name && list.find((x) => x.name === name);
-    if (same) same.poses = poses;
-    else list.push({ id: `n${data.next++}`, name: name || nextName(list, 'Position'), poses });
+    if (same) Object.assign(same, kept);
+    else list.push({ id: `n${data.next++}`, name: name || nextName(list, 'Position'), ...kept });
+  });
+}
+
+/** The joints a position has values for, with the mates they're of as they are now. */
+export function positionJoints(p: PositionData): { mate: MateData; key: keyof JointValue; value: number; typed?: string }[] {
+  // One saved before the values were kept has them in where its parts were.
+  const joints = p.joints ?? Object.fromEntries(jointValues(new Map([...posesNow(), ...Object.entries(p.poses)])));
+  return asm().mates.flatMap((mate) => (MATE_LIMITS[mate.type] ?? []).flatMap((key) => {
+    const value = joints[mate.id]?.[key];
+    return value === undefined || mate.suppressed || mateFailures().has(mate.id) ? [] : [{ mate, key, value, typed: p.typed?.[`${mate.id}.${key}`] }];
+  }));
+}
+
+/** Why a position isn't what it was when it was saved, if it isn't: the assembly has changed under it. */
+export function positionProblem(p: PositionData): string | null {
+  const said = positionJoints(p).flatMap(({ mate, key, value, typed }) => {
+    if (typed && untold.has(typed)) return [`${mate.name}: “${typed}” can’t be worked out. ${untold.get(typed)}`];
+    const range: Range = jointOf(mate).limits?.[key] ?? [null, null], off = offLimit(key, value, range);
+    if (Math.abs(off) > 1e-3) return [`${mate.name} would be at ${withUnit(key, value)}, past its ${off < 0 ? 'least' : 'most'}, ${withUnit(key, range[off < 0 ? 0 : 1]!)}.`];
+    const end = p.ends?.[mate.id]?.[key], limit = end === undefined ? null : range[end];
+    if (!typed && limit !== null && Math.abs(offLimit(key, value, [limit, limit])) > 1e-3) return [`${mate.name} was at its ${end ? 'most' : 'least'}, ${withUnit(key, value)}, which is ${withUnit(key, limit)} now.`];
+    return [];
+  });
+  return said.length ? said.join(' ') : null;
+}
+
+/** Where a position has every part now: where they were, with each joint at its value as far as its limits let it. */
+export function positionPoses(p: PositionData): Map<string, Pose> {
+  const poses = new Map([...posesNow(), ...Object.entries(p.poses)]);
+  if (!p.joints) return poses;
+  const to = new Map<string, JointValue>();
+  for (const { mate, key, value } of positionJoints(p)) to.set(mate.id, { ...to.get(mate.id), [key]: value - offLimit(key, value, jointOf(mate).limits?.[key] ?? [null, null]) });
+  const at = to.size ? jointPoses(to, poses) : poses;
+  return typeof at === 'string' ? poses : at;
+}
+
+/** Sets one of a position's joints in its dialog, to a number or an expression. False if it can't be. */
+export function typeInPosition(key: string, text: string): Promise<boolean> {
+  const run = (async () => {
+    const e = text.trim(), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const d = extraDraft();
+    if (d?.kind !== 'position' || e === '') return false;
+    if (typeof v !== 'number') {
+      toast(`“${e}” can’t be worked out. ${v.why}`, 'error');
+      return false;
+    }
+    const item: PositionData = JSON.parse(JSON.stringify(d.item));
+    const [mate, k] = key.split('.') as [string, keyof JointValue];
+    item.joints ??= Object.fromEntries(jointValues(new Map([...posesNow(), ...Object.entries(item.poses)])));
+    putNumber(item, key, v);
+    delete item.typed?.[key];
+    if (!Number.isFinite(Number(e))) (item.typed ??= {})[key] = e;
+    const m = asm().mates.find((x) => x.id === mate), end = m && endAt(m, k, v);
+    delete item.ends?.[mate]?.[k];
+    if (end !== undefined) ((item.ends ??= {})[mate] ??= {})[k] = end;
+    updateExtra(item as unknown as Record<string, unknown>);
+    return true;
+  })();
+  typing = run.catch(() => {});
+  return run;
+}
+
+/** Adds a pattern, or changes the one that has its id, without its dialog. */
+export function setPattern(to: PatternData) {
+  change((data) => {
+    const list = (data.patterns ??= []), at = list.findIndex((x) => x.id === to.id);
+    if (at < 0) data.next++;
+    list.splice(at < 0 ? list.length : at, at < 0 ? 0 : 1, { ...to, name: to.name || nextName(list, to.type === 'linear' ? 'Linear pattern' : 'Circular pattern') });
+  });
+}
+/** The same for a replicate. */
+export function setReplicate(to: ReplicateData) {
+  change((data) => {
+    const list = (data.replicates ??= []), at = list.findIndex((x) => x.id === to.id);
+    if (at < 0) data.next++;
+    list.splice(at < 0 ? list.length : at, at < 0 ? 0 : 1, { ...to, name: to.name || nextName(list, 'Replicate') });
   });
 }
 
@@ -945,12 +1193,8 @@ export function setExplode(to: { id?: string; name?: string; steps: ExplodeData[
 export function goToPosition(id: string) {
   const pos = asm().positions?.find((x) => x.id === id);
   if (!pos) return;
-  change((data) => {
-    for (const i of data.instances) {
-      const p = pos.poses[i.id];
-      if (p) i.pose = p;
-    }
-  });
+  const poses = positionPoses(pos);
+  change((data) => { for (const i of data.instances) i.pose = poses.get(i.id) ?? i.pose; });
 }
 
 export const renameExtra = (kind: 'pattern' | 'replicate' | 'explode' | 'position', id: string, name: string) => change((data) => {

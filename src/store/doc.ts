@@ -7,7 +7,7 @@ import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
 import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
-import { applied, appNaming, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
+import { applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
 export interface Step { id: number; name: string; type: string; state: string; error?: string; notes?: string[] }
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
@@ -655,7 +655,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
           if (copiesIn(d).includes(o.rename) && d.parameters.some((p: any) => p.name === o.to)) throw new Error(`${t.name} uses ${o.rename} and has a variable ${o.to} of its own.`);
         }
       } else if (o.to === null) {
-        const users = texts.filter((t) => t.text && copiesIn(JSON.parse(upToDate(t.text))).includes(o.name)).map((t) => t.name);
+        const users = texts.filter((t) => t.text && copiesIn(JSON.parse(upToDate(t.text))).includes(o.name)).map((t) => t.name).concat(assemblies.using(o.name));
         if (users.length) throw new Error(`${o.name} can’t be removed while ${listed(users)} ${users.length > 1 ? 'use' : 'uses'} it.`);
       }
     }
@@ -682,6 +682,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
   storage.set(SHARED_KEY, JSON.stringify(next));
   others.forEach((s, i) => { if (after[i + 1] !== s.text) s.put(after[i + 1]); });
   renameSteps([...undoStack, ...redoStack, ...others.flatMap((s) => s.steps)], ops);
+  for (const o of ops) if (isRename(o)) assemblies.renamed(o.rename, o.to);
   flushAutosave();
 }
 

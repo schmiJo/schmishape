@@ -98,7 +98,7 @@
     },
     {
       "name": "assembly_show",
-      "description": "The open assembly: its instances and where they are, its mates with the faces they connect, as mate_set takes them, and any that can't hold, and how many ways its parts can still move. Positions are in mm, and x and z are where the part's own X and Z point.",
+      "description": "The open assembly: its instances and where they are, its mates with the faces they connect, as mate_set takes them, and any that can't hold, and how many ways its parts can still move, with its patterns, positions and exploded views. The tools that change an assembly answer only with what changed, so this is where all of it is. Positions are in mm, and x and z are where the part's own X and Z point.",
       "inputSchema": { "type": "object", "properties": {} }
     },
     {
@@ -143,8 +143,8 @@
           "second": { "$ref": "#/$defs/connector" },
           "flip": { "type": "boolean", "description": "Points the Z axes opposite ways, as for two faces that touch." },
           "quarter": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Quarter turns about Z." },
-          "offset": { "type": "object", "description": "How far apart the connectors are held: x, y and z in mm, and turn in degrees. A type takes only the ones it would otherwise hold at zero. z is along the Z the first connector ends up with, so between two flipped faces a negative z is a gap.", "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "turn": { "type": "number" } } },
-          "limits": { "type": "object", "description": "How far a free motion can go, as [least, most] with null for no limit: travel in mm for a slider, cylindrical or pin-slot mate, and turn in degrees for a revolute, cylindrical or pin-slot one.", "properties": { "travel": { "type": "array" }, "turn": { "type": "array" } } },
+          "offset": { "type": "object", "description": "How far apart the connectors are held: x, y and z in mm, and turn in degrees. A type takes only the ones it would otherwise hold at zero. z is along the Z the first connector ends up with, so between two flipped faces a negative z is a gap. Each is a number or an expression of the shared variables, like \"slot_w / 2\", and then follows them.", "properties": { "x": { "type": ["number", "string"] }, "y": { "type": ["number", "string"] }, "z": { "type": ["number", "string"] }, "turn": { "type": ["number", "string"] } } },
+          "limits": { "type": "object", "description": "How far a free motion can go, as [least, most] with null for no limit: travel in mm for a slider, cylindrical or pin-slot mate, and turn in degrees for a revolute, cylindrical or pin-slot one. Either end can be an expression of the shared variables, like [\"-stroke / 2\", 0], and then follows them.", "properties": { "travel": { "type": "array" }, "turn": { "type": "array" } } },
           "name": { "type": "string" },
           "suppressed": { "type": "boolean" }
         },
@@ -181,7 +181,7 @@
     },
     {
       "name": "joints_set",
-      "description": "Moves joints of the open assembly to values, as one step to undo: turn in degrees for a revolute, cylindrical or pin-slot mate, and travel in mm for a slider, cylindrical or pin-slot one. assembly_show gives each one's value now. The other joints stay as they are, unless a loop of parts needs them to move. A value past a mate's limits, or one the parts can't reach, is refused and changes nothing.",
+      "description": "Moves joints of the open assembly to values, as one step to undo: turn in degrees for a revolute, cylindrical or pin-slot mate, and travel in mm for a slider, cylindrical or pin-slot one. assembly_show gives each one's value now. The other joints stay as they are, unless a loop of parts needs them to move. A value can be an expression of the shared variables, worked out once: position_save keeps one. A value past a mate's limits, or one the parts can't reach, is refused and changes nothing.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -190,7 +190,7 @@
             "minItems": 1,
             "items": {
               "type": "object",
-              "properties": { "mate": { "type": "string", "description": "Its id, like m4, or its name." }, "turn": { "type": "number" }, "travel": { "type": "number" } },
+              "properties": { "mate": { "type": "string", "description": "Its id, like m4, or its name." }, "turn": { "type": ["number", "string"] }, "travel": { "type": ["number", "string"] } },
               "required": ["mate"]
             }
           }
@@ -200,13 +200,78 @@
     },
     {
       "name": "position_save",
-      "description": "Keeps where the open assembly's parts are now as a named position, which the person can click to go back to. A name that's taken is changed to where they are now.",
-      "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
+      "description": "Keeps where the open assembly's parts are now as a named position, which the person can click to go back to. A name that's taken is changed to where they are now. With joints, it keeps the parts as they'd be with those joints there, without moving them. A joint given as an expression of the shared variables follows them, so that a position like closed stays right when sizes change. assembly_show says when a position no longer fits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "joints": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": { "mate": { "type": "string", "description": "Its id, like m4, or its name." }, "turn": { "type": ["number", "string"], "description": "In degrees." }, "travel": { "type": ["number", "string"], "description": "In mm, or an expression like \"-stroke / 2\"." } },
+              "required": ["mate"]
+            }
+          }
+        },
+        "required": ["name"]
+      }
     },
     {
       "name": "position_go",
       "description": "Takes the open assembly's parts back to a named position.",
       "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
+    },
+    {
+      "name": "position_delete",
+      "description": "Deletes a named position. No part moves.",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
+    },
+    {
+      "name": "replicate_set",
+      "description": "Copies instances of the open assembly to every face of another part like the one they're at, such as a screw to every hole of the same size, or changes a replicate if given its id. So mate one screw in one hole, and this fills the others. The copies follow the instance, count in the parts list and the checks, and can't be mated themselves.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "A replicate to change, like r9. Leave out what stays as it is." },
+          "name": { "type": "string" },
+          "instances": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The ids of the instances to copy." },
+          "at": {
+            "type": "object",
+            "description": "The face they're at, on the part the copies go on: the wall of the hole a screw is in.",
+            "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A face's key, from connectors_list." }, "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } },
+            "required": ["instance", "face"]
+          },
+          "suppressed": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "pattern_set",
+      "description": "Copies instances of the open assembly in a row or round an axis, or changes a pattern if given its id. The copies follow the instances as mates move them, count in the parts list and the checks, and can't be mated themselves.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "A pattern to change, like p9. Leave out what stays as it is." },
+          "name": { "type": "string" },
+          "instances": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The ids of the instances to copy." },
+          "type": { "type": "string", "enum": ["linear", "circular"] },
+          "axis": {
+            "type": ["string", "object"],
+            "description": "Which way it goes, or what it goes round: x, y or z through the origin, or a connector, whose Z it takes, following its part. x for a linear one if left out, and z for a circular one.",
+            "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A face's key, from connectors_list." }, "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } }
+          },
+          "spacing": { "type": "number", "description": "For a linear one, mm from one copy to the next. Negative goes the other way." },
+          "degrees": { "type": "number", "description": "For a circular one, the angle from one copy to the next. Evenly all round, if left out." },
+          "count": { "type": "integer", "minimum": 2, "description": "How many in all, the instances themselves with them." },
+          "suppressed": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "pattern_delete",
+      "description": "Deletes a pattern or a replicate, and so its copies.",
+      "inputSchema": { "type": "object", "properties": { "id": { "type": "string", "description": "Its id, like p9 or r9, or its name." } }, "required": ["id"] }
     },
     {
       "name": "explode_set",
@@ -238,8 +303,17 @@
     },
     {
       "name": "assembly_check",
-      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses.",
-      "inputSchema": { "type": "object", "properties": {} }
+      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, how much they share at worst and where, and how close the others come, as measured on their display meshes, so give or take off_by_up_to. No part moves for it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "joint": { "type": "string", "description": "The mate to move, by its id or name: a revolute, slider, cylindrical or pin-slot one." },
+          "along": { "type": "string", "enum": ["turn", "travel"], "description": "For a mate that both turns and slides, which of them." },
+          "from": { "type": ["number", "string"], "description": "Where it starts, in degrees or mm, its least limit if left out. Without a joint, a named position." },
+          "to": { "type": ["number", "string"], "description": "Where it ends, its most limit if left out. Without a joint, a named position." },
+          "steps": { "type": "integer", "minimum": 2, "maximum": 200, "description": "How many places on the way are checked, both ends with them. 25 if left out. Between two places nothing is known, so take more for small teeth or thin walls." }
+        }
+      }
     },
     {
       "name": "drawing_show",

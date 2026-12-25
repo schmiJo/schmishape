@@ -6,7 +6,7 @@ import { lerp3, quatSlerp, sub } from '../viewport/math';
 import { step, type Drive, type Motion } from './dynamics';
 import { partsAt, type Joint, type Mechanism } from './mechanism';
 import type { Pose } from './solver';
-import { asm, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, posesNow, showPoses } from './store';
+import { asm, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPoses, posesNow, showPoses } from './store';
 import { urdfFiles, zip, type UrdfOptions } from './urdf';
 
 // Parts moving on their own: from one named position to another, and in the simulator. Either way they're only shown
@@ -38,9 +38,8 @@ let flight: { frame: number; late: ReturnType<typeof setTimeout>; land: () => vo
 let before: Map<string, Pose> | null = null;
 
 /** How the parts get from where they are to other places: each joint by its own turn, or straight there with the mates held. */
-function wayTo(to: Map<string, Pose>): { at: (t: number) => Map<string, Pose>; seconds: number } {
-  const from = posesNow();
-  const m = mechanism(), a = values(m), b = values(mechanism(to), a);
+export function wayTo(to: Map<string, Pose>, from = posesNow()): { at: (t: number) => Map<string, Pose>; seconds: number } {
+  const m = mechanism(from), a = values(m), b = values(mechanism(to), a);
   const ends = partsAt(m, b);
   const off = Math.max(0, ...[...to].map(([id, p]) => { const e = ends.get(id); return e ? Math.hypot(...sub(e.p, p.p)) : 0; }));
   // A joint at 120° a second, or 150 mm, and never so short that it's a jump or so long that it's a wait.
@@ -79,14 +78,14 @@ export async function goTo(id: string) {
   const pos = asm().positions?.find((x) => x.id === id);
   if (!pos) return;
   if (simulating()) {
-    aimAt(new Map(Object.entries(pos.poses)));
+    aimAt(positionPoses(pos));
     return;
   }
   settle();
   if (still()) return goToPosition(id);
   const mine = before = posesNow();
   setHeading(id);
-  await fly(new Map([...mine, ...Object.entries(pos.poses)]));
+  await fly(positionPoses(pos));
   // Anything that changed the assembly on the way has already put the parts there.
   if (before === mine) arrive();
 }
@@ -100,7 +99,7 @@ function arrive() {
   if (!from) return;
   const pos = touring() ? undefined : asm().positions?.find((x) => x.id === id);
   setTouring(false);
-  keepPoses(from, pos ? new Map([...from, ...Object.entries(pos.poses)]) : posesNow());
+  keepPoses(from, pos ? positionPoses(pos) : posesNow());
 }
 
 /** Plays every named position in turn, over and over, until it's stopped. */
@@ -112,7 +111,7 @@ export async function playAll() {
     const list = asm().positions ?? [];
     for (const pos of list) {
       setHeading(pos.id);
-      await fly(new Map([...mine, ...Object.entries(pos.poses)]));
+      await fly(positionPoses(pos));
       if (before !== mine) return;
       await new Promise((r) => setTimeout(r, 450));
       if (before !== mine) return;

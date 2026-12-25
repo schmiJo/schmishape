@@ -5,7 +5,7 @@ import type { MenuItem } from '../ui/ContextMenu';
 import { edgeSpots, faceSpots, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
-  acceptExtra, cancelExtra, acceptMate, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, mateFailures, ownerOfHit,
+  acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, mateFailures, ownerOfHit,
   partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance,
 } from './store';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
@@ -306,11 +306,11 @@ export function asmKey(key: string) {
     return true;
   }
   if (key === 'enter' && mateDraft()) {
-    acceptMate();
+    whenTyped(acceptMate);
     return true;
   }
   if (key === 'enter' && extraDraft()) {
-    acceptExtra();
+    whenTyped(acceptExtra);
     return true;
   }
   if ((key === 'delete' || key === 'backspace') && selectedInstances().length) {
@@ -329,6 +329,7 @@ export function asmHint() {
   const extra = extraDraft();
   if (extra?.picking) return extra.kind === 'pattern' ? 'Click a face or edge for the axis: the pattern runs along its connector’s Z.' : 'Click the face the copies go at, on the part they go on, such as the hole a screw is in.';
   if (extra?.kind === 'explode') return 'Select parts in the view, then add a step that moves them. The slider shows it part of the way.';
+  if (extra?.kind === 'position') return 'Type where the joints are in this position, then press Enter.';
   if (extra) return 'Click parts to add them to the copies or take them out.';
   const draft = mateDraft();
   if (draft) {

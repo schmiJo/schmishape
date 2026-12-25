@@ -1,0 +1,295 @@
+/**
+ * How far apart two parts are, from their display meshes. Pure, so a test can check it without the app.
+ *
+ * A mesh is off its surface by a little, which each triangle's own normals tell: an arc that turns by θ over a chord L
+ * stands about Lθ/8 off it. So the gap comes as the least and the most it can be, with the surfaces that far off their meshes,
+ * and half as much again for faces that curve both ways. A flat face is where its mesh is.
+ */
+import { cross, dot, quatRotate, sub, type Quat, type V3 } from '../viewport/math';
+import type { PartMesh } from './parts';
+import type { Pose } from './solver';
+
+export interface Gap { least: number; most: number }
+type MeshOf = Pick<PartMesh, 'positions' | 'normals' | 'indices'>;
+
+/** Triangles in a tree of boxes. A node's children are at `first` and the one after, or its triangles at `first`, `count` of them. */
+interface Tree {
+  /** Nine numbers to a triangle, in the tree's order. */
+  at: Float64Array;
+  /** How far the surface can be from each triangle, for the least a gap can be and for the most. */
+  under: Float64Array;
+  over: Float64Array;
+  box: Float64Array;
+  first: Int32Array;
+  count: Int32Array;
+  nodeUnder: Float64Array;
+  /** A point on each piece of its surface that hangs together. */
+  pieces: V3[];
+}
+
+const LEAF = 4;
+
+const trees = new WeakMap<object, Tree>();
+export function treeOf(m: MeshOf): Tree {
+  let t = trees.get(m);
+  if (!t) trees.set(m, (t = build(m)));
+  return t;
+}
+
+function build(m: MeshOf): Tree {
+  const n = m.indices.length / 3;
+  const at = new Float64Array(n * 9), off = new Float64Array(n);
+  // Corners in the same place are the same corner, whichever face's they are.
+  const corner = new Map<string, number>();
+  const cornerOf = new Int32Array(m.positions.length / 3);
+  for (let v = 0; v < cornerOf.length; v++) {
+    const key = `${m.positions[v * 3]} ${m.positions[v * 3 + 1]} ${m.positions[v * 3 + 2]}`;
+    let c = corner.get(key);
+    if (c === undefined) corner.set(key, (c = corner.size));
+    cornerOf[v] = c;
+  }
+  const up = Int32Array.from({ length: corner.size }, (_, i) => i);
+  const find = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  const cornerOff = new Float64Array(corner.size);
+  const p = (v: number): V3 => [m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]];
+  const normal = (v: number): V3 => [m.normals[v * 3], m.normals[v * 3 + 1], m.normals[v * 3 + 2]];
+  for (let t = 0; t < n; t++) {
+    const v = [m.indices[t * 3], m.indices[t * 3 + 1], m.indices[t * 3 + 2]];
+    let most = 0, fewest = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const a = v[k], b = v[(k + 1) % 3];
+      at.set(p(a), t * 9 + k * 3);
+      const turn = sub(normal(b), normal(a));
+      // Only the way it turns counts, not how long a cylinder is. Single precision leaves flat faces' normals a hair apart.
+      const stands = Math.hypot(...turn) > 1e-3 ? Math.abs(dot(sub(p(b), p(a)), turn)) / 8 : 0;
+      most = Math.max(most, stands);
+      fewest = Math.min(fewest, stands);
+      up[find(cornerOf[a])] = find(cornerOf[b]);
+    }
+    // With an edge that doesn't turn, it's round one way only, as a cylinder is.
+    off[t] = fewest > most * 0.05 ? most * 1.5 : most;
+    for (const c of v) cornerOff[cornerOf[c]] = Math.max(cornerOff[cornerOf[c]], off[t]);
+  }
+  // A flat face's rim is as far off as the round face beside it.
+  const rim = new Float64Array(n);
+  const pieces = new Map<number, V3>();
+  for (let t = 0; t < n; t++) {
+    for (let k = 0; k < 3; k++) rim[t] = Math.max(rim[t], cornerOff[cornerOf[m.indices[t * 3 + k]]]);
+    const root = find(cornerOf[m.indices[t * 3]]);
+    if (!pieces.has(root)) pieces.set(root, p(m.indices[t * 3]));
+  }
+
+  const order = Int32Array.from({ length: n }, (_, i) => i);
+  const mid = (t: number, k: number) => at[t * 9 + k] + at[t * 9 + 3 + k] + at[t * 9 + 6 + k];
+  const box: number[] = [], first: number[] = [], count: number[] = [], nodeUnder: number[] = [];
+  const make = (from: number, to: number) => {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    let under = 0;
+    for (let i = from; i < to; i++) {
+      const t = order[i];
+      under = Math.max(under, off[t]);
+      for (let k = 0; k < 9; k++) { lo[k % 3] = Math.min(lo[k % 3], at[t * 9 + k]); hi[k % 3] = Math.max(hi[k % 3], at[t * 9 + k]); }
+    }
+    box.push(...lo, ...hi);
+    nodeUnder.push(under);
+    count.push(to - from);
+    return first.push(from) - 1;
+  };
+  const split: [number, number, number][] = n ? [[make(0, n), 0, n]] : [];
+  while (split.length) {
+    const [node, from, to] = split.pop()!;
+    if (to - from <= LEAF) continue;
+    const size = [0, 1, 2].map((k) => box[node * 6 + 3 + k] - box[node * 6 + k]);
+    const k = size.indexOf(Math.max(...size));
+    order.subarray(from, to).sort((a, b) => mid(a, k) - mid(b, k));
+    const half = (from + to) >> 1;
+    const left = make(from, half);
+    make(half, to);
+    first[node] = left;
+    count[node] = 0;
+    split.push([left, from, half], [left + 1, half, to]);
+  }
+  // A mesh's places are kept in single precision, so they're off by that much too, along each axis.
+  const rounding = m.positions.reduce((w, v) => Math.max(w, Math.abs(v)), 0) * 1.1e-7;
+  const sorted = new Float64Array(n * 9), under = new Float64Array(n), over = new Float64Array(n);
+  order.forEach((t, i) => {
+    sorted.set(at.subarray(t * 9, t * 9 + 9), i * 9);
+    under[i] = off[t] + rounding;
+    over[i] = rim[t] + rounding;
+  });
+  return { at: sorted, under, over, box: Float64Array.from(box), first: Int32Array.from(first), count: Int32Array.from(count), nodeUnder: Float64Array.from(nodeUnder, (u) => u + rounding), pieces: [...pieces.values()] };
+}
+
+/** A pose as nine numbers of a turn, by rows, and three of a move. */
+function matrix({ p, q }: Pose): Float64Array {
+  const x = quatRotate(q, [1, 0, 0]), y = quatRotate(q, [0, 1, 0]), z = quatRotate(q, [0, 0, 1]);
+  return Float64Array.of(x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], p[0], p[1], p[2]);
+}
+const conj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
+
+/** How far apart a box is from another that's placed by `m`, at least, squared. The other is taken as the box around it. */
+function boxesApart(a: ArrayLike<number>, i: number, b: ArrayLike<number>, j: number, m: Float64Array): number {
+  let sum = 0;
+  for (let k = 0; k < 3; k++) {
+    let c = m[9 + k], h = 0;
+    for (let n = 0; n < 3; n++) {
+      const r = m[k * 3 + n];
+      c += (r * (b[j + n] + b[j + 3 + n])) / 2;
+      h += (Math.abs(r) * (b[j + 3 + n] - b[j + n])) / 2;
+    }
+    const d = Math.max(a[i + k] - (c + h), c - h - a[i + 3 + k], 0);
+    sum += d * d;
+  }
+  return sum;
+}
+
+/** At least how far apart two parts are, from the boxes round them alone, with `b` placed where it is from `a`. */
+export function boxGap(a: Pick<PartMesh, 'min' | 'max'>, b: Pick<PartMesh, 'min' | 'max'>, from: Pose): number {
+  const there = matrix(from), q = conj(from.q);
+  const back = matrix({ p: quatRotate(q, [-from.p[0], -from.p[1], -from.p[2]]), q });
+  const ba = [...a.min, ...a.max], bb = [...b.min, ...b.max];
+  return Math.sqrt(Math.max(boxesApart(ba, 0, bb, 0, there), boxesApart(bb, 0, ba, 0, back)));
+}
+
+/**
+ * The gap between two meshes, with `b` placed where it is from `a`, if it can be under `below`: past that the answer is
+ * only that it's more. Nothing apart is 0 at least. It says nothing of one being inside the other, which `inside` does.
+ */
+export function gapBetween(a: Tree, b: Tree, from: Pose, below = Infinity): Gap {
+  const m = matrix(from);
+  let least = below, most = below;
+  if (!a.count.length || !b.count.length) return { least, most };
+  // The other's triangles where they are, each moved when it's first needed.
+  const moved = new Float64Array(b.at.length), done = new Uint8Array(b.at.length / 9);
+  const place = (t: number) => {
+    if (done[t]) return;
+    done[t] = 1;
+    for (let v = 0; v < 3; v++) for (let k = 0; k < 3; k++) moved[t * 9 + v * 3 + k] = m[k * 3] * b.at[t * 9 + v * 3] + m[k * 3 + 1] * b.at[t * 9 + v * 3 + 1] + m[k * 3 + 2] * b.at[t * 9 + v * 3 + 2] + m[9 + k];
+  };
+  const size = (box: Float64Array, i: number) => box[i * 6 + 3] - box[i * 6] + box[i * 6 + 4] - box[i * 6 + 1] + box[i * 6 + 5] - box[i * 6 + 2];
+  const stack: number[] = [0, 0, Math.sqrt(boxesApart(a.box, 0, b.box, 0, m))];
+  while (stack.length) {
+    const apart = stack.pop()!, j = stack.pop()!, i = stack.pop()!;
+    if (apart >= most && apart - a.nodeUnder[i] - b.nodeUnder[j] >= least) continue;
+    if (least <= 0 && apart >= most) continue;
+    const leafA = a.count[i] > 0, leafB = b.count[j] > 0;
+    if (leafA && leafB) {
+      for (let y = b.first[j]; y < b.first[j] + b.count[j]; y++) {
+        place(y);
+        for (let x = a.first[i]; x < a.first[i] + a.count[i]; x++) {
+          const d = Math.sqrt(trianglesApart(a.at, x * 9, moved, y * 9));
+          least = Math.min(least, Math.max(0, d - a.under[x] - b.under[y]));
+          most = Math.min(most, d + a.over[x] + b.over[y]);
+          if (d === 0) return { least: 0, most };
+        }
+      }
+      continue;
+    }
+    const next: [number, number, number][] = [];
+    if (!leafA && (leafB || size(a.box, i) >= size(b.box, j))) for (const c of [a.first[i], a.first[i] + 1]) next.push([c, j, Math.sqrt(boxesApart(a.box, c * 6, b.box, j * 6, m))]);
+    else for (const c of [b.first[j], b.first[j] + 1]) next.push([i, c, Math.sqrt(boxesApart(a.box, i * 6, b.box, c * 6, m))]);
+    // The nearer pair is looked at first, so that the other can often be left out.
+    if (next[0][2] < next[1][2]) next.reverse();
+    for (const x of next) stack.push(...x);
+  }
+  return { least, most };
+}
+
+/** Whether any piece of one part is inside the other, or it can't be told, with `b` placed where it is from `a`, and the two known not to touch. */
+export function mayBeInside(a: Tree, b: Tree, from: Pose): boolean {
+  const q = conj(from.q);
+  const toB = (p: V3) => quatRotate(q, sub(p, from.p));
+  const toA = (p: V3): V3 => { const r = quatRotate(from.q, p); return [r[0] + from.p[0], r[1] + from.p[1], r[2] + from.p[2]]; };
+  return a.pieces.some((p) => within(b, toB(p))) || b.pieces.some((p) => within(a, toA(p)));
+}
+
+const WAYS: V3[] = [[0.7431, 0.3819, 0.5496], [-0.2873, 0.8641, -0.4132]];
+/** Whether a point is in a solid, by how often a line from it goes through the surface. Two lines that disagree count as yes. */
+function within(t: Tree, p: V3): boolean {
+  const b = t.box;
+  if (!t.count.length || p.some((v, k) => v < b[k] || v > b[k + 3])) return false;
+  return new Set(WAYS.map((d) => through(t, p, d) % 2)).size > 1 || through(t, p, WAYS[0]) % 2 === 1;
+}
+function through(t: Tree, p: V3, d: V3): number {
+  let hits = 0;
+  const stack = [0];
+  while (stack.length) {
+    const i = stack.pop()!;
+    let from = 0, to = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const u = (t.box[i * 6 + k] - p[k]) / d[k], v = (t.box[i * 6 + 3 + k] - p[k]) / d[k];
+      from = Math.max(from, Math.min(u, v));
+      to = Math.min(to, Math.max(u, v));
+    }
+    if (from > to + 1e-9) continue;
+    if (!t.count[i]) {
+      stack.push(t.first[i], t.first[i] + 1);
+      continue;
+    }
+    for (let x = t.first[i]; x < t.first[i] + t.count[i]; x++) {
+      const v = (k: number): V3 => [t.at[x * 9 + k * 3], t.at[x * 9 + k * 3 + 1], t.at[x * 9 + k * 3 + 2]];
+      const o = v(0), e = sub(v(1), o), f = sub(v(2), o), h = cross(d, f), det = dot(e, h);
+      if (det === 0) continue;
+      const s = sub(p, o), u = dot(s, h) / det, c = cross(s, e), w = dot(d, c) / det;
+      if (u >= 0 && w >= 0 && u + w <= 1 && dot(f, c) / det > 0) hits++;
+    }
+  }
+  return hits;
+}
+
+/** How far apart two triangles are, squared: 0 if they cross, and otherwise between two edges, or a corner and the other's inside. */
+function trianglesApart(a: Float64Array, i: number, b: Float64Array, j: number): number {
+  let best = Infinity;
+  for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++) best = Math.min(best, edgesApart(a, i + u * 3, i + ((u + 1) % 3) * 3, b, j + v * 3, j + ((v + 1) % 3) * 3));
+  best = cornersOver(a, i, b, j, best);
+  return best > 0 ? cornersOver(b, j, a, i, best) : 0;
+}
+
+/** The corners and edges of one triangle against the inside of another: `best`, or less. */
+function cornersOver(a: Float64Array, i: number, b: Float64Array, j: number, best: number): number {
+  const ox = b[j], oy = b[j + 1], oz = b[j + 2];
+  const ex = b[j + 3] - ox, ey = b[j + 4] - oy, ez = b[j + 5] - oz, fx = b[j + 6] - ox, fy = b[j + 7] - oy, fz = b[j + 8] - oz;
+  const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx, nn = nx * nx + ny * ny + nz * nz;
+  if (!nn) return best;
+  const ee = ex * ex + ey * ey + ez * ez, ff = fx * fx + fy * fy + fz * fz, ef = ex * fx + ey * fy + ez * fz;
+  /** Whether a point in the triangle's plane is in the triangle. */
+  const over = (x: number, y: number, z: number) => {
+    const de = x * ex + y * ey + z * ez, df = x * fx + y * fy + z * fz;
+    const s = (de * ff - df * ef) / nn, t = (df * ee - de * ef) / nn;
+    return s >= 0 && t >= 0 && s + t <= 1;
+  };
+  const h = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const x = a[i + k * 3] - ox, y = a[i + k * 3 + 1] - oy, z = a[i + k * 3 + 2] - oz;
+    h[k] = x * nx + y * ny + z * nz;
+    const d = (h[k] * h[k]) / nn;
+    // Where it is over the plane doesn't change with how far over it is.
+    if (d < best && over(x, y, z)) best = d;
+  }
+  for (let k = 0; k < 3; k++) {
+    const l = (k + 1) % 3;
+    if (h[k] * h[l] >= 0) continue;
+    const t = h[k] / (h[k] - h[l]), c = i + k * 3, e = i + l * 3;
+    if (over(a[c] + (a[e] - a[c]) * t - ox, a[c + 1] + (a[e + 1] - a[c + 1]) * t - oy, a[c + 2] + (a[e + 2] - a[c + 2]) * t - oz)) return 0;
+  }
+  return best;
+}
+
+/** How far apart two edges are, squared. */
+function edgesApart(a: Float64Array, p: number, q: number, b: Float64Array, r: number, s: number): number {
+  const ux = a[q] - a[p], uy = a[q + 1] - a[p + 1], uz = a[q + 2] - a[p + 2];
+  const vx = b[s] - b[r], vy = b[s + 1] - b[r + 1], vz = b[s + 2] - b[r + 2];
+  const wx = a[p] - b[r], wy = a[p + 1] - b[r + 1], wz = a[p + 2] - b[r + 2];
+  const uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz, uv = ux * vx + uy * vy + uz * vz;
+  const uw = ux * wx + uy * wy + uz * wz, vw = vx * wx + vy * wy + vz * wz;
+  const clamp = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+  const det = uu * vv - uv * uv;
+  let x = det > 1e-12 * uu * vv ? clamp((uv * vw - uw * vv) / det) : 0;
+  let y = vv ? (uv * x + vw) / vv : 0;
+  if (y < 0 || y > 1 || !vv) {
+    y = clamp(y);
+    x = uu ? clamp((uv * y - uw) / uu) : 0;
+  }
+  const dx = wx + ux * x - vx * y, dy = wy + uy * x - vy * y, dz = wz + uz * x - vz * y;
+  return dx * dx + dy * dy + dz * dz;
+}

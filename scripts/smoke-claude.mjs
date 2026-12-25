@@ -168,18 +168,21 @@ check('a tool for an assembly says which tab it needs', !refused.ok && /tab_open
 await a.call('tab_new', { kind: 'assembly', name: 'Plate and pin' });
 const plate = await a.call('instance_add', { tab: tabs.json.tabs[0].id, part: 'Base plate' });
 const pin = await a.call('instance_add', { tab: 'pin studio' });
-check('it can put parts in an assembly', plate.ok && pin.ok && pin.json.instances.length === 2, pin.text.slice(0, 200));
-const [p1, p2] = pin.json.instances.map((i) => i.id);
+// A change is answered with what changed, and assembly_show has all of it.
+const inFull = async () => (await a.call('assembly_show')).json;
+const both = (await inFull()).instances;
+check('it can put parts in an assembly', plate.ok && pin.ok && both.length === 2 && pin.json.added.join() === both[1].id, pin.text.slice(0, 200));
+const [p1, p2] = both.map((i) => i.id);
 await a.call('instance_edit', { instance: p1, fixed: true });
 const on = (await a.call('connectors_list', { instance: p1 })).json;
 const top = on.find((f) => f.normal[2] > 0.9), foot = (await a.call('connectors_list', { instance: p2 })).json.find((f) => f.normal[2] < -0.9);
 const spots = await a.call('connectors_list', { instance: p1, face: top.face });
 check('it can see where a mate could go', spots.json.length === 9, `${spots.json.length} points on the top face`);
 const mated = await a.call('mate_set', { type: 'revolute', first: { instance: p2, face: foot.face }, second: { instance: p1, face: top.face }, flip: true });
-const pinAt = mated.json?.instances.find((i) => i.id === p2);
+const pinAt = (await inFull()).instances.find((i) => i.id === p2);
 check('it can mate them, face to face', mated.ok && near(pinAt.position[0], 20) && near(pinAt.position[1], 15) && near(pinAt.position[2], 8) && pinAt.z[2] > 0.99, JSON.stringify(pinAt));
 const near1 = await a.call('mate_set', { id: mated.json.mate, second: { instance: p1, face: top.face, near: [40, 30, 8] }, offset: { z: -2 }, limits: { turn: [-45, 45] } });
-const moved = near1.json?.instances.find((i) => i.id === p2);
+const moved = (await inFull()).instances.find((i) => i.id === p2);
 check('and change the mate, to a corner, with an offset and limits', near1.ok && near(moved.position[0], 40) && near(moved.position[1], 30) && near(moved.position[2], 10), near1.text.slice(0, 260));
 const impossible = await a.call('mate_set', { type: 'fastened', first: { instance: p2, face: foot.face }, second: { instance: p1, face: top.face }, flip: true });
 check('a mate that can\'t hold is refused and changes nothing', !impossible.ok && (await a.call('assembly_show')).json.mates.length === 1, impossible.text);
@@ -301,7 +304,7 @@ await a.call('tab_new', { kind: 'assembly', name: 'Bearing' });
 const bearing = (await a.call('instance_add', { tab: 'Seat' })).json;
 const clean = (await a.call('assembly_check')).json;
 check('parts that touch are said to be fine', clean.in_the_same_place.length === 0 && !clean.could_not_be_checked && clean.result === 'No parts are in the same place.', JSON.stringify(clean).slice(0, 200));
-const [seat, inner] = bearing.instances.map((i) => i.id);
+const [seat, inner] = bearing.added;
 await a.call('instance_edit', { instance: seat, fixed: true });
 await a.call('instance_edit', { instance: inner, position: [30, 40, 50] });
 const flatAt = async (id, y) => (await a.call('connectors_list', { instance: id })).json.find((f) => f.surface === 'plane' && near(f.center[1], y));
@@ -326,7 +329,7 @@ await a.call('undo', { steps: 3 });
 const ends = (await a.call('assembly_show')).json.mates[0];
 check('a mate is shown with the faces it connects', ends.first.instance === inner && ends.first.face === side.face && ends.second.face === shoulder.face, JSON.stringify(ends));
 const again = await a.call('mate_set', { id: ends.id, first: ends.first, second: ends.second });
-check('and mate_set takes them back as they are', again.ok && again.json.mates.length === 1, again.text.slice(0, 200));
+check('and mate_set takes them back as they are', again.ok && (await inFull()).mates.length === 1, again.text.slice(0, 200));
 
 // A pair the kernel can't tell about, and a check that fails, mustn't read as fine
 const pretend = (r) => page.evaluate((x) => { window.schmishape.engine.assembly = async (m) => (m.do === 'interference' ? x : { ok: true, parts: m.parts.map(() => ({ volume: 1, area: 1 })) }); }, r);

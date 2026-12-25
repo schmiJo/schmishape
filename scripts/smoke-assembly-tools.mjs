@@ -1,0 +1,242 @@
+// Assemblies as Claude and a person change them: limits, offsets and positions that follow shared variables, patterns and
+// replicates by tool, short answers, and the check over a travel. The tools are called as the bridge calls them, over
+// stdio. Usage: node scripts/smoke-assembly-tools.mjs <url> <screenshot folder>
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { box, open } from './harness.mjs';
+
+const t = await open('assembly-tools');
+const { page, check, near, settle, shot } = t;
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const port = await new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => done(p)); }); });
+const child = spawn(process.execPath, [join(root, 'scripts/claude-bridge.mjs')], { cwd: t.out, env: { ...process.env, SCHMISHAPE_PORT: String(port) }, stdio: ['pipe', 'pipe', 'inherit'] });
+const asked = new Map();
+let next = 1, rest = '';
+child.stdout.setEncoding('utf8').on('data', (d) => {
+  const lines = (rest + d).split('\n');
+  rest = lines.pop();
+  for (const l of lines) { const m = JSON.parse(l); asked.get(m.id)?.(m); asked.delete(m.id); }
+});
+const rpc = (method, params) => new Promise((done) => { const id = next++; asked.set(id, done); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+const call = async (name, args = {}) => {
+  const { result, error } = await rpc('tools/call', { name, arguments: args });
+  if (error) return { ok: false, text: error.message };
+  const text = result.content.map((c) => c.text ?? '').join('\n');
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* Words, not data. */ }
+  return { ok: !result.isError, text, json };
+};
+/** One that has to work, for what isn't being tested itself. */
+const does = async (name, args) => { const r = await call(name, args); if (!r.ok) check(`${name} works`, false, r.text); return r.json ?? {}; };
+const show = () => does('assembly_show');
+const typeIn = async (id, text) => { await page.$eval(`[data-testid="${id}"]`, (e) => { e.focus(); e.select(); }); if (text) await page.keyboard.type(text); else await page.keyboard.press('Delete'); await page.keyboard.press('Tab'); await settle(300); };
+const click = async (selector) => { await page.$eval(selector, (e) => e.click()); await settle(300); };
+
+await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+await page.evaluate((p) => { localStorage.setItem('schmishape.claude-port', String(p)); localStorage.setItem('schmishape.claude', 'on'); }, port);
+await page.reload({ waitUntil: 'load' });
+await page.waitForFunction(() => window.schmishape?.engine);
+await settle(800);
+
+// A plate with a post at one end and four holes, a block that slides up to the post, and a screw.
+await does('shared_variables', { set: { stroke: 12 } });
+await does('feature_add', { name: 'Plate', feature: box(90, 40, 10) });
+await does('feature_add', { name: 'Post', feature: box(10, 40, 20, [80, 0, 10], 'add') });
+await does('feature_add', { name: 'Holes', feature: { type: 'hole', plane: 'f1:end', points: [[8, 8], [40, 8], [8, 32], [40, 32]], diameter: 5, end: 'through_all' } });
+await does('tab_new', { kind: 'part-studio', name: 'Moving' });
+await does('feature_add', { name: 'Block', feature: box(20, 20, 16) });
+await does('feature_add', { name: 'Screw', feature: { type: 'solid', shape: 'cylinder', radius: 2.4, height: 10, at: { origin: [60, 0, 0] }, mode: 'new_body' } });
+await does('part_look', { body: 'f1', name: 'Block' });
+await does('part_look', { body: 'f2', name: 'Screw' });
+await does('tab_new', { kind: 'assembly', name: 'Slide' });
+
+console.log('Short answers');
+const plate = (await does('instance_add', { tab: 't1' })).added[0];
+await does('instance_edit', { instance: plate, fixed: true, name: 'Plate' });
+const block = (await does('instance_add', { tab: 'Moving', part: 'Block' })).added[0];
+const added = await call('instance_add', { tab: 'Moving', part: 'Screw' });
+const screw = added.json.added[0];
+check('adding one answers with that one, whole, and not with the rest', added.json.changed.instances.length === 1 && added.json.changed.instances[0].id === screw && added.json.changed.instances[0].part_studio === 'Moving', added.text);
+const facesOf = async (instance) => does('connectors_list', { instance });
+const at = (list, normal, center) => list.find((f) => f.normal.every((v, i) => Math.abs(v - normal[i]) < 1e-3) && center(f.center));
+const pf = await facesOf(plate), bf = await facesOf(block), sf = await facesOf(screw);
+const post = at(pf, [-1, 0, 0], (c) => near(c[0], 80)).face, nose = at(bf, [1, 0, 0], () => true).face;
+const holes = pf.filter((f) => f.surface === 'cylinder'), wall = sf.find((f) => f.surface === 'cylinder').face;
+check('the plate has its four holes', new Set(holes.map((f) => f.face)).size === 4, holes.map((f) => f.face).join());
+
+console.log('Limits and offsets that follow a shared variable');
+const slid = await call('mate_set', { type: 'slider', name: 'Slide', first: { instance: block, face: nose }, second: { instance: plate, face: post }, flip: true, limits: { travel: ['-stroke', 5] } });
+const slide = slid.json?.mate;
+const mateNow = async (id = slide) => (await show()).mates.find((m) => m.id === id);
+let m = await mateNow();
+check('mate_set takes an expression for a limit, and shows it with what it comes to', slid.ok && JSON.stringify(m?.limits) === '{"travel":["-stroke",5]}' && JSON.stringify(m.limits_now) === '{"travel":[-12,5]}', JSON.stringify(m ?? slid.text));
+check('the answer says what the mate moved', slid.json.changed.mates.length === 1 && slid.json.changed.instances.length === 1 && slid.json.changed.instances[0].id === block && !slid.json.changed.instances[0].part_studio, slid.text);
+const unknown = await call('mate_set', { id: slide, limits: { travel: ['-strook', 5] } });
+check('a name there isn’t is refused, with why, and changes nothing', !unknown.ok && /strook isn’t a shared variable/.test(unknown.text) && JSON.stringify((await mateNow()).limits) === '{"travel":["-stroke",5]}', unknown.text);
+const wrongWay = await call('mate_set', { id: slide, limits: { travel: ['stroke', 5] } });
+check('and so are limits the wrong way round', !wrongWay.ok && /least travel, 12 mm, is past its most, 5 mm/.test(wrongWay.text), wrongWay.text);
+await does('mate_set', { id: slide, offset: { y: 'stroke / 12' } });
+m = await mateNow();
+check('an offset takes one too, and leaves the limits', m.offset?.y === 'stroke / 12' && m.offset_now?.y === 1 && m.limits.travel[0] === '-stroke', JSON.stringify(m));
+await does('mate_set', { id: slide, offset: {} });
+await does('joints_set', { joints: [{ mate: slide, travel: '-stroke' }] });
+check('joints_set takes one as well', near((await mateNow()).now.travel, -12));
+
+console.log('Positions');
+const plain = await does('position_save', { name: 'Back' });
+check('a position answers with the joints it keeps', plain.kept?.joints?.[0]?.travel === -12, JSON.stringify(plain));
+await does('joints_set', { joints: [{ mate: slide, travel: 0 }] });
+await does('position_save', { name: 'Home' });
+const typed = await does('position_save', { name: 'Away', joints: [{ mate: slide, travel: '-stroke' }] });
+check('one can be kept by an expression, with no part moved', typed.kept?.joints?.[0]?.travel === '-stroke' && near((await mateNow()).now.travel, 0), JSON.stringify(typed));
+
+console.log('The variable changes');
+await does('tab_open', { tab: 't1' });
+const using = (await does('shared_variables')).find((v) => v.name === 'stroke');
+check('the variable says the assembly uses it', using.used_in.includes('Slide'), JSON.stringify(using));
+const taken = await call('shared_variables', { remove: ['stroke'] });
+check('so it can’t be removed', !taken.ok && /can’t be removed while Slide uses it/.test(taken.text), taken.text);
+await does('shared_variables', { set: { stroke: 15 } });
+await does('tab_open', { tab: 'Slide' });
+let all = await show();
+m = all.mates.find((x) => x.id === slide);
+check('the limit follows', m.limits_now?.travel[0] === -15 && m.limits.travel[0] === '-stroke', JSON.stringify(m));
+const pos = Object.fromEntries(all.positions.map((p) => [p.name, p]));
+check('a position at the old limit says it no longer fits', /Slide was at its least, -12 mm, which is -15 mm now/.test(pos.Back.no_longer_fits ?? ''), JSON.stringify(pos.Back));
+check('and the others don’t', !pos.Home.no_longer_fits && !pos.Away.no_longer_fits, JSON.stringify(pos));
+check('the list shows it to a person', (await page.$$('[data-testid=position-note]')).length === 1);
+await does('position_go', { name: 'Away' });
+check('the one kept by an expression goes to the new place', near((await mateNow()).now.travel, -15), JSON.stringify(await mateNow()));
+await does('position_go', { name: 'Back' });
+check('and the plain one to where it was', near((await mateNow()).now.travel, -12));
+await does('tab_open', { tab: 't1' });
+await does('undo');
+await does('tab_open', { tab: 'Slide' });
+all = await show();
+check('one undo of the variable takes the limit back with it', all.mates[0].limits_now.travel[0] === -12 && !all.positions.some((p) => p.no_longer_fits), JSON.stringify(all.mates[0]));
+await does('undo');
+all = await show();
+check('and the assembly’s own undo still has its numbers right', all.mates[0].limits_now.travel[0] === -12, JSON.stringify(all.mates[0].limits_now));
+await does('tab_open', { tab: 't1' });
+await page.evaluate(() => window.schmishape.variables.changeShared({ rename: { from: 'stroke', to: 'reach' } }));
+await settle(300);
+await does('tab_open', { tab: 'Slide' });
+all = await show();
+check('a new name goes along, in the mate and the position', all.mates[0].limits.travel[0] === '-reach' && all.positions.find((p) => p.name === 'Away').joints[0].travel === '-reach' && !all.mates[0].problem, JSON.stringify([all.mates[0].limits, all.positions]));
+await page.evaluate(() => { const k = 'schmishape.assembly.t4', key = Object.keys(localStorage).find((x) => x.startsWith('schmishape.assembly.') && localStorage.getItem(x).includes('-reach')) ?? k; window.kept = [key, localStorage.getItem(key)]; });
+await does('tab_open', { tab: 't1' });
+await page.evaluate(() => localStorage.setItem(window.kept[0], window.kept[1].replaceAll('-reach', '-lost')));
+await does('tab_open', { tab: 'Slide' });
+all = await show();
+check('one that’s gone all the same is said, on the mate and the position', /lost isn’t a shared variable/.test(all.mates[0].problem ?? '') && all.mates[0].limits_now.travel[0] === -12, JSON.stringify(all.mates[0]));
+await does('tab_open', { tab: 't1' });
+await page.evaluate(() => localStorage.setItem(window.kept[0], window.kept[1]));
+await does('tab_open', { tab: 'Slide' });
+
+console.log('By hand');
+await page.evaluate((id) => window.schmishape.assembly.editMate(id), slide);
+await settle(300);
+check('the dialog shows what was typed', (await page.$eval('[data-testid=mate-travel-min]', (e) => e.value)) === '-reach');
+await typeIn('mate-travel-min', '-reach / 2');
+await shot('mate-expression');
+await typeIn('mate-travel-max', 'nothing + 1');
+check('one that can’t be worked out goes back to what it was', (await page.$eval('[data-testid=mate-travel-max]', (e) => e.value)) === '5');
+await click('[data-testid=mate-ok]');
+m = await mateNow();
+check('a limit typed as an expression is kept', m.limits.travel[0] === '-reach / 2' && m.limits_now.travel[0] === -6, JSON.stringify(m));
+await does('mate_set', { id: slide, limits: { travel: ['-reach', 5] } });
+const home = all.positions.find((p) => p.name === 'Home').id;
+await page.evaluate((id) => window.schmishape.assembly.editExtra('position', id), home);
+await settle(300);
+await typeIn(`position-${slide}.travel`, '-reach / 4');
+await shot('position-dialog');
+check('a position’s joint can be typed, and the parts show it', near((await page.evaluate((id) => window.schmishape.assembly.jointValues().get(id).travel, slide)), -3));
+await click('[data-testid=extra-ok]');
+check('and it’s kept', (await show()).positions.find((p) => p.name === 'Home').joints[0].travel === '-reach / 4');
+await does('undo');
+check('as one step to undo', (await show()).positions.find((p) => p.name === 'Home').joints[0].travel === 0);
+await click(`[data-extra="${home}"] .row-more`);
+check('a person can delete a position', !(await show()).positions.some((p) => p.name === 'Home'));
+const gone = await call('position_delete', { name: 'Back' });
+check('and so can Claude', gone.ok && gone.json.deleted?.length === 1 && (await show()).positions.map((p) => p.name).join() === 'Away', gone.text);
+check('one there isn’t is answered with those there are', /There are Away/.test((await call('position_delete', { name: 'Back' })).text));
+
+console.log('Patterns and replicates');
+await does('mate_set', { type: 'fastened', name: 'In its hole', first: { instance: screw, face: wall }, second: { instance: plate, face: holes[0].face } });
+const four = await call('replicate_set', { instances: [screw], at: { instance: plate, face: holes[0].face } });
+check('one mate and one call put a screw in each of four holes', four.ok && four.json.copies === 3 && (await does('assembly_check')).parts.find((p) => p.name === 'Screw').quantity === 4, four.text);
+check('each in a hole of its own', await page.evaluate(() => { const a = window.schmishape.assembly, i = a.asm().instances.find((x) => x.id === 'i3') ?? a.asm().instances[2]; return a.copies().map((c) => c.pose.p.map((v, k) => Math.round(v - i.pose.p[k])).join()).sort().join(' '); }) === ['0,24,0', '32,0,0', '32,24,0'].sort().join(' '), await page.evaluate(() => JSON.stringify(window.schmishape.assembly.copies().map((c) => c.pose.p))));
+const nowhere = await call('replicate_set', { instances: [screw], at: { instance: block, face: nose } });
+check('with no other face like it, it’s refused', !nowhere.ok && /no other face like/.test(nowhere.text), nowhere.text);
+const row = await call('pattern_set', { instances: [block], type: 'linear', axis: 'x', spacing: -25, count: 2 });
+check('it can make a pattern', row.ok && row.json.copies === 1 && row.json.changed.patterns.length === 1, row.text);
+await does('pattern_set', { id: row.json.pattern, count: 3 });
+const shown = (await show()).patterns;
+check('change it, leaving the rest', shown.find((p) => p.id === row.json.pattern).count === 3 && shown.find((p) => p.id === row.json.pattern).spacing === -25 && shown.length === 2, JSON.stringify(shown));
+await does('pattern_delete', { id: row.json.pattern });
+check('and delete it', (await show()).patterns.length === 1);
+const round = await call('pattern_set', { instances: [block], type: 'circular', axis: { instance: plate, face: holes[0].face }, count: 4 });
+check('one goes round a hole’s axis, evenly if it isn’t said', round.ok && (await show()).patterns.find((p) => p.type === 'circular').degrees === 90 && (await show()).patterns.find((p) => p.type === 'circular').axis.face === holes[0].face, round.text);
+await does('undo');
+
+console.log('What is selected');
+await page.evaluate(() => window.schmishape.assembly.selectInstances([]));
+const grouped = await call('group_add', { instances: [plate, screw] });
+let lit = await page.evaluate(() => window.schmishape.selection().faces.length);
+check('a group Claude makes leaves nothing lit in the view', grouped.ok && lit === 0 && !(await does('selection')).instances.length, `${lit} faces lit`);
+await page.evaluate((id) => window.schmishape.assembly.selectGroup(id), grouped.json.group);
+lit = await page.evaluate(() => window.schmishape.selection().faces.length);
+const sel = await does('selection');
+check('one the person selects is lit, and selection says so', lit > 0 && sel.group?.id === grouped.json.group && sel.group.instances.join() === [plate, screw].join(), JSON.stringify(sel));
+await does('undo');
+
+console.log('Over a travel');
+const poses = () => page.evaluate(() => JSON.stringify(window.schmishape.assembly.asm().instances.map((i) => i.pose)));
+await does('joints_set', { joints: [{ mate: slide, travel: -3 }] });
+const was = await poses(), steps = await page.evaluate(() => window.schmishape.assembly.asmCanUndo());
+const way = await call('assembly_check', { joint: slide, steps: 18 });
+const hit = way.json?.run_into_each_other?.[0];
+check('from limit to limit it finds where the block runs into the post', way.ok && way.json.run_into_each_other.length === 1 && near(hit.worst_mm3, 5 * 20 * 16) && hit.worst_at.joints[0].travel === 5 && hit.at_places === 5, way.text);
+const above = way.json.closest_otherwise.find((c) => /Plate/.test(c.a + c.b) && /Block/.test(c.a + c.b));
+check('and that nothing moved for it', (await poses()) === was && steps);
+const free = await call('assembly_check', { joint: 'Slide', from: '-reach', to: -1, steps: 12 });
+const least = free.json?.closest_otherwise?.[0];
+check('short of it there’s nothing, and the gap is what it is', free.ok && !free.json.run_into_each_other.length && near(least.gap_mm, 1, 2e-3) && least.off_by_up_to < 1e-3 && least.at.joints[0].travel === -1, free.text);
+check('a pair that clashes isn’t given a gap', !above, JSON.stringify(above));
+const between = await call('assembly_check', { from: 'Away', to: 'Away' });
+check('between positions it takes two that are there', between.ok && !(await call('assembly_check', { from: 'Away', to: 'Nowhere' })).ok, between.text);
+await does('joints_set', { joints: [{ mate: slide, travel: 4 }] });
+await does('position_save', { name: 'Into it' });
+const two = await call('assembly_check', { from: 'Away', to: 'Into it', steps: 17 });
+check('and finds what is on the way from one to the other', two.ok && near(two.json.run_into_each_other[0]?.worst_mm3, 4 * 20 * 16) && near(two.json.run_into_each_other[0].worst_at.joints[0].travel, 4), two.text);
+check('past a limit is refused', /past that/.test((await call('assembly_check', { joint: slide, from: -40, to: 0 })).text));
+
+await t.command('asm.interference');
+await page.waitForSelector('[data-testid=travel-check]');
+await typeIn('travel-places', '18');
+await click('[data-testid=travel-check]');
+await page.waitForSelector('[data-testid=travel-clashes]', { timeout: 60000 });
+const found = await page.$eval('[data-testid=travel-clashes]', (e) => e.innerText.replace(/\s+/g, ' '));
+check('a person finds the same in the panel', /Block/.test(found) && /1,?600 mm³/.test(found) && /at 5 mm/.test(found), found);
+await shot('travel');
+await click('[data-testid=travel-clashes] .report-pair');
+check('and a click takes the parts to the worst place', near((await mateNow()).now.travel, 5) && (await does('selection')).instances.length === 2);
+await shot('travel-worst');
+await does('undo');
+check('which one undo takes back', near((await mateNow()).now.travel, 4));
+// Stopped while the kernel is at it, it keeps what it had.
+await page.evaluate(() => { const e = window.schmishape.engine, ask = Object.getPrototypeOf(e).assembly; e.assembly = async function (x) { await new Promise((r) => setTimeout(r, 400)); return ask.call(this, x); }; });
+await typeIn('travel-places', '200');
+await page.$eval('[data-testid=travel-check]', (e) => e.click());
+await page.waitForSelector('[data-testid=travel-stop]');
+await t.wait(1500);
+await page.$eval('[data-testid=travel-stop]', (e) => e.click());
+await page.waitForSelector('[data-testid=travel-found]', { timeout: 60000 });
+const stopped = await page.$eval('[data-testid=travel-found]', (e) => e.innerText);
+check('it can be stopped, and says how far it got', /stopped after \d+ of 200 places/.test(stopped), stopped.slice(0, 120));
+await page.evaluate(() => { delete window.schmishape.engine.assembly; });
+
+child.stdin.end();
+await t.done();
