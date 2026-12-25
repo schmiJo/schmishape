@@ -8,6 +8,7 @@
         "part_colors": "A color for each part named, {\"f20\": \"#c04020\"}, by its body's name. The others keep their tints. Not together with colors."
       }
     },
+    "curves": "## Curves by a formula\n\nA `constrained_sketch` can hold a curve by a formula, such as an involute, and follow variables: as a spline whose four control points have dimensions, which take expressions. The plain `sketch` type takes expressions as coordinates, but the person can't open one.\n\nFor P(t) from t0 to t1, with h = (t1 - t0) / 3, the control points are P(t0), P(t0) + h P'(t0), P(t1) - h P'(t1) and P(t1). Over 45 degrees of a turn it's off by about a thousandth of the radius, and over half that by 16 times less, so join several, with coincident ends, for more.\n\n- The spline's `points` are numbers near there: `{\"id\": 1, \"type\": \"spline\", \"points\": [[10.4, 0.1], [11, 0.4], [12, 1.5], [13.8, 3]]}`.\n- Each has two dimensions: `{\"id\": 1, \"type\": \"horizontal_distance\", \"a\": \"origin\", \"b\": \"1.p0\", \"value\": \"r * cos(20)\"}` and a `vertical_distance`, on to `1.p3`.\n- sin and cos take degrees, but P' is by t in radians: for an angle u in radians, write `cos(u * 180 / pi)`.\n- Other entities join its ends by `coincident`, with `1.start` and `1.end`.",
     "guide": "## In this app\n\n- **A sketch on a part's face:** `\"plane\": {\"on_plane\": \"f4:start\"}` takes the face's own outward normal, origin and x, so an extrude grows out of the part, and one with `\"opposite\": true` goes into it. `{\"on_face\": \"f4:start\"}` lies in the face's plane too, but its normal is on the side its own `\"z\"` points to, up by default, so into the part on an underside, and an upright face should be given `\"z\"`. planes_list has each sketch's `normal`, `x` and `y`.\n- **A hole's `size`** is a name such as `\"M4\"`, with no expression inside it: `\"M{d}\"` is refused. If the section Holes has `\"size\": {\"metric\": ...}`, that takes an expression, for a size that follows a variable. A hole's `diameter` can always be an expression, without a size or beside one, but a tapped hole needs a size.\n- **A feature that can't be built** is still added, marked as failed with the reason, and those after it aren't built. Put it right with feature_edit, or undo, rather than adding another.",
     "notes": {
       "feature_add": "To draw on a part's face, use \"plane\": {\"on_plane\": \"f4:start\"}, which takes the face's own outward normal, origin and x. With on_face the normal is on the side its own \"z\" points to, up by default, so into the part on an underside. A hole's size is a name like \"M4\", with no expression inside it: see Holes in format_guide. A feature that can't be built is added all the same, as failed: put it right with feature_edit or undo.",
@@ -74,7 +75,7 @@
     },
     {
       "name": "look",
-      "description": "A picture of the open Part Studio, assembly or drawing as the app shows it, with part colors. It can cut the model open with a section, fit in only some of the parts, and draw in more detail with a size. The person's own view, section and selection stay as they are. For a Part Studio, render can also label faces and pick things out.",
+      "description": "A picture of the open Part Studio, assembly or drawing as the app shows it, with part colors. It can cut the model open with a section, fit in only some of the parts, and draw in more detail with a size. What's selected is marked amber, as they see it. The person's own view, section and selection stay as they are. For a Part Studio, render can also label faces and pick things out.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -122,6 +123,16 @@
         },
         "required": ["values"]
       }
+    },
+    {
+      "name": "version_save",
+      "description": "Keeps the whole document as it is now as a version, by name, as Create version in the app's Versions panel does. The person can go back to it there. Good before a change that reaches far, and diff then says what the change did.",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "V1, V2 and so on, if left out." }, "description": { "type": "string" } } }
+    },
+    {
+      "name": "diff",
+      "description": "What's different between a version and now, or between two versions, as a list. Without from, it lists the versions there are. Each change is [then, now], with null for what isn't there. It has the tabs, the shared variables, and by tab: a Part Studio's variables, features, part looks, and its parts' volumes and sizes; an assembly's instances, where they are, mates, relations, patterns, named positions and exploded views; and what was edited in a drawing and what its dimensions measure. breaks is what can't be built or can't hold now and could before. Nothing changes.",
+      "inputSchema": { "type": "object", "properties": { "from": { "type": "string", "description": "The earlier version's name." }, "to": { "type": "string", "description": "The later version's name. The document as it is now, if left out." } } }
     },
     {
       "name": "batch",

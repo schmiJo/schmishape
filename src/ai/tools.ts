@@ -17,16 +17,17 @@ import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, undo } from '../store/doc';
+import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, tidyNote, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, tabsSettled, type Tab } from '../store/tabs';
 import { glProblem, hiddenParts, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
 import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
-import { documentFile } from '../store/versions';
+import { createVersion, documentFile, loadVersions, versionEntries, versions } from '../store/versions';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatFromBasis, quatRotate, type V3 } from '../viewport/math';
 import { runBatch, wrongSteps } from './batch';
+import { difference } from './diff';
 import defs from './tools.json';
 import { madeFrom, whatIf } from './whatif';
 
@@ -527,7 +528,7 @@ const BASICS = ['The CoreShape document format', 'Dimensions', 'Names', 'Feature
 const NOT_HERE = ['Projects and assemblies', 'Drawings', 'Rules a reader enforces'];
 let guide: { title: string; text: string }[] | null = null;
 async function formatGuide(section?: string) {
-  guide ??= (await serial(() => engine.call('format_guide'))).text.split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title));
+  guide ??= (await serial(() => engine.call('format_guide'))).text.split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves });
   const others = guide.filter((x) => !BASICS.includes(x.title)).map((x) => x.title);
   if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${others.join(', ')}.`;
   const found = guide.find((x) => x.title.toLowerCase() === section.trim().toLowerCase()) ?? guide.find((x) => x.title.toLowerCase().includes(section.trim().toLowerCase()));
@@ -817,6 +818,25 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (of && of.kind !== 'part-studio') throw new Refused(`${of.name} is ${KINDS[of.kind]}. Only a Part Studio has variables of its own.`);
       return say(await whatIf(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, numberOr(String(v))])), of));
     }
+    case 'version_save': {
+      await loadVersions();
+      const name = String(a.name ?? '').trim();
+      if (name && versions().some((v) => v.name === name)) throw new Refused(`There's a version ${name} already.`);
+      return say({ version: (await createVersion(name, String(a.description ?? ''))).name });
+    }
+    case 'diff': {
+      await loadVersions();
+      const told = versions().map((v) => ({ name: v.name, created: new Date(v.created).toLocaleString('sv-SE'), ...(v.description ? { description: v.description } : {}), ...(v.auto ? { kept_by_the_app: true } : {}) }));
+      if (a.from === undefined) return say({ versions: told, ...(told.length ? {} : { none: 'version_save keeps one.' }) });
+      // The newest first, as the app names those it keeps itself alike.
+      const of = (ref: unknown) => {
+        const v = versions().find((x) => x.name === ref) ?? versions().find((x) => x.name.toLowerCase() === String(ref).toLowerCase());
+        if (!v) throw new Refused(`There's no version ${ref}. ${told.length ? `They are ${told.map((x) => x.name).join(', ')}.` : 'There are none yet.'}`);
+        return v;
+      };
+      const from = of(a.from), to = a.to === undefined ? null : of(a.to);
+      return say({ from: from.name, to: to?.name ?? 'now', ...(await difference(await versionEntries(from.id), await versionEntries(to?.id))) });
+    }
     case 'batch': {
       const why = wrongSteps(a, (tool) => [...defs.kernel.read, ...defs.kernel.change, ...defs.app.map((t) => t.name)].includes(tool));
       if (why) throw new Refused(`${why} Nothing was done.`);
@@ -928,7 +948,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 interface Schema { type?: string | string[]; properties?: Record<string, Schema>; items?: Schema; $ref?: string; $defs?: Record<string, Schema> }
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
@@ -987,7 +1007,7 @@ function deedOf(name: string, a: any): string {
  * A change's answer: what was done, what's wrong, and the parts it left. The kernel's own lists every step of the history
  * each time, which features_list gives when it's wanted. `before` is the notes there were, which aren't said again.
  */
-function changed(r: ToolResult, did: string, before: string[]): Answer {
+function changed(r: ToolResult, did: string, before: string[], also: string[] = []): Answer {
   const said = r.content.map((c) => c.text ?? '');
   const summary = said.map((x) => { try { return JSON.parse(x); } catch { return null; } }).find((v) => Array.isArray(v?.features));
   if (!summary) return { content: r.content };
@@ -995,7 +1015,7 @@ function changed(r: ToolResult, did: string, before: string[]): Answer {
   const { solid } = summary;
   // The kernel leaves the built part as it was before the first feature that failed.
   const waiting = summary.features.filter((s: any) => s.state === 'blocked').length;
-  const notes = (summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n));
+  const notes = [...(summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n)).map(tidyNote), ...also];
   return say([...words, did, JSON.stringify({
     ...(summary.failed ? { failed: summary.failed } : {}),
     ...(waiting ? { not_built_after_it: waiting } : {}),
@@ -1073,7 +1093,8 @@ export async function runTool(name: string, args: any): Promise<Answer> {
     if (changes) {
       if (name === 'feature_add') given.position ??= insertPosition();
       const did = deedOf(name, given), notes = [...doc.notes];
-      const answer = changed(await commit(name, given), did, notes);
+      const also = name === 'feature_add' && given.feature?.type === 'sketch' ? ['the person can see this sketch in the app but not open it, as it\'s of the plain sketch type. A constrained_sketch can be opened, and can hold a curve by a formula too: see Curves by a formula in format_guide'] : [];
+      const answer = changed(await commit(name, given), did, notes, also);
       showNew(before);
       return answer;
     }

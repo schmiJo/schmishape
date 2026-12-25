@@ -6,7 +6,7 @@ import { layOut, modelOfParts, movedCircles } from '../drawing/follow';
 import { readSheet } from '../drawing/sheet';
 import { parseDrawing, type DrawingData } from '../drawing/store';
 import { Engine, EngineCrash, heavyText } from '../engine/client';
-import { storage, tidyError } from '../store/doc';
+import { storage, tidyError, tidyNote } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { applied, assemblies as usingAssemblies, copiesIn, evaluate, shared, sharedByName, upToDate, type Shared, type SharedOp, type Value } from '../store/variables';
 
@@ -15,7 +15,7 @@ import { applied, assemblies as usingAssemblies, copiesIn, evaluate, shared, sha
  * engine of their own, and assemblies and drawings are worked out from those. Nothing in the document is touched.
  */
 
-const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
+export const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
 const assemblyOf = (t: Tab) => parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
 const drawingOf = (t: Tab) => parseDrawing(storage.get(`schmishape.drawing.${t.id}`));
@@ -28,7 +28,7 @@ export function madeFrom(studios: Set<string>, also = new Set<string>()): Tab[] 
   return [...assemblies, ...ofKind('drawing').filter((t) => sources.has(drawingOf(t)?.source.tab ?? ''))];
 }
 
-interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts }
+export interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts }
 async function build(e: Engine, text: string): Promise<Built> {
   const opened = await e.call('document_open', { text });
   if (!opened.ok) throw new Error(tidyError(opened.text));
@@ -44,12 +44,12 @@ async function build(e: Engine, text: string): Promise<Built> {
   };
 }
 
-function compareStudio(t: Tab, was: Built, now: Built) {
+export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
   const label = (b: Built, body: string) => b.studio.parts.find((p) => p.kernel === body)?.label ?? body;
   const breaks = [...now.failed].filter(([id]) => !was.failed.has(id)).map(([id, f]) => ({ feature: `f${id} ${f.name}`, why: f.why }));
   const mended = [...was.failed].filter(([id]) => !now.failed.has(id) && !now.blocked).map(([id, f]) => `f${id} ${f.name}`);
   const still = [...now.failed].filter(([id]) => was.failed.has(id)).map(([id, f]) => `f${id} ${f.name}`);
-  const notes = now.notes.filter((n) => !was.notes.includes(n));
+  const notes = now.notes.filter((n) => !was.notes.includes(n)).map(tidyNote);
   const changes: object[] = [], unchanged: string[] = [];
   // A failure leaves the parts as they were before it, which says nothing about how they'd be.
   const whole = !now.failed.size && !was.failed.size;
@@ -118,7 +118,7 @@ function drawingStays(t: Tab, d: DrawingData, stays: string[]) {
   for (const v of d.drawing.views) if (v.type === 'section' && Array.isArray(v.point) && v.point.every((x) => typeof x === 'number')) stays.push(`${t.name}, section ${v.letter ?? v.id}: cuts at ${JSON.stringify(v.point.map(r3))}`);
   for (const x of d.drawing.dimensions) if (typeof x.text === 'string' && !x.text.includes('<>')) stays.push(`${t.name}, dimension ${x.id}: its text “${x.text}”`);
 }
-type Drawn = Awaited<ReturnType<typeof drawn>>;
+export type Drawn = Awaited<ReturnType<typeof drawn>>;
 /** How a drawing of the Part Studio an engine has open and built comes out. */
 async function drawn(e: Engine, d: DrawingData, parts: StudioParts) {
   const model = modelOfParts(parts, d.source.body ?? null);
@@ -135,7 +135,7 @@ async function drawn(e: Engine, d: DrawingData, parts: StudioParts) {
   }
   return { notes, values: new Map([...laid.states].map(([id, s]) => [id, s.value])), views: laid.views };
 }
-function compareDrawing(t: Tab, d: DrawingData, a: Drawn, b: Drawn) {
+export function compareDrawing(t: Pick<Tab, 'name'>, d: DrawingData, a: Drawn, b: Drawn) {
   const breaks = b.error && !a.error ? [b.error] : b.notes.filter((n) => !a.notes.includes(n));
   const dimensions = [...b.values].filter(([id, v]) => v !== undefined && a.values.get(id) !== undefined && JSON.stringify(v) !== JSON.stringify(a.values.get(id))).map(([id, v]) => ({ id, value: [a.values.get(id), v] }));
   const kept = [...b.values].filter(([id, v]) => v !== undefined && JSON.stringify(v) === JSON.stringify(a.values.get(id))).map(([id]) => id);
@@ -148,7 +148,7 @@ function compareDrawing(t: Tab, d: DrawingData, a: Drawn, b: Drawn) {
 }
 
 /** A Part Studio built, and its drawings by what they say, or why one couldn't be drawn. */
-interface Seen { text: string; built: Built; drawn: Map<string, Drawn | string> }
+export interface Seen { text: string; built: Built; drawn: Map<string, Drawn | string> }
 /** How each Part Studio is now, which stays the same from one question to the next until it's changed. */
 const asItIs = new Map<string, Seen>();
 
@@ -188,6 +188,22 @@ async function buildAll(jobs: { text: string; drawings: DrawingData[]; done: (r:
       e.dispose();
     }
   }));
+}
+
+/** Builds each Part Studio as it is on two sides, but for what's known already. */
+export async function seeBoth(list: { id: string; sides: { text: string; drawings: DrawingData[] }[] }[]) {
+  const jobs: Parameters<typeof buildAll>[0] = [], results = new Map<string, (Seen | Error)[]>();
+  for (const id of asItIs.keys()) if (!tabById(id)) asItIs.delete(id);
+  for (const { id, sides } of list) {
+    const got: (Seen | Error)[] = [], known = asItIs.get(id), here = tabById(id) && tabDocumentText(id);
+    results.set(id, got);
+    for (const [n, { text, drawings }] of sides.entries()) {
+      if (known?.text === text && drawings.every((d) => known.drawn.has(JSON.stringify(d)))) got[n] = known;
+      else jobs.push({ text, drawings, done: (r) => { got[n] = r; if (text === here && !(r instanceof Error)) asItIs.set(id, r); } });
+    }
+  }
+  await buildAll(jobs);
+  return results;
 }
 
 /** `of` is the Part Studio whose own variables may be meant, if there is one. An error is something wrong with what was asked. */
@@ -235,17 +251,10 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     for (const f of goal.features ?? []) if (f.type === 'hole' && typeof f.size === 'string' && !f.suppressed) stays.push(`${t.name}, f${f.id} ${f.name}: size ${f.size}`);
     found.push({ t, before, after });
   }
-  const jobs: Parameters<typeof buildAll>[0] = [], results = new Map<string, (Seen | Error)[]>();
-  for (const id of asItIs.keys()) if (!tabById(id)) asItIs.delete(id);
-  for (const { t, before, after } of found.filter((x) => !x.wrong)) {
+  const results = await seeBoth(found.filter((x) => !x.wrong).map(({ t, before, after }) => {
     const drawings = ofKind('drawing').flatMap((x) => { const d = drawingOf(x); return d?.source.tab === t.id ? [d] : []; });
-    const got: (Seen | Error)[] = [], known = asItIs.get(t.id);
-    results.set(t.id, got);
-    if (known?.text === before && drawings.every((d) => known.drawn.has(JSON.stringify(d)))) got[0] = known;
-    else jobs.push({ text: before, drawings, done: (r) => { got[0] = r; if (!(r instanceof Error)) asItIs.set(t.id, r); } });
-    jobs.push({ text: after, drawings, done: (r) => { got[1] = r; } });
-  }
-  await buildAll(jobs);
+    return { id: t.id, sides: [{ text: before, drawings }, { text: after, drawings }] };
+  }));
   for (const { t, wrong } of found) {
     const [a, b] = results.get(t.id) ?? [], failed = [a, b].find((x) => x instanceof Error) as Error | undefined;
     if (wrong || failed) {

@@ -222,7 +222,7 @@ function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
 
 interface GpuLines { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; count: number; states: StateTex }
 interface GpuMesh { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; indexCount: number; lines: GpuLines; faceStates: StateTex; faceColors: ColorTex; data: MeshData; /** Each part's triangles, once a section view wants them apart. */ parts?: PartRange[]; cut?: Cut }
-interface PartRange { start: number; count: number; face: number; sheet: boolean }
+interface PartRange { start: number; count: number; face: number; faces: number[]; sheet: boolean }
 /** Where a section plane goes through a mesh: the parts it cuts, and the outlines it makes. */
 interface Cut { of: string; parts: PartRange[]; lines: GpuLines | null }
 interface GpuRegions { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; count: number; states: StateTex }
@@ -699,7 +699,7 @@ export class Renderer {
     m.parts = triangles.map((list, i) => {
       const start = at;
       for (const t of list) for (let k = 0; k < 3; k++) sorted[at++] = data.indices[t + k];
-      return { start, count: at - start, face: data.parts[i].faces[0] ?? 0, sheet: data.parts[i].sheet };
+      return { start, count: at - start, face: data.parts[i].faces[0] ?? 0, faces: data.parts[i].faces, sheet: data.parts[i].sheet };
     });
     m.data = { ...data, indices: sorted };
     gl.bindVertexArray(m.vao);
@@ -778,10 +778,12 @@ export class Renderer {
       gl.stencilFunc(gl.NOTEQUAL, 0, 255);
       gl.stencilOp(gl.ZERO, gl.ZERO, gl.ZERO);
       const own = this.colors.main.get(r.face);
+      // A part selected whole is marked, as in the rest of the view, and one with only a face selected isn't.
+      const marked = r.faces.every((f) => m.faceStates.data[f] >= 2);
       const base = own ? own.map((x) => x * 0.8) : [0.62, 0.66, 0.69];
       gl.useProgram(this.fill.p);
       gl.uniformMatrix4fv(this.fill.u.uVP, false, vp);
-      gl.uniform4fv(this.fill.u.uColor, [...(state >= 2 ? base.map((x, i) => x * 0.7 + MARK_RGBA[i] * 0.3) : base), 1]);
+      gl.uniform4fv(this.fill.u.uColor, [...(marked ? base.map((x, i) => x * 0.7 + MARK_RGBA[i] * 0.3) : base), 1]);
       gl.bindVertexArray(this.fillVao);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }

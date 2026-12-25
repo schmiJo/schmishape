@@ -35,7 +35,7 @@ async function kernelTools() {
   });
 }
 let listed = null;
-const tools = () => (listed ??= kernelTools().then((k) => [...defs.app, ...k].map((t) => ({ ...t, annotations: { readOnlyHint: defs.kernel.read.includes(t.name) || /_list$|_show$|_guide$|^selection$|^look$|_check$|^what_if$/.test(t.name) } }))));
+const tools = () => (listed ??= kernelTools().then((k) => [...defs.app, ...k].map((t) => ({ ...t, annotations: { readOnlyHint: defs.kernel.read.includes(t.name) || /_list$|_show$|_guide$|^selection$|^look$|_check$|^what_if$|^diff$/.test(t.name) } }))));
 
 // The app's end
 
