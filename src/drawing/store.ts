@@ -20,8 +20,13 @@ import type { PlacedView, V2 } from './place';
 export type ViewType = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right' | 'iso' | 'section' | 'detail' | 'auxiliary';
 /** The views added by their name alone. */
 export type PlainView = Exclude<ViewType, 'section' | 'detail' | 'auxiliary'>;
-/** A point: a place, or a sketch's point or a part's corner by the faces that meet there, which follow the model. */
-export type Spot = V3 | { sketch: number; point: string } | { faces: string[]; near?: V3 };
+/** Which of an assembly's instances something named is on. */
+export type OnInstance = string | number | (string | number)[];
+/**
+ * A point: a place, or what follows the model: a sketch's point, a part's corner by the faces that meet there, or a whole
+ * face, by its key, or edge, by its selection: a round one's middle or a flat one's line.
+ */
+export type Spot = V3 | { sketch: number; point: string; instance?: OnInstance } | { faces: string[]; near?: V3; instance?: OnInstance } | { face: string; instance?: OnInstance } | { edge: unknown; instance?: OnInstance };
 /** A stretch of a view left out, between two model points as the view shows them. */
 export interface ViewBreak { along: 'horizontal' | 'vertical'; from: V3; to: V3 }
 export interface DrawingView {
@@ -188,6 +193,10 @@ async function titleFill(d: DrawingData): Promise<KernelDrawing['title']> {
   return out;
 }
 
+let faces: Promise<boolean> | null = null;
+/** Whether the engine takes a face or an edge as a dimension's point: its guide says so where it does, from 2026-12-25 on. */
+const namesFaces = () => (faces ??= engine.call('format_guide').then((r) => /"face":/.test(/^## Drawings$[^]*?(?=^## |$(?![^]))/m.exec(r.text)?.[0] ?? ''), () => { faces = null; return false; }));
+
 let generation = 0;
 /** The dimensions the sheet on show marks as measuring another circle, for its files to say the same. */
 let lastMoved = new Map<number, string>();
@@ -216,6 +225,8 @@ export async function redraw() {
       if (!r.ok) throw new Error(r.error);
       svg = readNumbers(r.data, laid);
     }
+    // What the kernel has to say of a dimension it did draw.
+    for (const w of r.warnings ?? []) { const s = laid.states.get(w.dimension); if (s && !s.why) s.why = w.text; }
     for (const n of r.notes) {
       const [, id, why] = /^dimension (\d+): (.*)/s.exec(n) ?? [], s = laid.states.get(Number(id));
       if (s) Object.assign(s, { off: true, why });
@@ -412,7 +423,7 @@ export async function addDimension(dim: Omit<DrawingDim, 'id'>) {
   if (!now) return;
   let id = 0, tied: DrawingDim;
   try {
-    tied = tieDimension({ ...dim, id }, now.drawing.views, await modelOf(now.source).catch(() => null));
+    tied = tieDimension({ ...dim, id }, now.drawing.views, await modelOf(now.source).catch(() => null), await namesFaces());
   } catch (e) {
     toast(`That dimension can't be drawn: ${(e as Error).message.replace(/^\.\S+: /, '')}.`, 'error');
     return false;
@@ -428,12 +439,12 @@ export async function addDimension(dim: Omit<DrawingDim, 'id'>) {
  */
 export async function tieDimensions(dims: DrawingDim[], views: DrawingView[]): Promise<{ dims: DrawingDim[]; made: number[] }> {
   const now = drawingData()!, made: number[] = [];
-  const model = dims.length ? await modelOf(now.source).catch(() => null) : null;
+  const model = dims.length ? await modelOf(now.source).catch(() => null) : null, named = !!model && await namesFaces();
   const out = dims.map((d, i) => {
     const was = now.drawing.dimensions.find((x) => x.id === d.id && measuresSame(x, d));
     if (was) return { ...d, ...(was.made ? { made: was.made } : {}) };
     made.push(d.id);
-    try { return tieDimension(d, views, model); } catch (e) { throw new Error(`dimensions[${i}]${(e as Error).message}`); }
+    try { return tieDimension(d, views, model, named); } catch (e) { throw new Error(`dimensions[${i}]${(e as Error).message}`); }
   });
   return { dims: out, made };
 }

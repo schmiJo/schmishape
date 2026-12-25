@@ -42,7 +42,7 @@ export interface MeshData {
 
 /** A drawing as the engine writes it: SVG or DXF text, or a PDF's or PNG's bytes in base64. */
 export type DrawingResult =
-  | { ok: true; data: string; scale: string; width: number; height: number; notes: string[]; /** Where each view went. An engine from before it was passed on has none. */ views?: PlacedView[] }
+  | { ok: true; data: string; scale: string; width: number; height: number; notes: string[]; /** Said of dimensions that are drawn. */ warnings?: { dimension: number; text: string }[]; /** Where each view went. An engine from before it was passed on has none. */ views?: PlacedView[] }
   | { ok: false; error: string };
 
 export interface AssemblyResult {

@@ -10,12 +10,18 @@ const thing = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 
 const whole = (x: unknown) => number(x) && Number.isInteger(x) && x > 0;
 const said = (x: unknown) => (x === undefined ? 'missing' : (JSON.stringify(x) ?? String(x)).slice(0, 80));
 
-const POINT = '[x, y, z], a corner {"faces": ["f1:end", ...], "near": [x, y, z]}, or a sketch\'s point {"sketch": 2, "point": "1"}';
+const POINT = '[x, y, z], a corner {"faces": ["f1:end", ...], "near": [x, y, z]}, a sketch\'s point {"sketch": 2, "point": "1"}, a face {"face": "f3:side.1"}, or an edge {"edge": its select from edges_list}';
+/** Fields that only take a point, as a chamfer's do, and an angle's where it has a corner. */
+const onlyPoints = (d: Record<string, unknown>, key: string) => d.type === 'chamfer' || (d.type === 'angle' && (d.vertex !== undefined || key !== 'a' && key !== 'b' || d[`${key}2`] !== undefined));
+const instance = (x: unknown): boolean => (Array.isArray(x) ? x.length > 0 && x.every((y) => !Array.isArray(y) && instance(y)) : whole(x) || (typeof x === 'string' && !!x));
 /** What's wrong with a point, or nothing. */
 function wrongSpot(s: unknown): string | null {
   if (Array.isArray(s)) return place(s) ? null : 'a place is three numbers, [x, y, z]';
   if (!thing(s)) return `a point is ${POINT}`;
-  const keys = Object.keys(s);
+  if (s.instance !== undefined && !instance(s.instance)) return 'an "instance" is the id of one of the assembly\'s, or a list of them';
+  const keys = Object.keys(s).filter((k) => k !== 'instance');
+  if ('face' in s) return typeof s.face === 'string' && s.face && keys.length === 1 ? null : 'a face is {"face": its key in quotes, like "f3:side.1"}';
+  if ('edge' in s) return thing(s.edge) && keys.length === 1 ? null : 'an edge is {"edge": its select from edges_list}';
   if ('faces' in s) {
     if (!Array.isArray(s.faces) || !s.faces.length || !s.faces.every((f) => typeof f === 'string' && f)) return 'a corner\'s "faces" is a list of face names';
     if (s.near !== undefined && !place(s.near)) return 'a corner\'s "near" is three numbers, [x, y, z]';
@@ -62,6 +68,7 @@ export function wrongView(v: unknown, views: unknown[]): string | null {
   return null;
 }
 
+const namesOne = (s: unknown) => thing(s) && ('face' in s || 'edge' in s);
 /** The points each kind of dimension takes, and which of them it can do without. */
 const SPOTS: Record<DrawingDim['type'], { need: string[]; may?: string[] }> = {
   distance: { need: ['a', 'b'] },
@@ -87,8 +94,9 @@ export function wrongDimension(d: unknown, views: unknown[]): string | null {
     if (d[k] === undefined && may.includes(k)) continue;
     const why = wrongSpot(d[k]);
     if (why) return `.${k} is ${said(d[k])}, and ${why}`;
+    if (d[k] !== undefined && namesOne(d[k]) && onlyPoints(d, k)) return `.${k} is ${said(d[k])}, and has to be a point there, not a face or an edge`;
   }
-  if (type === 'angle' && d.vertex === undefined && (d.a2 === undefined || d.b2 === undefined)) return '.vertex is missing. An angle has "vertex", "a" and "b", or its two lines as "a", "a2" and "b", "b2"';
+  if (type === 'angle' && d.vertex === undefined && ['a', 'b'].some((k) => d[`${k}2`] === undefined && !namesOne(d[k]))) return '.vertex is missing. An angle has "vertex", "a" and "b", or its two lines as "a", "a2" and "b", "b2", or each as a face or an edge';
   if (type === 'ordinate') {
     if (!Array.isArray(d.points) || !d.points.length) return `.points is ${said(d.points)}, and has to be a list of points`;
     for (const [i, p] of d.points.entries()) { const why = wrongSpot(p); if (why) return `.points[${i}] is ${said(p)}, and ${why}`; }

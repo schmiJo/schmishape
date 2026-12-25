@@ -10,7 +10,7 @@ import type { DrawingDim, DrawingSource, DrawingView, KernelDrawing, Spot } from
 
 /**
  * What ties a drawing's dimensions to the model. When one is made, each of its points is tied to what's there, a corner or a
- * sketch's point. What can't be tied is remembered by what it was on, and each time the drawing is laid out it's looked at
+ * sketch's point, or where the engine takes them, a face or an edge. What can't be tied is remembered by what it was on, and each time the drawing is laid out it's looked at
  * again, so a number that may be out of date is marked.
  */
 
@@ -19,7 +19,7 @@ const SPOT_KEYS = ['a', 'b', 'a2', 'b2', 'vertex', 'edge', 'origin', 'near'] as 
 const SAME = 0.006;
 
 interface Piece { mesh: PartMesh; id: string; out: (p: V3) => V3; turn: (d: V3) => V3; back: (p: V3) => V3 }
-interface Circle { center: V3; radius: number; axis: V3; faces: string[] }
+interface Circle { center: V3; radius: number; axis: V3; faces: string[]; spot: Spot }
 interface Corner { at: V3; faces: string[]; near: boolean }
 interface SketchPoint { at: V3; normal: V3; spot: { sketch: number; point: string } }
 export interface Model {
@@ -56,6 +56,12 @@ function toTriangle(p: V3, a: V3, b: V3, c: V3) {
   return within && length(n) ? Math.abs(dot(sub(p, a), n)) : Math.min(toSegment(p, a, b), toSegment(p, b, c), toSegment(p, c, a));
 }
 
+/** What to call a circle by: the cylinder it's on the end of, which has its size, or else its edge. */
+function roundSpot(m: PartMesh, e: PartMesh['edges'][number]): Spot {
+  const sides = e.name.split('|'), f = m.faces.find((x) => x?.surface === 'cylinder' && sides.includes(x.name) && Math.abs((x.radius ?? 0) - e.radius!) < 1e-4 && !!x.axis && offLine(e.center!, x.axis.point, x.axis.direction) < 1e-4);
+  return f ? { face: f.key } : { edge: e.select };
+}
+
 function readPiece(piece: Piece, model: Model) {
   const { mesh, out, turn } = piece;
   const seen = new Set<string>();
@@ -78,7 +84,7 @@ function readPiece(piece: Piece, model: Model) {
       axis = points.map((p) => cross(sub(points[0], c), sub(p, c))).reduce((a, b) => (length(b) > length(a) ? b : a), axis);
     }
     if (!length(axis)) return;
-    model.circles.push({ center: out(c), radius: e.radius, axis: normalize(turn(axis)), faces: e.name.split('|') });
+    model.circles.push({ center: out(c), radius: e.radius, axis: normalize(turn(axis)), faces: e.name.split('|'), spot: roundSpot(mesh, e) });
   });
 }
 
@@ -189,13 +195,40 @@ function cornersOf(m: Model, faces: string[]) {
 }
 const nearest = (list: V3[], p: V3) => list.reduce((best, q, i) => (length(sub(q, p)) < length(sub(list[best], p)) ? i : best), 0);
 
-/** Ties a point to what's there. Where it can't be, `was` says what it's on, to look for later. */
-function tie(m: Model, spot: Spot, s: Sight): { spot: Spot; was?: string } {
+/** The round thing a diameter's or radius's point is on, or none where the kernel had better say what it could mean. */
+function roundAt(d: DrawingDim, p: V3, s: Sight, m: Model): Spot | null {
+  const q = level(s, p), key = (x: Spot) => JSON.stringify(x);
+  if (s.cut) {
+    // A section has circles of its own, so only a bore's edge that the point is on counts there.
+    if (d.type === 'radius') return null;
+    const on = new Set<string>();
+    for (const { mesh } of m.pieces) {
+      for (const [i, f] of mesh.faces.entries()) {
+        if (f?.surface !== 'cylinder' || !f.axis || !f.radius || Math.abs(dot(f.axis.direction, s.frame.toward)) > 1e-9) continue;
+        const { point, direction } = f.axis, side = cross(direction, s.frame.toward), along = dot(sub(p, point), direction);
+        if (Math.abs(Math.abs(dot(sub(p, point), side)) - f.radius) > SAME) continue;
+        const ends = [Infinity, -Infinity];
+        mesh.faceIds.forEach((k, v) => { if (k !== i) return; const t = dot(sub(vertex(mesh, v), point), direction); ends[0] = Math.min(ends[0], t); ends[1] = Math.max(ends[1], t); });
+        if (along > ends[0] - SAME && along < ends[1] + SAME) on.add(f.key);
+      }
+    }
+    return on.size === 1 ? { face: [...on][0] } : null;
+  }
+  const near = facing(m, s).map((c) => { const at = level(s, c.center), away = length(sub(q, at)); return { c, away, off: Math.min(away, Math.abs(away - c.radius)) }; }).sort((a, b) => a.off - b.off);
+  const best = near.filter((x) => x.off < near[0].off + SAME).sort((a, b) => a.c.radius - b.c.radius);
+  if (!best.length) return null;
+  // Round one middle, the smallest is the hole itself. Anywhere else, two that are as near are a choice to be made.
+  const one = best.every((x) => key(x.c.spot) === key(best[0].c.spot) || (Math.abs(x.c.radius - best[0].c.radius) < 1e-4 && same(level(s, x.c.center), level(s, best[0].c.center), 1e-4)));
+  return one || best.every((x) => x.away < SAME) ? best[0].c.spot : null;
+}
+
+/** Ties a point to what's there. Where it can't be, `was` says what it's on, to look for later. `faces` is the way it's measured, or null, where whole faces will do. */
+function tie(m: Model, spot: Spot, s: Sight, faces?: V3 | null): { spot: Spot; was?: string } {
   const which = (c: { faces: string[]; near?: V3 }) => {
     const all = cornersOf(m, c.faces);
     return all.length > 1 && c.near ? { spot: c, was: `${nearest(all, c.near) + 1}/${all.length}` } : { spot: c };
   };
-  if (!Array.isArray(spot)) return 'faces' in spot ? which(spot) : { spot };
+  if (!Array.isArray(spot)) return 'faces' in spot && spot.instance === undefined ? which(spot) : { spot };
   if (m.named) {
     const corner = m.corners.filter((c) => c.faces.length && same(c.at, spot)).sort((a, b) => length(sub(a.at, spot)) - length(sub(b.at, spot)))[0];
     if (corner) return which({ faces: corner.faces, ...(corner.near || cornersOf(m, corner.faces).length > 1 ? { near: corner.at } : {}) });
@@ -207,6 +240,14 @@ function tie(m: Model, spot: Spot, s: Sight): { spot: Spot; was?: string } {
       const from = c.faces.map((f) => m.makers.get(Number(/^f(\d+)/.exec(f)?.[1])));
       const p = m.sketches.find((q) => from.includes(q.spot.sketch) && parallel(q.normal, c.axis) && offLine(q.at, c.center, c.axis) < SAME);
       if (p) return { spot: p.spot };
+    }
+    if (faces !== undefined) {
+      const c = m.circles.find((x) => same(x.center, spot) && parallel(x.axis, s.frame.toward));
+      if (c) return { spot: c.spot };
+      // A flat face square to the way it's measured is the same distance off all over.
+      const on = faces && whatsAt(m, spot).on;
+      const f = on && m.pieces.flatMap((p) => p.mesh.faces).find((x) => x?.surface === 'plane' && parallel(x.normal, faces) && on.includes(`face ${x.key}`));
+      if (f) return { spot: { face: f.key } };
     }
   }
   const { on, gap } = whatsAt(m, spot);
@@ -235,6 +276,7 @@ function nearCircle(p: V3, s: Sight, m: Model) {
 function whereIs(m: Model, spot: Spot): V3 | undefined {
   if (Array.isArray(spot)) return spot;
   if ('sketch' in spot) return m.sketches.find((p) => p.spot.sketch === spot.sketch && p.spot.point === spot.point)?.at;
+  if (!('faces' in spot) || spot.instance !== undefined) return undefined;
   const all = cornersOf(m, spot.faces);
   return all[spot.near ? nearest(all, spot.near) : 0];
 }
@@ -251,16 +293,20 @@ const withSpots = (d: DrawingDim, f: (key: string, s: Spot) => Spot): DrawingDim
 };
 
 /** A new dimension, tied to the model. Throws, starting with the field, if a point is nowhere near it. */
-export function tieDimension(d: DrawingDim, views: DrawingView[], m: Model | null): DrawingDim {
+export function tieDimension(d: DrawingDim, views: DrawingView[], m: Model | null, faces: boolean): DrawingDim {
   const s = sightOf(views.find((v) => v.id === d.view), views), { made: _, ...given } = d;
   if (!m || !s) return given;
   const at = <T>(key: string, f: () => T): T => { try { return f(); } catch (e) { throw new Error(`.${key}: ${(e as Error).message}`); } };
+  if (given.near !== undefined && !Array.isArray(given.near) && ('face' in given.near || 'edge' in given.near)) return given;
   if (given.near !== undefined) {
     // It's known by its number, which the sheet says once it's drawn.
-    return at('near', () => { const p = whereIs(m, given.near!); if (p) nearCircle(p, s, m); return { ...given, near: tie(m, given.near!, s).spot, made: {} }; });
+    return at('near', () => { const p = whereIs(m, given.near!); if (p) nearCircle(p, s, m); const round = faces && m.named && p && roundAt(given, p, s, m); return round ? { ...given, near: round } : { ...given, near: tie(m, given.near!, s).spot, made: {} }; });
   }
   const was: Record<string, string> = {};
-  const tied = withSpots(given, (key, spot) => { const t = at(key, () => tie(m, spot, s)); if (t.was) was[key] = t.was; return t.spot; });
+  // Horizontal and vertical go the same way whatever's measured, so there a face can stand for its point.
+  const along = given.along ?? (given.type === 'ordinate' ? 'horizontal' : undefined);
+  const whole = !faces || (given.type !== 'distance' && given.type !== 'ordinate') ? undefined : along === 'horizontal' ? s.frame.right : along === 'vertical' ? s.frame.up : null;
+  const tied = withSpots(given, (key, spot) => { const t = at(key, () => tie(m, spot, s, whole)); if (t.was) was[key] = t.was; return t.spot; });
   return Object.keys(was).length ? { ...tied, made: { was } } : tied;
 }
 

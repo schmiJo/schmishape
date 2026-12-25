@@ -44,6 +44,8 @@ function breakLabel(v: DrawingView, b: ViewBreak) {
 function spotLabel(s: Spot | undefined): string {
   if (!s) return '';
   if (Array.isArray(s)) return `(${s.map((x) => Number(x.toFixed(2))).join(', ')})`;
+  if ('face' in s) return `${s.face}${s.instance === undefined ? '' : ` of ${s.instance}`}`;
+  if ('edge' in s) return 'an edge';
   if ('faces' in s) return `Corner ${spotLabel(cornerAt(drawingData()?.source, s) ?? s.near)}`.trim();
   const named = sketchPoints(drawingData()?.source).find((p) => p.spot.sketch === s.sketch && p.spot.point === s.point);
   return named?.label ?? `Sketch ${s.sketch} · point ${s.point}`;
@@ -57,6 +59,7 @@ function dimLabel(d: DrawingDim) {
   if (d.type === 'angle') return `Angle ${d.vertex ? `at ${spotLabel(d.vertex)}` : `from ${spotLabel(d.a)} to ${spotLabel(d.b)}`}${where}`;
   if (d.type === 'chamfer') return `Chamfer ${spotLabel(d.a)} to ${spotLabel(d.b)}${where}`;
   if (d.type === 'ordinate') return `Ordinate, ${d.points?.length ?? 0} from ${spotLabel(d.origin)}${where}`;
+  if (d.near && !Array.isArray(d.near) && ('face' in d.near || 'edge' in d.near)) return `${d.type === 'diameter' ? 'Diameter' : 'Radius'} of ${spotLabel(d.near)}${where}`;
   return `${d.type === 'diameter' ? 'Diameter' : 'Radius'} near ${spotLabel(d.near)}${where}`;
 }
 
@@ -752,7 +755,7 @@ function SpotField(props: { label: string; value: Spot | null; set: (s: Spot | n
     const v = props.value;
     if (!v) return '';
     if (Array.isArray(v)) return 'typed';
-    if ('faces' in v) return 'corner';
+    if (!('sketch' in v)) return 'corner';
     const i = points().findIndex((p) => p.spot.sketch === v.sketch && p.spot.point === v.point);
     return i >= 0 ? String(i) : '';
   };

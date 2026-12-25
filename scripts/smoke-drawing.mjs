@@ -647,6 +647,41 @@ check('with what can\'t be read marked', (await rows()).filter((x) => /can't be 
 await shot('d11-old-file');
 if (await page.$('[data-dimension="90"]')) for (const x of ['[data-dimension="90"]', '[data-dimension="91"]', '[data-view="93"]']) { await press(`${x} [aria-label^="Delete"]`); await drawn(); }
 check('and it can be deleted', !(await rows()).some((x) => /can't be read/.test(x)) && (await rows()).length === 4, (await rows()).join('|'));
+console.log('faces and edges as a dimension\'s points');
+// An engine from before it took them is stood in for, so that what's kept can be checked. What it measures then can't be.
+await page.reload({ waitUntil: 'load' });
+await page.waitForFunction(() => document.querySelector('[data-testid=status-claude].on') && window.schmishape.drawing.rendered(), { timeout: 30000 });
+const takesFaces = await page.evaluate(async () => {
+  const kernel = Object.getPrototypeOf(window.schmishape.engine), { call, drawing } = kernel;
+  const guide = (await call.call(window.schmishape.engine, 'format_guide')).text;
+  if (/"face":/.test(/\n## Drawings\n[^]*?(?=\n## |$)/.exec(guide)[0])) return true;
+  kernel.call = async function (name, args) { const r = await call.call(this, name, args); return name === 'format_guide' ? { ...r, text: r.text.replace('\n## Drawings\n', '\n## Drawings\n{"face": "f1:end"}\n') } : r; };
+  const at = { 'f1:side.3': [0, 0, 0], 'f1:side.1': [100, 0, 0], 'f5:bore.0': [10, 8, 60] };
+  const place = (x) => (x?.edge ? [56, 0, 34] : x?.face ? at[x.face] ?? x : x);
+  kernel.drawing = function (args) {
+    const dimensions = args.drawing.dimensions.map((d) => (d.near?.face === 'f3:side.1' ? { ...d, type: 'distance', a: [40, 30, 48], b: [40, 30, 20] } : Object.fromEntries(Object.entries(d).map(([k, v]) => [k, place(v)]))));
+    return drawing.call(this, { ...args, drawing: { ...args.drawing, dimensions } });
+  };
+  return false;
+});
+console.log(takesFaces ? '  the engine takes them' : '  this engine doesn\'t take them, so it\'s stood in for');
+const whole = await tool('drawing_edit', { dimensions: [
+  { view: V.cut, type: 'diameter', near: [40, 10, 48] },
+  { view: V.top, type: 'diameter', near: [10, 8, 60] },
+  { view: V.front, type: 'distance', a: [0, 0, 20], b: [100, 0, 20], along: 'horizontal', offset: -10 },
+  { view: V.front, type: 'diameter', near: [56, 0, 34] },
+  { view: V.cut, type: 'diameter', near: { face: 'f3:side.1' }, offset: -10 },
+] });
+const tied = whole.json?.dimensions ?? [];
+check('a click on a bore\'s edge in a section means the bore', whole.ok && tied[0].near.face === 'f3:side.1', whole.ok ? JSON.stringify(tied[0]) : whole.text.slice(0, 300));
+check('a diameter at a hole\'s middle is kept by its face', tied[1]?.near.face === 'f5:bore.0', JSON.stringify(tied[1]));
+check('a distance between two sides is kept by both', tied[2]?.a.face === 'f1:side.3' && tied[2].b.face === 'f1:side.1' && tied[2].value === 100, JSON.stringify(tied[2]));
+check('a circle on no cylinder is kept by its edge', !!tied[3]?.near.edge, JSON.stringify(tied[3]));
+check('none of them is marked, and each is listed', tied.length === 5 && tied.every((x) => x.follows === undefined) && (await page.$$('.drawing-row.loose')).length === 0 && (await rows()).some((x) => /Diameter of f3:side\.1 · Section A-A/.test(x)), (await rows()).join('|').replace(/\s+/g, ' '));
+if (takesFaces) check('and they measure what they name', tied.map((x) => x.value).join() === '28,4.5,100,32,28', tied.map((x) => x.value).join());
+const pointless = await tool('drawing_edit', { dimensions: [{ view: V.front, type: 'chamfer', a: { face: 'f1:end' }, b: [0, 0, 0] }] });
+check('a chamfer\'s end can\'t be a face', !pointless.ok && /dimensions\[0\]\.a is .*has to be a point there/.test(pointless.text), pointless.text);
+await shot('d12-faces');
 bridge.stdin.end();
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
