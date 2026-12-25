@@ -11,6 +11,11 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
 - **Necks:** offsets and shells part a flared, lofted or extruded neck. One with a smooth wall that isn't round, such as
   an oval loft's, is still refused (fb1a547, 2026-12-24).
 
+- **Exact places:** `faces_list` and `edges_list` give full precision, so a ring mated into its seat only touches it.
+- **Overlaps, drawings, STEP and tools:** `overlap` tells touching from overlapping, drawings take faces and edges as
+  points, draw threads and speak German, STEP files have part names and colors, tools refuse unknown fields, and
+  `parameter_set` takes several values (2026-12-25).
+
 ## Large imports
 
 Items 1–7 here, written after the 110 MB Odysseus rover (273 solids, 2,218 parts) made the app unusable, are done in
@@ -31,8 +36,5 @@ What still builds everything, and what a later change could take on:
 
 ## Assemblies
 
-1. **`faces_list` and `edges_list` round to a nanometre**, and mates are made from what they give: a circle's `center`, an
-   edge's ends, a cylinder's `axis`. `intersect` tells parts that touch from parts that don't to 1e-7 mm, so a ring from
-   one Part Studio, mated into a seat whose axis is at 34 / √2 in another, comes out "near-degenerate": 24.041631 in place
-   of 24.0416305603. With the exact number it's clean. What's needed is an `"exact": true` on both tools that gives
-   `center`, `midpoint`, `start`, `end`, `direction`, `normal`, `radius` and `axis` unrounded, or all of them unrounded always.
+1. **A section view of an assembly fails where two parts touch** ("two outlines on one plane nearly touch"), as a bearing
+   does in its seat, since the parts are cut as one body. Reported 2026-12-25; the kernel is to cut each part alone.

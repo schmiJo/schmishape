@@ -238,6 +238,9 @@ const said = await page.$eval('[data-testid=drawing-notes]', (e) => e.textConten
 check('a part the section misses says so, and the rest is drawn', /Section A-A: section A's plane misses the part/.test(said) && /Diameter of f3:bore\.0.*isn't on the part that's drawn/.test(said) && !(await error()) && texts(await svg()).includes('5'), said);
 await page.select('[data-testid=drawing-part]', '');
 await drawn();
+const inLanguage = async (n) => { await page.$eval(`[data-testid=drawing-language] button:nth-child(${n})`, (e) => e.click()); await drawn(); return texts(await svg()); };
+const german = await inLanguage(2), english = await inLanguage(1);
+check('the sheet can be in German and back', german.some((x) => /^MA(SS|ß)STAB$/i.test(x)) && !german.includes('DRAWN BY') && english.includes('DRAWN BY'), german.join('|'));
 
 console.log('export');
 const exported = await page.evaluate(async () => {
