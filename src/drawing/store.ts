@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { parseAssembly } from '../assembly/model';
-import { knownStudio, loadStudio } from '../assembly/parts';
+import { isPart, knownStudio, loadStudio } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
 import { wholeText } from '../engine/blobs';
 import { engine, type DrawingResult } from '../engine/client';
@@ -11,9 +11,13 @@ import { toast } from '../store/ui';
 import { pushStep, undoStacks, type UndoStep } from '../store/variables';
 import { add, scale, type V3 } from '../viewport/math';
 import { typedDoubt } from './callout';
+import { wrongBalloon, wrongList } from './form';
 import { layOut, measuresSame, modelOf, movedCircles, tieDimension, type Before, type DimState, type Laid, type Model } from './follow';
+import { extrasOf, noExtras, numberAll, type Extras } from './extras';
+import { anyInk, svgWith } from './ink';
+import { materialOn, partOn } from './partslist';
 import type { PlacedView, V2 } from './place';
-import { clashing, crossing, crowded, fileAs, pictureOf, readSheet, says, type SheetText } from './sheet';
+import { clashing, crossing, crowded, fileAs, pictureOf, readSheet, says, WRITTEN, type SheetText } from './sheet';
 import { breakSame, tieView, viewSame, type ViewState } from './views';
 
 /**
@@ -78,6 +82,15 @@ export interface DrawingDim {
   /** For what isn't tied to the model, what each point was on when it was made, and the number a circle had. The app's own. */
   made?: { was?: Record<string, string>; size?: string };
 }
+/** A part's number in the parts list, in a circle beside a view of an assembly, with a line to the part. */
+export interface DrawingBalloon {
+  id: number;
+  view: number;
+  /** The instance it's on, or a pattern's copy. */
+  instance: string;
+  /** Its middle from its view's, in millimetres on the sheet, so that it goes along with it, or left to be put clear of the rest. */
+  at?: [number, number];
+}
 export const TITLE_FIELDS = ['title', 'number', 'part', 'material', 'author', 'date', 'company', 'revision'] as const;
 export type TitleField = (typeof TITLE_FIELDS)[number];
 export interface KernelDrawing {
@@ -91,6 +104,9 @@ export interface KernelDrawing {
   views: DrawingView[];
   dimensions: DrawingDim[];
   title: Partial<Record<TitleField, string>>;
+  /** An assembly's parts list on the sheet: over the title block, or with its top left corner at a place. The app draws it, and the balloons. */
+  parts_list?: { at?: [number, number] };
+  balloons?: DrawingBalloon[];
 }
 /** A Part Studio's tab and maybe one of its parts, or an assembly's tab. */
 export interface DrawingSource { tab: string; body?: string | null }
@@ -124,7 +140,9 @@ export function parseDrawing(text: string | null): DrawingData | null {
       // What isn't even a view or a dimension goes, and the rest gets a number, so that a wrong one can be deleted.
       const d = v.drawing;
       for (const k of ['views', 'dimensions']) d[k] = (Array.isArray(d[k]) ? d[k] : []).filter((x: unknown) => x && typeof x === 'object' && !Array.isArray(x));
-      const taken = new Set<unknown>(), all = [...d.views, ...d.dimensions];
+      if (d.balloons !== undefined) d.balloons = (Array.isArray(d.balloons) ? d.balloons : []).filter((x: unknown) => wrongBalloon(x, d.views) === null);
+      if (d.parts_list !== undefined && wrongList(d.parts_list) !== null) d.parts_list = {};
+      const taken = new Set<unknown>(), all = [...d.views, ...d.dimensions, ...(d.balloons ?? [])];
       let next = 1 + Math.max(0, ...all.map((x: any) => (Number.isInteger(x.id) ? x.id : 0)));
       for (const x of all) { if (!Number.isInteger(x.id) || x.id < 1 || taken.has(x.id)) x.id = next++; taken.add(x.id); }
       if (!d.title || typeof d.title !== 'object') d.title = {};
@@ -137,14 +155,14 @@ export function parseDrawing(text: string | null): DrawingData | null {
 }
 
 export const [drawingData, setDrawingData] = createSignal<DrawingData | null>(null);
-export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; /** What's drawn and yet doubtful. */ doubts: string[]; views: PlacedView[]; dims: Map<number, DimState>; stands: Map<number, ViewState>; texts: SheetText[]; filled: KernelDrawing['title'] }
+export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; /** What's drawn and yet doubtful. */ doubts: string[]; views: PlacedView[]; dims: Map<number, DimState>; stands: Map<number, ViewState>; texts: SheetText[]; filled: KernelDrawing['title']; extras: Extras }
 export const [rendered, setRendered] = createSignal<Rendered | null>(null);
 export const [drawingError, setDrawingError] = createSignal<string | null>(null);
 export const [drawingBusy, setDrawingBusy] = createSignal(false);
 export const [drawingCanUndo, setDrawingCanUndo] = createSignal(false);
 export const [drawingCanRedo, setDrawingCanRedo] = createSignal(false);
 /** The form open over the sheet: adding a view that needs more than its name, a break or a dimension, or none. */
-export type DrawingFormName = 'section' | 'detail' | 'auxiliary' | 'break' | 'dimension';
+export type DrawingFormName = 'section' | 'detail' | 'auxiliary' | 'break' | 'dimension' | 'balloon';
 export const [drawingForm, setDrawingForm] = createSignal<DrawingFormName | null>(null);
 
 let here = '';
@@ -171,7 +189,7 @@ export async function sourceName(s: DrawingSource) {
   if (!t) return 'a deleted tab';
   if (!s.body) return t.name;
   const parts = await loadStudio(s.tab, tabDocumentText(s.tab));
-  return `${parts.parts.find((p) => p.body === s.body)?.label ?? s.body} of ${t.name}`;
+  return `${parts.parts.find((p) => isPart(p, s.body!))?.label ?? s.body} of ${t.name}`;
 }
 
 /** The kernel knows an instance by a number, and the app by a text with that number in it, such as i3. */
@@ -201,7 +219,8 @@ async function argsFor(d: DrawingData, drawing: object): Promise<object> {
   if (t.kind === 'part-studio') {
     const text = tabDocumentText(t.id);
     if (!text) throw new Error(`${t.name} has nothing in it to draw yet.`);
-    return { drawing, doc: await wholeText(text), ...(d.source.body ? { body: d.source.body } : {}) };
+    const { body } = d.source, part = body && (await loadStudio(t.id, text)).parts.find((p) => isPart(p, body));
+    return { drawing, doc: await wholeText(text), ...(body ? { body: part ? part.kernel : body } : {}) };
   }
   if (t.kind === 'assembly') {
     const a = parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
@@ -227,15 +246,15 @@ function looksOf(text: string | null): Record<string, { name?: string; material?
 
 /** What the title block says where it's left empty: what the part is called and made of. */
 async function titleFill(d: DrawingData): Promise<KernelDrawing['title']> {
-  const { part, material } = d.drawing.title, t = tabById(d.source.tab), text = t?.kind === 'part-studio' ? tabDocumentText(t.id) : null;
-  const out: KernelDrawing['title'] = part ? {} : { part: await sourceName(d.source) };
+  const { part, material } = d.drawing.title, t = tabById(d.source.tab), text = t?.kind === 'part-studio' ? tabDocumentText(t.id) : null, german = d.drawing.language === 'de';
+  const out: KernelDrawing['title'] = part ? {} : { part: t?.name ?? await sourceName(d.source) }, { body } = d.source;
   const looks = looksOf(text);
-  if (!t || (part && material) || !Object.values(looks).some((p) => p?.name || p?.material)) return out;
-  const parts = (await loadStudio(t.id, text)).parts.filter((p) => !d.source.body || p.body === d.source.body);
-  // The only part of a studio goes by its own name, if it was given one.
-  if (!part && !d.source.body && parts.length === 1 && looks[parts[0].kernel]?.name) out.part = parts[0].label;
+  if (!t || (part && material) || (!body && !Object.values(looks).some((p) => p?.name || p?.material))) return out;
+  const parts = (await loadStudio(t.id, text)).parts.filter((p) => !body || isPart(p, body));
+  // A part goes by its own name, as its field is short, and so does the only one of a studio, if it was given one.
+  if (!part && parts.length === 1 && (body || looks[parts[0].kernel]?.name)) out.part = partOn(parts[0].label, german);
   // Several parts share the block, so it only says what they're all made of.
-  if (!material && parts[0]?.material && parts.every((p) => p.material === parts[0].material)) out.material = parts[0].material;
+  if (!material && parts[0]?.material && parts.every((p) => p.material === parts[0].material)) out.material = materialOn(parts[0].material, german);
   return out;
 }
 
@@ -302,17 +321,20 @@ export async function redraw() {
       if (s.doubt) doubts.push(`dimension ${x.id}: ${s.doubt}`);
     }
     const letters = (id: number) => { const v = d.drawing.views.find((x) => x.id === id); return !v ? 'another view' : v.letter ? viewName(v).replace(/^[A-Z]/, (c) => c.toLowerCase()) : `the ${viewName(v).toLowerCase()} view`; };
-    const whole = model ?? (crossing(r.views ?? [], r.width) ? await modelOf(d.source).catch(() => null) : null);
+    const extras = await extrasOf(d, { width: r.width, height: r.height, views: r.views ?? [], texts, svg });
+    if (mine !== generation) return;
+    const whole = model ?? (crossing(r.views ?? [], r.width, extras.list) ? await modelOf(d.source).catch(() => null) : null);
     if (mine !== generation) return;
     const points = () => (whole?.pieces ?? []).flatMap((p) => { const { segments } = p.mesh, out: V3[] = []; for (let i = 0; i < segments.length; i += 3) out.push(p.out([segments[i], segments[i + 1], segments[i + 2]])); return out; });
-    for (const x of crowded({ width: r.width, height: r.height, views: r.views ?? [], texts }, own, points, letters)) {
+    for (const x of crowded({ width: r.width, height: r.height, views: r.views ?? [], texts, tables: extras.list }, own, points, letters)) {
       const s = laid.states.get(x.dimension ?? -1);
       if (s) s.doubt ??= x.text;
       doubts.push(`${x.view !== undefined ? `view ${x.view}: ` : x.dimension !== undefined ? `dimension ${x.dimension}: ` : ''}${x.text}`);
     }
-    const old = rendered();
+    doubts.push(...extras.doubts);
+    const old = rendered(), full = svgWith(svg, r.height, extras.ink, WRITTEN);
     if (old) URL.revokeObjectURL(old.url);
-    setRendered({ url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })), svg, scale: r.scale, width: r.width, height: r.height, notes: [...laid.notes, ...r.notes.filter((n) => !own.has(Number(/^dimension (\d+): /.exec(n)?.[1]))).map((n) => n.replaceAll('invalid input: ', ''))], doubts, views: r.views ?? [], dims: laid.states, stands: laid.views, texts, filled });
+    setRendered({ url: URL.createObjectURL(new Blob([full], { type: 'image/svg+xml' })), svg: full, scale: r.scale, width: r.width, height: r.height, notes: [...laid.notes, ...extras.notes, ...r.notes.filter((n) => !own.has(Number(/^dimension (\d+): /.exec(n)?.[1]))).map((n) => n.replaceAll('invalid input: ', ''))], doubts, views: r.views ?? [], dims: laid.states, stands: laid.views, texts, filled, extras });
     lastBefore = before;
     setDrawingError(null);
   } catch (e) {
@@ -440,7 +462,7 @@ export const drawingUndo = () => step(stack().undo, stack().redo);
 export const drawingRedo = () => step(stack().redo, stack().undo);
 
 const nextId = (d: DrawingData) => {
-  const top = Math.max(0, ...d.drawing.views.map((v) => v.id), ...d.drawing.dimensions.map((x) => x.id));
+  const top = Math.max(0, ...d.drawing.views.map((v) => v.id), ...d.drawing.dimensions.map((x) => x.id), ...(d.drawing.balloons ?? []).map((x) => x.id));
   const id = Math.max(d.drawing.next_id ?? 1, top + 1);
   d.drawing.next_id = id + 1;
   return id;
@@ -572,7 +594,37 @@ export async function tieDimensions(dims: DrawingDim[], views: DrawingView[]): P
   return { dims: out, made };
 }
 
-/** Takes out a view, with its dimensions and the views taken from it, or a dimension. A drawing keeps at least one view. */
+/** Leaves out the balloons that aren't to stay. */
+function keepBalloons(d: DrawingData, stays: (b: DrawingBalloon) => boolean) {
+  const left = d.drawing.balloons?.filter(stays);
+  if (left?.length) d.drawing.balloons = left;
+  else delete d.drawing.balloons;
+}
+
+/** Puts the parts list on the sheet, or takes it off. */
+export const showPartsList = (on: boolean) => changeDrawing((d) => { if (on) d.drawing.parts_list ??= {}; else delete d.drawing.parts_list; });
+const cornerOf = (at: V2): V2 => [Number(at[0].toFixed(2)), Number(at[1].toFixed(2))];
+/** Puts its top left corner at a place on the sheet, or the whole list back over the title block. */
+export const placePartsList = (at: V2 | null) => changeDrawing((d) => { d.drawing.parts_list = at ? { at: cornerOf(at) } : {}; });
+/** Puts a balloon somewhere, from its view's middle, or lets it find a place by itself again. */
+export const placeBalloon = (id: number, at: V2 | null) => changeDrawing((d) => {
+  const b = d.drawing.balloons?.find((x) => x.id === id);
+  if (!b) return;
+  if (at) b.at = cornerOf(at);
+  else delete b.at;
+});
+export const addBalloon = (view: number, instance: string) => changeDrawing((d) => { (d.drawing.balloons ??= []).push({ id: nextId(d), view, instance }); });
+/** Gives each part of the list that has none a balloon in one of these views, and says which aren't seen in any. `joined`, it's one step to undo with the change before. */
+export async function numberParts(among: number[], joined = false): Promise<string[] | null> {
+  const now = drawingData(), sheet = rendered();
+  if (!now || !sheet) return null;
+  const { balloons, unseen } = await numberAll(now, sheet.views, among);
+  if (drawingData() !== now) return null;
+  if (balloons.length && await changeDrawing((d) => { for (const b of balloons) (d.drawing.balloons ??= []).push({ id: nextId(d), ...b }); }) && joined) stack().undo.pop();
+  return unseen;
+}
+
+/** Takes out a view, with its dimensions, its balloons and the views taken from it, or a dimension or a balloon. A drawing keeps at least one view. */
 export function removeItem(id: number) {
   const d = drawingData();
   if (!d) return;
@@ -585,6 +637,7 @@ export function removeItem(id: number) {
   void changeDrawing((x) => {
     x.drawing.views = x.drawing.views.filter((v) => !gone.has(v.id));
     x.drawing.dimensions = x.drawing.dimensions.filter((m) => !gone.has(m.id) && !gone.has(m.view));
+    keepBalloons(x, (b) => !gone.has(b.id) && !gone.has(b.view));
   });
 }
 
@@ -626,7 +679,7 @@ export async function sourceBounds(source: DrawingSource): Promise<{ min: V3; ma
   const t = tabById(source.tab);
   if (t?.kind !== 'part-studio') return null;
   const s = await loadStudio(t.id, tabDocumentText(t.id));
-  const parts = source.body ? s.parts.filter((p) => p.body === source.body) : s.parts;
+  const parts = source.body ? s.parts.filter((p) => isPart(p, source.body!)) : s.parts;
   if (!parts.length) return null;
   const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
   for (const p of parts) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p.min[k]); max[k] = Math.max(max[k], p.max[k]); }
@@ -643,7 +696,7 @@ export async function exactPlaces(source: DrawingSource): Promise<{ at: V3; spot
   if (t?.kind === 'part-studio') {
     const s = await loadStudio(t.id, tabDocumentText(t.id));
     for (const p of s.parts) {
-      if (source.body && p.body !== source.body) continue;
+      if (source.body && !isPart(p, source.body)) continue;
       for (const e of p.edges) {
         for (const [at, corner] of [[e.start, e.start_vertex], [e.end, e.end_vertex]] as const) if (at) out.push({ at, spot: corner?.faces?.length ? (corner as Spot) : at });
         if (e.center) out.push({ at: e.center, spot: e.center });
@@ -671,13 +724,13 @@ export type DrawingFormat = keyof typeof FORMATS;
 export async function drawingFile(format: DrawingFormat, dpi = 200): Promise<string> {
   const d = drawingData();
   if (!d) throw new Error('There is no drawing open.');
-  const sheet = rendered(), texts = sheet?.texts ?? [];
-  // The kernel's own picture wouldn't have the marks that are only on the sheet.
-  if (format === 'png' && sheet && says(texts)) return pictureOf(sheet.svg, sheet.width, sheet.height, dpi);
+  const sheet = rendered(), texts = sheet?.texts ?? [], { ink } = sheet?.extras ?? noExtras();
+  // The kernel's own picture wouldn't have what's only on the sheet.
+  if (format === 'png' && sheet && (says(texts) || anyInk(ink))) return pictureOf(sheet.svg, sheet.width, sheet.height, dpi);
   const laid = layOut(d.drawing, await modelFor(d), await titleFill(d), lastBefore, false);
   const r = await lay(d, laid.drawing, { format, dpi });
   if (!r.ok) throw new Error(r.error);
-  return format === 'png' ? r.data : fileAs(format, r.data, texts);
+  return format === 'png' ? r.data : fileAs(format, r.data, texts, ink, r.height);
 }
 
 /** Writes the drawing as a file to save. PNG at 200 dots per inch. */

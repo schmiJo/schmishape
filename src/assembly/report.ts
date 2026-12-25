@@ -1,10 +1,10 @@
 import { createSignal } from 'solid-js';
 import { engine, type AssemblyResult } from '../engine/client';
 import { base64Bytes, saveBlob } from '../files';
-import { MATERIALS } from '../features/mass';
 import { activeTabId, tabById } from '../store/tabs';
 import { toast } from '../store/ui';
 import { placedParts, type Placed } from './placed';
+import { rowsOf, type PartsRow } from './rows';
 import { asm } from './store';
 import { besidesThreads } from '../standard/thread';
 
@@ -13,8 +13,6 @@ export type Report = 'parts' | 'interference';
 export const [report, setReport] = createSignal<Report | null>(null);
 export const [reportBusy, setReportBusy] = createSignal(false);
 
-/** A row of the parts list. Volume is mm³, and mass grams, for a part with a material. */
-export interface PartsRow { name: string; studio: string; count: number; material: string | null; volume: number; mass: number | null }
 export const [partsRows, setPartsRows] = createSignal<PartsRow[]>([]);
 
 export interface Clash { a: string; b: string; instances: string[]; volume: number | null; why?: string; /** How far off the volume can be, for parts within rounding of only touching. */ offBy?: number }
@@ -46,20 +44,8 @@ export async function readPartsList(): Promise<string | null> {
   const mine = ++asked;
   const placed = await placedParts(asm(), true);
   try {
-    const exact = placed.parts.length ? (await ask('parts', placed)).parts! : [];
+    const rows = await rowsOf(placed);
     if (mine !== asked) return null;
-    const rows = placed.parts.map((p, i): PartsRow => {
-      const density = MATERIALS.find((m) => m.name === p.mesh.material)?.density;
-      const volume = p.mesh.sheet ? 0 : exact[i].volume;
-      return {
-        name: p.name,
-        studio: tabById(p.tab)?.name ?? '',
-        count: placed.uses.filter((u) => u.part === i).length,
-        material: p.mesh.material ?? null,
-        volume,
-        mass: density === undefined ? null : volume * density * 1e-3,
-      };
-    });
     setPartsRows(rows);
     return null;
   } catch (e) {
