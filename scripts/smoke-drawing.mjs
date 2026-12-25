@@ -765,6 +765,25 @@ const corners = await tool('drawing_edit', { views: [{ id: 1, type: 'iso', at: [
 const boxes = corners.json?.placed.map((x) => x.box) ?? [];
 check('a view in an isometric one\'s empty corner isn\'t over it', boxes.length === 2 && boxes[1][0][0] < boxes[0][1][0] - 1 && boxes[1][0][1] < boxes[0][1][1] - 1 && corners.json.notes.length === 0, `${JSON.stringify(boxes)} ${corners.json?.notes.join(' | ')}`);
 
+// As a kernel that writes German sheets with commas answers, and one that says the values itself.
+const asLater = (values) => page.evaluate((values) => {
+  const P = Object.getPrototypeOf(window.schmishape.engine);
+  window.kernelDrawing ??= P.drawing;
+  P.drawing = values === null ? window.kernelDrawing : async function (a) {
+    const r = await window.kernelDrawing.call(this, a);
+    return r.ok && a.format === 'svg' ? { ...r, data: r.data.replace(/>([^<]*)</g, (_, t) => `>${t.replace(/(\d)\.(?=\d)/g, '$1,')}<`), values } : r;
+  };
+}, values);
+const half = (id, scale) => tool('drawing_edit', { language: 'de', scale, views: [{ id: 1, type: 'top', at: [120, 300] }], dimensions: [{ id, view: 1, type: 'distance', a: [0, 0, 0], b: { face: 'f3:bore.0' }, along: 'horizontal', offset: -10 }, { id: id + 1, view: 1, type: 'diameter', near: [10, 10, 12], text: '4x <>' }] });
+await asLater(undefined);
+const commas = await half(40, 1);
+check('a number with a comma is read as one', commas.json?.dimensions[1].value === 3.3 && texts(await svg()).includes('4x Ø3,3') && commas.json.notes.length === 0, commas.text.slice(0, 600));
+await asLater([{ dimension: 50, values: [40.0004] }]);
+const exact = await half(50, 0.5);
+check('and what the kernel says itself is taken before the text', exact.json?.dimensions[0].value === 40.0004 && exact.json.dimensions[1].value === 3.3, exact.text.slice(0, 600));
+await asLater(null);
+await tool('drawing_edit', { language: 'en', scale: 1 });
+
 console.log('a section clicked on the sheet');
 await tool('drawing_edit', { views: [{ id: 1, type: 'top', at: [120, 300] }], dimensions: [] });
 await page.$eval('[aria-label="Fit sheet"]', (e) => e.click());
