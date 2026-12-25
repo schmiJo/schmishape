@@ -478,6 +478,8 @@ function drawTriad(ctx: CanvasRenderingContext2D) {
 }
 
 export function drawAssemblyOverlay(ctx: CanvasRenderingContext2D) {
+  // A preview of other values has its parts elsewhere.
+  if (view.renderer?.previewing) return;
   drawMates(ctx);
   drawTriad(ctx);
   drawConnectors(ctx);

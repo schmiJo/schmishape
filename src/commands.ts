@@ -20,6 +20,8 @@ import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/
 import { section, SECTION_PLANES, setSection } from './store/section';
 import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
+import { applying, closePreview, openPreview, previewOpen } from './preview/store';
+import { shared } from './store/variables';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
 
@@ -206,6 +208,7 @@ export const COMMANDS: Command[] = [
     ([m, title]): Command => ({ id: `display.${m}`, title, icon: 'iso', group: 'View', checked: () => displayMode() === m, run: () => setDisplayMode(m) }),
   ),
   { id: 'mass', title: 'Mass properties', icon: 'mass', group: 'Inspect', enabled: () => inPart() && !!mesh()?.parts.some((p) => !p.sheet), checked: massOpen, run: () => { setMassOpen(!massOpen()); } },
+  { id: 'preview', title: 'Preview other values', icon: 'preview', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), checked: () => previewOpen(), run: () => (previewOpen() ? closePreview() : openPreview()) },
   { id: 'view.section', title: 'Section view', icon: 'section', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
@@ -325,6 +328,7 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'n') return looksAtSketch();
     return;
   }
+  if (key === 'escape' && previewOpen()) return void (applying() || closePreview());
   if (inAssembly() && asmKey(key)) {
     e.preventDefault();
     return;

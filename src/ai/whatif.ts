@@ -1,4 +1,4 @@
-import { parseAssembly, type InstanceData } from '../assembly/model';
+import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
 import { loadStudio, readStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { suppose } from '../assembly/store';
 import { typedDoubt } from '../drawing/callout';
@@ -75,10 +75,13 @@ function compareStudio(t: Tab, was: Built, now: Built) {
 }
 
 type Parts = Map<string, StudioParts>;
-async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], stays: string[]) {
+/** For a preview, which draws what was worked out and stops asking when the values have moved on. It's filled in as far as the run gets. */
+export interface Watch { signal: AbortSignal; was: Parts; now: Parts; assemblies: Map<string, AssemblyData> }
+async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], stays: string[], watch?: Watch) {
   const from = (parts: Parts) => (i: InstanceData): PartMesh | undefined => parts.get(i.tab)?.parts.find((p) => p.body === i.body);
   const before = assemblyOf(t), after = assemblyOf(t);
   const a = await suppose(before, from(was), shared()), b = await suppose(after, from(now), next);
+  watch?.assemblies.set(t.id, after);
   const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
   const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
   for (const id of b.gone) if (!a.gone.includes(id)) breaks.push({ instance: `${id} ${a.names.get(id)}`, why: 'Its part would be gone.' });
@@ -148,7 +151,7 @@ async function compareDrawing(e: Engine, t: Tab, d: DrawingData, [was, now]: [st
 }
 
 /** `of` is the Part Studio whose own variables may be meant, if there is one. An error is something wrong with what was asked. */
-export async function whatIf(values: Record<string, Value>, of: Tab | undefined = activeTab()) {
+export async function whatIf(values: Record<string, Value>, of: Tab | undefined = activeTab(), watch?: Watch) {
   const studio = of?.kind === 'part-studio' ? of : undefined;
   const text = studio && tabDocumentText(studio.id);
   const d = text ? JSON.parse(text) : { parameters: [] };
@@ -168,10 +171,13 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
 
   const not: string[] = [], stays: string[] = [];
   const studios: object[] = [], assemblies: object[] = [], drawings: object[] = [];
-  const was: Parts = new Map(), now: Parts = new Map(), texts = new Map<string, [string, string]>(), unknown = new Set<string>();
+  const was: Parts = watch?.was ?? new Map(), now: Parts = watch?.now ?? new Map(), texts = new Map<string, [string, string]>(), unknown = new Set<string>();
   let e: Engine | null = null;
+  // Stopping ends the engine at once, and what was waiting for it comes back as a crash.
+  watch?.signal.addEventListener('abort', () => e?.dispose());
   try {
     for (const t of ofKind('part-studio')) {
+      watch?.signal.throwIfAborted();
       const before = tabDocumentText(t.id);
       if (!before) continue;
       const changed = JSON.parse(before);
@@ -200,6 +206,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
         now.set(t.id, b.studio);
         texts.set(t.id, [before, after]);
       } catch (x) {
+        watch?.signal.throwIfAborted();
         unknown.add(t.id);
         if (!(x instanceof EngineCrash)) studios.push({ tab: t.name, breaks: [{ why: (x as Error).message }] });
         else {
@@ -213,16 +220,18 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     const mated = next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).flatMap((v) => usingAssemblies.using(v.name)).map((x) => x.id);
     const reached = madeFrom(new Set([...texts.keys(), ...unknown]), new Set(mated));
     for (const t of reached.filter((x) => x.kind === 'assembly')) {
+      watch?.signal.throwIfAborted();
       const uses = new Set(assemblyOf(t).instances.map((i) => i.tab));
       if ([...uses].some((id) => unknown.has(id))) {
         not.push(`${t.name}, as not all its parts could be built`);
         continue;
       }
       for (const id of uses) if (!was.has(id) && tabById(id)) { const s = await loadStudio(id, tabDocumentText(id)); was.set(id, s); now.set(id, s); }
-      assemblies.push(await compareAssembly(t, was, now, next, stays));
+      assemblies.push(await compareAssembly(t, was, now, next, stays, watch));
       not.push(`whether parts of ${t.name} would be in the same place, ${assemblyOf(t).positions?.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`);
     }
     for (const t of reached.filter((x) => x.kind === 'drawing')) {
+      watch?.signal.throwIfAborted();
       const d = drawingOf(t)!, both = texts.get(d.source.tab);
       drawingStays(t, d, stays);
       if (!both) not.push(`${t.name}, ${unknown.has(d.source.tab) ? 'as its parts couldn’t be built' : 'as it’s of an assembly'}`);
@@ -230,6 +239,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
         try {
           drawings.push(await compareDrawing((e ??= new Engine()), t, d, both, [was.get(d.source.tab)!, now.get(d.source.tab)!]));
         } catch (x) {
+          watch?.signal.throwIfAborted();
           not.push(`${t.name}, as it couldn’t be drawn: ${(x as Error).message}`);
           if (x instanceof EngineCrash) { e?.dispose(); e = null; }
         }

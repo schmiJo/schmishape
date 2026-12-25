@@ -8,6 +8,7 @@ import { asmHint } from '../assembly/interaction';
 import { inAssembly, inDrawing } from '../store/tabs';
 import { activeDef, pickKind, regionsTakeFaces } from '../features/dialog';
 import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
+import { previewOpen } from '../preview/store';
 import { Icon } from './icons';
 
 const n = (v: number, digits = 2) => v.toLocaleString('en', { maximumFractionDigits: digits });
@@ -49,6 +50,7 @@ function hint() {
     }
   }
   if (mode() === 'pick-plane') return '';
+  if (previewOpen()) return 'A preview: nothing is changed until Apply. Esc leaves the model as it is.';
   if (inAssembly()) return asmHint();
   if (inDrawing()) return 'Wheel zooms, drag moves, double-click fits.';
   if (pickKind() === 'regions') return `Click ${regionsTakeFaces() ? 'a flat face or a region' : 'a region'} to add it or drop it, or a sketch in the list for all of it.`;
@@ -99,7 +101,8 @@ export function Readout() {
       </Show>
       <span class="status-left">{hoverText() || hint()}</span>
       <span class="status-right">
-        <Show when={doc.solid}>
+        {/* Those of the model as it is, so not beside a preview of another. */}
+        <Show when={doc.solid && !previewOpen()}>
           <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
             <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
           </span>
