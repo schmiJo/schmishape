@@ -120,9 +120,37 @@ export function viewAt(views: PlacedView[], at: V2, room = 3): PlacedView | null
 /** What the sheet shows of the model: its edges' lines, and the places on them worth snapping to. */
 export interface SheetLines { segments: [V2, V2][]; places: V2[] }
 
+/** Points along an SVG circle or arc, close enough together to snap to as if it were round. */
+function round(c: V2, r: number, from: number, by: number): V2[] {
+  const n = Math.max(2, Math.ceil(Math.abs(by) / 0.1));
+  return Array.from({ length: n + 1 }, (_, i) => [c[0] + r * Math.cos(from + (by * i) / n), c[1] + r * Math.sin(from + (by * i) / n)]);
+}
+/** The same for a path's arc from a to b, as the kernel writes them: one radius, never turned. */
+export function arcPoints(a: V2, r: number, large: boolean, sweep: boolean, b: V2): V2[] {
+  const dx = b[0] - a[0], dy = b[1] - a[1], half = Math.hypot(dx, dy) / 2;
+  if (!half) return [a, b];
+  const h = Math.sqrt(Math.max(r * r - half * half, 0)) * (large === sweep ? -1 : 1);
+  const c: V2 = [(a[0] + b[0]) / 2 - (h * dy) / (2 * half), (a[1] + b[1]) / 2 + (h * dx) / (2 * half)];
+  const from = Math.atan2(a[1] - c[1], a[0] - c[0]), turned = Math.atan2(b[1] - c[1], b[0] - c[0]) - from;
+  const full = 2 * Math.PI, by = sweep ? ((turned % full) + full) % full : -(((-turned % full) + full) % full);
+  const points = round(c, Math.hypot(a[0] - c[0], a[1] - c[1]), from, by);
+  points[0] = a;
+  points[points.length - 1] = b;
+  return points;
+}
+
 /** Reads them out of the kernel's SVG, by its pens: 0.5 thick for seen edges, dashed 0.35 for hidden, dash-dot for centers. */
 export function sheetLines(svg: string, height: number): SheetLines {
   const segments: [V2, V2][] = [], places: V2[] = [], mids: V2[] = [];
+  const up = ([x, y]: V2): V2 => [x, height - y];
+  for (const m of svg.matchAll(/<(?:circle cx="([^"]*)" cy="([^"]*)" r="([^"]*)"|path d="M (\S+) (\S+) A (\S+) \S+ 0 ([01]) ([01]) (\S+) ([^" ]+)") stroke-width="([\d.]+)"(?: stroke-dasharray="([^"]*)")?/g)) {
+    if (!(m[11] === '0.5' && !m[12]) && !(m[11] === '0.35' && m[12])) continue;
+    const p = (m[1] !== undefined
+      ? round([+m[1], +m[2]], +m[3], 0, 2 * Math.PI)
+      : arcPoints([+m[4], +m[5]], +m[6], m[7] === '1', m[8] === '1', [+m[9], +m[10]])).map(up);
+    for (let i = 1; i < p.length; i++) segments.push([p[i - 1], p[i]]);
+    if (m[1] === undefined) places.push(p[0], p[p.length - 1]);
+  }
   for (const m of svg.matchAll(/<polyline points="([^"]*)" stroke-width="([\d.]+)"(?: stroke-dasharray="([^"]*)")?/g)) {
     const p = m[1].split(' ').map((q) => { const [x, y] = q.split(',').map(Number); return [x, height - y] as V2; });
     const seen = m[2] === '0.5' && !m[3], hidden = m[2] === '0.35' && !!m[3], center = m[2] === '0.25' && !!m[3];
