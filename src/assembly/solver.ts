@@ -59,6 +59,8 @@ export interface SolveResult { poses: Map<string, Pose>; failed: MateFailure[]; 
 export const IDENTITY: Pose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
 export const MATE_DOF: Record<MateType, number> = { fastened: 0, revolute: 1, slider: 1, planar: 3, cylindrical: 2, 'pin-slot': 2, ball: 3, parallel: 4, tangent: 4, width: 5 };
 const TOL = 1e-7;
+/** Mates that hold are brought this close if they can be, so that parts that touch are told from parts that nearly do. */
+const FINE = 1e-11;
 const NAMES: Record<MateType, string> = { fastened: 'Fastened', revolute: 'Revolute', slider: 'Slider', planar: 'Planar', cylindrical: 'Cylindrical', 'pin-slot': 'Pin slot', ball: 'Ball', parallel: 'Parallel', tangent: 'Tangent', width: 'Width' };
 export const mateTypeName = (t: MateType) => NAMES[t];
 
@@ -514,7 +516,10 @@ function settle(sys: System, mates: SolverMate[], iterations = 80): boolean {
   for (let it = 0; it < iterations; it++) {
     const rows = allRows(sys, mates);
     const error = worst(rows);
-    if (error < TOL) return true;
+    if (error < TOL) {
+      polish(sys, mates, error);
+      return true;
+    }
     if (!n) return false;
     const { x } = leastNorm(rows, rows.map((r) => -r.value), null, n);
     const most = largestTurn(sys, x);
@@ -536,6 +541,18 @@ function settle(sys: System, mates: SolverMate[], iterations = 80): boolean {
     }
   }
   return worst(allRows(sys, mates)) < TOL * 10;
+}
+
+/** Takes out what's left of the error in mates that already hold: only rounding, but a kernel sees it as a gap. */
+function polish(sys: System, mates: SolverMate[], error: number) {
+  for (let n = 0; n < 2 && error > FINE && sys.vars.length; n++) {
+    const rows = allRows(sys, mates);
+    const poses = applyStep(sys, leastNorm(rows, rows.map((r) => -r.value), null, sys.vars.length * 6).x);
+    const after = worst(allRows({ ...sys, poses }, mates));
+    if (after >= error) return;
+    sys.poses = poses;
+    error = after;
+  }
 }
 
 /** The same, with no joint past its limits. One that would be is brought back to the nearest and held there. */

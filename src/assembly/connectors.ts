@@ -9,7 +9,7 @@ import { symEig, type Frame } from './solver';
  * has them along its axis, at the middle and ends. A straight edge has them at its middle and ends, and a round edge at
  * its center.
  */
-export interface Spot { kind: 'face' | 'edge'; ref: string; how: string; frame: Frame }
+export interface Spot { kind: 'face' | 'edge'; ref: string; how: string; frame: Frame; /** The radii of the circles it's the center of. */ circles?: number[] }
 
 /** A consistent X for a Z, so a connector's sideways direction doesn't depend on anything but the part. */
 function sideways(z: V3): V3 {
@@ -46,6 +46,67 @@ function facePoints(part: PartMesh, face: number) {
   return { points, normals, centroid: (area > 0 ? scale(centroid, 1 / area) : centroid) as V3 };
 }
 
+const near = (a: V3, b: V3, by: number) => Math.hypot(...sub(a, b)) < by;
+
+/**
+ * A flat face's centroid. The mesh has only seven digits, which put a mated part a millionth of a millimetre off: enough
+ * that the kernel can't tell whether the two touch. So where the outline is all lines and arcs, it's worked out from
+ * those, and otherwise it's the kernel's own. One at a circle's center is that center.
+ */
+function flatCentroid(part: PartMesh, face: number): V3 {
+  const f = part.faces[face];
+  const around = part.edges.filter((e) => e && isBoundary(part, e, face));
+  const c = outlineCentroid(around, f.normal) ?? f.center;
+  return around.find((e) => e.center && near(e.center, c, 1e-5))?.center ?? c;
+}
+
+/** The centroid of what lines and arcs enclose, holes left out, or null if they aren't all that or don't close. */
+function outlineCentroid(edges: EdgeData[], z: V3): V3 | null {
+  if (!edges.length || edges.some((e) => e.curve !== 'line' && !(e.curve === 'circle' && e.center && e.radius))) return null;
+  const x = sideways(z), y = cross(z, x), from = edges[0].start;
+  const flat = (p: V3) => { const d = sub(p, from); return [dot(d, x), dot(d, y)]; };
+  const loops: number[][] = [];
+  const left = [...edges];
+  while (left.length) {
+    // Twice the area and the area times the centroid, by Green's theorem, going round one loop.
+    const sum = [0, 0, 0];
+    const first = left[0].start;
+    let at = first;
+    do {
+      const i = left.findIndex((e) => near(e.start, at, 1e-5) || near(e.end, at, 1e-5));
+      if (i < 0) return null;
+      const [e] = left.splice(i, 1);
+      const back = !near(e.start, at, 1e-5);
+      const [a, b] = back ? [e.end, e.start] : [e.start, e.end];
+      const [ax, ay] = flat(a), [bx, by] = flat(b);
+      const k = ax * by - bx * ay;
+      sum[0] += k;
+      sum[1] += ((ax + bx) * k) / 6;
+      sum[2] += ((ay + by) * k) / 6;
+      if (e.center) {
+        // What's between the arc and its chord.
+        const [cx, cy] = flat(e.center), [mx, my] = flat(e.midpoint), r = e.radius!;
+        const from = Math.atan2(ay - cy, ax - cx);
+        const past = (px: number, py: number) => { const t = Math.atan2(py - cy, px - cx) - from; return t - 2 * Math.PI * Math.floor(t / (2 * Math.PI)); };
+        const whole = near(a, b, 1e-5), end = whole ? 2 * Math.PI : past(bx, by);
+        const t = whole || past(mx, my) < end ? end : end - 2 * Math.PI;
+        const piece = (r * r * (t - Math.sin(t))) / 2, out = whole ? 0 : (2 * r ** 3 * Math.sin(t / 2) ** 3) / 3;
+        sum[0] += 2 * piece;
+        sum[1] += cx * piece + out * Math.cos(from + t / 2);
+        sum[2] += cy * piece + out * Math.sin(from + t / 2);
+      }
+      at = b;
+    } while (!near(at, first, 1e-5));
+    loops.push(sum);
+  }
+  // The largest loop is the outside, and the rest are holes in it, whichever way round each was followed.
+  loops.sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]));
+  const total = [0, 0, 0];
+  loops.forEach((l, i) => l.forEach((v, k) => { total[k] += (i ? -1 : 1) * Math.sign(l[0]) * v; }));
+  const area = total[0] / 2;
+  return area > 1e-9 ? add(from, add(scale(x, total[1] / area), scale(y, total[2] / area))) : null;
+}
+
 /** The direction a round face's normals don't vary along. */
 function axisOf(normals: V3[]): V3 {
   const mean: V3 = [0, 0, 0];
@@ -59,7 +120,11 @@ function axisOf(normals: V3[]): V3 {
   let e = 0;
   for (let i = 1; i < 3; i++) if (values[i] < values[e]) e = i;
   const axis: V3 = [vectors[e], vectors[3 + e], vectors[6 + e]];
-  // Either way along an axis is as good, so settle on one.
+  return oneWay(axis);
+}
+
+/** Either way along an axis is as good, so settle on one. */
+function oneWay(axis: V3): V3 {
   let big = 0;
   for (let k = 1; k < 3; k++) if (Math.abs(axis[k]) > Math.abs(axis[big]) + 1e-9) big = k;
   return normalize(axis[big] < 0 ? scale(axis, -1) : axis);
@@ -107,7 +172,7 @@ function flatFaceSpots(part: PartMesh, face: number): Spot[] {
   const f = part.faces[face];
   const z = f.normal;
   const ref = f.key;
-  const spots: Spot[] = [{ kind: 'face', ref, how: 'centroid', frame: frameAt(facePoints(part, face).centroid, z) }];
+  const spots: Spot[] = [{ kind: 'face', ref, how: 'centroid', frame: frameAt(flatCentroid(part, face), z) }];
   const around = part.edges.filter((e) => e && isBoundary(part, e, face));
   for (const e of around) {
     if (e.curve === 'line') {
@@ -125,7 +190,12 @@ function flatFaceSpots(part: PartMesh, face: number): Spot[] {
       spots.push({ kind: 'face', ref, how: 'edge-mid', frame: frameAt(e.midpoint, z) });
     }
   }
-  return uniqueSpots(spots);
+  const made = uniqueSpots(spots);
+  for (const s of made) {
+    const circles = [...new Set(around.filter((e) => e.center && e.radius && near(e.center, s.frame.o, 1e-5)).map((e) => e.radius!))];
+    if (circles.length) s.circles = circles.sort((a, b) => b - a);
+  }
+  return made;
 }
 
 function roundFaceSpots(part: PartMesh, face: number): Spot[] {
@@ -133,6 +203,8 @@ function roundFaceSpots(part: PartMesh, face: number): Spot[] {
   const { points, normals, centroid } = facePoints(part, face);
   if (!points.length) return [];
   const radius = (f as { radius?: number }).radius;
+  // The kernel's own numbers wherever it gives them: the mesh's are only good to seven digits.
+  const known = f.axis && oneWay(normalize(f.axis.direction));
   const ref = f.key;
   if (f.surface === 'sphere' && radius) {
     // Normals point straight out from the center, or in if it's a hollow.
@@ -140,10 +212,11 @@ function roundFaceSpots(part: PartMesh, face: number): Spot[] {
     const other = points[points.length - 1], otherN = normals[normals.length - 1];
     const first = Math.hypot(...sub(out, add(other, scale(otherN, -radius))));
     const second = Math.hypot(...sub(inward, add(other, scale(otherN, radius))));
-    return [{ kind: 'face', ref, how: 'center', frame: frameAt(first <= second ? out : inward, [0, 0, 1]) }];
+    const center = add(f.center, scale(f.normal, first <= second ? -radius : radius));
+    return [{ kind: 'face', ref, how: 'center', frame: frameAt(near(center, first <= second ? out : inward, 1e-3) ? center : first <= second ? out : inward, [0, 0, 1]) }];
   }
   if (f.surface === 'cylinder' && radius) {
-    const axis = axisOf(normals);
+    const axis = known ?? axisOf(normals);
     const spread = (sign: number) => {
       const pts = points.map((p, i) => add(p, scale(normals[i], sign * radius)));
       const mean: V3 = [0, 0, 0];
@@ -157,13 +230,18 @@ function roundFaceSpots(part: PartMesh, face: number): Spot[] {
       return { mean, s };
     };
     const inner = spread(1), outer = spread(-1);
-    const on = inner.s < outer.s ? inner.mean : outer.mean;
+    const on = f.axis?.point ?? (inner.s < outer.s ? inner.mean : outer.mean);
     let lo = Infinity, hi = -Infinity;
     for (const p of points) {
       const t = dot(sub(p, on), axis);
       lo = Math.min(lo, t);
       hi = Math.max(hi, t);
     }
+    // Its ends are where its edges are, if they're level.
+    const ends = part.edges.filter((e) => e && isBoundary(part, e, face)).flatMap((e) => [e.start, e.end]).map((p) => dot(sub(p, on), axis));
+    const level = (t: number) => ends.find((x) => Math.abs(x - t) < 1e-4) ?? t;
+    lo = level(lo);
+    hi = level(hi);
     const at = (t: number) => add(on, scale(axis, t));
     return [
       { kind: 'face', ref, how: 'axis-mid', frame: frameAt(at((lo + hi) / 2), axis) },
@@ -174,7 +252,7 @@ function roundFaceSpots(part: PartMesh, face: number): Spot[] {
   // Anything else round: where its circular edges are centered, and otherwise its middle.
   const around = part.edges.filter((e) => e?.center && isBoundary(part, e, face));
   if (around.length) {
-    const z = f.surface === 'cone' ? axisOf(normals) : roundNormal(part, around[0]);
+    const z = f.surface === 'cone' ? known ?? axisOf(normals) : roundNormal(part, around[0]);
     return uniqueSpots(around.map((e) => ({ kind: 'face' as const, ref, how: 'arc-center', frame: frameAt(e.center!, z) })));
   }
   const mean: V3 = [0, 0, 0];
@@ -243,7 +321,7 @@ export function betweenFrame(part: PartMesh, a: string, b: string): Frame | null
   if (ia < 0 || ib < 0 || ia === ib) return null;
   const fa = part.faces[ia], fb = part.faces[ib];
   if (fa.surface !== 'plane' || fb.surface !== 'plane' || Math.abs(dot(fa.normal, fb.normal)) < 1 - 1e-6) return null;
-  const ca = facePoints(part, ia).centroid, cb = facePoints(part, ib).centroid;
+  const ca = flatCentroid(part, ia), cb = fb.center;
   const gap = dot(sub(cb, ca), fa.normal);
   return frameAt(add(ca, scale(fa.normal, gap / 2)), fa.normal);
 }

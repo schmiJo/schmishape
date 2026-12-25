@@ -57,6 +57,14 @@ check('the peg standing in the plate shares 500 mm³ with it', clash.length === 
 await page.$eval('.report-pair', (e) => e.click());
 check('clicking a pair selects both', (await page.evaluate(() => window.schmishape.assembly.selectedInstances().join())) === 'i1,i2');
 await t.shot('interference');
+// A pair the kernel can't tell about has to read as that, with nothing else found too.
+await page.evaluate(() => { window.schmishape.engine.assembly = async () => ({ ok: true, found: [], unknown: [{ a: 0, b: 2, why: 'near-degenerate input' }] }); });
+await page.$eval('[data-testid=check-again]', (e) => e.click());
+await t.settle(300);
+const unsure = await page.$eval('[data-testid=report-panel]', (e) => e.innerText);
+check('a pair that couldn’t be checked says so', /One pair couldn’t be checked, so it may run into each other/.test(unsure) && /Not checked/.test(unsure) && !/No parts run/.test(unsure), unsure.replace(/\n/g, ' | '));
+await t.shot('interference-unsure');
+await page.evaluate(() => { delete window.schmishape.engine.assembly; });
 
 console.log('Export');
 await page.evaluate(() => window.schmishape.assembly.setHidden?.(['i3'], true));

@@ -2,7 +2,7 @@ import { createEffect, For, on, Show } from 'solid-js';
 import { fmtNum } from '../features/words';
 import { Icon } from '../ui/icons';
 import { asm, selectInstances } from './store';
-import { checkInterference, clashes, clashesStale, partsRows, readPartsList, report, reportBusy, savePartsCsv, setReport } from './report';
+import { checkInterference, clashes, clashesStale, partsRows, readPartsList, report, reportBusy, savePartsCsv, setReport, unchecked } from './report';
 
 const grams = (g: number) => (g >= 1000 ? `${fmtNum(g / 1000)} kg` : `${fmtNum(g)} g`);
 
@@ -52,6 +52,9 @@ function Interference() {
         <Show when={clashes()}>
           {(c) => (
             <>
+              <Show when={unchecked().length}>
+                <p class="report-warn" role="status" data-testid="unchecked">{unchecked().length === 1 ? 'One pair couldn’t be checked, so it may run into each other.' : `${unchecked().length} pairs couldn’t be checked, so they may run into each other.`}</p>
+              </Show>
               <Show when={c().list.length} fallback={<p class="report-note" data-testid="no-clashes">No parts run into each other.</p>}>
                 <table class="report-table" data-testid="clashes">
                   <thead><tr><th scope="col">Parts</th><th scope="col">Shared</th></tr></thead>
@@ -60,13 +63,14 @@ function Interference() {
                       {(x) => (
                         <tr>
                           <td><button class="report-pair" onClick={() => selectInstances([...new Set(x.instances)])}>{x.a}<br />{x.b}</button></td>
-                          <td data-tip={x.why}>{x.volume === null ? 'Couldn’t tell' : `${fmtNum(x.volume)} mm³`}</td>
+                          <td data-tip={x.why}>{x.volume === null ? 'Not checked' : `${fmtNum(x.volume)} mm³`}</td>
                         </tr>
                       )}
                     </For>
                   </tbody>
                 </table>
               </Show>
+              <Show when={asm().instances.some((i) => i.hidden)}><p class="report-note">Hidden parts aren’t checked.</p></Show>
               <Show when={clashesStale()}><p class="report-note">Parts have moved since this was checked.</p></Show>
             </>
           )}
