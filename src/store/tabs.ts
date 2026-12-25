@@ -132,6 +132,15 @@ function addTab(kind: TabKind, name?: string, beside: Tab | undefined = activeTa
   return t;
 }
 
+/** Makes a tab without opening it, last in a folder or at the top: a folder, or a Part Studio with its document. Gives its id. */
+export function addQuietly(kind: 'part-studio' | 'folder', name: string, parent: string | null, text?: string): string {
+  const id = `t${nextId++}`;
+  if (text) storage.set(docKey(id), text);
+  setTabs([...tabs(), { id, kind, name, parent }]);
+  save();
+  return id;
+}
+
 async function switchTo(id: string, opened?: string) {
   const t = tabById(id);
   if (!t || t.kind === 'folder') return false;

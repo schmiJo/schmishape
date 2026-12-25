@@ -146,7 +146,7 @@
     },
     {
       "name": "instance_edit",
-      "description": "Changes an instance: its name, whether it's fixed in place or hidden, or where its origin is. Mates are solved after, so one that holds it decides where it ends up.",
+      "description": "Changes an instance: its name, whether it's fixed in place or hidden, or where its origin is. Mates are solved after, so one that holds it decides where it ends up. A standard part's size or length can be changed too, in a call of its own, and what it's mated to stays as it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -154,9 +154,34 @@
           "name": { "type": "string" },
           "fixed": { "type": "boolean" },
           "hidden": { "type": "boolean" },
-          "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+          "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "size": { "type": "string", "description": "For a standard part, another size, like M6 or 6200." },
+          "length": { "type": "number", "description": "For a standard screw, another length in mm." },
+          "all_of_this_size": { "type": "boolean", "description": "Changes the size of every instance in this assembly that's the same standard part." }
         },
         "required": ["instance"]
+      }
+    },
+    {
+      "name": "standard_parts_list",
+      "description": "The standard parts there are to insert: screws, nuts, washers and ball bearings. Without a kind, the kinds and their sizes. With one, each size's lengths and main sizes in mm.",
+      "inputSchema": { "type": "object", "properties": { "kind": { "type": "string", "description": "Like iso4762 or bearing." } } }
+    },
+    {
+      "name": "standard_part_add",
+      "description": "Inserts a standard part into the open assembly, and into a hole if one is given: on its axis, with its head, nut or ring against the face around it, held by one fastened mate. With every_like_hole it's in all the holes like that one too, as a replicate. Left out, the size is the one the hole takes, and a screw's length goes a diameter deep into the thread it meets, or through everything and a nut. A tapped or clearance hole made by a hole feature says its size best. A bearing is two parts with a revolute mate between them: its outer ring, held by a hole, and its inner ring, held by a shaft. added has the outer one first. It's an ordinary part in a Part Studio of its own, used again when the same is inserted again. Threads aren't modelled, and assembly_check leaves out what a screw shares with a thread of its size, and says how many it left out.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "description": "iso4762 socket head screw, iso4017 hex head screw, iso10642 countersunk screw, iso4032 hex nut, iso7089 washer, or bearing." },
+          "size": { "type": "string", "description": "Like M5, or 608 for a bearing. The one the hole takes, if left out." },
+          "length": { "type": "number", "description": "A screw's length in mm, for a countersunk one with its head." },
+          "instance": { "type": "string", "description": "The instance with the hole or shaft." },
+          "face": { "type": "string", "description": "The key of the hole's round wall, or of a shaft's, from connectors_list. A flat face with one hole in it does too." },
+          "other_side": { "type": "boolean", "description": "From the hole's other end, as a nut on the far side of a screw. A hole's near end is its wide one, or the one that faces up in its Part Studio." },
+          "every_like_hole": { "type": "boolean", "description": "In every hole of that part with the same radius and direction as well." }
+        },
+        "required": ["kind"]
       }
     },
     {
