@@ -159,4 +159,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
   return run;
 }
 
+/** Whether a part goes by a name, its own or the kernel's: they differ in a studio with one part. */
+export const isPart = (p: PartMesh, name: string) => p.body === name || p.kernel === name;
+
 export const knownStudio = (tab: string) => cache.get(tab);

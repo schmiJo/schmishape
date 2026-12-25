@@ -386,7 +386,8 @@ function restoreTabs() {
   save();
 }
 
-export async function bootTabs() {
+/** It takes its turn like any change of tabs: leaving an assembly that's still being read would keep it as empty. */
+export const bootTabs = () => inTurn(async () => {
   restoreTabs();
   // Each Part Studio agrees with the shared variables already, unless the page went away in the middle of a change.
   for (const s of tabs().filter((x) => x.kind === 'part-studio')) {
@@ -404,4 +405,4 @@ export async function bootTabs() {
   setPlacesScope(t.id);
   await boot();
   await hooksFor(t.kind)?.enter(t.id);
-}
+});

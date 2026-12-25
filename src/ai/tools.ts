@@ -5,9 +5,12 @@ import { checkTravel, jointWay, positionWay, travel, type Way } from '../assembl
 import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
+import { parseAssembly } from '../assembly/model';
 import { loadStudio } from '../assembly/parts';
-import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
-import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
+import { placedParts } from '../assembly/placed';
+import { notNumbered } from '../drawing/extras';
+import { wrongBalloon, wrongDimension, wrongList, wrongSheet, wrongView } from '../drawing/form';
+import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, numberParts, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
@@ -17,8 +20,9 @@ import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, undo } from '../store/doc';
+import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, storage, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
+import { flatDxf, sheetParts } from '../store/sheetmetal';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { glProblem, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
 import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
@@ -460,7 +464,7 @@ function findExplode(ref: unknown) {
 }
 
 /** Sheet, views and dimensions as they'd be given back, with what each measures, and what's wrong or doesn't follow the model. */
-const showDrawing = () => {
+const showDrawing = async () => {
   const d = drawingData()!, r = rendered();
   // What the app remembers of a view is its own. A tied one says where it is now.
   const views = d.drawing.views.map(({ made: _, ...v }) => {
@@ -472,25 +476,35 @@ const showDrawing = () => {
     return { ...x, ...(s?.value !== undefined ? { value: s.value } : {}), ...(s?.says ? { says: s.says } : {}), ...(s?.why ? { follows: false } : {}) };
   });
   const loose = [...(r?.dims ?? [])].filter(([, s]) => s.why && !s.wrong && !s.off).map(([id, s]) => `dimension ${id}: ${s.why}`);
-  return { of: d.source, ...d.drawing, views, dimensions, next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
+  const e = r?.extras, balloons = d.drawing.balloons?.map((b) => { const x = e?.balloons.get(b.id); return { ...b, ...(x ? { item: x.item, part: x.name } : {}) }; });
+  return { of: d.source, ...d.drawing, views, dimensions, ...(balloons ? { balloons, not_numbered: await notNumbered(d) } : {}), ...(e?.rows.length ? { parts_list_says: e.rows.map((x, i) => ({ item: i + 1, count: x.count, name: x.name, material: x.material, grams_each: x.mass === null ? null : r3([x.mass])[0] })) } : {}), next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
 };
 
+/** Every instance and copy in an assembly, by its id. */
+const instancesOf = async (tab: string) => (await placedParts(parseAssembly(storage.get(`schmishape.assembly.${tab}`)), true)).uses.map((u) => u.id);
+
 async function editDrawing(a: any) {
-  const known: (keyof KernelDrawing)[] = ['sheet', 'projection', 'language', 'scale', 'auto_dimensions', 'views', 'dimensions', 'title'];
-  const wrong = Object.keys(a).filter((k) => !known.includes(k as keyof KernelDrawing));
-  if (wrong.length) throw new Refused(`A drawing has no ${wrong.join(' or ')}. It has ${known.join(', ')}.`);
+  const known: (keyof KernelDrawing)[] = ['sheet', 'projection', 'language', 'scale', 'auto_dimensions', 'views', 'dimensions', 'title', 'parts_list', 'balloons'];
+  const wrong = Object.keys(a).filter((k) => k !== 'number_all' && !known.includes(k as keyof KernelDrawing));
+  if (wrong.length) throw new Refused(`A drawing has no ${wrong.join(' or ')}. It has ${known.join(', ')} and number_all.`);
   if (a.views && !a.views.length) throw new Refused('A drawing needs at least one view.');
   const no = (why: string) => new Refused(`Nothing changed. ${why}${why.endsWith('.') ? '' : '.'}`);
   const sheet = wrongSheet(a);
   if (sheet) throw no(sheet);
+  if ((a.parts_list || a.balloons?.length || a.number_all) && tabById(drawingData()!.source.tab)?.kind !== 'assembly') throw no('Only an assembly\'s drawing has a parts list and balloons');
+  if (a.balloons !== undefined && !Array.isArray(a.balloons)) throw no('balloons has to be the whole list');
+  if (a.number_all !== undefined && a.number_all !== true && a.number_all !== false && !(Array.isArray(a.number_all) && a.number_all.length)) throw no('number_all has to be true, for any view, or a list of views\' ids');
+  if (a.parts_list && a.parts_list !== true) { const why = wrongList(a.parts_list); if (why) throw no(`parts_list${why}`); }
   // All of it is made and checked first, so that nothing wrong is ever kept.
   const was = drawingData()!, to: any = JSON.parse(JSON.stringify(was.drawing));
   for (const k of known) if (a[k] !== undefined) to[k] = k === 'title' ? { ...to.title, ...a.title } : JSON.parse(JSON.stringify(a[k]));
+  if (a.parts_list !== undefined) { if (a.parts_list === true) to.parts_list = was.drawing.parts_list ?? {}; else if (!a.parts_list) delete to.parts_list; }
+  if (a.balloons) to.balloons = to.balloons.map((x: any) => { if (!x || typeof x !== 'object') return x; const { item: _, part: __, ...b } = x; return b; });
   // What drawing_show adds to a dimension comes back with it.
   if (a.dimensions) to.dimensions = to.dimensions.map((x: any) => { if (!x || typeof x !== 'object') return x; const { value: _, follows: __, made: ___, says: ____, ...d } = x; return d; });
   if (a.views) to.views = to.views.map((x: any) => { if (!x || typeof x !== 'object' || Array.isArray(x)) return x; const { now_at: _, made: __, ...v } = x; if (Array.isArray(v.breaks)) v.breaks = v.breaks.map((b: any) => { if (!b || typeof b !== 'object') return b; const { made: ___, ...c } = b; return c; }); return v; });
-  let next = Math.max(to.next_id ?? 1, 1 + Math.max(0, ...[...to.views, ...to.dimensions].map((x: any) => Number(x?.id) || 0)));
-  for (const x of [...to.views, ...to.dimensions]) if (x && typeof x === 'object' && x.id === undefined) x.id = next++;
+  let next = Math.max(to.next_id ?? 1, 1 + Math.max(0, ...[...to.views, ...to.dimensions, ...(to.balloons ?? [])].map((x: any) => Number(x?.id) || 0)));
+  for (const x of [...to.views, ...to.dimensions, ...(to.balloons ?? [])]) if (x && typeof x === 'object' && x.id === undefined) x.id = next++;
   to.next_id = next;
   if (a.views) to.views.forEach((v: unknown, i: number) => { const why = wrongView(v, to.views); if (why) throw no(`views[${i}]${why}`); });
   if (a.views) {
@@ -513,11 +527,24 @@ async function editDrawing(a: any) {
     const there = new Set(to.views.map((v: any) => v.id));
     to.dimensions = to.dimensions.filter((x: any) => there.has(x.view));
   }
+  if (a.balloons) {
+    const ids = [...to.views, ...to.dimensions, ...to.balloons].map((x: any) => x?.id), there = await instancesOf(was.source.tab);
+    to.balloons.forEach((b: any, i: number) => {
+      const why = wrongBalloon(b, to.views) ?? (ids.indexOf(b.id) !== ids.lastIndexOf(b.id) ? `.id is ${b.id}, which something else has` : !there.includes(b.instance) && !was.drawing.balloons?.some((x) => x.id === b.id && x.instance === b.instance) ? `.instance is "${b.instance}", and the assembly has ${there.join(', ')}` : null);
+      if (why) throw no(`balloons[${i}]${why}`);
+    });
+    if (!to.balloons.length) delete to.balloons;
+  } else if (to.balloons) {
+    to.balloons = to.balloons.filter((b: any) => to.views.some((v: any) => v.id === b.view));
+    if (!to.balloons.length) delete to.balloons;
+  }
+  if (Array.isArray(a.number_all)) { const v = a.number_all.find((x: unknown) => !to.views.some((y: any) => y.id === x)); if (v !== undefined) throw no(`number_all has ${JSON.stringify(v)}, and the views are ${to.views.map((x: any) => x.id).join(', ')}`); }
   if (drawingData() !== was) throw no('The person changed the drawing meanwhile. Look at it again with drawing_show');
   let why: string | null = null;
   const ok = await changeDrawing((d) => { d.drawing = to; }, false, (e) => { why = e; },
     (notes) => viewLeftOff(notes) ?? dimensionLeftOff(notes, made)?.replace(/^dimension (\d+)/, (_, id) => `dimensions[${to.dimensions.findIndex((x: any) => x.id === Number(id))}]`));
   if (ok === false) throw new Refused(`That couldn't be drawn, so nothing changed. ${why ?? ''}`);
+  if (a.number_all) await numberParts(a.number_all === true ? to.views.map((v: any) => v.id) : a.number_all, ok === true);
   return showDrawing();
 }
 
@@ -584,11 +611,23 @@ function verdict() {
   ].filter(Boolean).join(' ');
 }
 
-const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', 'coreshape'], assembly: ['step', 'stl', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
-async function exportFile(path: string): Promise<Answer> {
+/** The flat pattern of a sheet metal part, or of the only one there is. */
+function flatOf(body?: string) {
+  const parts = mesh()?.parts ?? [], all = sheetParts(), called = (b: string) => `${b} ${partLabel(parts, b, partLooks())}`;
+  if (!all.length) throw new Refused('A .dxf is a sheet metal part\'s flat pattern, and there is no sheet metal part here. A drawing can be saved as one too.');
+  if (body === undefined && all.length > 1) throw new Refused(`Say which part in body. The sheet metal parts are ${all.map((p) => called(p.body)).join(', ')}.`);
+  const part = body === undefined ? all[0] : all.find((p) => p.body === body);
+  if (!part) throw new Refused(`${body} isn't a sheet metal part. They are ${all.map((p) => called(p.body)).join(', ')}.`);
+  if (!part.flat) throw new Refused(part.error ?? `${called(part.body)} can't be laid flat.`);
+  return part.flat;
+}
+
+const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', 'dxf', 'coreshape'], assembly: ['step', 'stl', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
+async function exportFile(path: string, body?: string): Promise<Answer> {
   const kind = activeTab()?.kind ?? 'folder';
   const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
   if (!FILES[kind]?.includes(format)) throw new Refused(`${activeTab()?.name} can be saved as ${FILES[kind]?.join(', ')}, by what the path ends in.`);
+  if (body !== undefined && !(kind === 'part-studio' && format === 'dxf')) throw new Refused('Only a flat pattern, a Part Studio\'s .dxf, takes a body. Anything else is saved whole.');
   if (kind === 'drawing') {
     const data = await drawingFile(format as DrawingFormat);
     return { content: [], file: format === 'pdf' || format === 'png' ? { base64: data } : { text: data } };
@@ -603,6 +642,7 @@ async function exportFile(path: string): Promise<Answer> {
   }
   if (format === 'coreshape') return { content: [], file: { text: await wholeText(documentText()) } };
   if (!doc.solid) throw new Refused('There is no part to save in this Part Studio yet.');
+  if (format === 'dxf') return { content: [], file: { text: flatDxf(flatOf(body)) } };
   if (format === 'step') {
     return { content: [], file: { text: await serial(stepText) } };
   }
@@ -815,13 +855,13 @@ async function runApp(name: string, a: any): Promise<Answer> {
         parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
       });
     }
-    case 'drawing_show': needs('drawing'); return say(showDrawing());
+    case 'drawing_show': needs('drawing'); return say(await showDrawing());
     case 'drawing_edit': needs('drawing'); return say(await editDrawing(a));
     case 'document_save': {
       if (!/\.schmishape$/i.test(String(a.path ?? ''))) throw new Refused('The whole document is saved as a .schmishape file, so the path has to end in that.');
       return { content: [], file: { text: await documentFile() } };
     }
-    case 'export_file': return exportFile(String(a.path ?? ''));
+    case 'export_file': return exportFile(String(a.path ?? ''), a.body);
   }
   throw new Refused(`There's no tool ${name}.`);
 }

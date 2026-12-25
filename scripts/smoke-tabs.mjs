@@ -363,11 +363,27 @@ check('the tabs and their order come back', (await bar()).join() === names.join(
 check('so does which one was open', (await active()) === 'Part Studio 2', `${await active()}`);
 check('with its document', (await features()).join() === 'Box B,Box C', (await features()).join());
 await clickTab('Part Studio 1');
+// The app may still be starting, and the click then waits for that.
+await page.waitForFunction(() => window.schmishape.doc.features.some((f) => f.name === 'Box A'), { timeout: 10000 }).catch(() => {});
 check('and the others’ documents', (await features()).includes('Box A'), (await features()).join());
 await clickTab('Kept');
 check('and the folders', (await bar()).join() === 'Part Studio 3', (await bar()).join());
 await page.$eval('[data-testid=all-tabs]', (e) => e.click());
 await settle(150);
+
+console.log('another tab while an assembly is still opening');
+await page.evaluate(() => window.schmishape.tabs.createTab('assembly'));
+await settle(300);
+const asmTab = (await stored()).active, asmKey = `schmishape.assembly.${asmTab}`;
+const boxes = JSON.stringify({ format: 'schmishape-assembly', version: 1, instances: [{ id: 'i1', tab: (await page.evaluate(() => window.schmishape.tabs.tabs().find((t) => t.kind === 'part-studio').id)), body: 'f1', number: 1, name: null, pose: { p: [0, 0, 0], q: [0, 0, 0, 1] }, fixed: true, hidden: false }], mates: [], next: 2 });
+// Written from a page without the app, which would keep its own on leaving.
+await page.goto(new URL('sw.js', url).href);
+await page.evaluate((k, v) => localStorage.setItem(k, v), asmKey, boxes);
+await page.goto(url, { waitUntil: 'domcontentloaded' });
+await page.waitForFunction(() => { const t = window.schmishape?.tabs; if (!t?.tabs().length) return false; return void t.activateTab(t.tabs().find((x) => x.kind === 'part-studio').id) ?? true; }, { polling: 5, timeout: 20000 });
+await page.waitForFunction((k) => window.schmishape.tabs.activeTabId() !== k, { timeout: 10000 }, asmTab);
+await settle(500);
+check('the assembly still has its parts', JSON.parse(await page.evaluate((k) => localStorage.getItem(k), asmKey)).instances.length === 1);
 
 console.log('the last tab can’t go');
 await page.evaluate(() => {
