@@ -3,7 +3,9 @@
     "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "bends_list", "render"],
     "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move", "bend_edit"],
     "without": ["path", "explode", "omit_texts_over"],
+    "guide": "## In this app\n\n- **A sketch on a part's face:** `\"plane\": {\"on_plane\": \"f4:start\"}` takes the face's own outward normal, origin and x, so an extrude grows out of the part, and one with `\"opposite\": true` goes into it. `{\"on_face\": \"f4:start\"}` lies in the face's plane too, but its normal is on the side its own `\"z\"` points to, up by default, so into the part on an underside, and an upright face should be given `\"z\"`. planes_list has each sketch's `normal`, `x` and `y`.\n- **A hole's `size`** is a name such as `\"M4\"`, with no expression inside it: `\"M{d}\"` is refused. If the section Holes has `\"size\": {\"metric\": ...}`, that takes an expression, for a size that follows a variable. A hole's `diameter` can always be an expression, without a size or beside one, but a tapped hole needs a size.\n- **A feature that can't be built** is still added, marked as failed with the reason, and those after it aren't built. Put it right with feature_edit, or undo, rather than adding another.",
     "notes": {
+      "feature_add": "To draw on a part's face, use \"plane\": {\"on_plane\": \"f4:start\"}, which takes the face's own outward normal, origin and x. With on_face the normal is on the side its own \"z\" points to, up by default, so into the part on an underside. A hole's size is a name like \"M4\", with no expression inside it: see Holes in format_guide. A feature that can't be built is added all the same, as failed: put it right with feature_edit or undo.",
       "parameter_set": "However many it sets, it's one step to undo.",
       "document_show": "It's the open Part Studio only: tabs_list gives the other tabs, and document_save saves them all.",
       "sketch_solve": "The open Part Studio's variables are known by themselves. parameters adds to them, and wins where both have one, but others worked out from it keep their values.",
@@ -57,7 +59,7 @@
     },
     {
       "name": "undo",
-      "description": "Takes back the last change in the open tab, whoever made it. Each tool call that changes something is one step.",
+      "description": "Takes back the last change in the open tab, whoever made it. Each tool call that changes something is one step, and a batch is one in each tab it changed.",
       "inputSchema": { "type": "object", "properties": { "steps": { "type": "integer", "minimum": 1, "maximum": 20 } } }
     },
     {
@@ -72,7 +74,7 @@
     },
     {
       "name": "shared_variables",
-      "description": "The variables shared by the whole document, which every Part Studio's features, sketches and variables can use by name, and which Part Studios use each. Use one for a size that parts in different Part Studios have in common, such as a bore. With set, remove or share it changes them first, all at once and as one step to undo, and every Part Studio that uses one follows. parameter_set is for the open Part Studio's own variables, which win over a shared one of the same name.",
+      "description": "The variables shared by the whole document, which every Part Studio's features, sketches and variables can use by name, and what uses each. used_in has the Part Studios that name it, and the assemblies whose mates' limits or offsets or saved positions do, used_by the shared variables that do, and further what follows through those: more variables, and other tabs, assemblies and drawings included. Use one for a size that parts in different Part Studios have in common, such as a bore. With set, remove or share it changes them first, whichever tab is open, all at once and as one step to undo in that tab, and every Part Studio that uses one follows, with what's made from it. what_if says beforehand what a value would do. parameter_set is for the open Part Studio's own variables, which win over a shared one of the same name.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -80,6 +82,42 @@
           "remove": { "type": "array", "items": { "type": "string" }, "description": "Names of shared ones that nothing uses." },
           "share": { "type": "array", "items": { "type": "string" }, "description": "Names of the open Part Studio's own variables, to be shared from now on." }
         }
+      }
+    },
+    {
+      "name": "what_if",
+      "description": "What would happen if variables had other values, worked out on a copy: nothing in the document changes. Ask before a change that reaches far. It says which features would fail, how each part's volume and size would change as [now, then], which mates couldn't hold and which instances would move, and which of a drawing's dimensions would change or be lost. stays_as_it_is lists what doesn't follow a variable and may need changing by hand: sizes of holes, limits and offsets of mates and saved positions given as numbers, places of sections and typed texts. not_looked_at is what it can't tell, such as parts that would run into each other.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "values": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Names and values, like {\"stroke\": 15.6, \"wall\": \"stroke / 4\"}. A name is the Part Studio's own variable if it has one, and otherwise the shared one." },
+          "tab": { "type": "string", "description": "The Part Studio whose own variables are meant, by its id or name. The open one, if left out." }
+        },
+        "required": ["values"]
+      }
+    },
+    {
+      "name": "batch",
+      "description": "Runs several tool calls in order, as if each were made by itself, with one short answer. Use it for anything that takes more than a few calls. A step can use what an earlier one made: \"$1\" is the id the first step made, a feature's number or the id of a tab, instance, mate or group, also inside a text, as in \"f$1:end\", and \"$2[3]\" is the third of several instances. $$ is a dollar sign. It stops at the first step that's refused, or whose own feature can't be built, and says what was done. With all_or_nothing it then takes everything back. What it did in a tab is one step to undo there, so after a batch over three tabs there's an undo in each. New, deleted and renamed tabs aren't part of undo. The answer has what each step made, the full answer of those that only read, and in now what's wrong at the end in each tab it changed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": { "type": "string", "description": "Any of these tools but batch, undo, tab_restore, document_save and export_file." },
+                "args": { "type": "object", "description": "What that tool takes." }
+              },
+              "required": ["tool"]
+            },
+            "description": "Like [{\"tool\": \"feature_add\", \"args\": {\"name\": \"Outline\", \"feature\": {...}}}, {\"tool\": \"feature_add\", \"args\": {\"feature\": {\"type\": \"extrude\", \"sketch\": \"$1\", \"length\": 10}}}]."
+          },
+          "all_or_nothing": { "type": "boolean", "description": "Takes back all of it if a step fails. There can't be a tab_delete among the steps then." }
+        },
+        "required": ["steps"]
       }
     },
     {
@@ -91,7 +129,7 @@
           "body": { "type": "string", "description": "From bodies_list, like f3 or f3.2." },
           "name": { "type": "string" },
           "color": { "type": "string", "description": "Like #4f7cac." },
-          "material": { "type": "string", "description": "One of the app's materials. A wrong one is answered with the list." }
+          "material": { "type": "string", "description": "Steel, Stainless steel, Aluminum 6061, Brass, Copper, Titanium, ABS, PLA, Nylon or Wood (oak)." }
         },
         "required": ["body"]
       }

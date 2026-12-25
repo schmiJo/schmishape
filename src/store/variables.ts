@@ -26,14 +26,46 @@ export function readShared(text: string | null): Shared[] {
   }
 }
 
-/** A step of undo: the text to go back to, and what to do to the shared variables on the way. */
-export interface UndoStep { text: string; shared?: SharedOp[] }
+/** A step of undo: the text to go back to, what to do to the shared variables on the way, and the batch it was made in. */
+export interface UndoStep { text: string; shared?: SharedOp[]; batch?: number }
+/** Every tab's steps. Part Studios, assemblies and drawings each keep their own, and add them here. */
+export const undoStacks: (() => { undo: UndoStep[]; redo: UndoStep[] }[])[] = [];
+const allStacks = () => undoStacks.flatMap((f) => f());
+
+/** Several changes on the way to being one step a tab: the tabs they were made in, in order, for taking them back one by one. */
+export interface Batch { id: number; tabs: string[]; tab: () => string }
+let batch: Batch | null = null;
+let batches = 0;
+export const startBatch = (tab: () => string): Batch => (batch = { id: ++batches, tabs: [], tab });
+/** Ends it, with what's left of it in each tab made one step to undo. */
+export function endBatch(b: Batch) {
+  if (batch === b) batch = null;
+  for (const { undo } of allStacks()) {
+    const last = undo.at(-1);
+    if (last?.batch !== b.id) continue;
+    while (undo.at(-2)?.batch === b.id) {
+      const later = undo.pop()!, step = undo.at(-1)!;
+      // The later one goes back first, and a name it gives back is what the one before it knows the variable by.
+      if (later.shared) renameShared(step, later.shared);
+      const ops = [...(later.shared ?? []), ...(step.shared ?? [])];
+      if (ops.length) step.shared = ops;
+    }
+    delete undo.at(-1)!.batch;
+  }
+}
+export function pushStep(undo: UndoStep[], text: string, sharing?: SharedOp[]) {
+  undo.push({ text, shared: sharing, ...(batch ? { batch: batch.id } : {}) });
+  if (undo.length > 200) undo.shift();
+  batch?.tabs.push(batch.tab());
+}
 
 /** The Part Studios that aren't open, as tabs.ts knows them. It fills this in, as it depends on doc.ts. */
-export interface Studio { name: string; text: string; put: (text: string) => void; steps: UndoStep[] }
-export const studios = { others: (): Studio[] => [], here: () => 'This Part Studio' };
+export interface Studio { id: string; name: string; text: string; put: (text: string) => void }
+/** An assembly or a drawing, when that's what's open: why it can't change just now, and what it does once a shared variable has. */
+export interface Outside { midway: () => string | null; follow: (undoing: SharedOp[]) => Promise<void> }
+export const studios = { others: (): Studio[] => [], here: () => 'This Part Studio', outside: (): Outside | null => null };
 /** The assemblies, whose mates and named positions can use shared variables. The assembly code fills this in. */
-export const assemblies = { using: (_name: string): string[] => [], renamed: (_from: string, _to: string) => {} };
+export const assemblies = { using: (_name: string): { id: string; name: string }[] => [], renamed: (_from: string, _to: string) => {} };
 
 // Expressions, read as the kernel reads them: a number may have an exponent, and a name before a bracket is a function.
 const TOKEN = /[\d.](?:[eE][+-]?|[\d.])*|([\p{Alphabetic}_][\p{Alphabetic}\p{N}_]*)(?=(\s*\()?)/gu;
@@ -194,15 +226,18 @@ function renamedOne(text: string, from: string, to: string): string {
 /** The text as these changes leave its names. */
 export const renamed = (text: string, ops: SharedOp[]) => ops.reduce((t, o) => (isRename(o) ? renamedOne(t, o.rename, o.to) : t), text);
 
-/** Steps of undo keep to the names there are now, so that going back to one finds the variable it means. */
-export function renameSteps(steps: UndoStep[], ops: SharedOp[]) {
+function renameShared(s: UndoStep, ops: SharedOp[]) {
   for (const o of ops.filter(isRename)) {
     const name = (n: string) => (n === o.rename ? o.to : n);
     const value = (v: Value | null) => (typeof v === 'string' ? renameIn(v, o.rename, o.to) : v);
-    for (const s of steps) {
-      s.text = renamedOne(s.text, o.rename, o.to);
-      s.shared = s.shared?.map((x) => (isRename(x) ? { rename: name(x.rename), to: name(x.to) } : { name: name(x.name), from: value(x.from), to: value(x.to) }));
-    }
+    s.shared = s.shared?.map((x) => (isRename(x) ? { rename: name(x.rename), to: name(x.to) } : { name: name(x.name), from: value(x.from), to: value(x.to) }));
+  }
+}
+/** Steps of undo keep to the names there are now, so that going back to one finds the variable it means. */
+export function renameSteps(ops: SharedOp[]) {
+  for (const s of allStacks().flatMap((x) => [...x.undo, ...x.redo])) {
+    s.text = renamed(s.text, ops);
+    renameShared(s, ops);
   }
 }
 
@@ -276,19 +311,20 @@ async function evaluateNow(list: { name: string; value: Value }[]): Promise<Map<
 }
 
 /** What expressions of the shared variables come to now, or for one that can't be worked out, why. */
-export async function workOut(expressions: string[]): Promise<Map<string, number | { why: string }>> {
+export async function workOut(expressions: string[], list = shared()): Promise<Map<string, number | { why: string }>> {
   const out = new Map<string, number | { why: string }>();
   let free = 'value';
-  while (sharedByName(free)) free += '_';
+  const known = new Map(list.map((v) => [v.name, v.now]));
+  while (known.has(free)) free += '_';
   for (const e of new Set(expressions)) {
     const names = [...new Set(namesIn(e))].filter((n) => n !== 'pi');
-    const gone = names.find((n) => !sharedByName(n));
+    const gone = names.find((n) => !known.has(n));
     if (gone) {
       out.set(e, { why: `${gone} isn’t a shared variable.` });
       continue;
     }
     try {
-      const now = (await evaluate([...names.map((n) => ({ name: n, value: sharedByName(n)!.now })), { name: free, value: e }])).get(free)!;
+      const now = (await evaluate([...names.map((n) => ({ name: n, value: known.get(n)! })), { name: free, value: e }])).get(free)!;
       out.set(e, Number.isFinite(now) ? now : { why: 'It doesn’t come to a number.' });
     } catch (x) {
       out.set(e, { why: (x as Error).message });
@@ -306,14 +342,14 @@ export function ownUsesCopies(d: any) {
 /** The names of the Part Studios and assemblies that use a shared variable, the open Part Studio by its text. */
 export function usersOf(name: string, here: string): string[] {
   const uses = (text: string) => text.includes('"shared"') && copiesIn(JSON.parse(text)).includes(name);
-  return [...(uses(here) ? [studios.here()] : []), ...studios.others().filter((s) => uses(s.text)).map((s) => s.name), ...assemblies.using(name)];
+  return [...(uses(here) ? [studios.here()] : []), ...studios.others().filter((s) => uses(s.text)).map((s) => s.name), ...assemblies.using(name).map((t) => t.name)];
 }
-/** Those that have a variable of their own by that name, which they use instead. */
-export function ownersOf(name: string, here: string): string[] {
-  const owns = (text: string) => {
-    if (!text.includes(`"${name}"`)) return false;
-    const d = JSON.parse(text);
-    return (d.parameters ?? []).some((p: any) => p.name === name) && !copiesIn(d).includes(name);
-  };
-  return [...(owns(here) ? [studios.here()] : []), ...studios.others().filter((s) => owns(s.text)).map((s) => s.name)];
+/** The shared variables whose values use one, and those that use them in turn if `all` are asked for. */
+export function variablesUsing(name: string, all = false): string[] {
+  const out = new Set<string>();
+  const add = (of: string) => { for (const v of shared()) if (namesIn(v.value).includes(of)) out.add(v.name); };
+  add(name);
+  // A set goes on to what's added to it on the way.
+  if (all) for (const n of out) add(n);
+  return [...out];
 }

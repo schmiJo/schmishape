@@ -19,6 +19,8 @@ export const working = () => deeds().some((d) => d.state === 'running');
 
 /** The one thing about a call worth reading: what it named, or what kind of feature it made. */
 function about(args: any): string {
+  if (Array.isArray(args?.steps) && args.steps[0]?.tool) return `${args.steps.length} steps`;
+  if (args?.values && typeof args.values === 'object') return Object.keys(args.values).join(', ');
   const v = args?.name ?? args?.feature?.type ?? args?.path ?? args?.kind ?? args?.tab ?? args?.type ?? args?.id ?? args?.instance ?? args?.body ?? '';
   return String(v).replaceAll('_', ' ');
 }
