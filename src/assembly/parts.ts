@@ -106,6 +106,18 @@ export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[], lo
   return out;
 }
 
+/** The parts of the document an engine has open, whose text this is. */
+export async function readStudio(from: Engine, text: string): Promise<StudioParts> {
+  const built = await from.call('rebuild');
+  if (!built.ok) throw new Error(built.text);
+  const faces = await from.call('faces_list');
+  const edges = await from.call('edges_list');
+  const planes = await from.call('planes_list');
+  const holes = /"type"\s*:\s*"hole"/.test(text) ? await from.call('holes_list') : null;
+  const mesh = await from.mesh(null);
+  return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [] };
+}
+
 // A kernel of its own: the main one holds whichever document is open, and reading a part mustn't disturb that.
 let reader: Engine | null = null;
 let tail: Promise<unknown> = Promise.resolve();
@@ -136,14 +148,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
         const opened = await from.call('document_open', { text });
         if (!opened.ok) throw new Error(opened.text);
       }
-      const built = await from.call('rebuild');
-      if (!built.ok) throw new Error(built.text);
-      const faces = await from.call('faces_list');
-      const edges = await from.call('edges_list');
-      const planes = await from.call('planes_list');
-      const holes = /"type"\s*:\s*"hole"/.test(text) ? await from.call('holes_list') : null;
-      const mesh = await from.mesh(null);
-      found = { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [] };
+      found = await readStudio(from, text);
     } catch (e) {
       found = { text, parts: [], error: (e as Error).message };
     }

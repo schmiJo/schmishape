@@ -5,9 +5,10 @@ import { placedParts } from '../assembly/placed';
 import { wholeText } from '../engine/blobs';
 import { engine, type DrawingResult } from '../engine/client';
 import { base64Bytes, saveBlob } from '../files';
-import { storage } from '../store/doc';
+import { returnShared, storage } from '../store/doc';
 import { activeTabId, drawingHooks, lastStudioTab, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
+import { pushStep, undoStacks, type UndoStep } from '../store/variables';
 import { add, scale, type V3 } from '../viewport/math';
 import { typedDoubt } from './callout';
 import { layOut, measuresSame, modelOf, movedCircles, tieDimension, type Before, type DimState, type Laid, type Model } from './follow';
@@ -147,7 +148,8 @@ export type DrawingFormName = 'section' | 'detail' | 'auxiliary' | 'break' | 'di
 export const [drawingForm, setDrawingForm] = createSignal<DrawingFormName | null>(null);
 
 let here = '';
-const stacks = new Map<string, { undo: string[]; redo: string[] }>();
+const stacks = new Map<string, { undo: UndoStep[]; redo: UndoStep[] }>();
+undoStacks.push(() => [...stacks.values()]);
 const stack = () => {
   if (!stacks.has(here)) stacks.set(here, { undo: [], redo: [] });
   return stacks.get(here)!;
@@ -403,7 +405,7 @@ export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = 
     setDrawingData({ ...next, drawing: { ...next.drawing, dimensions: next.drawing.dimensions.map((x) => (x.made && !x.made.was && x.made.size === undefined ? { ...x, made: { size: sizes?.get(x.id)?.size } } : x)) } });
   }
   const s = stack();
-  s.undo.push(before);
+  pushStep(s.undo, before);
   s.redo = [];
   setDrawingCanUndo(true);
   setDrawingCanRedo(false);
@@ -411,18 +413,29 @@ export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = 
   return true;
 }
 
-function step(from: string[], to: string[]) {
-  const text = from.pop();
+/** Goes a step back or forward. Shared variables go with the step that changed them, as in a Part Studio. */
+async function step(from: UndoStep[], to: UndoStep[]) {
   const now = drawingData();
-  if (!text || !now) return;
-  to.push(JSON.stringify(now));
+  if (!from.length || !now) return;
+  const { text, shared } = from.pop()!, here: UndoStep = { text: JSON.stringify(now) };
+  to.push(here);
   setDrawingData(JSON.parse(text));
   const s = stack();
   setDrawingCanUndo(s.undo.length > 0);
   setDrawingCanRedo(s.redo.length > 0);
   save();
-  void redraw();
+  if (shared) here.shared = (await returnShared(shared)) ?? undefined;
+  await redraw();
 }
+/** A shared variable changed with this drawing open: it's drawn again, and it's a step to undo here. */
+drawingHooks.follow = async (undoing) => {
+  const s = stack();
+  pushStep(s.undo, JSON.stringify(drawingData()), undoing);
+  s.redo = [];
+  setDrawingCanUndo(true);
+  setDrawingCanRedo(false);
+  await redraw();
+};
 export const drawingUndo = () => step(stack().undo, stack().redo);
 export const drawingRedo = () => step(stack().redo, stack().undo);
 

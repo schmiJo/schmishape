@@ -18,11 +18,13 @@ import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, i
 import { importRunning } from '../store/imports';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { glProblem, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
-import { ownersOf, shared, usersOf } from '../store/variables';
+import { copiesIn, shared, studios, variablesUsing } from '../store/variables';
 import { documentFile } from '../store/versions';
 import { view } from '../viewport/instance';
 import { quatRotate, type V3 } from '../viewport/math';
+import { runBatch, wrongSteps } from './batch';
 import defs from './tools.json';
+import { madeFrom, whatIf } from './whatif';
 
 /** What an AI gets back, as an MCP server gives it, and a file for the bridge to save, which isn't sent on. */
 export interface Answer {
@@ -271,7 +273,7 @@ let guide: { title: string; text: string }[] | null = null;
 async function formatGuide(section?: string) {
   guide ??= (await serial(() => engine.call('format_guide'))).text.split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title));
   const others = guide.filter((x) => !BASICS.includes(x.title)).map((x) => x.title);
-  if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text).join('\n\n')}\n\nMore sections, for format_guide's section: ${others.join(', ')}.`;
+  if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${others.join(', ')}.`;
   const found = guide.find((x) => x.title.toLowerCase() === section.trim().toLowerCase()) ?? guide.find((x) => x.title.toLowerCase().includes(section.trim().toLowerCase()));
   if (!found) throw new Refused(`The sections are ${guide.map((x) => x.title).join(', ')}.`);
   return found.text;
@@ -351,8 +353,33 @@ function base64(bytes: Uint8Array) {
   return btoa(chars);
 }
 
-/** The open Part Studio's document, or nothing in an assembly or a drawing. */
-const inTheOpen = () => (activeTab()?.kind === 'part-studio' ? documentText() : '');
+/** Every shared variable, with what uses it: Part Studios and other shared ones, and what follows through those. */
+function showShared() {
+  const open = activeTab(), known = new Map<string, { name: string; copies: string[]; own: string[] }>();
+  for (const s of [...(open?.kind === 'part-studio' ? [{ id: open.id, name: open.name, text: documentText() }] : []), ...studios.others()]) {
+    const d = JSON.parse(s.text || '{}'), copies = copiesIn(d);
+    known.set(s.id, { name: s.name, copies, own: (d.parameters ?? []).map((p: any) => p.name).filter((n: string) => !copies.includes(n)) });
+  }
+  const using = (names: string[]) => [...known].filter(([, s]) => names.some((n) => s.copies.includes(n))).map(([id]) => id);
+  return shared().map((v) => {
+    const direct = using([v.name]), by = variablesUsing(v.name), all = variablesUsing(v.name, true), reached = using([v.name, ...all]);
+    const own = [...known.values()].filter((s) => s.own.includes(v.name)).map((s) => s.name);
+    const variables = all.filter((n) => !by.includes(n)), further = [...reached.filter((id) => !direct.includes(id)).map((id) => known.get(id)!.name), ...madeFrom(new Set(reached)).map((t) => t.name)];
+    return {
+      name: v.name, value: v.value, ...(typeof v.value === 'string' ? { now: v.now } : {}), used_in: direct.map((id) => known.get(id)!.name), ...(by.length ? { used_by: by } : {}),
+      ...(variables.length || further.length ? { further: { ...(variables.length ? { variables } : {}), ...(further.length ? { tabs: further } : {}) } } : {}),
+      ...(own.length ? { but_its_own_in: own } : {}),
+    };
+  });
+}
+
+/** Takes one change back in the open tab, if there's one. */
+async function undoOne(): Promise<boolean> {
+  const kind = activeTab()?.kind;
+  if (!(kind === 'assembly' ? asmCanUndo() : kind === 'drawing' ? drawingCanUndo() : canUndo())) return false;
+  await (kind === 'assembly' ? asmUndo() : kind === 'drawing' ? drawingUndo() : undo());
+  return true;
+}
 
 async function runApp(name: string, a: any): Promise<Answer> {
   switch (name) {
@@ -394,14 +421,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'undo': {
       let done = 0;
-      for (let n = Math.min(20, Math.max(1, a.steps ?? 1)); n > 0; n--) {
-        const kind = activeTab()?.kind;
-        if (!(kind === 'assembly' ? asmCanUndo() : kind === 'drawing' ? drawingCanUndo() : canUndo())) break;
-        if (kind === 'assembly') asmUndo();
-        else if (kind === 'drawing') await drawingUndo();
-        else await undo();
-        done++;
-      }
+      for (let n = Math.min(20, Math.max(1, a.steps ?? 1)); n > 0 && await undoOne(); n--) done++;
       return say(done ? `${done} ${done === 1 ? 'change' : 'changes'} taken back.` : 'There is nothing to take back in this tab.');
     }
     case 'selection': return say(await whatIsSelected());
@@ -418,17 +438,23 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'shared_variables': {
       if (a.set || a.remove || a.share) {
-        needs('part-studio');
         if (a.set && (typeof a.set !== 'object' || Array.isArray(a.set) || !Object.values(a.set).every((v) => Number.isFinite(v) || (typeof v === 'string' && v.trim())))) throw new Refused('Give set as names and values, like {"bore_d": 22, "wall": "bore_d / 4"}.');
         for (const k of ['remove', 'share']) if (a[k] && !(Array.isArray(a[k]) && a[k].every((n: unknown) => typeof n === 'string'))) throw new Refused(`Give ${k} as a list of names.`);
         const set = a.set && Object.fromEntries(Object.entries(a.set).map(([k, v]) => [k, numberOr(String(v))]));
         await changeShared({ set, remove: a.remove, share: a.share });
       }
-      const here = inTheOpen();
-      return say(shared().map((v) => {
-        const used = usersOf(v.name, here), own = ownersOf(v.name, here);
-        return { name: v.name, value: v.value, ...(typeof v.value === 'string' ? { now: v.now } : {}), used_in: used, ...(own.length ? { but_its_own_in: own } : {}) };
-      }));
+      return say(showShared());
+    }
+    case 'what_if': {
+      const { values } = a, of = a.tab === undefined ? undefined : findTab(a.tab);
+      if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length || !Object.values(values).every((v) => Number.isFinite(v) || (typeof v === 'string' && v.trim()))) throw new Refused('Give values, like {"stroke": 15.6, "wall": "stroke / 4"}.');
+      if (of && of.kind !== 'part-studio') throw new Refused(`${of.name} is ${KINDS[of.kind]}. Only a Part Studio has variables of its own.`);
+      return say(await whatIf(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, numberOr(String(v))])), of));
+    }
+    case 'batch': {
+      const why = wrongSteps(a, (tool) => [...defs.kernel.read, ...defs.kernel.change, ...defs.app.map((t) => t.name)].includes(tool));
+      if (why) throw new Refused(`${why} Nothing was done.`);
+      return runBatch(a, runTool, undoOne);
     }
     case 'assembly_show': needs('assembly'); return say(showAssembly());
     case 'instance_add': {
@@ -524,7 +550,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
 
 interface Schema { type?: string | string[]; properties?: Record<string, Schema>; items?: Schema; $ref?: string; $defs?: Record<string, Schema> }
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);

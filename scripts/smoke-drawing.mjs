@@ -748,6 +748,9 @@ check('a section through what isn\'t there is refused', !nowhere.ok && /views\[1
 const mid = await tool('drawing_edit', { views: [{ id: 1, type: 'top', at: [120, 300], breaks: [{ along: 'horizontal', from: [20, 0, 0], to: { faces: ['f1:end', 'f1:side.0', 'f1:side.1'] } }] }, { id: 2, type: 'section', point: [0, 13, 0], normal: [0, 1, 0], letter: 'B' }], dimensions: [] });
 check('a break\'s end is looked up, and a section on nothing stays where it is', !mid.ok && /its break isn't between two places inside the view/.test(mid.text), mid.text.slice(0, 200));
 
+const ratio = await tool('drawing_edit', { views: [{ id: 1, type: 'top', scale: '1:2' }] });
+check('a view\'s scale that isn\'t a number is refused, saying what it multiplies', !ratio.ok && /views\[0\]\.scale is .* that the sheet's scale is multiplied by/.test(ratio.text), ratio.text);
+
 console.log('what lies over what');
 const crowd = await tool('drawing_edit', { dimensions: [{ id: 20, view: 1, type: 'distance', a: [0, 0, 0], b: [80, 0, 0], along: 'horizontal', offset: -10 }, { id: 21, view: 1, type: 'distance', a: [10, 10, 12], b: [70, 10, 12], along: 'horizontal', offset: -20.5 }],
   views: [{ id: 1, type: 'top', at: [120, 300] }, { id: 2, type: 'front', at: [160, 310] }, { id: 3, type: 'right', at: [500, 30] }, { id: 4, type: 'back', at: [10, 200] }, { id: 5, type: 'iso', at: [330, 320] }] });

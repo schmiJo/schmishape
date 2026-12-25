@@ -61,7 +61,7 @@ export function wrongView(v: unknown, views: unknown[]): string | null {
   if (own.includes('of') && !views.some((x) => x !== v && thing(x) && x.id === v.of)) return `.of is ${said(v.of)}, and has to be the id of another view`;
   if (v.letter !== undefined && typeof v.letter !== 'string') return `.letter is ${said(v.letter)}, and has to be text, like "A"`;
   if (v.at !== undefined && v.at !== null && !(Array.isArray(v.at) && v.at.length === 2 && v.at.every(number))) return `.at is ${said(v.at)}, and has to be [x, y], in millimetres from the sheet's bottom left`;
-  if (v.scale !== undefined && v.scale !== null && !(number(v.scale) && v.scale > 0)) return `.scale is ${said(v.scale)}, and has to be a number above 0`;
+  if (v.scale !== undefined && v.scale !== null && !(number(v.scale) && v.scale > 0)) return `.scale is ${said(v.scale)}, and has to be a number above 0 that the sheet's scale is multiplied by: 2 for twice as large as the sheet's`;
   if (v.hidden !== undefined && v.hidden !== null && typeof v.hidden !== 'boolean') return `.hidden is ${said(v.hidden)}, and has to be true or false`;
   if (v.breaks !== undefined) {
     if (!Array.isArray(v.breaks)) return `.breaks is ${said(v.breaks)}, and has to be a list`;

@@ -150,14 +150,11 @@ function readSketches(s: StudioParts, model: Pick<Model, 'makers' | 'sketches'>)
 let last: { of: StudioParts; body: string | null; model: Model } | null = null;
 /** What a drawing's source is made of, for tying dimensions to it. Null if it can't be read. */
 export async function modelOf(source: DrawingSource): Promise<Model | null> {
-  const t = tabById(source.tab);
-  const model: Model = { pieces: [], named: t?.kind === 'part-studio', circles: [], corners: [], rounds: [], holes: [], sketches: [], makers: new Map(), size: 0 };
+  const t = tabById(source.tab), model = emptyModel(t?.kind === 'part-studio');
   if (t?.kind === 'part-studio') {
     const s = await loadStudio(t.id, tabDocumentText(t.id)), body = source.body ?? null;
     if (last?.of === s && last.body === body) return last.model.pieces.length ? last.model : null;
-    const still = (p: V3) => p;
-    model.pieces = s.parts.filter((p) => !body || p.body === body).map((mesh) => ({ mesh, id: mesh.body, studio: s, out: still, turn: still, back: still }));
-    readSketches(s, model);
+    fillStudio(model, s, body);
     last = { of: s, body, model };
   } else if (t?.kind === 'assembly') {
     const placed = await placedParts(parseAssembly(storage.get(`schmishape.assembly.${t.id}`)));
@@ -168,6 +165,22 @@ export async function modelOf(source: DrawingSource): Promise<Model | null> {
       return { mesh: of.mesh, id: instance, studio: knownStudio(of.tab) ?? { text: null, parts: [] }, out: (p) => add(f.origin, turn(p)), turn, back };
     });
   }
+  return readPieces(model);
+}
+
+const emptyModel = (named: boolean): Model => ({ pieces: [], named, circles: [], corners: [], rounds: [], holes: [], sketches: [], makers: new Map(), size: 0 });
+function fillStudio(model: Model, s: StudioParts, body: string | null) {
+  const still = (p: V3) => p;
+  model.pieces = s.parts.filter((p) => !body || p.body === body).map((mesh) => ({ mesh, id: mesh.body, studio: s, out: still, turn: still, back: still }));
+  readSketches(s, model);
+}
+/** The same of a Part Studio's parts that aren't the document's, such as those of a copy. */
+export function modelOfParts(s: StudioParts, body: string | null): Model | null {
+  const model = emptyModel(true);
+  fillStudio(model, s, body);
+  return readPieces(model);
+}
+function readPieces(model: Model): Model | null {
   if (!model.pieces.length) return null;
   const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
   for (const p of model.pieces) {
