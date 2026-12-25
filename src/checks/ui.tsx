@@ -2,7 +2,7 @@ import './checks.css';
 import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
 import type { PositionData } from '../assembly/model';
 import { MATE_LIMITS } from '../assembly/solver';
-import { asm, extraDraft, instanceById, instanceName, mateDraft, selectedInstances, selectInstances } from '../assembly/store';
+import { asm, extraDraft, instanceById, instanceName, mateDraft, reading, selectedInstances, selectInstances, unreadable } from '../assembly/store';
 import { NumberField } from '../assembly/ui';
 import { activeDef } from '../features/dialog';
 import { measure } from '../features/measure';
@@ -44,7 +44,7 @@ const update = (d: Partial<Draft>) => { const was = checkDraft(); if (was) setCh
 const fail = (e: unknown) => toast((e as Error).message, 'error');
 const kindOf = () => (inAssembly() ? 'assembly' : 'part-studio');
 /** Whether a check can be added or changed now: another dialog or a sketch has to be finished first. */
-export const canCheck = () => !!activeTab() && !inDrawing() && mode() === 'part' && !activeDef() && !mateDraft() && !extraDraft();
+export const canCheck = () => !!activeTab() && !inDrawing() && !(inAssembly() && (reading() || unreadable())) && mode() === 'part' && !activeDef() && !mateDraft() && !extraDraft();
 
 export function startCheck(c?: CheckData) {
   if (!canCheck()) return;
@@ -99,7 +99,7 @@ function needs(c: CheckData) {
 export function Checks() {
   const [menu, setMenu] = createSignal<{ x: number; y: number; row: Shown } | null>(null);
   const list = () => checksFor(activeTabId());
-  const tip = (c: Shown) => [c.running ? 'Being checked' : STATE_WORDS[c.state], c.why ?? '', c.check.over && c.state === 'holds' ? `Checked at ${c.check.over.places} places on the way.` : ''].filter(Boolean).join('\n');
+  const tip = (c: Shown) => [c.running ? 'Being checked' : STATE_WORDS[c.state], c.why ?? '', c.verdict?.note ?? '', c.check.over && c.state === 'holds' ? `Checked at ${c.check.over.places} places on the way.` : ''].filter(Boolean).join('\n');
   return (
     <section class="panel checks" aria-label="Checks" data-testid="checks">
       <h2>
@@ -315,7 +315,7 @@ function Fields() {
         <Typed label="At most" value={d().most} set={(most) => update({ most })} unit={unit()} testid="check-most" />
       </Show>
       <Show when={d().kind === 'collisions'}>
-        <Show when={d().except.length} fallback={<p class="field-hint">Every pair of parts counts. Pairs that may, such as a screw in its thread, can be let be once they’re found: right-click the check.</p>}>
+        <Show when={d().except.length} fallback={<p class="field-hint">Every pair of parts counts. Screws in their threads don’t. Others that may be in the same place can be let be once they’re found: right-click the check.</p>}>
           <div class="pick-head"><span class="pick-label">Pairs let be: {d().except.length}</span><button class="link" onClick={() => update({ except: [] })}>Clear</button></div>
         </Show>
       </Show>

@@ -13,7 +13,7 @@ import { jointWay, positionWay, sweep, type Way } from '../assembly/travel';
 import { MATERIALS } from '../features/mass';
 import { measure } from '../features/measure';
 import { edgesPicked } from '../features/refs';
-import type { EdgeInfo, FaceInfo } from '../store/doc';
+import type { EdgeInfo, FaceInfo, HoleInfo } from '../store/doc';
 import { tidyError } from '../store/doc';
 import { activeTabId, tabById } from '../store/tabs';
 import { evaluate, workOut, type Shared } from '../store/variables';
@@ -142,7 +142,7 @@ const density = (p: PartMesh) => MATERIALS.find((m) => m.name === p.material)?.d
 // Assemblies
 
 /** An assembly with its parts where its mates put them, hidden ones too, as a promise is about all of it. */
-export interface Stand { data: AssemblyData; partOf: (i: InstanceData) => PartMesh | undefined; names: Map<string, string>; wrong: string | null; gone: string[] }
+export interface Stand { data: AssemblyData; partOf: (i: InstanceData) => PartMesh | undefined; names: Map<string, string>; holesOf: (tab: string) => HoleInfo[] | undefined; wrong: string | null; gone: string[] }
 export function standOf(w: World, tab: string): Promise<Stand> {
   w.stands ??= new Map();
   let s = w.stands.get(tab);
@@ -162,10 +162,10 @@ async function stand(w: World, tab: string): Promise<Stand> {
   const { failures, gone, names } = await suppose(data, partOf, w.shared);
   for (const [id, s] of studios) if (s.failed || s.error) wrong ??= `${tabById(id)?.name} isn’t built to the end. ${tidyError(s.failed ?? s.error ?? '')}`;
   for (const [id, why] of failures) wrong ??= `${[...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((m) => m.id === id)?.name ?? id} can’t hold, so the parts may not be where they should. ${why}`;
-  return { data, partOf, names, wrong, gone };
+  return { data, partOf, names, holesOf: (id) => studios.get(id)?.holes, wrong, gone };
 }
 /** A verdict that holds only holds if the parts are where they should be. */
-const unless = (wrong: string | null, v: Verdict): Verdict => (wrong && v.state === 'holds' ? { state: 'unsure', now: v.now, why: wrong } : v);
+const unless = (wrong: string | null, v: Verdict): Verdict => (wrong && v.state === 'holds' ? { ...v, state: 'unsure', why: wrong } : v);
 
 const jointWords = (s: Stand, joints: Record<string, JointValue>) => {
   const list = Object.entries(joints).flatMap(([id, v]) => Object.entries(v).map(([k, x]) => `${s.data.mates.find((m) => m.id === id)?.name ?? id} at ${num(x)}${k === 'turn' ? '°' : ' mm'}`));
@@ -282,10 +282,12 @@ async function collisionVerdict(w: World, tab: string, c: CheckData, limit: Limi
     else doubts.push(`${names} may only touch: they share ${num(x.volume)} ± ${num(x.off_by ?? 0)} mm³.`);
   }
   for (const x of r.unknown) if (counts([x.a.instance, x.b.instance])) doubts.push(`${x.a.name} and ${x.b.name} couldn’t be checked: ${x.why}`);
+  let threaded = r.threaded;
   if (way) {
     goOn(w);
     const t = await sweep(way, w.over);
     goOn(w);
+    threaded = Math.max(threaded, t.threaded);
     for (const x of t.clashes) {
       if (!counts(x.instances)) continue;
       if (x.volume > (x.offBy ?? 0)) hits.push({ names: `${x.a} and ${x.b}`, instances: x.instances, volume: x.volume, place: x.place });
@@ -295,14 +297,15 @@ async function collisionVerdict(w: World, tab: string, c: CheckData, limit: Limi
     if (t.checked < way.places.length) doubts.push(`Only ${t.checked} of ${way.places.length} places were checked.`);
     if (asm().instances.some((i) => i.hidden)) doubts.push('Hidden parts aren’t looked at on the way. Show them to have it checked.');
   }
+  const note = threaded ? { note: threaded === 1 ? 'One screw in its thread isn’t counted.' : `${threaded} screws in their threads aren’t counted.` } : {};
   if (hits.length) {
     const worst = hits.reduce((a, b) => (b.volume > a.volume ? b : a)), pairs = [...new Map(hits.map((h) => [[...h.instances].sort().join(), h.instances as [string, string]])).values()];
     const at = way && worst.place !== undefined ? { at: jointWords(s, way.places[worst.place].joints), poses: way.places[worst.place].poses } : {};
-    return { state: 'broken', now: pairs.length === 1 ? '1 pair' : `${pairs.length} pairs`, why: `${worst.names} run into each other, by ${num(worst.volume)} mm³${at.at ? `, with ${at.at}` : ''}.${pairs.length > 1 ? ` So ${pairs.length === 2 ? 'does another pair' : `do ${pairs.length - 1} other pairs`}.` : ''}`, instances: [...new Set(worst.instances)], pairs, ...at };
+    return { state: 'broken', now: pairs.length === 1 ? '1 pair' : `${pairs.length} pairs`, why: `${worst.names} run into each other, by ${num(worst.volume)} mm³${at.at ? `, with ${at.at}` : ''}.${pairs.length > 1 ? ` So ${pairs.length === 2 ? 'does another pair' : `do ${pairs.length - 1} other pairs`}.` : ''}`, instances: [...new Set(worst.instances)], pairs, ...note, ...at };
   }
-  if (doubts.length) return { state: 'unsure', why: `${doubts[0]}${doubts.length > 1 ? ` And ${doubts.length - 1} more like it.` : ''}` };
+  if (doubts.length) return { state: 'unsure', why: `${doubts[0]}${doubts.length > 1 ? ` And ${doubts.length - 1} more like it.` : ''}`, ...note };
   if (s.gone.length) return { state: 'unsure', why: `The part of ${s.names.get(s.gone[0])} is gone, so it wasn’t looked at.` };
-  return unless(s.wrong, { state: 'holds', now: 'none' });
+  return unless(s.wrong, { state: 'holds', now: 'none', ...note });
 }
 
 interface Kind { run: (w: World, tab: string, c: CheckData, limit: LimitOf) => Promise<Verdict> }

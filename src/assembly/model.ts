@@ -104,7 +104,7 @@ export interface PatternData {
 }
 
 /** Copies of instances at every face of another part like the one the connector's on, such as a screw in every hole. */
-export interface ReplicateData { id: string; name: string; of: string[]; target: string; connector: ConnectorRef; suppressed: boolean }
+export interface ReplicateData { id: string; name: string; of: string[]; target: string; connector: ConnectorRef; suppressed: boolean; /** Only holes that are the same out to where they start as well: not a countersunk one for one that's plain. */ whole?: boolean }
 
 /** An exploded view: steps that move instances by a shift, one after another, only for showing. */
 export interface ExplodeData { id: string; name: string; steps: { instances: string[]; shift: [number, number, number] }[] }
@@ -141,15 +141,16 @@ export interface AssemblyData {
 
 export const emptyAssembly = (): AssemblyData => ({ format: 'schmishape-assembly', version: 1, instances: [], mates: [], next: 1 });
 
-export function parseAssembly(text: string | null): AssemblyData {
-  if (!text) return emptyAssembly();
+function read(text: string): AssemblyData | null {
   try {
     const v = JSON.parse(text);
     if (v?.format === 'schmishape-assembly' && Array.isArray(v.instances) && Array.isArray(v.mates)) return v;
   } catch {
     /* It can't be read, so it's as if there were none. */
   }
-  return emptyAssembly();
+  return null;
 }
+export const readable = (text: string) => read(text) !== null;
+export const parseAssembly = (text: string | null): AssemblyData => (text && read(text)) || emptyAssembly();
 
 export const MATE_TYPES: MateType[] = ['fastened', 'revolute', 'slider', 'planar', 'cylindrical', 'pin-slot', 'ball', 'parallel', 'tangent', 'width'];

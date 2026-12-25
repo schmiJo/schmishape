@@ -146,7 +146,7 @@
     },
     {
       "name": "instance_edit",
-      "description": "Changes an instance: its name, whether it's fixed in place or hidden, or where its origin is. Mates are solved after, so one that holds it decides where it ends up.",
+      "description": "Changes an instance: its name, whether it's fixed in place or hidden, or where its origin is. Mates are solved after, so one that holds it decides where it ends up. A standard part's size or length can be changed too, in a call of its own, and what it's mated to stays as it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -154,9 +154,34 @@
           "name": { "type": "string" },
           "fixed": { "type": "boolean" },
           "hidden": { "type": "boolean" },
-          "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+          "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "size": { "type": "string", "description": "For a standard part, another size, like M6 or 6200." },
+          "length": { "type": "number", "description": "For a standard screw, another length in mm." },
+          "all_of_this_size": { "type": "boolean", "description": "Changes the size of every instance in this assembly that's the same standard part." }
         },
         "required": ["instance"]
+      }
+    },
+    {
+      "name": "standard_parts_list",
+      "description": "The standard parts there are to insert: screws, nuts, washers and ball bearings. Without a kind, the kinds and their sizes. With one, each size's lengths and main sizes in mm.",
+      "inputSchema": { "type": "object", "properties": { "kind": { "type": "string", "description": "Like iso4762 or bearing." } } }
+    },
+    {
+      "name": "standard_part_add",
+      "description": "Inserts a standard part into the open assembly, and into a hole if one is given: on its axis, with its head, nut or ring against the face around it, held by one fastened mate. With every_like_hole it's in all the holes like that one too, as a replicate. Left out, the size is the one the hole takes, and a screw's length goes a diameter deep into the thread it meets, or through everything and a nut. A tapped or clearance hole made by a hole feature says its size best. A bearing is two parts with a revolute mate between them: its outer ring, held by a hole, and its inner ring, held by a shaft. added has the outer one first. It's an ordinary part in a Part Studio of its own, used again when the same is inserted again. Threads aren't modelled, and assembly_check leaves out what a screw shares with a thread of its size, and says how many it left out.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "description": "iso4762 socket head screw, iso4017 hex head screw, iso10642 countersunk screw, iso4032 hex nut, iso7089 washer, or bearing." },
+          "size": { "type": "string", "description": "Like M5, or 608 for a bearing. The one the hole takes, if left out." },
+          "length": { "type": "number", "description": "A screw's length in mm, for a countersunk one with its head." },
+          "instance": { "type": "string", "description": "The instance with the hole or shaft." },
+          "face": { "type": "string", "description": "The key of the hole's round wall, or of a shaft's, from connectors_list. A flat face with one hole in it does too." },
+          "other_side": { "type": "boolean", "description": "From the hole's other end, as a nut on the far side of a screw. A hole's near end is its wide one, or the one that faces up in its Part Studio." },
+          "every_like_hole": { "type": "boolean", "description": "In every hole of that part with the same radius and direction as well." }
+        },
+        "required": ["kind"]
       }
     },
     {
@@ -386,7 +411,7 @@
     },
     {
       "name": "check_set",
-      "description": "Adds something that has to hold in the open tab, or changes one with check, and says whether it holds. Use it for what must stay true whatever changes later, such as the play between gears or a wall's thickness: every answer after a change says when one has broken. In a Part Studio the kinds are measure (between two faces or edges, or of one, as the Measure tool says it), size (the outer box), volume in mm³ and mass in grams. In an assembly they're gap (the smallest between some instances and others), collisions (no two parts in the same place) and mass. Numbers can be expressions of the variables. A gap is measured on the parts' display meshes, so on round faces it's known only to a few hundredths of a millimetre, and one too close to its limit says can't tell.",
+      "description": "Adds something that has to hold in the open tab, or changes one with check, and says whether it holds. Use it for what must stay true whatever changes later, such as the play between gears or a wall's thickness: every answer after a change says when one has broken. In a Part Studio the kinds are measure (between two faces or edges, or of one, as the Measure tool says it), size (the outer box), volume in mm³ and mass in grams. In an assembly they're gap (the smallest between some instances and others), collisions (no two parts in the same place, but for screws in their threads, which it counts in a note) and mass. Numbers can be expressions of the variables. A gap is measured on the parts' display meshes, so on round faces it's known only to a few hundredths of a millimetre, and one too close to its limit says can't tell.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -400,7 +425,7 @@
           "what": { "type": "string", "description": "For measure: which measurement, as the Measure tool calls it, such as Distance, Diameter or Angle. The diameter of something round and otherwise the first if left out." },
           "body": { "type": ["string", "null"], "description": "For size, volume and mass in a Part Studio: one part, by its body in bodies_list. All of them if left out." },
           "between": { "type": "array", "description": "For gap: two lists of instances, such as [[\"i1\"], [\"i2\", \"i3\"]]. A pattern's copies count with what they're copies of." },
-          "except": { "type": "array", "description": "For collisions: pairs of instances that may be in the same place, such as a screw and what it's screwed into." },
+          "except": { "type": "array", "description": "For collisions: pairs of instances that may be in the same place, such as a pin pressed into its hole." },
           "over": {
             "type": ["object", "null"],
             "description": "For gap and collisions: a travel to look at instead of where the parts are, as assembly_check takes it. null for where they are.",

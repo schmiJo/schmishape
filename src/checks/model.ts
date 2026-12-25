@@ -28,7 +28,7 @@ export interface CheckData {
   /** For a gap, the instances on either side. A pattern's copies go with their instances. */
   a?: string[];
   b?: string[];
-  /** For collisions, pairs of instances that may be in the same place, such as a screw and what it's screwed into. */
+  /** For collisions, pairs of instances that may be in the same place, such as a pin pressed into its hole. */
   except?: [string, string][];
   /** Where the parts are, if it's left out. */
   over?: Over;
@@ -48,6 +48,8 @@ export interface Verdict {
   instances?: string[];
   at?: string;
   poses?: Map<string, { p: [number, number, number]; q: [number, number, number, number] }>;
+  /** What was left out of it, to be told whatever it found. */
+  note?: string;
   /** Pairs found in the same place, for letting them be. */
   pairs?: [string, string][];
 }

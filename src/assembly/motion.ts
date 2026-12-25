@@ -6,7 +6,7 @@ import { lerp3, quatSlerp, sub } from '../viewport/math';
 import { step, type Drive, type Motion } from './dynamics';
 import { followed, partsAt, type Joint, type Mechanism } from './mechanism';
 import type { Pose } from './solver';
-import { asm, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPoses, posesNow, showPoses } from './store';
+import { asm, changeable, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPoses, posesNow, showPoses } from './store';
 import { urdfFiles, zip, type UrdfOptions } from './urdf';
 
 // Parts moving on their own: from one named position to another, and in the simulator. Either way they're only shown
@@ -81,7 +81,7 @@ const still = () => document.hidden || matchMedia('(prefers-reduced-motion: redu
 /** Takes the parts to a named position, moving there. In the simulator, the motors do. */
 export async function goTo(id: string) {
   const pos = asm().positions?.find((x) => x.id === id);
-  if (!pos) return;
+  if (!pos || !changeable()) return;
   if (simulating()) {
     aimAt(positionPoses(pos));
     return;
@@ -109,6 +109,7 @@ function arrive() {
 
 /** Plays every named position in turn, over and over, until it's stopped. */
 export async function playAll() {
+  if (!changeable()) return;
   settle();
   const mine = before = posesNow();
   setTouring(true);
@@ -169,6 +170,7 @@ function begin() {
 }
 
 export function openSimulator() {
+  if (!changeable()) return;
   settle();
   if (!mechanism().joints.some((j) => j.type !== 'fixed')) {
     toast('There’s nothing to simulate yet. Add a revolute, slider or cylindrical mate, so that something can move.');

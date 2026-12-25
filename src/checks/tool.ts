@@ -11,7 +11,7 @@ const WORDS = { holds: 'holds', broken: 'broken', unsure: 'can’t tell', stale:
 export function listChecks(of: Shown[] = checks()) {
   return of.map((c) => {
     const { id, name, over, ...rest } = c.check;
-    return { check: `${c.tab.id}.${id}`, name, tab: c.tab.name, state: WORDS[c.state], ...(c.verdict?.now ? { now: c.verdict.now } : {}), ...(c.why ? { why: c.why } : {}), ...rest, ...(over ? { over } : {}) };
+    return { check: `${c.tab.id}.${id}`, name, tab: c.tab.name, state: WORDS[c.state], ...(c.verdict?.now ? { now: c.verdict.now } : {}), ...(c.why ? { why: c.why } : {}), ...(c.verdict?.note ? { note: c.verdict.note } : {}), ...rest, ...(over ? { over } : {}) };
   });
 }
 

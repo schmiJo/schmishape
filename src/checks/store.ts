@@ -7,7 +7,7 @@ import { createEffect, createMemo, createRoot, createSignal, on, untrack } from 
 import { parseAssembly } from '../assembly/model';
 import { simulating } from '../assembly/motion';
 import { knownStudio, loadStudio } from '../assembly/parts';
-import { asm, changeChecks, extraDraft, keepPoses, mateDraft, posesNow, selectInstances } from '../assembly/store';
+import { asm, assemblyRead, changeChecks, extraDraft, keepPoses, mateDraft, posesNow, reading, selectInstances, unreadable } from '../assembly/store';
 import { travelling } from '../assembly/travel';
 import { Engine, heavyText, heldEngine } from '../engine/client';
 import { activeDef } from '../features/dialog';
@@ -68,11 +68,14 @@ interface Result { print: string; verdict?: Verdict; /** Why it wasn't looked at
 const [results, setResults] = createSignal<ReadonlyMap<string, Result>>(new Map());
 const [running, setRunning] = createSignal<string | null>(null);
 
+/** One of the open assembly while its parts are still being read, or can't be: then nothing it has is known to be there. */
+const unread = (r: Row) => r.tab.id === activeTabId() && r.tab.kind === 'assembly' && (!!reading() || !!unreadable());
+
 export type State = Verdict['state'] | 'stale';
 export interface Shown extends Row { state: State; verdict?: Verdict; why?: string; running: boolean }
 export const checks = createRoot(() => createMemo<Shown[]>(() => rows().map((r) => {
-  const found = results().get(r.key), now = found?.print === r.print ? found : undefined;
-  return { ...r, state: now?.verdict?.state ?? 'stale', verdict: now?.verdict, why: now?.verdict?.why ?? now?.later, running: running() === r.key };
+  const found = results().get(r.key), now = found?.print === r.print && !unread(r) ? found : undefined;
+  return { ...r, state: now?.verdict?.state ?? 'stale', verdict: now?.verdict, why: unread(r) ? unreadable() ?? 'The assembly is still reading its parts.' : now?.verdict?.why ?? now?.later, running: running() === r.key };
 })));
 export const brokenChecks = () => checks().filter((c) => c.state === 'broken');
 
@@ -130,7 +133,7 @@ if (typeof window !== 'undefined') {
   for (const e of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(e, () => { held = false; changedAt = performance.now(); }, true);
 }
 /** The person is in the middle of something, whose steps on the way aren't worth checking. */
-const midway = () => !!activeDef() || !!session() || importRunning();
+const midway = () => !!activeDef() || !!session() || importRunning() || !!reading();
 const engaged = () => held || !!mateDraft() || !!extraDraft() || simulating() || travelling() !== null;
 /** A travel is worked out from the open assembly, so it has to be as it was kept. */
 const settled = (r: Row) => !r.check.over || r.tab.id !== activeTabId() || stateOfAssembly(asm()) === read.get(r.tab.id)?.state;
@@ -231,14 +234,11 @@ export async function wrongCheck(tab: string, c: CheckData): Promise<string | nu
   }
 }
 
-/** Waits until the open tab's assembly is there: with many parts it takes a while to open, and what's changed before then is lost. */
+/** Waits until the open tab's assembly is there: with many parts it takes a while to open, and nothing can be changed before. */
 export async function opened() {
-  const tab = activeTab(), until = performance.now() + 40_000;
-  const ids = (d: { instances: { id: string }[] }) => d.instances.map((i) => i.id).join();
-  while (tab?.kind === 'assembly' && ids(asm()) !== ids(parseAssembly(textOf(tab)))) {
-    if (activeTabId() !== tab.id || performance.now() > until) throw new Error(`${tab.name} is still being opened. Try again in a moment.`);
-    await new Promise((r) => setTimeout(r, 50));
-  }
+  if (activeTab()?.kind !== 'assembly') return;
+  await assemblyRead();
+  if (unreadable()) throw new Error(unreadable()!);
 }
 
 const listOf = (tab: string) => (tabById(tab) ? readTab(tabById(tab)!).checks : []);

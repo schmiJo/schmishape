@@ -3,7 +3,7 @@ import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } fr
 import { replicatePlaces } from '../assembly/extras';
 import { checkTravel, jointWay, positionWay, travel, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { loadStudio } from '../assembly/parts';
 import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
@@ -12,6 +12,8 @@ import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
+import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard } from '../standard/store';
+import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
@@ -68,7 +70,10 @@ const KINDS = { 'part-studio': 'a Part Studio', assembly: 'an assembly', drawing
 /** The tools for one kind of tab are refused in the others, with a way to get there. */
 function needs(kind: 'part-studio' | 'assembly' | 'drawing') {
   const t = activeTab();
-  if (t?.kind === kind) return;
+  if (t?.kind === kind) {
+    if (kind === 'assembly' && unreadable()) throw new Refused(unreadable()!);
+    return;
+  }
   const others = tabs().filter((x) => x.kind === kind).map((x) => `${x.id} ${x.name}`);
   throw new Refused(`${t?.name ?? 'The open tab'} is ${KINDS[t?.kind ?? 'folder']}, and this needs ${KINDS[kind]}. ${others.length ? `Open one with tab_open: ${others.join(', ')}.` : 'Add one with tab_new.'}`);
 }
@@ -410,11 +415,51 @@ function addReplicate(a: any) {
   const at = a.at ? connectorFrom(a.at) : { instance: was!.target, connector: was!.connector }, of = a.instances ? copied(a.instances) : was!.of;
   if (of.includes(at.instance)) throw new Refused('The face has to be on the part the copies go on, not on one being copied.');
   if (at.connector.kind !== 'face') throw new Refused('A replicate goes from one face to those like it, so give a face without across.');
-  const { i, part } = facesOf(at.instance), places = replicatePlaces(part, at.connector).length;
+  const { i, part } = facesOf(at.instance), whole = a.at ? undefined : was?.whole, places = replicatePlaces(part, at.connector, whole).length;
   if (!places) throw new Refused(`${instanceName(i)} has no other face like ${at.connector.ref}, so there's nowhere to put copies. Holes are alike if they have the same radius and point the same way, and flat faces if they face the same way.`);
   const id = was?.id ?? `r${asm().next}`;
-  setReplicate({ id, name: a.name ?? was?.name ?? '', of, target: at.instance, connector: at.connector, suppressed: a.suppressed ?? was?.suppressed ?? false });
+  setReplicate({ id, name: a.name ?? was?.name ?? '', of, target: at.instance, connector: at.connector, suppressed: a.suppressed ?? was?.suppressed ?? false, ...(whole ? { whole } : {}) });
   return { replicate: id, places, copies: copies().filter((c) => c.from === id).length };
+}
+
+const standardKind = (v: unknown) => {
+  const k = STANDARD.find((x) => [x.kind, x.standard, x.name].some((n) => n && n.toLowerCase().replace(/\s/g, '') === String(v ?? '').toLowerCase().replace(/\s/g, '')));
+  if (!k) throw new Refused(`There's no standard part ${v}. The kinds are ${STANDARD.map((x) => `${x.kind} (${x.name})`).join(', ')}.`);
+  return k.kind;
+};
+/** The kinds there are, or all of one: a line for each size, short enough to read whole. */
+function listStandard(of?: StandardKind) {
+  if (!of) return { kinds: STANDARD.map((k) => { const s = sizesOf(k.kind); return { kind: k.kind, name: k.standard ? `${k.name} ${k.standard}` : k.name, sizes: s.join(' ') }; }), more: 'Give a kind for its lengths and main sizes.' };
+  const row = (size: string) => ({ size, ...(isScrew(of) ? { lengths: lengthsOf(of, size).join(' ') } : {}), mm: Object.fromEntries(Object.entries((TABLES[of] as Record<string, Record<string, number>>)[size]).filter(([k]) => !['from', 'to', 'v', 'r'].includes(k))) });
+  return { kind: of, name: fullName({ kind: of, size: '' }).trim(), sizes: sizesOf(of).map(row) };
+}
+
+/** Puts a standard part in, in a hole if one's given, with its size and length from the hole where they're left out. */
+async function addStandard(a: any) {
+  const kind = standardKind(a.kind), size = a.size === undefined ? undefined : String(a.size).replace(/^m/, 'M');
+  if ((a.face === undefined) !== (a.instance === undefined)) throw new Refused('A place is an instance and the face of a hole or shaft on it, both.');
+  const place = a.face === undefined ? null : placeOn(findInstance(a.instance).id, a.face, a.other_side);
+  if (typeof place === 'string') throw new Refused(place);
+  if (!place && (a.every_like_hole || a.other_side)) throw new Refused('That needs the hole it goes in: an instance and a face.');
+  const hole = place && fitFor(place, kind), fits = hole?.fits;
+  const spec: StandardSpec = { kind, size: size ?? (fits && sizesOf(kind).includes(fits.size) ? fits.size : '') };
+  if (!spec.size) throw new Refused(place ? `No size can be told from that hole${hole?.words ? `, ${hole.words}` : ''}. Give one: ${sizesOf(kind).join(', ')}.` : `Give a size: ${sizesOf(kind).join(', ')}.`);
+  if (!sizesOf(kind).includes(spec.size)) throw new Refused(specProblem(spec)!);
+  let why: string | undefined;
+  if (a.length !== undefined) spec.length = Number(a.length);
+  else if (isScrew(kind)) {
+    const found = place && lengthAt(place, spec);
+    if (!found) throw new Refused(`${place ? 'How long it should be can\'t be told from what\'s along the hole. ' : ''}Give a length: ${lengthsOf(kind, spec.size).join(', ')}.`);
+    spec.length = found.length;
+    why = found.words;
+  }
+  const like = place ? placesLike({ spec, place }) : 0;
+  const made = await insertStandard(spec, place, !!a.every_like_hole);
+  if (typeof made === 'string') throw new Refused(made);
+  return {
+    added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec),
+    ...(hole?.words ? { hole: hole.words } : {}), ...(why ? { length_picked: why } : {}), ...(like && !made.replicate ? { like_holes: like } : {}), ...(made.note ? { note: made.note } : {}),
+  };
 }
 
 /** How long a check over a travel may take when Claude asks for it, in ms, as it waits for the answer. */
@@ -449,7 +494,7 @@ async function checkWay(a: any) {
   const joints = (place: number) => ({ place: place + 1, joints: Object.entries(t.way.places[place].joints).map(([mate, v]) => ({ mate, ...rounded(v) })) });
   const n = t.clashes.length, some = `${t.checked < total ? `Only the first ${t.checked} of ${total}` : `All ${total}`} places were checked${t.checked < total ? ', as it was stopped or took too long. Check the rest from there, or with fewer steps' : ''}.`;
   return {
-    result: `${n ? `${pairs(n)} ${n === 1 ? 'runs' : 'run'} into each other on the way.` : t.unsure.length ? '' : t.checked ? 'No parts run into each other at the places checked.' : ''} ${t.unsure.length ? `${pairs(t.unsure.length)} couldn't be checked everywhere, so this isn't a clean result.` : ''} ${some} The parts are where they were. Pairs that keep still against each other aren't in this: assembly_check without a joint has them.${asm().instances.some((i) => i.hidden) ? ' Nor are hidden instances.' : ''}`.trim().replace(/ {2,}/g, ' '),
+    result: `${n ? `${pairs(n)} ${n === 1 ? 'runs' : 'run'} into each other on the way.` : t.unsure.length ? '' : t.checked ? 'No parts run into each other at the places checked.' : ''} ${t.unsure.length ? `${pairs(t.unsure.length)} couldn't be checked everywhere, so this isn't a clean result.` : ''} ${inThreads(t.threaded)} ${some} The parts are where they were. Pairs that keep still against each other aren't in this: assembly_check without a joint has them.${asm().instances.some((i) => i.hidden) ? ' Nor are hidden instances.' : ''}`.trim().replace(/ {2,}/g, ' '),
     run_into_each_other: t.clashes.map((c) => ({ a: c.a, b: c.b, worst_mm3: r3([c.volume])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}), worst_at: joints(c.place), at_places: c.places })),
     ...(t.unsure.length ? { could_not_be_checked: t.unsure.map((c) => ({ a: c.a, b: c.b, why: c.why, first_at: joints(c.place) })) } : {}),
     closest_otherwise: t.closest.map((c) => ({ a: c.a, b: c.b, gap_mm: Number(c.gap.toFixed(4)), off_by_up_to: Number(Math.max(c.offBy, 1e-4).toFixed(4)), at: joints(c.place) })),
@@ -577,6 +622,7 @@ async function look(from: string): Promise<Answer> {
 }
 
 const pairs = (n: number) => (n === 1 ? 'One pair of parts' : `${n} pairs of parts`);
+const inThreads = (n: number) => (n ? `${n === 1 ? 'One screw in its thread isn\'t' : `${n} screws in their threads aren't`} counted.` : '');
 /** What the interference check came to, in words, so that a pair that couldn't be checked never reads as fine. */
 function verdict() {
   const unsure = unchecked().length, found = clashes()!.list.length - unsure;
@@ -584,6 +630,7 @@ function verdict() {
   return [
     found ? `${pairs(found)} ${found === 1 ? 'is' : 'are'} in the same place.` : unsure ? '' : 'No parts are in the same place.',
     unsure ? `${pairs(unsure)} couldn't be checked, so ${unsure === 1 ? 'it' : 'they'} may be in the same place. This isn't a clean result.` : '',
+    inThreads(clashes()!.threaded.length),
     hidden ? `${hidden} hidden ${hidden === 1 ? 'instance wasn\'t' : 'instances weren\'t'} checked.` : '',
   ].filter(Boolean).join(' ');
 }
@@ -749,6 +796,15 @@ async function runApp(name: string, a: any): Promise<Answer> {
       needs('assembly');
       const i = findInstance(a.instance);
       const { name, fixed, hidden, position } = a;
+      if (a.size !== undefined || a.length !== undefined || a.all_of_this_size !== undefined) {
+        if (a.size === undefined && a.length === undefined) throw new Refused('Give the size or length it should have.');
+        if ([name, fixed, hidden, position].some((x) => x !== undefined)) throw new Refused('Change its size in a call of its own, without the rest.');
+        return assemblyChange(async () => {
+          const changed = await resizeStandard(i.id, { size: a.size === undefined ? undefined : String(a.size), length: a.length }, !!a.all_of_this_size);
+          if (typeof changed === 'string') throw new Refused(changed);
+          return { resized: changed };
+        });
+      }
       if (position && !(Array.isArray(position) && position.length === 3 && position.every(Number.isFinite))) throw new Refused('A position is [x, y, z] in mm.');
       return assemblyChange(() => editInstance(i.id, { name, fixed, hidden, position }));
     }
@@ -788,6 +844,8 @@ async function runApp(name: string, a: any): Promise<Answer> {
       return assemblyChange(() => deleteExtra('position', findPosition(a.name).id));
     }
     case 'pattern_set': needs('assembly'); return assemblyChange(() => addPattern(a));
+    case 'standard_parts_list': return say(listStandard(a.kind === undefined ? undefined : standardKind(a.kind)));
+    case 'standard_part_add': needs('assembly'); return assemblyChange(() => addStandard(a));
     case 'replicate_set': needs('assembly'); return assemblyChange(() => addReplicate(a));
     case 'pattern_delete': {
       needs('assembly');
@@ -821,6 +879,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
       return say({
         result: verdict(),
         in_the_same_place: clashes()!.list.filter((c) => c.volume !== null).map((c) => ({ a: c.a, b: c.b, mm3: r3([c.volume!])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}) })),
+        ...(clashes()!.threaded.length ? { in_their_threads_not_counted: clashes()!.threaded.map((c) => ({ a: c.a, b: c.b })) } : {}),
         ...(unchecked().length ? { could_not_be_checked: unchecked().map((c) => ({ a: c.a, b: c.b, why: c.why })) } : {}),
         parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
       });
@@ -837,7 +896,10 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
+
+/** These don't wait for an assembly that's still reading its parts. */
+const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);
 
 interface Schema { type?: string | string[]; properties?: Record<string, Schema>; items?: Schema; $ref?: string; $defs?: Record<string, Schema> }
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
@@ -953,6 +1015,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
   try {
     // The document is still there to save.
     if (stopped() !== null && name !== 'document_save') throw new Refused(`The app has stopped, and needs a reload: ask the person to press Reload in it. It said: ${stopped()}`);
+    if (!AT_ONCE.has(name)) await assemblyRead();
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;

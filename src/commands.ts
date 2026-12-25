@@ -11,6 +11,7 @@ import { PLANES, type Plane } from './sketch/geometry';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
 import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
+import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
@@ -213,6 +214,7 @@ export const COMMANDS: Command[] = [
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
   { id: 'tab.manager', title: 'Tab manager', icon: 'tab-manager', group: 'View', run: toggleTabManager },
   { id: 'asm.insert', title: 'Insert parts', icon: 'insert', keys: 'I', group: 'Assembly', enabled: inAsm, run: openInsert },
+  { id: 'asm.standard', title: 'Insert standard part', icon: 'standard-part', group: 'Assembly', enabled: inAsm, run: openStandard },
   { id: 'asm.pattern.linear', title: 'Linear pattern of parts', icon: 'pattern-linear', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('linear') },
   { id: 'asm.pattern.circular', title: 'Circular pattern of parts', icon: 'pattern-circular', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('circular') },
   { id: 'asm.group', title: 'Group parts', icon: 'group', group: 'Assembly', enabled: () => inAsm() && selectedInstances().length >= 2, run: () => { groupInstances(selectedInstances()); } },

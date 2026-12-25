@@ -222,9 +222,27 @@ check('they’re there after a reload, and looked at afresh', (await all()).map(
 await does('tab_open', { tab: 'Slide' });
 await looked();
 check('a travel is looked at again with its assembly open', (await one('Over the stroke')).state === 'broken', JSON.stringify(await one('Over the stroke')));
+c = await one('Nothing collides');
+const meanwhile = await page.evaluate(() => { const s = window.schmishape; s.assembly.setReading({ what: 'Plate', done: 0, of: 1, opening: true }); const c = s.checks.checks().find((x) => x.check.name === 'Nothing collides'), out = [c.state, c.why]; s.assembly.setReading(null); return out; });
+check('while the assembly reads its parts none of its checks hold', c.state === 'holds' && meanwhile[0] === 'stale' && /still reading/.test(meanwhile[1]), JSON.stringify([c, meanwhile]));
 await does('instance_delete', { instance: pin });
 await looked();
 c = await one('Apart');
 check('a part that’s gone is said', c.state === 'unsure' && /gone/.test(c.why), JSON.stringify(c));
 await shot('end');
+
+console.log('Screws in their threads');
+await does('tab_new', { kind: 'part-studio', name: 'Tapped' });
+await does('feature_add', { name: 'Block', feature: box(20, 20, 20) });
+await does('feature_add', { name: 'Thread', feature: { type: 'hole', plane: 'f1:end', points: [[10, 10]], size: 'M5', tapped: { depth: 12 }, depth: 16, bodies: ['f1'] } });
+await does('feature_add', { name: 'Shank', feature: { type: 'solid', shape: 'cylinder', radius: 2.5, height: 22, at: { origin: [10, 10, 9] }, mode: 'new_body' } });
+await does('tab_new', { kind: 'assembly', name: 'Screwed' });
+const both = (await does('instance_add', { tab: 'Tapped' })).json.added;
+const screwed = await run('check_set', { kind: 'collisions', name: 'Screwed' });
+check('a screw in its thread doesn’t break it, and it says it was left out', screwed.json?.state === 'holds' && screwed.json.note === 'One screw in its thread isn’t counted.', screwed.text);
+const between = await run('check_set', { kind: 'gap', name: 'Screw and block', between: [[both[0]], [both[1]]], least: 0.01 });
+check('but there’s no gap there to hold', ['broken', 'can’t tell'].includes(between.json?.state), between.text);
+await does('instance_edit', { instance: both[1], position: [1, 0, 0] });
+const off = (await run('checks_list', { now: true })).json.checks.find((x) => x.name === 'Screwed');
+check('and beside its thread it runs into the block', off.state === 'broken', JSON.stringify(off));
 await t.done();

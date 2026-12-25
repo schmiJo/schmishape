@@ -8,6 +8,7 @@ import { wayTo } from './motion';
 import type { PartMesh } from './parts';
 import { placedParts } from './placed';
 import { ask } from './report';
+import { besidesThreads } from '../standard/thread';
 import { poseFrom, type Pose } from './solver';
 import { asm, coupledNow, heldPoses, jointPoses, jointValues, partOf, positionPoses, posesNow } from './store';
 
@@ -65,7 +66,7 @@ export interface Worst extends Pair { volume: number; offBy?: number; place: num
 export interface Unsure extends Pair { why: string; place: number }
 /** The closest two parts come without running into each other: `gap`, which can be off by `offBy` either way. */
 export interface Close extends Pair { gap: number; offBy: number; place: number }
-export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[] }
+export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[]; /** Pairs left out somewhere as a screw in its thread. */ threaded: number }
 
 /** What a check holds for: the parts and what joins them, but not where they are, as showing a place it found moves them. */
 const madeOf = () => ({ text: JSON.stringify([asm().instances.map((i) => [i.id, i.hidden, i.fixed]), asm().mates.map((m) => [m.id, m.suppressed, m.flip, m.quarter, m.offset, m.limits]), asm().groups?.map((g) => [g.id, g.suppressed]), asm().relations, asm().patterns, asm().replicates]), parts: asm().instances.map(partOf) });
@@ -107,7 +108,7 @@ export async function checkTravel(way: Way, most = Infinity): Promise<string | n
 }
 
 /** The check itself, which shows nothing and keeps nothing: also for what runs beside the person's own. */
-export async function sweep(way: Way, over: () => boolean, told: (share: number) => void = () => {}): Promise<Pick<Travel, 'checked' | 'clashes' | 'unsure' | 'closest'>> {
+export async function sweep(way: Way, over: () => boolean, told: (share: number) => void = () => {}): Promise<Pick<Travel, 'checked' | 'clashes' | 'unsure' | 'closest' | 'threaded'>> {
   const data = asm(), placed = await placedParts(data);
   // A surface has no inside, so nothing can be in the same place as one.
   const uses = placed.uses.map((u) => ({ ...u, mesh: placed.parts[u.part].mesh })).filter((u) => !u.mesh.sheet);
@@ -127,7 +128,7 @@ export async function sweep(way: Way, over: () => boolean, told: (share: number)
   for (let i = 0; i < uses.length; i++) for (let j = i + 1; j < uses.length; j++) if (lots[i] !== lots[j]) pairs.push([i, j]);
 
   const name = ([i, j]: [number, number]): Pair => ({ a: uses[i].name, b: uses[j].name, instances: [uses[i].instance, uses[j].instance] });
-  const clashes = new Map<number, Worst>(), unsure = new Map<number, Unsure>(), close = new Map<number, Close>();
+  const clashes = new Map<number, Worst>(), unsure = new Map<number, Unsure>(), close = new Map<number, Close>(), threaded = new Set<number>();
   const near = (n: number, gap: { least: number; most: number }, place: number) => {
     const c = { gap: (gap.least + gap.most) / 2, offBy: (gap.most - gap.least) / 2 };
     if (c.gap < (close.get(n)?.gap ?? Infinity)) close.set(n, { ...name(pairs[n]), ...c, place });
@@ -140,17 +141,22 @@ export async function sweep(way: Way, over: () => boolean, told: (share: number)
   const pause = async () => { if (performance.now() - last > 12) { await breathe(); last = performance.now(); } };
   const askKernel = async (some: Question[]) => {
     const started = performance.now();
-    const r = await ask('interference', cells(some));
+    const asked = cells(some), r = await ask('interference', asked);
     // Reading the parts takes a while whatever is asked, so it goes up and down in steps.
     size = Math.max(1, Math.min(200, Math.round(size * Math.max(0.25, Math.min(4, ASK / (performance.now() - started))))));
     const hit = new Set<number>();
-    for (const x of r.found!) {
+    // What only shares its thread doesn't run into anything, and isn't among the closest either.
+    const all = [...r.found!, ...r.unknown!], besides = all.length ? await besidesThreads(asked, all.map((x) => ({ a: asked.uses[x.a], b: asked.uses[x.b] })), ask) : [];
+    const left = all.flatMap((x, i) => { const b = besides[i]; if (!b) return [x]; hit.add(x.a >> 1); threaded.add(some[x.a >> 1].pair); return 'why' in b ? [{ a: x.a, b: x.b, why: b.why }] : b.volume > 0 ? [{ a: x.a, b: x.b, volume: b.volume, off_by: b.off_by }] : []; });
+    for (const x of left) {
+      if ('why' in x) continue;
       const q = some[x.a >> 1], was = clashes.get(q.pair);
       hit.add(x.a >> 1);
       const more = !was || x.volume > was.volume;
       clashes.set(q.pair, { ...(more ? { ...name(pairs[q.pair]), volume: x.volume, ...(x.off_by ? { offBy: x.off_by } : {}), place: q.place } : was), places: (was?.places ?? 0) + 1 });
     }
-    for (const x of r.unknown!) {
+    for (const x of left) {
+      if (!('why' in x)) continue;
       const q = some[x.a >> 1];
       hit.add(x.a >> 1);
       if (!unsure.has(q.pair)) unsure.set(q.pair, { ...name(pairs[q.pair]), why: x.why, place: q.place });
@@ -224,6 +230,7 @@ export async function sweep(way: Way, over: () => boolean, told: (share: number)
   }
   return {
     checked,
+    threaded: threaded.size,
     clashes: [...clashes.values()].sort((a, b) => b.volume - a.volume),
     unsure: [...unsure].filter(([n]) => !clashes.has(n)).map(([, u]) => u),
     closest: [...close].filter(([n]) => !clashes.has(n) && !unsure.has(n)).map(([, c]) => c).sort((a, b) => a.gap - b.gap).slice(0, CLOSEST),
