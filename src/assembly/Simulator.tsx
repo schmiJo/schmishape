@@ -37,8 +37,8 @@ export function SimulatorPanel() {
               <div class="sim-joint" data-joint={r().name}>
                 <span class="sim-name">{r().name}</span>
                 <span class="sim-value">{far(r(), r().value)}</span>
-                <input type="range" min={r().least} max={r().most} step={r().type === 'revolute' ? 1 : 0.5} value={r().goal} disabled={!motors()} aria-label={`Send ${r().name} to`} onInput={(e) => aim(r().joint, Number(e.currentTarget.value))} />
-                <span class="sim-load" classList={{ weak: tooWeak(r()) }} data-tip={`Most so far: ${force(r(), r().peak)}`}>{motors() ? force(r(), r().load) : 'Off'}</span>
+                <input type="range" min={r().least} max={r().most} step={r().type === 'revolute' ? 1 : 0.5} value={r().goal} disabled={!motors() || (!!r().by && r().by!.includes(' and '))} aria-label={`Send ${r().name} to`} onInput={(e) => aim(r().joint, Number(e.currentTarget.value))} />
+                <span class="sim-load" classList={{ weak: tooWeak(r()) }} data-tip={r().by ? `Moved by the motor of ${r().by}, through a relation` : `Most so far: ${force(r(), r().peak)}`}>{r().by ? 'Coupled' : motors() ? force(r(), r().load) : 'Off'}</span>
               </div>
             )}
           </Index>

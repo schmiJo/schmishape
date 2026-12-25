@@ -9,7 +9,7 @@ import type { PartMesh } from './parts';
 import { placedParts } from './placed';
 import { ask } from './report';
 import { poseFrom, type Pose } from './solver';
-import { asm, heldPoses, jointPoses, jointValues, partOf, positionPoses, posesNow } from './store';
+import { asm, coupledNow, heldPoses, jointPoses, jointValues, partOf, positionPoses, posesNow } from './store';
 
 // Which parts run into each other on the way from one place to another. The parts on show never move for it: every place
 // on the way is worked out beside them. Pairs that keep still against each other are left out, and of the rest only
@@ -24,15 +24,16 @@ const spread = (n: number) => Array.from({ length: n }, (_, i) => i / (n - 1));
 /** Along one joint, from a value to another. The others stay as they are, unless a loop of parts needs them to move. */
 export async function jointWay(mate: MateData, key: keyof JointValue, from: number, to: number, steps: number): Promise<Way | string> {
   const places: Way['places'] = [];
-  let poses = posesNow();
+  let at: { poses: Map<string, Pose>; turned?: Map<string, number> } = { poses: posesNow() };
+  const whole = coupledNow(mate.id, key);
   for (const t of spread(steps)) {
     const v = from + (to - from) * t;
-    // A turn is told within half a turn of none, and it goes on from where it is, the short way.
-    const now = jointValues(poses).get(mate.id)?.turn ?? 0;
-    const next = jointPoses(new Map([[mate.id, { [key]: key === 'turn' ? v + 360 * Math.round((now - v) / 360) : v }]]), poses);
+    // A turn is told within half a turn of none, and it goes on from where it is, the short way. With relations it's told whole.
+    const now = jointValues(at.poses, at.turned).get(mate.id)?.turn ?? 0;
+    const next = jointPoses(new Map([[mate.id, { [key]: key === 'turn' && !whole ? v + 360 * Math.round((now - v) / 360) : v }]]), at);
     if (typeof next === 'string') return `The parts can't get to ${Number(v.toFixed(3))}${key === 'turn' ? '°' : ' mm'}. ${next}`;
-    poses = next;
-    places.push({ poses, joints: { [mate.id]: { [key]: v } } });
+    at = next;
+    places.push({ poses: next.poses, joints: { [mate.id]: { [key]: v } } });
     await breathe();
   }
   return { what: mate.name, places };
@@ -67,7 +68,7 @@ export interface Close extends Pair { gap: number; offBy: number; place: number 
 export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[] }
 
 /** What a check holds for: the parts and what joins them, but not where they are, as showing a place it found moves them. */
-const madeOf = () => ({ text: JSON.stringify([asm().instances.map((i) => [i.id, i.hidden, i.fixed]), asm().mates.map((m) => [m.id, m.suppressed, m.flip, m.quarter, m.offset, m.limits]), asm().groups?.map((g) => [g.id, g.suppressed]), asm().patterns, asm().replicates]), parts: asm().instances.map(partOf) });
+const madeOf = () => ({ text: JSON.stringify([asm().instances.map((i) => [i.id, i.hidden, i.fixed]), asm().mates.map((m) => [m.id, m.suppressed, m.flip, m.quarter, m.offset, m.limits]), asm().groups?.map((g) => [g.id, g.suppressed]), asm().relations, asm().patterns, asm().replicates]), parts: asm().instances.map(partOf) });
 
 const [found, setFound] = createSignal<Travel | null>(null);
 export const travel = () => (found()?.tab === activeTabId() ? found() : null);

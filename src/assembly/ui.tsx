@@ -4,13 +4,14 @@ import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
 import './assembly.css';
-import { MATE_TYPES, type GroupData, type MateData, type PositionData } from './model';
+import { MATE_TYPES, type GroupData, type MateData, type PositionData, type RelationData } from './model';
+import { RELATION_ENDS, RELATION_NAMES, RELATION_TYPES, relationRests, relationWords } from './relations';
 import {
   acceptMate, asm, asmFreedom, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
-  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped,
+  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInRelation, type RelationDraft,
 } from './store';
 import { replicatePlaces } from './extras';
 import type { ConnectorRef } from './model';
@@ -138,7 +139,11 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
     const a = instanceById(props.mate.a), b = instanceById(props.mate.b);
     return a && b ? `${instanceName(a)} and ${instanceName(b)}` : undefined;
   };
+  /** The relation in the dialog, which takes the mates clicked. */
+  const coupling = () => { const d = extraDraft(); return d?.kind === 'relation' ? d.item : null; };
+  const lit = () => { const r = coupling() ?? asm().relations?.find((x) => x.id === selectedMate()); return r ? r.first === props.mate.id || r.second === props.mate.id : selectedMate() === props.mate.id; };
   const menu = (x: number, y: number) => {
+    if (coupling()) return;
     setSelectedMate(props.mate.id);
     props.openMenu({
       x,
@@ -155,15 +160,15 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
   return (
     <div
       class="asm-row"
-      classList={{ selected: selectedMate() === props.mate.id, off: props.mate.suppressed, failed: !!failure() }}
+      classList={{ selected: lit(), off: props.mate.suppressed, failed: !!failure() }}
       data-mate={props.mate.id}
       tabIndex={0}
       data-tip={failure() ?? who()}
-      onClick={() => { selectInstances([]); setSelectedMate(props.mate.id); }}
-      onDblClick={() => editMate(props.mate.id)}
+      onClick={() => { if (coupling()) return pickRelationMate(props.mate.id); selectInstances([]); setSelectedMate(props.mate.id); }}
+      onDblClick={() => { if (!coupling()) editMate(props.mate.id); }}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') { e.stopPropagation(); editMate(props.mate.id); }
+        if (e.key === 'Enter') { e.stopPropagation(); if (coupling()) pickRelationMate(props.mate.id); else editMate(props.mate.id); }
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
           const b = e.currentTarget.getBoundingClientRect();
@@ -223,6 +228,56 @@ function GroupRow(props: { group: GroupData; openMenu: (m: Menu) => void }) {
   );
 }
 
+/** Two mates that move together. */
+function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => void }) {
+  const r = () => props.relation;
+  const failure = () => mateFailures().get(r().id);
+  const rests = () => relationRests(asm(), r());
+  const edit = () => { if (!extraDraft()) editExtra('relation', r().id); };
+  const menu = (x: number, y: number) => {
+    if (extraDraft()) return;
+    selectInstances([]);
+    setSelectedMate(r().id);
+    props.openMenu({
+      x,
+      y,
+      items: [
+        { label: 'Edit', keys: 'Enter', run: edit },
+        { label: 'Rename', run: () => setRenamingMate(r().id) },
+        { label: r().suppressed ? 'Unsuppress' : 'Suppress', run: () => setMateSuppressed(r().id, !r().suppressed) },
+        null,
+        { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteMate(r().id) },
+      ],
+    });
+  };
+  return (
+    <div
+      class="asm-row"
+      classList={{ selected: selectedMate() === r().id, off: r().suppressed || !!rests(), failed: !!failure() }}
+      data-relation={r().id}
+      tabIndex={0}
+      data-tip={failure() ?? rests() ?? relationWords(r(), asm().mates)}
+      onClick={() => { if (extraDraft()) return; selectInstances([]); setSelectedMate(r().id); }}
+      onDblClick={edit}
+      onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !extraDraft()) { e.stopPropagation(); edit(); }
+        if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+          e.preventDefault();
+          const b = e.currentTarget.getBoundingClientRect();
+          menu(b.left + 24, b.bottom);
+        }
+      }}
+    >
+      <Icon name={`relation-${r().type}`} />
+      <Show when={renamingMate() === r().id} fallback={<span class="feature-name">{r().name}</span>}>
+        <RenameInput value={r().name} label="Relation name" commit={(name) => renameMate(r().id, name)} done={() => setRenamingMate(null)} />
+      </Show>
+      <Show when={failure()}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
+    </div>
+  );
+}
+
 type ExtraKind = 'pattern' | 'replicate' | 'explode' | 'position';
 const EXTRA_WORDS: Record<ExtraKind, string> = { pattern: 'pattern', replicate: 'replicate', explode: 'exploded view', position: 'position' };
 
@@ -272,6 +327,7 @@ export function AssemblyPanels() {
         <h2>Mates ({asm().mates.length})</h2>
         <div class="asm-mates" data-testid="mates">
           <For each={asm().mates}>{(m) => <MateRow mate={m} openMenu={setMenu} />}</For>
+          <For each={asm().relations ?? []}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
           <For each={asm().groups ?? []}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
           <For each={asm().patterns ?? []}>
             {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
@@ -459,7 +515,7 @@ export function NumberField(props: { label: string; value: number; unit?: string
 function TypedBox(props: { value: number | null; typed?: string; unit: string; testid: string; label?: string; placeholder?: string; set: (text: string) => Promise<boolean> }) {
   const shown = () => props.typed ?? (props.value === null ? '' : String(props.value));
   return (
-    <span class="field-input" data-tip={props.typed && props.value !== null ? `${props.typed} = ${fmtNum(props.value)} ${props.unit}` : undefined}>
+    <span class="field-input" data-tip={props.typed && props.value !== null ? `${props.typed} = ${fmtNum(props.value)} ${props.unit}`.trim() : undefined}>
       <input data-testid={props.testid} aria-label={props.label} placeholder={props.placeholder} spellcheck={false} value={shown()} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => { const box = e.currentTarget; void props.set(box.value).then(() => { box.value = shown(); }); }} />
       <span class="unit">{props.unit}</span>
     </span>
@@ -504,6 +560,67 @@ function PartsWell(props: { of: string[]; prompt: string }) {
   );
 }
 
+/** What a relation's dialog holds: its type, its two mates, how fast the second goes and which way. */
+function RelationFields(props: { item: RelationDraft }) {
+  const r = () => props.item;
+  const name = (id: string | null) => asm().mates.find((m) => m.id === id)?.name;
+  const well = (which: 'first' | 'second') => {
+    const key = () => RELATION_ENDS[r().type][which === 'first' ? 0 : 1];
+    return (
+      <div class="field">
+        <span class="field-label">{r().type === 'screw' ? 'Mate' : r().type === 'rack' ? (which === 'first' ? 'Pinion' : 'Rack') : which === 'first' ? 'First' : 'Second'}</span>
+        <div class="pick-well" classList={{ waiting: !r()[which] }} data-testid={`relation-${which}`}>
+          <Show when={name(r()[which])} fallback={<>{r().type === 'screw' ? 'Click a cylindrical mate' : key() === 'turn' ? 'Click a mate that turns' : 'Click a mate that slides'}</>}>
+            <span class="pick-text" data-tip={name(r()[which])}>{name(r()[which])}</span>
+            <button class="link" onClick={() => updateExtra({ [which]: null })}>Clear</button>
+          </Show>
+        </div>
+      </div>
+    );
+  };
+  const teeth = () => r().teeth ?? [20, 20];
+  const words = () => (r().first && (r().second || r().type === 'screw') ? relationWords({ ...r(), first: r().first!, second: r().second ?? r().first! }, asm().mates) : null);
+  return (
+    <>
+      <div class="mate-types" role="radiogroup" aria-label="Relation type">
+        <For each={RELATION_TYPES}>
+          {(t) => <button class="mate-type" classList={{ on: r().type === t }} role="radio" aria-checked={r().type === t} aria-label={RELATION_NAMES[t]} data-tip={RELATION_NAMES[t]} data-relation-type={t} onClick={() => setRelationType(t)}><Icon name={`relation-${t}`} /></button>}
+        </For>
+      </div>
+      {well('first')}
+      <Show when={r().type !== 'screw'}>{well('second')}</Show>
+      <Show when={r().type === 'gear'}>
+        <div class="segment" role="radiogroup" aria-label="Given by">
+          <button classList={{ on: !r().teeth }} data-testid="relation-by-ratio" onClick={() => { if (r().teeth) updateExtra({ ratio: teeth()[0] / teeth()[1], teeth: undefined, typed: undefined }); }}>Ratio</button>
+          <button classList={{ on: !!r().teeth }} data-testid="relation-by-teeth" onClick={() => { if (!r().teeth) updateExtra({ teeth: [20, 20], ratio: undefined, typed: undefined }); }}>Teeth</button>
+        </div>
+      </Show>
+      <Show when={r().type === 'gear' && r().teeth}>
+        <TypedField label="First’s teeth" unit="" value={teeth()[0]} typed={r().typed?.['teeth.0']} testid="relation-teeth-first" set={(t) => typeInRelation('teeth.0', t)} />
+        <TypedField label="Second’s teeth" unit="" value={teeth()[1]} typed={r().typed?.['teeth.1']} testid="relation-teeth-second" set={(t) => typeInRelation('teeth.1', t)} />
+      </Show>
+      <Show when={(r().type === 'gear' && !r().teeth) || r().type === 'linear'}>
+        <TypedField label="Ratio" unit="" value={r().ratio ?? 1} typed={r().typed?.ratio} testid="relation-ratio" set={(t) => typeInRelation('ratio', t)} />
+      </Show>
+      <Show when={r().type === 'rack'}>
+        <div class="segment" role="radiogroup" aria-label="Given by">
+          <button classList={{ on: r().radius === undefined }} data-testid="relation-by-turn" onClick={() => { if (r().radius !== undefined) updateExtra({ perTurn: 2 * Math.PI * r().radius!, radius: undefined, typed: undefined }); }}>Per turn</button>
+          <button classList={{ on: r().radius !== undefined }} data-testid="relation-by-radius" onClick={() => { if (r().radius === undefined) updateExtra({ radius: Math.round(((r().perTurn ?? 10) / (2 * Math.PI)) * 1e6) / 1e6, perTurn: undefined, typed: undefined }); }}>Pitch radius</button>
+        </div>
+      </Show>
+      <Show when={r().type === 'rack' && r().radius !== undefined}>
+        <TypedField label="Radius" unit="mm" value={r().radius!} typed={r().typed?.radius} testid="relation-radius" set={(t) => typeInRelation('radius', t)} />
+      </Show>
+      <Show when={r().perTurn !== undefined}>
+        <TypedField label="Each turn" unit="mm" value={r().perTurn!} typed={r().typed?.perTurn} testid="relation-per-turn" set={(t) => typeInRelation('perTurn', t)} />
+      </Show>
+      <label class="check"><input type="checkbox" data-testid="relation-reverse" checked={r().reverse} onChange={(e) => updateExtra({ reverse: e.currentTarget.checked })} />{r().type === 'gear' ? 'Turn opposite ways' : 'Reverse'}</label>
+      <Show when={words()}><p class="field-hint" data-testid="relation-words">{words()}. They keep where they are to each other now.</p></Show>
+      <Show when={words() && extraMissing()}><p class="dialog-error" role="alert" data-testid="relation-error">{extraMissing()}</p></Show>
+    </>
+  );
+}
+
 function connectorWords(c: { instance: string; connector: ConnectorRef } | null) {
   if (!c) return null;
   const i = instanceById(c.instance);
@@ -518,7 +635,7 @@ function ExtraDialog() {
     <DialogFrame
       label={title()}
       testid="extra-dialog"
-      icon={d().kind === 'pattern' ? (d().item as { type: string }).type === 'linear' ? 'pattern-linear' : 'pattern-circular' : d().kind}
+      icon={d().kind === 'pattern' ? (d().item as { type: string }).type === 'linear' ? 'pattern-linear' : 'pattern-circular' : d().kind === 'relation' ? `relation-${(d().item as RelationDraft).type}` : d().kind}
       title={title()}
       actions={
         <>
@@ -591,6 +708,7 @@ function ExtraDialog() {
             </>
           )}
         </Match>
+        <Match when={d().kind === 'relation' && (d().item as RelationDraft)}>{(r) => <RelationFields item={r()} />}</Match>
         <Match when={d().kind === 'explode' && (d().item as import('./model').ExplodeData)}>
           {(x) => {
             const setStep = (i: number, change: object) => updateExtra({ steps: x().steps.map((s, k) => (k === i ? { ...s, ...change } : s)) });

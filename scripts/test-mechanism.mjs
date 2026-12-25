@@ -145,5 +145,49 @@ console.log('URDF');
   check('a zip has the checksum the standard gives', v.getUint32(14, true) === 0xcbf43926 && v.getUint32(z.length - 22, true) === 0x06054b50);
 }
 
+console.log('relations');
+{
+  const relation = (id, first, second, ratio, phase = 0) => ({ id, name: id, first: { mate: first[0], key: first[1] }, second: { mate: second[0], key: second[1] }, ratio, phase });
+  const X = [1, 0, 0];
+  // A pinion of radius 12 about X, with a rack that hangs beside it and slides up and down, geared to a second one.
+  const parts = [part('base', box('Base', [10, 10, 10]), at(), true), part('g1', box('G1', [5, 20, 20])), part('g2', box('G2', [5, 20, 20]), at([0, 24, 0])), part('rack', box('Rack', [5, 5, 80]), at([0, -14, 0]))];
+  const mates = [
+    { id: '1', name: 'G1', type: 'revolute', a: 'g1', b: 'base', fa: frame([0, 0, 0], X, Y), fb: frame([0, 0, 0], X, Y) },
+    { id: '2', name: 'G2', type: 'revolute', a: 'g2', b: 'base', fa: frame([0, 0, 0], X, Y), fb: frame([0, 24, 0], X, Y) },
+    { id: '3', name: 'Rack', type: 'slider', a: 'rack', b: 'base', fa: frame([0, 0, 0]), fb: frame([0, -14, 0]), limits: { travel: [-60, 60] } }];
+  const mm = (2 * Math.PI * 12) / 360;
+  const m = mechanismOf(parts, mates, [relation('Gear', ['1', 'turn'], ['2', 'turn'], -1), relation('Rack', ['1', 'turn'], ['3', 'travel'], mm)]);
+  check('the gear and the rack follow the first', m.follows.length === 2 && m.follows.every((f) => f.of.length === 1 && f.of[0].joint === 0) && near(m.follows[0].of[0].ratio, -1) && near(m.follows[1].of[0].ratio, 0.012), JSON.stringify(m.follows));
+  const urdf = new TextDecoder().decode(urdfFiles(m, { name: 'Pinion', paths: 'relative', effort: 1, speed: 1 }).files[0].data);
+  check('the URDF says so with mimic, in radians and metres', urdf.includes('<mimic joint="g1" multiplier="-1" offset="0"/>') && urdf.includes('<mimic joint="g1" multiplier="0.012" offset="0"/>'), (urdf.match(/<mimic.*>/g) ?? []).join());
+
+  // Let go, the rack falls as its weight drives both gears: a = m g / (m + 2 I / r²).
+  const I = m.links[1].inertia[0][0], mass = m.links[3].mass, a = (mass * 9.81) / (mass + (2 * I) / 0.012 ** 2);
+  const s = { q: new Float64Array(3), v: new Float64Array(3) }, e0 = energy(m, s);
+  for (let i = 0; i < 100; i++) step(m, s, free(3), 0.0005, 0);
+  check('let go, the rack falls as slowly as the gears make it', near(-s.v[2], a * 0.05, a * 1e-3) && near(s.v[0] * 0.012, s.v[2], 1e-9) && near(s.v[1], -s.v[0], 1e-9), `${-s.v[2]} for ${a * 0.05}`);
+  check('and keeps its energy', near(energy(m, s), e0, 1.01e-2 * mass * 9.81 * Math.abs(s.q[2])), `${energy(m, s) - e0}`);
+  const held = { q: new Float64Array(3), v: new Float64Array(3) }, on = { ...free(3), motors: true };
+  let gives;
+  for (let i = 0; i < 500; i++) gives = step(m, held, on, 0.002);
+  check('one motor holds it, by the weight at the pinion’s radius', near(Math.abs(gives[0]), mass * 9.81 * 0.012, 1e-6) && gives[1] === 0 && gives[2] === 0 && near(held.q[2], 0, 1e-9), `${[...gives]}`);
+  const stop = { q: new Float64Array(3), v: new Float64Array(3) };
+  for (let i = 0; i < 1500; i++) step(m, stop, free(3), 0.002);
+  check('and the rack’s limit stops them all', near(stop.q[2], -0.06, 1e-3) && near(stop.q[0], -5, 0.1) && Math.abs(stop.v[0]) < 1e-2, `${[...stop.q]}`);
+
+  // Sun 12, planets 18, ring 48, with the sun mated to the carrier as well, which is what the planets are geared to.
+  const places = [0, 120, 240].map((d) => [15 * Math.cos((d * Math.PI) / 180), 15 * Math.sin((d * Math.PI) / 180), 0]);
+  const Z = frame([0, 0, 0]), wheel = box('Wheel', [10, 10, 5]);
+  const turns = (id, name, a, b, fb = Z) => ({ id, name, type: 'revolute', a, b, fa: Z, fb });
+  const gears = [part('housing', box('Housing', [60, 60, 5]), at(), true), part('sun', wheel), part('carrier', wheel), ...places.map((p, i) => part(`p${i}`, wheel, at(p)))];
+  const planetary = mechanismOf(gears, [turns('s', 'Sun', 'sun', 'housing'), turns('c', 'Carrier', 'carrier', 'housing'), turns('sc', 'Sun on carrier', 'sun', 'carrier'), ...places.map((p, i) => turns(`p${i}`, `P${i}`, `p${i}`, 'carrier', frame(p)))],
+    places.flatMap((_, i) => [relation(`a${i}`, ['sc', 'turn'], [`p${i}`, 'turn'], -12 / 18), relation(`b${i}`, ['c', 'turn'], [`p${i}`, 'turn'], -48 / 18)]));
+  const by = Object.fromEntries(planetary.follows.map((f) => [planetary.joints[f.joint].name, f.of.map((x) => [planetary.joints[x.joint].name, x.ratio])]));
+  check('in a planetary gearbox the sun turns five times the carrier', planetary.exact && planetary.follows.length === 4 && by.Sun[0][0] === 'Carrier' && near(by.Sun[0][1], 5) && near(by.P1[0][1], -48 / 18), JSON.stringify([by, planetary.notes, planetary.exact]));
+  const two = mechanismOf(gears.slice(0, 4), [turns('s', 'Sun', 'sun', 'housing'), turns('c', 'Carrier', 'carrier', 'housing'), turns('sc', 'Sun on carrier', 'sun', 'carrier'), turns('p0', 'P0', 'p0', 'carrier', frame(places[0]))], [relation('a', ['sc', 'turn'], ['p0', 'turn'], -12 / 18)]);
+  const out = urdfFiles(two, { name: 'x', paths: 'relative', effort: 1, speed: 1 });
+  check('one that goes by two joints is said, as mimic can’t', two.follows.length === 1 && two.follows[0].of.length === 2 && out.notes.some((n) => /more than one other joint/.test(n)) && !new TextDecoder().decode(out.files[0].data).includes('<mimic'), JSON.stringify([two.follows, out.notes]));
+}
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

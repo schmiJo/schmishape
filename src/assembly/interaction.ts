@@ -5,7 +5,7 @@ import type { MenuItem } from '../ui/ContextMenu';
 import { edgeSpots, faceSpots, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
-  acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, mateFailures, ownerOfHit,
+  acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
   partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance,
 } from './store';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
@@ -248,6 +248,12 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     invalidate();
     return;
   }
+  if (extra?.kind === 'relation') {
+    // A mate's mark in the view, as clicking it in the list.
+    const at = asm().mates.map((m) => { const i = instanceById(m.a), p = i && !i.hidden ? cam().project(apply(i.pose, m.ca.frame.o)) : null; return { id: m.id, d: p ? Math.hypot(p[0] - x, p[1] - y) : Infinity }; }).sort((p, q) => p.d - q.d)[0];
+    if (at && at.d < 10) pickRelationMate(at.id);
+    return;
+  }
   if (extra && extra.kind !== 'explode') {
     if (owner) toggleExtraInstance(owner.instance.id);
     return;
@@ -328,6 +334,7 @@ export function asmKey(key: string) {
 export function asmHint() {
   const extra = extraDraft();
   if (extra?.picking) return extra.kind === 'pattern' ? 'Click a face or edge for the axis: the pattern runs along its connector’s Z.' : 'Click the face the copies go at, on the part they go on, such as the hole a screw is in.';
+  if (extra?.kind === 'relation') return extra.item.type === 'screw' ? 'Click a cylindrical mate, in the list or its mark in the view.' : 'Click the two mates to couple, in the list or their marks in the view.';
   if (extra?.kind === 'explode') return 'Select parts in the view, then add a step that moves them. The slider shows it part of the way.';
   if (extra?.kind === 'position') return 'Type where the joints are in this position, then press Enter.';
   if (extra) return 'Click parts to add them to the copies or take them out.';
@@ -401,14 +408,16 @@ function drawConnectors(ctx: CanvasRenderingContext2D) {
 /** A mate's mark in the view, where its connectors meet: red if it failed and grey if it's suppressed, as in Onshape. */
 function drawMates(ctx: CanvasRenderingContext2D) {
   const failures = mateFailures();
-  const chosen = selectedMate();
+  // A relation lights the mates it couples.
+  const draft = extraDraft(), relation = draft?.kind === 'relation' ? draft.item : asm().relations?.find((r) => r.id === selectedMate());
+  const chosen = relation ? [relation.first, relation.second] : [selectedMate()];
   const editing = mateDraft()?.id;
   for (const m of asm().mates) {
     if (m.id === editing) continue;
     const a = instanceById(m.a), b = instanceById(m.b);
     if (!a || !b || a.hidden || b.hidden) continue;
     const [x, y] = cam().project(apply(a.pose, m.ca.frame.o));
-    const color = m.id === chosen ? LIT : failures.has(m.id) ? FAILED : m.suppressed ? '#A5ACB2' : INK;
+    const color = chosen.includes(m.id) ? LIT : failures.has(m.id) ? FAILED : m.suppressed ? '#A5ACB2' : INK;
     ctx.fillStyle = '#fff';
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.25;

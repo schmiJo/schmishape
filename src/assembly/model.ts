@@ -50,9 +50,40 @@ export interface MateData {
    */
   typed?: Record<string, string>;
   suppressed: boolean;
+  /** How far it's turned, in degrees and counting whole turns, while a relation needs that told apart. */
+  turned?: number;
 }
 
-/** Instances that keep where they are from each other and move as one. The poses are where they were when they were grouped. */
+/**
+ * Two mates that move together. A gear has either both tooth counts or a ratio, how many turns the second makes for one
+ * of the first; a rack and pinion either the pinion's pitch radius or mm per turn, and a screw mm per turn, of one
+ * cylindrical mate, which is its first and second; a linear one has how many mm the second goes for one of the first.
+ */
+export interface RelationData {
+  id: string;
+  name: string;
+  type: 'gear' | 'rack' | 'screw' | 'linear';
+  first: string;
+  second: string;
+  ratio?: number;
+  teeth?: [number, number];
+  radius?: number;
+  perTurn?: number;
+  /** The second goes the other way as the first goes up. */
+  reverse: boolean;
+  /** Where the second is with the first at zero, in degrees or mm. It's taken from where they are when they're coupled. */
+  phase?: number;
+  /** Which of its numbers were typed as expressions, by `teeth.0`, `teeth.1`, `ratio`, `radius` or `perTurn`. */
+  typed?: Record<string, string>;
+  /** A shared variable has changed how fast the second goes, and its parts haven't been put where that has them yet. */
+  loose?: boolean;
+  suppressed: boolean;
+}
+
+/**
+ * Instances that keep where they are from each other and move as one. The poses are where they were when they were
+ * grouped, or where their own mates have put them since.
+ */
 export interface GroupData { id: string; name: string; poses: Record<string, Pose>; suppressed: boolean }
 
 /** Copies of instances in a row or round an axis, placed after the mates are solved so they follow their instances. */
@@ -98,6 +129,7 @@ export interface AssemblyData {
   mates: MateData[];
   next: number;
   groups?: GroupData[];
+  relations?: RelationData[];
   patterns?: PatternData[];
   replicates?: ReplicateData[];
   explodes?: ExplodeData[];

@@ -77,8 +77,8 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
   const from = (parts: Parts) => (i: InstanceData): PartMesh | undefined => parts.get(i.tab)?.parts.find((p) => p.body === i.body);
   const before = assemblyOf(t), after = assemblyOf(t);
   const a = await suppose(before, from(was), shared()), b = await suppose(after, from(now), next);
-  const word = (id: string) => [...after.mates, ...(after.groups ?? [])].find((m) => m.id === id)?.name ?? id;
-  const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ mate: `${id} ${word(id)}`, why }));
+  const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
+  const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
   for (const id of b.gone) if (!a.gone.includes(id)) breaks.push({ instance: `${id} ${a.names.get(id)}`, why: 'Its part would be gone.' });
   const moved = after.instances.flatMap((i, n) => {
     const p = before.instances[n].pose, q = i.pose;
@@ -96,6 +96,16 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
     }
     const fixed = [...numbers(m.offset, (k) => typed(`offset.${k}`)).map((x) => `offset ${x}`), ...numbers(m.limits, (k) => typed(`limits.${k}`)).map((x) => `limit ${x}`)];
     if (fixed.length && !m.suppressed) stays.push(`${t.name}, ${m.id} ${m.name}: ${fixed.join(', ')}`);
+  }
+  for (const r of after.relations ?? []) {
+    const then = before.relations!.find((x) => x.id === r.id)!;
+    const fixed = [];
+    for (const [k, key] of [['teeth', 'teeth'], ['ratio', 'ratio'], ['radius', 'radius'], ['per_turn', 'perTurn']] as const) {
+      if (r[key] === undefined) continue;
+      if (!Object.keys(r.typed ?? {}).some((x) => x.split('.')[0] === key)) fixed.push(...numbers({ [k]: r[key] }, () => false));
+      else if (!r.suppressed && JSON.stringify(then[key]) !== JSON.stringify(r[key])) follows.push({ relation: `${r.id} ${r.name}`, [k]: [then[key], r[key]] });
+    }
+    if (fixed.length && !r.suppressed) stays.push(`${t.name}, ${r.id} ${r.name}: ${fixed.join(', ')}`);
   }
   const kept = (after.positions ?? []).filter((p) => !Object.keys(p.typed ?? {}).length);
   if (kept.length) stays.push(`${t.name}, saved positions: ${kept.map((p) => p.name).join(', ')}`);

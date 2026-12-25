@@ -9,7 +9,7 @@ registerHooks({
   },
 });
 
-const { adjustedFrame, apply, dragTo, freedom, IDENTITY, mateFrames, MATE_DOF, snapFirst, snapSecond, solve, symEig, tangentFreedom } = await import('../src/assembly/solver.ts');
+const { adjustedFrame, apply, dragTo, freedom, IDENTITY, jointValue, mateFrames, MATE_DOF, snapFirst, snapSecond, solve, symEig, tangentFreedom, unwound } = await import('../src/assembly/solver.ts');
 
 let passed = 0;
 const failures = [];
@@ -395,6 +395,78 @@ console.log('speed');
   check('and it’s still together', res.residual < 1e-5, `${res.residual}`);
 }
 void IDENTITY;
+
+console.log('relations');
+{
+  const relation = (id, first, second, ratio, phase = 0) => ({ id, name: id, first: { mate: first[0], key: first[1] }, second: { mate: second[0], key: second[1] }, ratio, phase });
+  /** Turns a joint by holding it, in steps, as joints_set does. The joints' turns are carried along. */
+  const turnTo = (bodies, mates, relations, id, key, to, steps = 1) => {
+    let turned = unwound(bodies, mates, relations, new Map(bodies.map((b) => [b.id, b.pose]))), r;
+    const m = mates.find((x) => x.id === id), from = key === 'turn' ? turned.get(id) : jointValue(m, new Map(bodies.map((b) => [b.id, b.pose]))).travel;
+    for (let n = 1; n <= steps; n++) {
+      const now = mates.map((x) => ({ ...x, turned: turned.get(x.id), ...(x.id === id ? { hold: { [key]: from + ((to - from) * n) / steps } } : {}) }));
+      r = solve(bodies, now, { relations });
+      bodies = withPoses(bodies, r.poses);
+      turned = r.turned;
+    }
+    return { ...r, bodies, mates: mates.map((x) => ({ ...x, turned: turned.get(x.id) })) };
+  };
+  const travelOf = (r, id) => jointValue(r.mates.find((m) => m.id === id), r.poses).travel;
+  // Two gears 24 apart, each with a rack: the gripper. The racks run along X, above and below.
+  const alongX = (o) => frame(o, [1, 0, 0], [0, 1, 0]);
+  const bodies = [body('plate', true), body('g1'), body('g2', false, [24, 0, 0]), body('f1', false, [0, 12, 0]), body('f2', false, [24, 12, 0])];
+  const mates = [mate('G1', 'revolute', 'g1', 'plate', Z, Z), mate('G2', 'revolute', 'g2', 'plate', Z, frame([24, 0, 0])), mate('S1', 'slider', 'f1', 'plate', alongX([0, 0, 0]), alongX([0, 12, 0])), mate('S2', 'slider', 'f2', 'plate', alongX([0, 0, 0]), alongX([24, 12, 0]))];
+  const perDegree = (2 * Math.PI * 12) / 360;
+  const relations = [relation('gear', ['G1', 'turn'], ['G2', 'turn'], -1), relation('rack1', ['G1', 'turn'], ['S1', 'travel'], -perDegree), relation('rack2', ['G2', 'turn'], ['S2', 'travel'], -perDegree)];
+  check('four joints have 4 freedoms, and one each less by relation', [0, 1, 2, 3].every((n) => solve(bodies, mates, { relations: relations.slice(0, n) }).dof === 4 - n));
+  let r = turnTo(bodies, mates, relations, 'G1', 'turn', 30);
+  check('turn one gear and the other and both fingers move', !r.failed.length && near(r.turned.get('G2'), -30, 1e-7) && near(travelOf(r, 'S1'), -30 * perDegree, 1e-7) && near(travelOf(r, 'S2'), 30 * perDegree, 1e-7), `${r.turned.get('G2')} ${travelOf(r, 'S1')}`);
+  r = turnTo(bodies, mates, relations, 'S2', 'travel', 12 * Math.PI);
+  check('or push a finger half a turn’s worth, in one go', near(r.turned.get('G1'), 180, 1e-6) && near(travelOf(r, 'S1'), -12 * Math.PI, 1e-6), `${r.turned.get('G1')}`);
+  r = turnTo(bodies, mates, relations, 'G1', 'turn', 1000, 67);
+  check('and on past a full turn', near(r.turned.get('G1'), 1000) && near(r.turned.get('G2'), -1000) && near(travelOf(r, 'S1'), -1000 * perDegree), `${r.turned.get('G2')} ${travelOf(r, 'S1')}`);
+  const lost = unwound(r.bodies, mates, relations, r.poses);
+  check('the slides say which turn it’s in, without the turns kept', near(lost.get('G1'), 1000) && near(lost.get('G2'), -1000), `${[...lost]}`);
+
+  const limited = mates.map((m) => (m.id === 'S2' ? { ...m, limits: { travel: [-5, 5] } } : m.id === 'S1' ? { ...m, limits: { travel: [-8, 8] } } : m));
+  r = turnTo(bodies, limited, relations, 'G1', 'turn', 90);
+  check('a joint held where the other can’t follow is refused', r.failed.length > 0, JSON.stringify(r.failed));
+  const swing = (ms, target, rel = relations) => { const turned = new Map(), p = dragTo(bodies, ms, { kind: 'point', body: 'g1', local: [10, 0, 0], target }, 12, rel, turned); return p && { poses: p, turned, mates: ms }; };
+  r = swing(mates, [0, 10, 0]);
+  check('a drag takes the others along', near(r.turned.get('G1'), 90, 1e-4) && near(r.turned.get('G2'), -90, 1e-4) && near(travelOf(r, 'S1'), -90 * perDegree, 1e-4), `${r.turned.get('G1')}`);
+  r = swing(limited, [0, 10, 0]);
+  check('a limit on one stops the others, at the first one reached', near(travelOf(r, 'S2'), 5) && near(travelOf(r, 'S1'), -5) && near(r.turned.get('G1'), 5 / perDegree), `${travelOf(r, 'S1')} ${travelOf(r, 'S2')} ${r.turned.get('G1')}`);
+  r = swing(limited, [0, -10, 0]);
+  check('the other way too', near(travelOf(r, 'S2'), -5) && near(r.turned.get('G1'), -5 / perDegree), `${travelOf(r, 'S2')}`);
+  r = solve(bodies, mates, { relations: [...relations, relation('wrong', ['S1', 'travel'], ['S2', 'travel'], -1, 3)] });
+  check('a relation that can’t hold is named, and the rest does', r.failed.length === 1 && r.failed[0].mate === 'wrong' && r.dof === 1, JSON.stringify(r.failed));
+
+  const screw = [mate('C', 'cylindrical', 'g1', 'plate', Z, Z)];
+  r = turnTo(bodies.slice(0, 2), screw, [relation('thread', ['C', 'turn'], ['C', 'travel'], 1.5 / 360)], 'C', 'turn', 720, 48);
+  check('a screw goes its lead each turn', near(travelOf(r, 'C'), 3) && near(r.turned.get('C'), 720), `${travelOf(r, 'C')}`);
+  check('and has one freedom of two', freedom(bodies.slice(0, 2), screw) === 2 && freedom(bodies.slice(0, 2), screw, [relation('thread', ['C', 'turn'], ['C', 'travel'], 1.5 / 360)]) === 1);
+  check('and pulled along it turns', near(turnTo(bodies.slice(0, 2), screw, [relation('thread', ['C', 'turn'], ['C', 'travel'], 1.5 / 360)], 'C', 'travel', 0.75).turned.get('C'), 180));
+}
+
+console.log('a planetary gearbox: sun 12, planets 18, ring 48');
+{
+  const relation = (id, first, second, ratio) => ({ id, name: id, first: { mate: first, key: 'turn' }, second: { mate: second, key: 'turn' }, ratio, phase: 0 });
+  const at = [0, 120, 240].map((d) => [15 * Math.cos((d * Math.PI) / 180), 15 * Math.sin((d * Math.PI) / 180), 0]);
+  const bodies = [body('housing', true), body('sun'), body('carrier'), ...at.map((p, i) => body(`p${i}`, false, p))];
+  const mates = [mate('Sun', 'revolute', 'sun', 'housing', Z, Z), mate('Carrier', 'revolute', 'carrier', 'housing', Z, Z), mate('Sun on carrier', 'revolute', 'sun', 'carrier', Z, Z), ...at.map((p, i) => mate(`P${i}`, 'revolute', `p${i}`, 'carrier', Z, frame(p)))];
+  const relations = at.flatMap((_, i) => [relation(`sun-${i}`, 'Sun on carrier', `P${i}`, -12 / 18), relation(`ring-${i}`, 'Carrier', `P${i}`, -48 / 18)]);
+  check('it has one freedom', freedom(bodies, mates, relations) === 1, `${freedom(bodies, mates, relations)}`);
+  let now = bodies, turned = unwound(bodies, mates, relations, new Map(bodies.map((b) => [b.id, b.pose]))), r;
+  for (let n = 1; n <= 60; n++) {
+    r = solve(now, mates.map((m) => ({ ...m, turned: turned.get(m.id), ...(m.id === 'Sun' ? { hold: { turn: 15 * n } } : {}) })), { relations });
+    now = withPoses(now, r.poses); turned = r.turned;
+  }
+  check('the carrier turns at 12/60 of the sun, 180° for 900°', !r.failed.length && near(turned.get('Carrier'), 180, 1e-5) && near(turned.get('Sun'), 900, 1e-5), `${turned.get('Carrier')}`);
+  check('the planets at -48/18 of the carrier, on it', [0, 1, 2].every((i) => near(turned.get(`P${i}`), -480, 1e-5)), `${turned.get('P0')}`);
+  check('and are on the other side of the sun', dist(r.poses.get('p0').p, [-15, 0, 0]) < 1e-6);
+  const p = dragTo(bodies, mates, { kind: 'point', body: 'carrier', local: [15, 0, 0], target: [0, 15, 0] }, 12, relations, turned = new Map());
+  check('dragged by the carrier, the sun goes five times as far', !!p && near(turned.get('Carrier'), 90, 1e-3) && near(turned.get('Sun'), 450, 1e-2), `${[...turned]}`);
+}
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);
