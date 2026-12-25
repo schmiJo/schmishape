@@ -638,35 +638,30 @@ export async function setParameters(values: Record<string, number | string>): Pr
   if (!left.length) return null;
   const before = lastGood;
   const done = await serial(async () => {
-    const t0 = performance.now();
-    let last: ToolResult | null = null;
-    try {
-      while (left.length) {
-        const refused: typeof left = [];
-        let why = '';
-        for (const [name, value] of left) {
-          const r = await engine.call('parameter_set', { name, value });
-          if (r.ok) last = r;
-          else {
-            refused.push([name, value]);
-            why ||= `${name}: ${tidyError(r.text)}`;
+    let last!: ToolResult;
+    while (left.length) {
+      const refused: typeof left = [];
+      let why = '';
+      for (const [name, value] of left) {
+        try {
+          last = await mutateNow('parameter_set', { name, value });
+        } catch (e) {
+          // The model is put back after a crash, to how it was before any of these.
+          if (!(e instanceof ToolError) || e.crash) {
+            lastGood = before;
+            throw e;
           }
+          refused.push([name, value]);
+          why ||= `${name}: ${e.message}`;
         }
-        if (refused.length === left.length) {
-          // Those that went in come out again. The page has to know of them for that.
-          if (last) {
-            await syncFrom(null, t0);
-            await returnNow(before);
-          }
-          throw new ToolError(why);
-        }
-        left = refused;
       }
-    } catch (e) {
-      if (e instanceof EngineCrash) throw new ToolError(e.message === 'Stopped' ? 'Stopped. The model is back to its last good state.' : 'The kernel crashed on this step, so that change was undone.', e.message);
-      throw e;
+      if (refused.length === left.length) {
+        // Those that went in come out again.
+        if (last) await returnNow(before);
+        throw new ToolError(why);
+      }
+      left = refused;
     }
-    await syncFrom(last, t0);
     return last;
   });
   pushUndo(before);
