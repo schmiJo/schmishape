@@ -3,6 +3,9 @@ import { createSignal } from 'solid-js';
 /** Why the model can't be drawn: no WebGL2 here at all, or the graphics driver went away for now. */
 export const [glProblem, setGlProblem] = createSignal<'missing' | 'lost' | null>(null);
 
+/** What the app said as it stopped, when it can't go on without a reload. */
+export const [stopped, setStopped] = createSignal<string | null>(null);
+
 export type Mode = 'part' | 'pick-plane' | 'sketch';
 export const [mode, setMode] = createSignal<Mode>('part');
 

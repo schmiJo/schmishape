@@ -89,6 +89,18 @@ export async function open(suite) {
   await page.goto(url, { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => window.schmishape?.engine);
   await settle(800);
+  // A field the kernel's tool doesn't have is left out without a word, or refused, so the app may not send one.
+  await page.evaluate(async () => {
+    const { engine } = window.schmishape;
+    const takes = new Map((await engine.tools()).map((x) => [x.name, Object.keys(x.inputSchema.properties ?? {})]));
+    const kernel = Object.getPrototypeOf(engine), call = kernel.call;
+    kernel.call = function (name, args = {}) {
+      const wrong = Object.keys(args).filter((k) => !takes.get(name)?.includes(k));
+      if (wrong.length) console.error(`${name} was sent ${wrong.join(', ')}, which it doesn't take`);
+      return call.call(this, name, args);
+    };
+  });
+  await settle(100);
   return t;
 }
 

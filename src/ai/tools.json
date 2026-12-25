@@ -1,8 +1,17 @@
 {
   "kernel": {
-    "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "render"],
-    "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move"],
-    "without": ["path", "explode", "omit_texts_over"]
+    "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "bends_list", "render"],
+    "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move", "bend_edit"],
+    "without": ["path", "explode", "omit_texts_over"],
+    "adds": {
+      "parameter_set": { "values": { "type": "object", "description": "Several at once, in place of name and value: each one's value by its name, {\"width\": 40, \"half\": \"width / 2\"}." } }
+    },
+    "notes": {
+      "parameter_set": "With values it sets several as one step to undo, all or none, and they can use each other in any order.",
+      "document_show": "It's the open Part Studio only: tabs_list gives the other tabs, and document_save saves them all.",
+      "sketch_solve": "The open Part Studio's variables are known by themselves. parameters adds to them, and wins where both have one, but others worked out from it keep their values.",
+      "render": "Several parts are told apart by tints of their own, not by the colors part_look gave them, which look shows."
+    }
   },
   "app": [
     {
@@ -38,6 +47,16 @@
       "name": "tab_rename",
       "description": "Renames a tab.",
       "inputSchema": { "type": "object", "properties": { "tab": { "type": "string" }, "name": { "type": "string" } }, "required": ["tab", "name"] }
+    },
+    {
+      "name": "tab_delete",
+      "description": "Deletes a tab with all in it. undo doesn't bring it back, but tab_restore does, until the app is reloaded. A document keeps at least one tab.",
+      "inputSchema": { "type": "object", "properties": { "tab": { "type": "string", "description": "Its id, like t2, or its name." } }, "required": ["tab"] }
+    },
+    {
+      "name": "tab_restore",
+      "description": "Puts the tab deleted last back, with all in it, and opens it.",
+      "inputSchema": { "type": "object", "properties": {} }
     },
     {
       "name": "undo",
@@ -82,7 +101,7 @@
     },
     {
       "name": "assembly_show",
-      "description": "The open assembly: its instances and where they are, its mates with any that can't hold, and how many ways its parts can still move. Positions are in mm, and x and z are where the part's own X and Z point.",
+      "description": "The open assembly: its instances and where they are, its mates with the faces they connect, as mate_set takes them, and any that can't hold, and how many ways its parts can still move. Positions are in mm, and x and z are where the part's own X and Z point.",
       "inputSchema": { "type": "object", "properties": {} }
     },
     {
@@ -112,7 +131,7 @@
     },
     {
       "name": "connectors_list",
-      "description": "Where a mate can connect to an instance. Without a face, its faces: each one's key, surface, center, normal and radius. With a face, the points on it a connector can go: the middle, corners, edge middles, the centers of holes and arcs, or along a round face's axis. Coordinates are the part's own, in mm, which are its Part Studio's.",
+      "description": "Where a mate can connect to an instance. Without a face, its faces: each one's key, surface, center, normal and radius. With a face, the points on it a connector can go: the middle, corners, edge middles, the centers of holes and arcs, or along a round face's axis. One at the center of circles has their radii. Coordinates are the part's own, in mm, which are its Part Studio's.",
       "inputSchema": { "type": "object", "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A key from the list of faces." } }, "required": ["instance"] }
     },
     {
@@ -222,7 +241,7 @@
     },
     {
       "name": "assembly_check",
-      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, and the parts list with quantities and masses.",
+      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses.",
       "inputSchema": { "type": "object", "properties": {} }
     },
     {
@@ -247,8 +266,13 @@
       }
     },
     {
+      "name": "document_save",
+      "description": "Saves the whole document, every tab of it, to a .schmishape file, as the app's own Save the whole document does. The person can open it again from the app's menu. The path is relative to the folder Claude Code was started in and has to stay inside it.",
+      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.schmishape." } }, "required": ["path"] }
+    },
+    {
       "name": "export_file",
-      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, a Part Studio as a .coreshape file with its history, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
       "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." } }, "required": ["path"] }
     }
   ]

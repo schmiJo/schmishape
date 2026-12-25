@@ -31,6 +31,14 @@ const mate = (id, type, a, b, fa, fb, extra = {}) => ({ id, name: id, type, a, b
 const withPoses = (bodies, poses) => bodies.map((b) => ({ ...b, pose: poses.get(b.id) ?? b.pose }));
 const axisAngle = (axis, deg) => { const a = (deg * Math.PI) / 180 / 2; return [axis[0] * Math.sin(a), axis[1] * Math.sin(a), axis[2] * Math.sin(a), Math.cos(a)]; };
 
+console.log('rounding');
+{
+  // Off by less than the solver needs to call it met, and more than the kernel takes for touching.
+  const on = frame([0, -8, 34], [0, 1, 0]);
+  const r = solve([body('a', false, [0, 0, 9e-8]), body('b', true)], [mate('m', 'revolute', 'a', 'b', on, on)]);
+  check('a part a rounding error off its mate is put right on it', dist(r.poses.get('a').p, [0, 0, 0]) < 1e-11, String(r.poses.get('a').p));
+}
+
 console.log('eigenvalues');
 {
   const { values, vectors } = symEig(new Float64Array([2, 1, 1, 2]), 2);

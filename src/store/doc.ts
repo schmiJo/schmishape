@@ -818,6 +818,47 @@ export async function commit(tool: string, args: object = {}) {
 }
 
 /**
+ * Sets several variables as one change to undo, in whatever order lets them use each other. If one can't be set, none is,
+ * and the reason is thrown.
+ */
+export async function setParameters(values: Record<string, number | string>): Promise<ToolResult | null> {
+  for (const name of Object.keys(values)) if (isShared(name)) throw new ToolError(sharedWords(name));
+  const now = new Map(doc.parameters.map((p) => [p.name, String(p.value)]));
+  let left = Object.entries(values).filter(([name, value]) => now.get(name) !== String(value));
+  if (!left.length) return null;
+  const before = lastGood;
+  const done = await serial(async () => {
+    let last!: ToolResult;
+    while (left.length) {
+      const refused: typeof left = [];
+      let why = '';
+      for (const [name, value] of left) {
+        try {
+          last = await mutateNow('parameter_set', { name, value });
+        } catch (e) {
+          // The model is put back after a crash, to how it was before any of these.
+          if (!(e instanceof ToolError) || e.crash) {
+            lastGood = before;
+            throw e;
+          }
+          refused.push([name, value]);
+          why ||= `${name}: ${e.message}`;
+        }
+      }
+      if (refused.length === left.length) {
+        // Those that went in come out again.
+        if (last) await returnNow(before);
+        throw new ToolError(why);
+      }
+      left = refused;
+    }
+    return last;
+  });
+  pushUndo(before);
+  return done;
+}
+
+/**
  * Configurations, as Onshape's: named sets of the variables' values, kept in the document's app data. Choosing one sets
  * every variable it names, as one change to undo. They're of the Part Studio's own: a shared variable isn't in one, and
  * one shared since stays as it is.

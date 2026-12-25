@@ -10,7 +10,7 @@ import { booted, doc, setAsideAutosave, setAutosaveKey } from '../store/doc';
 import { bootTabs, inAssembly, inDrawing, notStudio, tabManagerOpen } from '../store/tabs';
 import { DrawingForms, DrawingPanels, DrawingSheet } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
-import { dismissToast, glProblem, mode, toast, toasts } from '../store/ui';
+import { dismissToast, glProblem, mode, setStopped, toast, toasts } from '../store/ui';
 import { FeatureDialog } from './FeatureDialog';
 import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
@@ -38,10 +38,12 @@ import { Viewport } from './Viewport';
 
 /** If rendering itself fails, this is what's left: the reason, and a way out that doesn't depend on what broke. */
 export function Crashed(props: { error: unknown }) {
+  const said = () => (props.error instanceof Error ? props.error.message : String(props.error));
+  setStopped(said());
   return (
     <div class="crashed" role="alert" data-testid="crashed">
       <h1>schmishape stopped</h1>
-      <p>{props.error instanceof Error ? props.error.message : String(props.error)}</p>
+      <p>{said()}</p>
       <div>
         <button class="btn primary" onClick={() => location.reload()}>Reload</button>
         <button class="btn" onClick={() => { setAsideAutosave(); setAutosaveKey(null); location.reload(); }}>Reload with a new part</button>

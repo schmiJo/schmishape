@@ -28,3 +28,11 @@ What still builds everything, and what a later change could take on:
    (in Node). Every other feature is still built again after a reload, a crash or Stop, and so is an import that adds to
    or cuts other parts.
 2. **`document_open` after `document_new` keeps nothing,** and a feature deleted more than 8 deletes ago is built again.
+
+## Assemblies
+
+1. **`faces_list` and `edges_list` round to a nanometre**, and mates are made from what they give: a circle's `center`, an
+   edge's ends, a cylinder's `axis`. `intersect` tells parts that touch from parts that don't to 1e-7 mm, so a ring from
+   one Part Studio, mated into a seat whose axis is at 34 / √2 in another, comes out "near-degenerate": 24.041631 in place
+   of 24.0416305603. With the exact number it's clean. What's needed is an `"exact": true` on both tools that gives
+   `center`, `midpoint`, `start`, `end`, `direction`, `normal`, `radius` and `axis` unrounded, or all of them unrounded always.

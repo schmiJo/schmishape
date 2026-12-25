@@ -1,22 +1,23 @@
 import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef } from '../assembly/model';
-import { assemblyFile, checkInterference, clashes, partsRows, readPartsList } from '../assembly/report';
+import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
 import { loadStudio } from '../assembly/parts';
 import { changeDrawing, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
-import { BIG_TEXT } from '../engine/blobs';
+import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS } from '../assembly/solver';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
 import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, numberOr, partLooks, serial, setPartLook, undo } from '../store/doc';
+import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
-import { activateTab, activeTab, activeTabId, createDrawing, createTab, renameTab, tabDocumentText, tabs, type Tab } from '../store/tabs';
-import { selectedFeature, selectedRegions, selection } from '../store/ui';
+import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
+import { glProblem, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
 import { ownersOf, shared, usersOf } from '../store/variables';
+import { documentFile } from '../store/versions';
 import { view } from '../viewport/instance';
 import { quatRotate, type V3 } from '../viewport/math';
 import defs from './tools.json';
@@ -98,6 +99,15 @@ function connectorFrom(c: any): PickedConnector {
   return { instance: i.id, connector };
 }
 
+/** A mate's end as mate_set takes it, so it can be given back. One the person put on an edge has that in place of a face. */
+function endOf(instance: string, c: ConnectorRef) {
+  if (c.kind === 'between') {
+    const [face, across] = c.ref.split('|');
+    return { instance, face, across };
+  }
+  return { instance, [c.kind]: c.ref, near: r3(c.frame.o) };
+}
+
 function showAssembly() {
   const joints = jointValues();
   return {
@@ -116,8 +126,8 @@ function showAssembly() {
       id: m.id,
       name: m.name,
       type: m.type,
-      first: m.a,
-      second: m.b,
+      first: endOf(m.a, m.ca),
+      second: endOf(m.b, m.cb),
       ...(m.flip ? { flip: true } : {}),
       ...(m.quarter ? { quarter: m.quarter } : {}),
       ...(m.offset && Object.keys(m.offset).length ? { offset: m.offset } : {}),
@@ -245,17 +255,33 @@ async function whatIsSelected() {
   return Object.keys(out).length ? out : { nothing: true };
 }
 
+const GL_GONE = { missing: 'The app can’t draw 3D here: there’s no WebGL.', lost: 'The app’s 3D view has stopped, because the graphics driver went away. It comes back with a reload.' };
+
 async function look(from: string): Promise<Answer> {
   const png = (data: string): Answer => ({ content: [{ type: 'image', data, mimeType: 'image/png' }] });
   if (activeTab()?.kind === 'drawing') return png(await drawingFile('png', 110));
   const r = view.renderer, m = mesh();
+  const gone = glProblem();
+  if (gone) throw new Refused(`${GL_GONE[gone]} In a Part Studio, render draws without it.`);
   if (!r) throw new Refused('The app has no 3D view here. In a Part Studio, render draws without it.');
   if (from === 'as-is') return png(r.picture(null));
   if (!m?.indices.length) throw new Refused('There is nothing to see in this tab yet.');
   return png(r.picture({ rot: r.camera.viewRot(from), min: m.min, max: m.max }));
 }
 
-const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl'], assembly: ['step', 'stl', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
+const pairs = (n: number) => (n === 1 ? 'One pair of parts' : `${n} pairs of parts`);
+/** What the interference check came to, in words, so that a pair that couldn't be checked never reads as fine. */
+function verdict() {
+  const unsure = unchecked().length, found = clashes()!.list.length - unsure;
+  const shown = asm().instances.filter((i) => !i.hidden).length, hidden = asm().instances.length - shown;
+  return [
+    found ? `${pairs(found)} ${found === 1 ? 'is' : 'are'} in the same place.` : unsure ? '' : 'No parts are in the same place.',
+    unsure ? `${pairs(unsure)} couldn't be checked, so ${unsure === 1 ? 'it' : 'they'} may be in the same place. This isn't a clean result.` : '',
+    hidden ? `${hidden} hidden ${hidden === 1 ? 'instance wasn\'t' : 'instances weren\'t'} checked.` : '',
+  ].filter(Boolean).join(' ');
+}
+
+const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', 'coreshape'], assembly: ['step', 'stl', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
 async function exportFile(path: string): Promise<Answer> {
   const kind = activeTab()?.kind ?? 'folder';
   const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
@@ -272,6 +298,7 @@ async function exportFile(path: string): Promise<Answer> {
     const data = await assemblyFile(format as 'step' | 'stl');
     return { content: [], file: format === 'step' ? { text: data } : { base64: data } };
   }
+  if (format === 'coreshape') return { content: [], file: { text: await wholeText(documentText()) } };
   if (!doc.solid) throw new Refused('There is no part to save in this Part Studio yet.');
   if (format === 'step') {
     const r = await serial(() => engine.call('export', { format: 'step' }));
@@ -316,6 +343,19 @@ async function runApp(name: string, a: any): Promise<Answer> {
       return say({ open: activeTabId(), name: activeTab()!.name, kind: activeTab()!.kind });
     }
     case 'tab_rename': renameTab(findTab(a.tab).id, String(a.name ?? '')); return say('Renamed.');
+    case 'tab_delete': {
+      const t = findTab(a.tab);
+      if (tabs().filter((x) => x.kind !== 'folder').length < 2) throw new Refused(`${t.name} is the only tab, and a document needs at least one.`);
+      await deleteTab(t.id);
+      if (tabById(t.id)) throw new Refused(`${t.name} couldn't be deleted.`);
+      return say(`Deleted ${t.name}. ${activeTab()!.name} is open. tab_restore puts it back.`);
+    }
+    case 'tab_restore': {
+      const t = lastDeleted();
+      if (!t) throw new Refused('No tab has been deleted since the app was opened.');
+      await restoreTab();
+      return say(`${t.name} is back, and open.`);
+    }
     case 'undo': {
       let done = 0;
       for (let n = Math.min(20, Math.max(1, a.steps ?? 1)); n > 0; n--) {
@@ -377,7 +417,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'instance_delete': needs('assembly'); deleteInstances([findInstance(a.instance).id]); return say(showAssembly());
     case 'connectors_list': {
       needs('assembly');
-      if (a.face !== undefined) return say(spotsOn(a.instance, a.face).spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how })));
+      if (a.face !== undefined) return say(spotsOn(a.instance, a.face).spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how, ...(s.circles ? { circle_radii: s.circles.map((x) => r3([x])[0]) } : {}) })));
       return say(facesOf(a.instance).part.faces.filter(Boolean).map((f) => ({ face: f.key, surface: f.surface, center: r3(f.center), normal: r3(f.normal), ...(f.radius ? { radius: r3([f.radius])[0] } : {}) })));
     }
     case 'mate_set': needs('assembly'); return say(setMate(a));
@@ -426,22 +466,103 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'assembly_check': {
       needs('assembly');
-      await checkInterference();
-      await readPartsList();
+      // One the person started may be of how the parts stood before.
+      const why = (await checkInterference()) ?? (clashesStale() ? await checkInterference() : null) ?? (await readPartsList());
+      if (why) throw new Refused(why);
       return say({
-        in_the_same_place: (clashes()?.list ?? []).map((c) => ({ a: c.a, b: c.b, ...(c.volume === null ? { unknown: c.why } : { mm3: r3([c.volume])[0] }) })),
+        result: verdict(),
+        in_the_same_place: clashes()!.list.filter((c) => c.volume !== null).map((c) => ({ a: c.a, b: c.b, mm3: r3([c.volume!])[0] })),
+        ...(unchecked().length ? { could_not_be_checked: unchecked().map((c) => ({ a: c.a, b: c.b, why: c.why })) } : {}),
         parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
       });
     }
     case 'drawing_show': needs('drawing'); return say(showDrawing());
     case 'drawing_edit': needs('drawing'); return say(await editDrawing(a));
+    case 'document_save': {
+      if (!/\.schmishape$/i.test(String(a.path ?? ''))) throw new Refused('The whole document is saved as a .schmishape file, so the path has to end in that.');
+      return { content: [], file: { text: await documentFile() } };
+    }
     case 'export_file': return exportFile(String(a.path ?? ''));
   }
   throw new Refused(`There's no tool ${name}.`);
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'drawing_show', 'export_file']);
+const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'drawing_show', 'document_save', 'export_file']);
+
+interface Schema { type?: string | string[]; properties?: Record<string, Schema>; items?: Schema; $ref?: string; $defs?: Record<string, Schema> }
+const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
+
+/** What's given that a tool doesn't take, which would otherwise be left out without a word. A schema that doesn't say what's in an object leaves that to what reads it. */
+function unknownField(schema: Schema, given: any, where: string, all = schema.$defs ?? {}): string | null {
+  const s = schema.$ref ? all[schema.$ref.replace('#/$defs/', '')] : schema;
+  if (!s || !given || typeof given !== 'object') return null;
+  if (Array.isArray(given)) return s.items ? given.reduce((why, x) => why ?? unknownField(s.items!, x, where, all), null) : null;
+  const takes = s.properties;
+  if (!takes) return null;
+  for (const [k, v] of Object.entries(given)) {
+    if (!Object.hasOwn(takes, k)) return `${where} takes no "${k}", so nothing was done. ${Object.keys(takes).length ? `It takes ${listed(Object.keys(takes))}.` : 'It takes nothing.'}`;
+    const why = unknownField(takes[k], v, `${where}'s ${k}`, all);
+    if (why) return why;
+  }
+  return null;
+}
+
+/** The kernel's tools as they're offered: without the fields the app has its own way of doing, and with those it adds. */
+let kernelSchemas: Map<string, Schema> | null = null;
+async function schemaOf(name: string): Promise<Schema | undefined> {
+  if (!defs.kernel.read.includes(name) && !defs.kernel.change.includes(name)) return defs.app.find((t) => t.name === name)?.inputSchema as Schema | undefined;
+  kernelSchemas ??= new Map(((await engine.tools()) as { name: string; inputSchema: Schema }[]).map((t) => [t.name, { ...t.inputSchema, properties: { ...(defs.kernel.adds as Record<string, Record<string, Schema>>)[t.name], ...Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k))) } }]));
+  return kernelSchemas.get(name);
+}
+
+/** parameter_set with several values, which the kernel doesn't take yet. */
+async function setSeveral(a: any): Promise<Answer> {
+  const { values } = a;
+  if (a.name !== undefined || a.value !== undefined) throw new Refused('Give either values, or a name and a value.');
+  if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) throw new Refused('values is like {"width": 40, "half": "width / 2"}.');
+  const wrong = Object.entries(values).find(([, v]) => typeof v !== 'string' && !Number.isFinite(v));
+  if (wrong) throw new Refused(`${wrong[0]} has to be a number or an expression.`);
+  const notes = [...doc.notes];
+  const r = await setParameters(values);
+  return r ? changed(r, `Set ${Object.entries(values).map(([k, v]) => `${k} to ${v}`).join(', ')}.`, notes) : say('They have those values already, so nothing changed.');
+}
+
+/** What a change did, in a sentence. The kernel says it itself for one that doesn't build anything. */
+function deedOf(name: string, a: any): string {
+  const f = doc.features.find((x) => x.id === a.id);
+  const which = f ? `f${f.id} (${f.name})` : `f${a.id}`;
+  switch (name) {
+    case 'parameter_set': return `Set ${a.name} to ${a.value}.`;
+    case 'feature_edit': return `Changed ${which}.`;
+    case 'feature_suppress': return `${a.suppressed ? 'Suppressed' : 'Unsuppressed'} ${which}.`;
+    case 'feature_delete': return `Deleted ${which}.`;
+    case 'feature_move': return `Moved ${which} to position ${a.position}.`;
+    case 'bend_edit': return `Changed ${a.bend}.`;
+  }
+  return '';
+}
+
+/**
+ * A change's answer: what was done, what's wrong, and the parts it left. The kernel's own lists every step of the history
+ * each time, which features_list gives when it's wanted. `before` is the notes there were, which aren't said again.
+ */
+function changed(r: ToolResult, did: string, before: string[]): Answer {
+  const said = r.content.map((c) => c.text ?? '');
+  const summary = said.map((x) => { try { return JSON.parse(x); } catch { return null; } }).find((v) => Array.isArray(v?.features));
+  if (!summary) return { content: r.content };
+  const words = said.filter((x) => x.trim() && !x.trimStart().startsWith('{'));
+  const { solid } = summary;
+  // The kernel leaves the built part as it was before the first feature that failed.
+  const waiting = summary.features.filter((s: any) => s.state === 'blocked').length;
+  const notes = (summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n));
+  return say([...words, did, JSON.stringify({
+    ...(summary.failed ? { failed: summary.failed } : {}),
+    ...(waiting ? { not_built_after_it: waiting } : {}),
+    ...(notes.length ? { notes } : {}),
+    ...(solid ? { volume: solid.volume, size: r3((solid.bounds_max as number[]).map((v, i) => v - solid.bounds_min[i])), valid: solid.valid, ...(solid.defects ? { defects: solid.defects } : {}) } : { parts: 'none yet' }),
+  })].filter(Boolean).join('\n'));
+}
 
 /**
  * Keeps the model in view as it grows, as the person is watching: the first thing in an empty tab, and then all of it, if
@@ -474,6 +595,8 @@ function tight(text: string) {
 export async function runTool(name: string, args: any): Promise<Answer> {
   const a = args && typeof args === 'object' ? args : {};
   try {
+    // The document is still there to save.
+    if (stopped() !== null && name !== 'document_save') throw new Refused(`The app has stopped, and needs a reload: ask the person to press Reload in it. It said: ${stopped()}`);
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;
@@ -481,6 +604,9 @@ export async function runTool(name: string, args: any): Promise<Answer> {
       const busy = inTheWay();
       if (busy) throw new Refused(busy);
     }
+    const schema = await schemaOf(name);
+    const unknown = schema && unknownField(schema, a, name);
+    if (unknown) throw new Refused(unknown);
     const before = seen();
     if (!reads && !changes) {
       const answer = await runApp(name, a);
@@ -488,14 +614,22 @@ export async function runTool(name: string, args: any): Promise<Answer> {
       return answer;
     }
     if (name !== 'sketch_solve') needs('part-studio');
-    const given: any = Object.fromEntries(Object.entries(a).filter(([k]) => !defs.kernel.without.includes(k)));
+    const given: any = { ...a };
+    if (name === 'sketch_solve') given.parameters = { ...(activeTab()?.kind === 'part-studio' ? namedValues() : {}), ...given.parameters };
     if (name === 'document_show') given.omit_texts_over = BIG_TEXT;
-    let r: ToolResult;
+    if (name === 'parameter_set' && given.values !== undefined) {
+      const answer = await setSeveral(given);
+      showNew(before);
+      return answer;
+    }
     if (changes) {
       if (name === 'feature_add') given.position ??= insertPosition();
-      r = await commit(name, given);
+      const did = deedOf(name, given), notes = [...doc.notes];
+      const answer = changed(await commit(name, given), did, notes);
       showNew(before);
-    } else r = await serial(() => engine.call(name, given));
+      return answer;
+    }
+    const r = await serial(() => engine.call(name, given));
     return { content: r.content.map((c) => (c.text === undefined ? c : { ...c, text: tight(c.text) })), ...(r.ok ? {} : { isError: true }) };
   } catch (e) {
     return { ...say((e as Error).message || String(e)), isError: true };

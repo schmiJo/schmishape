@@ -22,6 +22,8 @@ const [checked, setChecked] = createSignal<{ list: Clash[]; of: string; tab: str
 const shape = () => JSON.stringify(asm().instances.map((i) => [i.id, i.tab, i.body, i.hidden, i.pose]));
 export const clashes = () => (checked()?.tab === activeTabId() ? checked() : null);
 export const clashesStale = () => !!clashes() && clashes()!.of !== shape();
+/** Pairs the kernel couldn't tell about, which may be in the same place all the same. */
+export const unchecked = () => (clashes()?.list ?? []).filter((c) => c.volume === null);
 
 const forEngine = (p: Placed) => ({
   docs: p.docs,
@@ -36,13 +38,13 @@ async function ask(doing: string, placed: Placed): Promise<AssemblyResult> {
 }
 
 let asked = 0;
-/** Works the parts list out again. It's every part, hidden or not, as a list to buy or make from should be. */
-export async function readPartsList() {
+/** Works the parts list out again. It's every part, hidden or not, as a list to buy or make from should be. Gives why it couldn't, if so. */
+export async function readPartsList(): Promise<string | null> {
   const mine = ++asked;
   const placed = await placedParts(asm(), true);
   try {
     const exact = placed.parts.length ? (await ask('parts', placed)).parts! : [];
-    if (mine !== asked) return;
+    if (mine !== asked) return null;
     const rows = placed.parts.map((p, i): PartsRow => {
       const density = MATERIALS.find((m) => m.name === p.mesh.material)?.density;
       const volume = p.mesh.sheet ? 0 : exact[i].volume;
@@ -56,14 +58,26 @@ export async function readPartsList() {
       };
     });
     setPartsRows(rows);
+    return null;
   } catch (e) {
-    if (mine === asked) toast(`The parts list couldn't be worked out. ${(e as Error).message}`, 'error');
+    const why = `The parts list couldn't be worked out. ${(e as Error).message}`;
+    if (mine === asked) toast(why, 'error');
+    return why;
   }
 }
 
-/** Looks for parts in the same place as each other, among those shown. Parts that only touch don't count. */
-export async function checkInterference() {
-  if (reportBusy()) return;
+let checking: Promise<string | null> | null = null;
+/**
+ * Looks for parts in the same place as each other, among those shown. Parts that only touch don't count. Gives why it
+ * couldn't, if so: then what it found before says nothing about the parts now.
+ */
+export function checkInterference(): Promise<string | null> {
+  checking ??= checkNow().finally(() => { checking = null; });
+  return checking;
+}
+
+async function checkNow(): Promise<string | null> {
+  let why: string | null = null;
   setReportBusy(true);
   const of = shape();
   const tab = activeTabId();
@@ -80,9 +94,11 @@ export async function checkInterference() {
       ],
     });
   } catch (e) {
-    toast(`The check couldn't finish. ${(e as Error).message}`, 'error');
+    why = `The check couldn't finish. ${(e as Error).message}`;
+    toast(why, 'error');
   }
   setReportBusy(false);
+  return why;
 }
 
 const fileName = () => (tabById(activeTabId())?.name ?? 'assembly').replace(/[^\w\- ]+/g, '').trim() || 'assembly';

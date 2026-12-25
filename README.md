@@ -52,9 +52,11 @@ Claude Code can work in the open app: you see each change as it's made, and Undo
 3. Start Claude Code and ask for something, such as a bracket for a 22 mm bearing with two M5 holes.
 
 Claude can do what the app's own tools do: features and sketches, variables, a Part Studio's own and shared, part names and colors, assemblies with mates
-and groups, joints set to an angle, named positions, exploded views, the interference check, drawings, and pictures of the model to check its work. It can save STEP, STL, a robot as a zipped URDF, PDF, SVG,
-DXF and PNG files, only into the folder Claude Code was started in. It can't change anything while you have a sketch or a
-dialog open, and is told so.
+and groups, joints set to an angle, named positions, exploded views, the interference check, sheet metal bends, drawings, and pictures of the model to check its work. It can
+delete a tab, and put it back until the app is reloaded. It can save STEP, STL, a robot as a zipped URDF, PDF, SVG, DXF
+and PNG files, a Part Studio as `.coreshape` and the whole document as `.schmishape`, only into the folder Claude Code was
+started in. It can't change anything while you have a sketch or a dialog open, and is told so. A field a tool doesn't have
+is refused, with those it has, and a pair of parts the interference check can't tell about is said to be unchecked.
 
 The bridge (`scripts/claude-bridge.mjs`) listens on this computer only, at port 47824, and only lets in pages served from
 this computer. `SCHMISHAPE_ORIGIN` lets in one other, if you host the app somewhere. The app connects to it only while the

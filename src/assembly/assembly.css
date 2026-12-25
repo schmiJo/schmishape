@@ -44,6 +44,7 @@
 .report-pair { padding: 0; text-align: left; }
 .report-pair:hover { text-decoration: underline; }
 .report-note { margin: 0 0 8px; color: var(--text-2); }
+.report-warn { margin: 0 0 8px; padding-left: 8px; border-left: 2px solid var(--marker); }
 .limit-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-width: 0; }
 .limit-pair .field-input, .limit-pair input { min-width: 0; }
 h2.with-action { display: flex; align-items: center; justify-content: space-between; }
