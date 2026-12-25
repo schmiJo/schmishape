@@ -82,6 +82,7 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
   const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
   const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
   for (const id of b.gone) if (!a.gone.includes(id)) breaks.push({ instance: `${id} ${a.names.get(id)}`, why: 'Its part would be gone.' });
+  for (const [id, wrong] of b.patterns) if (!a.patterns.has(id)) breaks.push({ pattern: `${id} ${after.patterns!.find((p) => p.id === id)!.name}`, why: wrong });
   const moved = after.instances.flatMap((i, n) => {
     const p = before.instances[n].pose, q = i.pose;
     const turned = 1 - Math.abs(p.q.reduce((s, x, k) => s + x * q.q[k], 0)) > 1e-9;
@@ -108,6 +109,14 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
       else if (!r.suppressed && JSON.stringify(then[key]) !== JSON.stringify(r[key])) follows.push({ relation: `${r.id} ${r.name}`, [k]: [then[key], r[key]] });
     }
     if (fixed.length && !r.suppressed) stays.push(`${t.name}, ${r.id} ${r.name}: ${fixed.join(', ')}`);
+  }
+  for (const p of (after.patterns ?? []).filter((x) => !x.suppressed)) {
+    const then = before.patterns!.find((x) => x.id === p.id)!, fixed: string[] = [];
+    for (const k of ['count', p.type === 'linear' ? 'spacing' : 'degrees'] as const) {
+      if (!p.typed?.[k]) fixed.push(`${k} ${r3(p[k])}`);
+      else if (Math.abs(then[k] - p[k]) > 1e-9) follows.push({ pattern: `${p.id} ${p.name}`, [k]: [r3(then[k]), r3(p[k])] });
+    }
+    if (fixed.length) stays.push(`${t.name}, ${p.id} ${p.name}: ${fixed.join(', ')}`);
   }
   const kept = (after.positions ?? []).filter((p) => !Object.keys(p.typed ?? {}).length);
   if (kept.length) stays.push(`${t.name}, saved positions: ${kept.map((p) => p.name).join(', ')}`);

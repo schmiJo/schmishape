@@ -99,6 +99,8 @@ export interface PatternData {
   degrees: number;
   /** How many in all, the instances first. */
   count: number;
+  /** Which of `count`, `spacing` and `degrees` were typed as expressions of the shared variables. */
+  typed?: Record<string, string>;
   suppressed: boolean;
 }
 

@@ -48,6 +48,7 @@ const saved = () => page.evaluate(() => window.saved[window.saved.length - 1]);
 await page.$eval('[data-testid=parts-csv]', (e) => e.click());
 await t.settle(300);
 check('it saves as a spreadsheet', /"2","Peg","Part Studio 1","2"/.test((await saved()).text), (await saved()).text);
+check('with the mass of it all, and what that leaves out', /"Total","","3","Mass without Peg","","","31.4"/.test((await saved()).text) && /leaves out Peg, which has no material/.test(await page.$eval('[data-testid=parts-without]', (e) => e.textContent)), (await saved()).text);
 
 console.log('Interference');
 await t.command('asm.interference');

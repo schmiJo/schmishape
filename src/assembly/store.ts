@@ -132,10 +132,15 @@ function typedOf(m: { type: MateType; typed?: Record<string, string> }): { typed
 /** Expressions that can't be worked out now, with why. */
 let untold = new Map<string, string>();
 const mayBeTyped = (text: string) => text.includes('"typed"');
-const typedIn = (data: AssemblyData) => [...data.mates, ...(data.relations ?? []), ...(data.positions ?? [])].filter((x) => x.typed);
+const typedIn = (data: AssemblyData) => [...data.mates, ...(data.relations ?? []), ...(data.positions ?? []), ...(data.patterns ?? [])].filter((x) => x.typed);
 
-function putNumber(x: MateData | RelationData | PositionData, key: string, v: number) {
+function putNumber(x: MateData | RelationData | PositionData | PatternData, key: string, v: number) {
   const [a, b, c] = key.split('.');
+  if ('count' in x) {
+    // 360 / 7.2 is a hair off a whole number.
+    x[a as 'count' | 'spacing' | 'degrees'] = a === 'count' && Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : v;
+    return;
+  }
   if ('first' in x) {
     if (a === 'teeth') (x.teeth ??= [1, 1])[Number(b)] = v;
     else x[a as 'ratio' | 'radius' | 'perTurn'] = v;
@@ -197,6 +202,11 @@ function wrongNumbers(m: MateData): string | null {
   for (const e of Object.values(typed ?? {})) if (untold.has(e)) return `“${e}” can’t be worked out. ${untold.get(e)}`;
   for (const [k, r] of Object.entries(jointOf(m).limits ?? {})) if (r[0] !== null && r[1] !== null && r[0] > r[1]) return `Its least ${k}, ${withUnit(k, r[0])}, is past its most, ${withUnit(k, r[1])}.`;
   return null;
+}
+/** The same for a pattern's. */
+export function patternProblem(p: PatternData): string | null {
+  for (const key of ['count', p.type === 'linear' ? 'spacing' : 'degrees']) { const e = p.typed?.[key]; if (e && untold.has(e)) return `“${e}” can’t be worked out. ${untold.get(e)}`; }
+  return Number.isInteger(p.count) && p.count >= 1 && p.count <= 1000 ? null : `Its count${p.typed?.count ? `, “${p.typed.count}”,` : ''} comes to ${fmtNum(p.count)}, and has to be a whole number from 1 to 1000.`;
 }
 /** The same for a relation's. */
 function wrongRelation(r: RelationData): string | null {
@@ -391,7 +401,7 @@ export async function suppose(data: AssemblyData, parts: (i: InstanceData) => Pa
   supposed = parts;
   untold = why;
   try {
-    return { ...settle(data), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
+    return { ...settle(data), patterns: new Map((data.patterns ?? []).flatMap((p) => { const wrong = p.suppressed ? null : patternProblem(p); return wrong ? [[p.id, wrong] as const] : []; })), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
   } finally {
     supposed = null;
     untold = told;
@@ -1389,7 +1399,7 @@ export function extraMissing(): string | null {
     return mateFailures().get(d.item.id) ?? null;
   }
   if (!d.item.of.length) return 'Click the parts to copy';
-  if (d.kind === 'pattern') return d.item.count >= 2 ? null : 'A pattern needs two or more';
+  if (d.kind === 'pattern') return d.item.typed?.count ? patternProblem(d.item) : d.item.count >= 2 ? null : 'A pattern needs two or more';
   return d.item.connector ? null : 'Click the face the copies go at, such as a hole';
 }
 
@@ -1612,6 +1622,31 @@ export function typeInPosition(key: string, text: string): Promise<boolean> {
     delete item.ends?.[mate]?.[k];
     if (end !== undefined) ((item.ends ??= {})[mate] ??= {})[k] = end;
     updateExtra(item as unknown as Record<string, unknown>);
+    return true;
+  })();
+  typing = run.catch(() => {});
+  return run;
+}
+
+/** Takes what was typed for a pattern's count, spacing or angle in its dialog. False if it can't be. */
+export function typeInPattern(key: 'count' | 'spacing' | 'degrees', text: string): Promise<boolean> {
+  const run = (async () => {
+    const e = text.trim(), plain = Number.isFinite(Number(e)), v = plain ? Number(e) : await numberFor(e);
+    const d = extraDraft();
+    if (d?.kind !== 'pattern' || e === '') return false;
+    if (typeof v !== 'number') {
+      toast(`“${e}” can’t be worked out. ${v.why}`, 'error');
+      return false;
+    }
+    const item: PatternData = JSON.parse(JSON.stringify(d.item)), typed = { ...item.typed };
+    putNumber(item, key, v);
+    delete typed[key];
+    if (!plain) typed[key] = e;
+    if (key === 'count' && !(Number.isInteger(item.count) && item.count >= 1 && item.count <= 1000)) {
+      toast('How many there are has to be a whole number from 1 to 1000.', 'error');
+      return false;
+    }
+    updateExtra({ [key]: item[key], typed: Object.keys(typed).length ? typed : undefined });
     return true;
   })();
   typing = run.catch(() => {});

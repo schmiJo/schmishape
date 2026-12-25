@@ -89,7 +89,8 @@ export function derivedCopies(data: AssemblyData, partOf: (i: InstanceData) => P
     if (p.suppressed) continue;
     const axis = patternAxis(data, p.axis, partOf);
     if (!axis) continue;
-    for (let k = 1; k < p.count; k++) {
+    // A count that an expression has brought out of range is said to be wrong, and doesn't fill the memory meanwhile.
+    for (let k = 1; k < Math.min(1000, Math.floor(p.count)); k++) {
       const move: Pose = p.type === 'linear'
         ? { p: scale(axis.dir, (p.spacing * k) / (Math.hypot(...axis.dir) || 1)), q: [0, 0, 0, 1] }
         : turnAbout(axis.point, axis.dir, p.degrees * k);

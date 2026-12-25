@@ -3,7 +3,7 @@ import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } fr
 import { replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { loadStudio } from '../assembly/parts';
 import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
@@ -144,7 +144,7 @@ function showPosition(p: PositionData) {
 
 const axisOf = (a: PatternData['axis']) => (typeof a === 'string' ? a : endOf(a.instance, a.connector));
 const showPatterns = () => [
-  ...(asm().patterns ?? []).map((p) => ({ id: p.id, name: p.name, type: p.type, instances: p.of, axis: axisOf(p.axis), ...(p.type === 'linear' ? { spacing: p.spacing } : { degrees: p.degrees }), count: p.count, ...(p.suppressed ? { suppressed: true } : {}) })),
+  ...(asm().patterns ?? []).map((p) => ({ id: p.id, name: p.name, type: p.type, instances: p.of, axis: axisOf(p.axis), ...(p.type === 'linear' ? { spacing: p.typed?.spacing ?? p.spacing } : { degrees: p.typed?.degrees ?? p.degrees }), count: p.typed?.count ?? p.count, ...(p.typed ? { now: { count: p.count, ...(p.type === 'linear' ? { spacing: p.spacing } : { degrees: p.degrees }) } } : {}), ...(patternProblem(p) ? { problem: patternProblem(p) } : {}), ...(p.suppressed ? { suppressed: true } : {}) })),
   ...(asm().replicates ?? []).map((r) => ({ id: r.id, name: r.name, type: 'replicate', instances: r.of, at: endOf(r.target, r.connector), copies: copies().filter((c) => c.from === r.id).length, ...(r.suppressed ? { suppressed: true } : {}) })),
 ];
 
@@ -387,7 +387,7 @@ function copied(list: unknown): string[] {
   return [...new Set(list.map((i) => findInstance(i).id))];
 }
 
-function addPattern(a: any) {
+async function addPattern(a: any) {
   const was = a.id === undefined ? null : asm().patterns?.find((p) => p.id === a.id || p.name === a.id);
   if (was === undefined) throw new Refused(asm().replicates?.some((r) => r.id === a.id || r.name === a.id) ? `${a.id} is a replicate, which replicate_set changes.` : `There's no pattern ${a.id}. assembly_show lists them.`);
   if (!was && (!a.instances || !a.type)) throw new Refused('A new pattern needs instances and a type, linear or circular.');
@@ -395,12 +395,26 @@ function addPattern(a: any) {
   if (type !== 'linear' && type !== 'circular') throw new Refused('A pattern is linear or circular.');
   const axis: PatternData['axis'] = a.axis === undefined ? was?.axis ?? (type === 'linear' ? 'x' : 'z') : typeof a.axis === 'string' ? a.axis : connectorFrom(a.axis);
   if (typeof axis === 'string' && !['x', 'y', 'z'].includes(axis)) throw new Refused('An axis is x, y or z, or a connector like {"instance": "i1", "face": key}, whose Z it goes along.');
-  const count = a.count ?? was?.count, spacing = a.spacing ?? was?.spacing ?? 20, degrees = a.degrees ?? was?.degrees ?? (count ? 360 / count : 60);
-  if (!Number.isInteger(count) || count < 2 || count > 1000) throw new Refused('Give count, how many in all with the instances themselves, 2 or more.');
-  if (!Number.isFinite(spacing) || !Number.isFinite(degrees)) throw new Refused('The spacing is in mm and degrees is the angle between copies, both numbers.');
+  if (a.count === undefined && !was) throw new Refused('Give count, how many in all with the instances themselves, 2 or more.');
+  const typed: Record<string, string> = { ...was?.typed }, numbers = { count: was?.count ?? 0, spacing: was?.spacing ?? 20, degrees: was?.degrees ?? 0 };
+  for (const [key, what] of [['count', 'count'], ['spacing', 'spacing'], ['degrees', 'degrees']] as const) {
+    if (a[key] === undefined) continue;
+    const x = await amount(a[key], what);
+    numbers[key] = key === 'count' && Math.abs(x.now - Math.round(x.now)) < 1e-6 ? Math.round(x.now) : x.now;
+    delete typed[key];
+    if (x.typed) typed[key] = x.typed;
+  }
+  const { count, spacing } = numbers;
+  if (!Number.isInteger(count) || count < (typed.count ? 1 : 2) || count > 1000) throw new Refused(`count is how many there are in all with the instances themselves, a whole number from 2 to 1000${typed.count ? `, and "${typed.count}" comes to ${r3([count])[0]}` : ''}.`);
+  // Evenly all round stays so when the count changes.
+  if (!was && a.degrees === undefined) {
+    numbers.degrees = 360 / count;
+    if (typed.count) typed.degrees = `360 / (${typed.count})`;
+  }
+  const degrees = numbers.degrees;
   if (!was && type === 'linear' && a.spacing === undefined) throw new Refused('A linear pattern needs its spacing, in mm between copies.');
   const id = was?.id ?? `p${asm().next}`;
-  setPattern({ id, name: a.name ?? was?.name ?? '', of: a.instances ? copied(a.instances) : was!.of, type, axis, spacing, degrees, count, suppressed: a.suppressed ?? was?.suppressed ?? false });
+  setPattern({ id, name: a.name ?? was?.name ?? '', of: a.instances ? copied(a.instances) : was!.of, type, axis, spacing, degrees, count, ...(Object.keys(typed).length ? { typed } : {}), suppressed: a.suppressed ?? was?.suppressed ?? false });
   return { pattern: id, copies: copies().filter((c) => c.from === id).length };
 }
 

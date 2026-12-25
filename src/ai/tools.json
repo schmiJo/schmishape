@@ -344,9 +344,9 @@
             "description": "Which way it goes, or what it goes round: x, y or z through the origin, or a connector, whose Z it takes, following its part. x for a linear one if left out, and z for a circular one.",
             "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A face's key, from connectors_list." }, "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } }
           },
-          "spacing": { "type": "number", "description": "For a linear one, mm from one copy to the next. Negative goes the other way." },
-          "degrees": { "type": "number", "description": "For a circular one, the angle from one copy to the next. Evenly all round, if left out." },
-          "count": { "type": "integer", "minimum": 2, "description": "How many in all, the instances themselves with them." },
+          "spacing": { "type": ["number", "string"], "description": "For a linear one, mm from one copy to the next, or an expression of the shared variables like \"width / 2\". Negative goes the other way." },
+          "degrees": { "type": ["number", "string"], "description": "For a circular one, the angle from one copy to the next, or an expression. Evenly all round, if left out, and with a count that's an expression it stays so." },
+          "count": { "type": ["integer", "string"], "minimum": 2, "description": "How many in all, the instances themselves with them, or an expression of the shared variables, like \"planets\"." },
           "suppressed": { "type": "boolean" }
         }
       }
