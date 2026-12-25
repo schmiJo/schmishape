@@ -7,7 +7,7 @@ import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
 import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
-import { applied, appNaming, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
+import { applied, appNaming, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
 export interface Step { id: number; name: string; type: string; state: string; error?: string; notes?: string[] }
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
@@ -127,6 +127,7 @@ const onProgress = (p: Progress) => {
 let lastGood = '';
 let undoStack: UndoStep[] = [];
 let redoStack: UndoStep[] = [];
+undoStacks.push(() => [{ undo: undoStack, redo: redoStack }]);
 let facesCache: FaceInfo[] | null = null;
 let edgesCache: EdgeInfo[] | null = null;
 let saveTimer = 0;
@@ -642,7 +643,6 @@ const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).jo
  * nothing: a variable in use can't go, and a value a Part Studio can't take is refused, before anything has changed.
  */
 async function shareNow(ops: SharedOp[], goal: string) {
-  if (!saveKey) throw new ToolError('Open a Part Studio to change the shared variables.');
   const refuse = (e: unknown): never => { throw e instanceof EngineCrash ? e : new ToolError((e as Error).message); };
   const others = studios.others();
   const texts = [{ name: studios.here(), text: goal }, ...others];
@@ -681,7 +681,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
   setShared(next);
   storage.set(SHARED_KEY, JSON.stringify(next));
   others.forEach((s, i) => { if (after[i + 1] !== s.text) s.put(after[i + 1]); });
-  renameSteps([...undoStack, ...redoStack, ...others.flatMap((s) => s.steps)], ops);
+  renameSteps(ops);
   flushAutosave();
 }
 
@@ -692,6 +692,10 @@ export function changeShared(c: SharedChange): Promise<void> {
     const before = lastGood;
     const ops: SharedOp[] = [];
     let goal = before;
+    // With an assembly or a drawing open it's a step of that tab's.
+    const outside = studios.outside(), why = outside?.midway();
+    if (why) throw new ToolError(why);
+    if (outside && c.share?.length) throw new ToolError(`${studios.here()} has no variables of its own to share. Open the Part Studio that has ${listed(c.share)}.`);
     for (const name of c.share ?? []) {
       const p = ownParameters().find((x) => x.name === name);
       if (!p) throw new ToolError(`This Part Studio has no variable ${name} of its own.`);
@@ -710,7 +714,8 @@ export function changeShared(c: SharedChange): Promise<void> {
     if (c.rename && c.rename.from !== c.rename.to) ops.push({ rename: c.rename.from, to: c.rename.to });
     if (!ops.length) return;
     await shareNow(ops, goal);
-    pushUndo(renamed(before, ops), inverse(ops));
+    if (outside) await outside.follow(inverse(ops));
+    else pushUndo(renamed(before, ops), inverse(ops));
   });
 }
 
@@ -723,6 +728,21 @@ export function useSharedFor(name: string): Promise<void> {
   });
 }
 export const sharedUsers = (name: string) => usersOf(name, lastGood);
+
+const staysWords = (why: string) => `The shared variables stay as they are. ${why}`;
+/** Takes the shared variables a step back or forward for an assembly or a drawing. What undoes that, or null if they had to stay. */
+export function returnShared(ops: SharedOp[]): Promise<SharedOp[] | null> {
+  return serial(async () => {
+    try {
+      await shareNow(ops, lastGood);
+      return inverse(ops);
+    } catch (e) {
+      if (!(e instanceof ToolError) || e.crash) throw e;
+      toast(staysWords(e.message), 'info');
+      return null;
+    }
+  });
+}
 
 async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
   {
@@ -798,8 +818,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
 
 /** `sharing` is what going back does to the shared variables, for a step that changed them. */
 export function pushUndo(before: string, sharing?: SharedOp[]) {
-  undoStack.push({ text: before, shared: sharing });
-  if (undoStack.length > 200) undoStack.shift();
+  pushStep(undoStack, before, sharing);
   redoStack = [];
   setCanUndo(true);
   setCanRedo(false);
@@ -896,7 +915,7 @@ function takeStep(from: () => UndoStep[], to: () => UndoStep[]) {
         return;
       } catch (e) {
         if (!(e instanceof ToolError) || e.crash) throw e;
-        toast(`The shared variables stay as they are. ${e.message}`, 'info');
+        toast(staysWords(e.message), 'info');
       }
     }
     const lost = step.text.includes('"shared"') ? copiesIn(JSON.parse(step.text)).filter((n) => !sharedByName(n)) : [];

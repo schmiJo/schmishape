@@ -78,7 +78,8 @@ await must('tab_new', { kind: 'part-studio', name: 'Plate' });
 await must('feature_add', { feature: { type: 'solid', shape: 'box', dx: 60, dy: 40, dz: 5 } });
 await must('feature_add', { feature: { type: 'hole', plane: 'f1:end', points: [[18, 20], [42, 20]], diameter: 4, end: 'through_all' } });
 await must('tab_new', { kind: 'part-studio', name: 'Wheel' });
-await must('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 12, height: 5 } });
+await must('parameter_set', { name: 'size', value: 12 });
+await must('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 'size', height: 5 } });
 await must('tab_new', { kind: 'part-studio', name: 'Finger' });
 await must('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 5, dz: 5 } });
 await must('tab_new', { kind: 'assembly', name: 'Gripper' });
@@ -114,6 +115,17 @@ const clash = await call('relation_set', { type: 'linear', first: 'Slide A', sec
 check('nor coupled another way as well', !clash.ok && /already couple/.test(clash.text) && (await show()).relations.length === 3, clash.text);
 const wrong = [await call('relation_set', { type: 'gear', first: 'Gear A', second: 'Slide A', ratio: 1 }), await call('relation_set', { type: 'rack', first: 'Gear A', second: 'Slide A' }), await call('relation_set', { type: 'gear', first: 'Gear A', second: 'Gear B', teeth: [0, 3] }), await call('relation_set', { type: 'gear', first: 'Gear A', second: 'Gear B', radius: 3 })];
 check('what makes no sense is refused with why', wrong.every((w) => !w.ok) && /Slide A is a slider mate/.test(wrong[0].text) && /radius or per_turn/.test(wrong[1].text) && /24, 12/.test(wrong[2].text) && /not radius/.test(wrong[3].text), wrong.map((w) => w.text).join(' | '));
+
+const smaller = await must('what_if', { values: { size: 10 }, tab: 'Wheel' }), none = await must('what_if', { values: { size: 0 }, tab: 'Wheel' });
+check('what_if carries them along: none breaks, and a typed radius stays', !/"relation"/.test(JSON.stringify(smaller)) && /Rack and pinion 1: radius 12/.test(JSON.stringify(smaller)) && !/ways_to_move/.test(JSON.stringify(smaller)), JSON.stringify(smaller).slice(0, 600));
+check('and says which would break with its mates', /"relation":"k\d+ Gear 1"/.test(JSON.stringify(none)), JSON.stringify(none).slice(0, 900));
+check('with nothing changed', (await show()).relations.every((r) => !r.problem) && (await show()).ways_to_move === 1);
+await must('mate_delete', { id: (await show()).relations[0].id });
+const both = await must('batch', { steps: [{ tool: 'relation_set', args: { type: 'gear', first: 'Gear A', second: 'Gear B', ratio: 1 } }, { tool: 'relation_set', args: { id: '$1', name: 'Mesh' } }] });
+check('a batch can go on with a relation it made', !both.stopped_at && (await show()).relations.some((r) => r.name === 'Mesh') && (await show()).ways_to_move === 1, JSON.stringify(both).slice(0, 400));
+await undo();
+check('and it’s one step to undo', !(await show()).relations.some((r) => r.name === 'Mesh') && (await show()).relations.length === 2);
+await undo();
 
 console.log('named positions and a drag');
 const watch = page.evaluate(() => new Promise((done) => { const A = window.schmishape.assembly, seen = [], go = performance.now(); const tick = () => { const v = A.jointValues(), by = Object.fromEntries(A.asm().mates.map((m) => [m.name, v.get(m.id)])); seen.push([by['Gear A'].turn, by['Gear B'].turn, by['Slide A'].travel, by['Slide B'].travel]); if (performance.now() - go < 2600) requestAnimationFrame(tick); else done(seen); }; tick(); }));

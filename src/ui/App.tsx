@@ -28,7 +28,7 @@ import { AppearanceDialog } from './Appearance';
 import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
 import { Palette } from './Palette';
-import { AssemblyPanels, Features, Parts, Variables } from './Sidebar';
+import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
 import { Shortcuts } from './Shortcuts';
 import { Readout } from './StatusBar';
 import { TabManager } from './TabBar';
@@ -69,7 +69,7 @@ export function App() {
           <div class="left-panel" style={panelOpen() ? undefined : { display: 'none' }}>
             <Show when={tabManagerOpen()}><TabManager /></Show>
             <aside class="sidebar">
-              <Show when={!notStudio()} fallback={inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}>
+              <Show when={!notStudio()} fallback={<>{inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}<SharedVariables /></>}>
                 <Features />
                 <Parts />
                 <Variables />

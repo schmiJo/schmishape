@@ -19,7 +19,7 @@ const defs = JSON.parse(readFileSync(join(here, '../src/ai/tools.json'), 'utf8')
 
 const INSTRUCTIONS = `schmishape is a parametric CAD app, like Onshape, open on the person's screen, in their browser or as an app. These tools work in it live: they see each change as it's made, and can undo it. Units are mm and degrees.
 
-Start with tabs_list. Before modelling, read format_guide once. Build parts the way a person would want to edit them: parameters for the sizes that matter, sketches of type constrained_sketch, which the app can open (it can't open the plain sketch type), and features with names. After a few features, look at the part with render or look, and check its size and volume against what was asked for.`;
+Start with tabs_list. Before modelling, read format_guide once. Build parts the way a person would want to edit them: parameters for the sizes that matter, sketches of type constrained_sketch, which the app can open (it can't open the plain sketch type), and features with names. After a few features, look at the part with render or look, and check its size and volume against what was asked for. batch makes several calls in one, and what_if shows what other values of variables would do before you set them.`;
 
 /** The kernel's own tools, from the engine the app runs, without those the app has its own way of doing. */
 async function kernelTools() {
@@ -35,7 +35,7 @@ async function kernelTools() {
   });
 }
 let listed = null;
-const tools = () => (listed ??= kernelTools().then((k) => [...defs.app, ...k].map((t) => ({ ...t, annotations: { readOnlyHint: defs.kernel.read.includes(t.name) || /_list$|_show$|_guide$|^selection$|^look$|_check$/.test(t.name) } }))));
+const tools = () => (listed ??= kernelTools().then((k) => [...defs.app, ...k].map((t) => ({ ...t, annotations: { readOnlyHint: defs.kernel.read.includes(t.name) || /_list$|_show$|_guide$|^selection$|^look$|_check$|^what_if$/.test(t.name) } }))));
 
 // The app's end
 
