@@ -244,6 +244,16 @@ export function duplicateTab(id: string) {
   });
 }
 
+/** Tabs deleted since the page opened, the last one last, each with what puts it back. */
+const deleted: { tab: Tab; back: () => Promise<void> }[] = [];
+export const lastDeleted = () => deleted[deleted.length - 1]?.tab;
+
+/** Puts a deleted tab back where it was, with all in it, and opens it. The last one deleted, if it isn't said. */
+export async function restoreTab(id = lastDeleted()?.id) {
+  const at = deleted.findIndex((d) => d.tab.id === id);
+  if (at >= 0) await deleted.splice(at, 1)[0].back();
+}
+
 /** Deletes a tab, with a moment to change your mind. A document always keeps at least one. */
 export function deleteTab(id: string) {
   return inTurn(async () => {
@@ -266,9 +276,9 @@ export function deleteTab(id: string) {
     dropPlaces(id);
     setTabs(tabs().filter((x) => x.id !== id));
     save();
-    toast(`Deleted ${t.name}.`, 'info', {
-      label: 'Undo',
-      run: () => inTurn(async () => {
+    deleted.push({
+      tab: t,
+      back: () => inTurn(async () => {
         const list = tabs().slice();
         list.splice(Math.min(at, list.length), 0, { ...t, parent: tabById(t.parent) ? t.parent : null });
         setTabs(list);
@@ -279,6 +289,7 @@ export function deleteTab(id: string) {
         await switchTo(id);
       }),
     });
+    toast(`Deleted ${t.name}.`, 'info', { label: 'Undo', run: () => restoreTab(id) });
   });
 }
 

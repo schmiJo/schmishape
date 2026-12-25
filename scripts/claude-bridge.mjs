@@ -30,8 +30,11 @@ async function kernelTools() {
   const at = x.sx_tools() >>> 0;
   const all = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, x.sx_out_len() >>> 0))).result.tools;
   return [...defs.kernel.read, ...defs.kernel.change].map((name) => all.find((t) => t.name === name)).filter(Boolean).map((t) => {
-    const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)));
-    return { ...t, inputSchema: { ...t.inputSchema, properties } };
+    const own = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)));
+    // What the app takes for the kernel, until the kernel does itself. Then nothing the kernel needs alone is needed.
+    const adds = Object.entries(defs.kernel.adds[t.name] ?? {}).filter(([k]) => !(k in own));
+    const properties = { ...own, ...Object.fromEntries(adds) };
+    return { ...t, description: [t.description, defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties, ...(adds.length ? { required: [] } : {}) } };
   });
 }
 let listed = null;
@@ -140,7 +143,7 @@ function save(path, file) {
     return text(`There's no folder ${dirname(asked)}.`, true);
   }
   if (!to.startsWith(root + sep) || lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) return text(`Files can only be saved inside ${root}.`, true);
-  if (!/^\.(step|stp|stl|zip|pdf|svg|dxf|png)$/i.test(extname(to))) return text('The path has to end in step, stl, zip, pdf, svg, dxf or png.', true);
+  if (!/^\.(step|stp|stl|zip|pdf|svg|dxf|png|coreshape|schmishape)$/i.test(extname(to))) return text('The path has to end in step, stl, coreshape, schmishape, zip, pdf, svg, dxf or png.', true);
   const data = file.base64 !== undefined ? Buffer.from(file.base64, 'base64') : Buffer.from(file.text, 'utf8');
   try {
     writeFileSync(to, data);
@@ -163,7 +166,7 @@ async function handle(m) {
     case 'tools/call': {
       const { name, arguments: args = {} } = m.params ?? {};
       const { file, ...result } = await call(name, args);
-      return file && name === 'export_file' ? save(String(args.path), file) : result;
+      return file && ['export_file', 'document_save'].includes(name) ? save(String(args.path), file) : result;
     }
   }
   throw Object.assign(new Error(`There's no method ${m.method}`), { code: -32601 });

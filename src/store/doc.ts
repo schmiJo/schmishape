@@ -629,6 +629,51 @@ export async function commit(tool: string, args: object = {}) {
 }
 
 /**
+ * Sets several variables as one change to undo, in whatever order lets them use each other. If one can't be set, none is,
+ * and the reason is thrown.
+ */
+export async function setParameters(values: Record<string, number | string>): Promise<ToolResult | null> {
+  const now = new Map(doc.parameters.map((p) => [p.name, String(p.value)]));
+  let left = Object.entries(values).filter(([name, value]) => now.get(name) !== String(value));
+  if (!left.length) return null;
+  const before = lastGood;
+  const done = await serial(async () => {
+    const t0 = performance.now();
+    let last: ToolResult | null = null;
+    try {
+      while (left.length) {
+        const refused: typeof left = [];
+        let why = '';
+        for (const [name, value] of left) {
+          const r = await engine.call('parameter_set', { name, value });
+          if (r.ok) last = r;
+          else {
+            refused.push([name, value]);
+            why ||= `${name}: ${tidyError(r.text)}`;
+          }
+        }
+        if (refused.length === left.length) {
+          // Those that went in come out again. The page has to know of them for that.
+          if (last) {
+            await syncFrom(null, t0);
+            await returnNow(before);
+          }
+          throw new ToolError(why);
+        }
+        left = refused;
+      }
+    } catch (e) {
+      if (e instanceof EngineCrash) throw new ToolError(e.message === 'Stopped' ? 'Stopped. The model is back to its last good state.' : 'The kernel crashed on this step, so that change was undone.', e.message);
+      throw e;
+    }
+    await syncFrom(last, t0);
+    return last;
+  });
+  pushUndo(before);
+  return done;
+}
+
+/**
  * Configurations, as Onshape's: named sets of the variables' values, kept in the document's app data. Choosing one sets
  * every variable it names, as one change to undo.
  */

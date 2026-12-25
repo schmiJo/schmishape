@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { open, rect } from './harness.mjs';
+import { box, circle, open, rect, sketch } from './harness.mjs';
 
 const t = await open('claude');
 const { page, check, near, settle, shot } = t;
@@ -227,6 +227,156 @@ check('it can see the drawing', (await a.call('look')).content[0]?.type === 'ima
 const pdf = await a.call('export_file', { path: 'plate.pdf' });
 check('and save it as a PDF', pdf.ok && readFileSync(join(folder, 'plate.pdf')).subarray(0, 4).toString() === '%PDF', pdf.text);
 
+// Fields no tool takes are refused, not left out
+const wrongTop = await a.call('render', { veiw: 'top' });
+check('a misspelt field is refused, with those there are', !wrongTop.ok && /"veiw"/.test(wrongTop.text) && /view/.test(wrongTop.text.replace('veiw', '')) && !/omit|path/.test(wrongTop.text), wrongTop.text);
+const wrongTab = await a.call('tab_new', { kind: 'drawing', part_studio: 'Pin studio' });
+check('and in the app\'s own tools, with nothing done', !wrongTab.ok && /"part_studio".*of/.test(wrongTab.text) && (await a.call('tabs_list')).json.tabs.length === 5, wrongTab.text);
+const wrongEnd = await a.call('mate_set', { type: 'revolute', first: { instance: p2, fcae: 'x' }, second: { instance: p1, face: top.face } });
+check('and inside what a field holds', !wrongEnd.ok && /first takes no "fcae"/.test(wrongEnd.text), wrongEnd.text);
+const wrongJoint = await a.call('joints_set', { joints: [{ mate: 'm1', trun: 3 }] });
+check('and in a list', !wrongJoint.ok && /"trun"/.test(wrongJoint.text), wrongJoint.text);
+/** Every field a schema has, given at once: none of them may be called unknown. */
+const every = (s, all = s.$defs) => {
+  if (s.$ref) return every(all[s.$ref.replace('#/$defs/', '')], all);
+  if (s.properties) return Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, every(v, all)]));
+  return s.items ? [every(s.items, all)] : null;
+};
+const denied = [];
+await a.call('tab_open', { tab: 'Plate and pin' });
+for (const tool of tools.filter((x) => !['undo', 'tab_restore', 'explode_show'].includes(x.name))) {
+  const r = await a.call(tool.name, { ...every(tool.inputSchema), ...(tool.name === 'tab_new' ? { kind: 'x' } : {}) });
+  if (/takes no "/.test(r.text)) denied.push(`${tool.name}: ${r.text}`);
+}
+check('while every field the tools list is taken', !denied.length, denied.join(' '));
+
+// Several variables, a sketch solved with them, and short answers
+await a.call('tab_new', { kind: 'part-studio', name: 'Seat' });
+const set = await a.call('parameter_set', { values: { half: 'width / 2', width: 44, up: 34 } });
+check('it can set several variables at once, that use each other', set.ok && (await page.evaluate(() => window.schmishape.doc.env.half)) === 22, set.text);
+const notAll = await a.call('parameter_set', { values: { up: 5, bad: 'nothing * 2' } });
+check('if one can\'t be set, none is', !notAll.ok && /bad/.test(notAll.text) && (await page.evaluate(() => window.schmishape.doc.env.up)) === 34, notAll.text);
+await a.call('undo');
+check('and one undo takes all of them back', (await page.evaluate(() => window.schmishape.doc.parameters.length)) === 0);
+await a.call('parameter_set', { values: { half: 'width / 2', width: 44, up: 34 } });
+const line = { entities: [{ id: 1, type: 'line', start: [0, 0], end: [10, 0] }], constraints: [{ id: 1, type: 'distance', a: '1', value: 'half' }] };
+const lengthOf = (r) => { const e = r.json?.entities?.find((x) => x.id === 1) ?? r.json?.sketch?.entities?.find((x) => x.id === 1); return e && Math.hypot(e.end[0] - e.start[0], e.end[1] - e.start[1]); };
+const solved = await a.call('sketch_solve', { sketch: line });
+check('a sketch is solved with the document\'s variables', near(lengthOf(solved), 22), solved.text.slice(0, 200));
+const own = await a.call('sketch_solve', { sketch: line, parameters: { half: 7 } });
+check('but a value given with it wins', near(lengthOf(own), 7), own.text.slice(0, 200));
+
+const plane = (y) => ({ origin: [0, y, 0], z: [0, -1, 0], x: [1, 0, 0] });
+const discs = async (y, ...radii) => Number(/id (\d+)/.exec((await a.call('feature_add', { feature: sketch(radii.map((r, i) => circle(i + 1, 0, 34, r)), plane(y)) })).text)[1]);
+const extrude = (id, length, mode) => a.call('feature_add', { feature: { type: 'extrude', sketch: id, length, mode } });
+const drum = await extrude(await discs(0, 22), 18, 'new_body');
+/** The data a change's answer ends with. */
+const left = (r) => { try { return JSON.parse(r.text.split('\n').pop()); } catch { return {}; } };
+const about = left(drum);
+check('a change is answered with the part it left, not the whole history', /^Added feature f2/.test(drum.text) && !about.features && near(about.volume, Math.PI * 22 ** 2 * 18, 1e-6) && about.size?.join() === '44,18,44' && about.valid === true, drum.text);
+await extrude(await discs(-8, 11), 10, 'remove');
+await extrude(await discs(0, 9), 18, 'remove');
+const ring = await extrude(await discs(-8, 11, 4), 7, 'new_body');
+check('however long that gets', ring.text.length < 400, `${ring.text.length} characters`);
+const broken = await a.call('feature_edit', { id: 2, feature: { type: 'extrude', sketch: 1, length: 'half - 22' } });
+check('but still says what went wrong', /f2/.test(left(broken).failed), broken.text);
+await a.call('undo');
+
+// A ring against the shoulder of its seat, by two flat faces: neither may be off by the mesh's rounding
+await a.call('tab_new', { kind: 'assembly', name: 'Bearing' });
+const bearing = (await a.call('instance_add', { tab: 'Seat' })).json;
+const clean = (await a.call('assembly_check')).json;
+check('parts that touch are said to be fine', clean.in_the_same_place.length === 0 && !clean.could_not_be_checked && clean.result === 'No parts are in the same place.', JSON.stringify(clean).slice(0, 200));
+const [seat, inner] = bearing.instances.map((i) => i.id);
+await a.call('instance_edit', { instance: seat, fixed: true });
+await a.call('instance_edit', { instance: inner, position: [30, 40, 50] });
+const flatAt = async (id, y) => (await a.call('connectors_list', { instance: id })).json.find((f) => f.surface === 'plane' && near(f.center[1], y));
+const shoulder = await flatAt(seat, -8), side = await flatAt(inner, -8);
+const middle = (await a.call('connectors_list', { instance: inner, face: side.face })).json;
+check('a ring\'s face has the center of its circles', middle.length === 1 && middle[0].circle_radii?.join() === '11,4' && middle[0].at.join() === '0,-8,34', JSON.stringify(middle));
+const seated = await a.call('mate_set', { type: 'revolute', first: { instance: inner, face: side.face }, second: { instance: seat, face: shoulder.face }, flip: true });
+const put = await page.evaluate((id) => window.schmishape.assembly.instanceById(id).pose.p, inner);
+check('mated by them it\'s exactly in its seat', seated.ok && put.every((v) => Math.abs(v) < 1e-9), JSON.stringify(put));
+const inSeat = await a.call('assembly_check');
+check('where the check can tell that it only touches', inSeat.json?.in_the_same_place.length === 0 && !inSeat.json.could_not_be_checked, inSeat.text.slice(0, 400));
+const ends = (await a.call('assembly_show')).json.mates[0];
+check('a mate is shown with the faces it connects', ends.first.instance === inner && ends.first.face === side.face && ends.second.face === shoulder.face, JSON.stringify(ends));
+const again = await a.call('mate_set', { id: ends.id, first: ends.first, second: ends.second });
+check('and mate_set takes them back as they are', again.ok && again.json.mates.length === 1, again.text.slice(0, 200));
+
+// A pair the kernel can't tell about, and a check that fails, mustn't read as fine
+const pretend = (r) => page.evaluate((x) => { window.schmishape.engine.assembly = async (m) => (m.do === 'interference' ? x : { ok: true, parts: m.parts.map(() => ({ volume: 1, area: 1 })) }); }, r);
+await pretend({ ok: true, found: [], unknown: [{ a: 0, b: 1, why: 'near-degenerate input' }] });
+const unsure = (await a.call('assembly_check')).json;
+check('a pair that couldn\'t be checked is said to be that', /couldn't be checked/.test(unsure.result) && !/^No parts/.test(unsure.result) && unsure.could_not_be_checked?.length === 1 && unsure.could_not_be_checked[0].why === 'near-degenerate input', JSON.stringify(unsure).slice(0, 300));
+await pretend({ ok: false, error: 'out of order' });
+const failed = await a.call('assembly_check');
+check('and a check that couldn\'t finish is refused', !failed.ok && /out of order/.test(failed.text), failed.text);
+await page.evaluate(() => { delete window.schmishape.engine.assembly; });
+
+// Sheet metal bends
+await a.call('tab_new', { kind: 'part-studio', name: 'Angle' });
+await a.call('feature_add', { feature: sketch([{ id: 1, type: 'line', start: [0, 0], end: [30, 0] }, { id: 2, type: 'line', start: [30, 0], end: [30, 20] }]) });
+await a.call('feature_add', { feature: { type: 'sheet_metal', sketch: 1, thickness: 2, bend_radius: 2, depth: 25 } });
+const bends = (await a.call('bends_list')).json;
+const bent = await a.call('bend_edit', { bend: bends?.[0]?.bend, bend_radius: 5 });
+const radius = async () => (await a.call('bends_list')).json?.[0]?.radius;
+check('it can list bends and give one a radius', bends?.length === 1 && bends[0].radius === 2 && bent.ok && (await radius()) === 5, `${JSON.stringify(bends)} ${bent.text}`);
+await a.call('undo');
+check('which one undo takes back', (await radius()) === 2);
+
+// Deleting tabs, and the whole document in a file
+const gone = await a.call('tab_delete', { tab: 'Seat' });
+const without = (await a.call('tabs_list')).json.tabs.map((x) => x.name);
+const back = await a.call('tab_restore');
+check('it can delete a tab, and put it back with all in it', gone.ok && !without.includes('Seat') && back.ok && (await a.call('features_list')).json?.length === 8, `${gone.text} ${without} ${back.text}`);
+const whole = await a.call('document_save', { path: 'all.schmishape' });
+const saved = whole.ok ? JSON.parse(readFileSync(join(folder, 'all.schmishape'), 'utf8')) : {};
+check('it can save the whole document', saved.format === 'schmishape-document' && JSON.parse(saved.entries['schmishape.tabs']).tabs.length === 8, whole.text);
+check('only in its folder, and only as that', !(await a.call('document_save', { path: '../all.schmishape' })).ok && !existsSync(join(folder, '../all.schmishape')) && !(await a.call('document_save', { path: 'all.step' })).ok);
+const part = await a.call('export_file', { path: 'seat.coreshape' });
+check('and a Part Studio with its history', part.ok && JSON.parse(readFileSync(join(folder, 'seat.coreshape'), 'utf8')).features?.length === 8, part.text);
+for (const name of ['Angle', 'Bearing', 'Seat']) await a.call('tab_delete', { tab: name });
+check('the tabs it deleted are gone', (await a.call('tabs_list')).json.tabs.length === 5);
+
+const deeds = await page.$$eval('[data-testid=claude-deeds] li', (l) => l.map((e) => e.dataset.state));
+check('the panel lists what it did and what was refused', deeds.length > 30 && deeds.includes('refused') && deeds.includes('done'), `${deeds.length}`);
+
+// The file opens again whole, as the person would open it. With the bridge connected the network is never idle.
+await page.evaluate((text) => {
+  window.showOpenFilePicker = async () => [{ kind: 'file', name: 'all.schmishape', getFile: async () => new File([text], 'all.schmishape') }];
+}, readFileSync(join(folder, 'all.schmishape'), 'utf8'));
+await page.click('[data-testid=file-menu]');
+await settle();
+await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.$eval('.app-menu [data-command="open.document"]', (e) => e.click())]);
+await page.waitForFunction(() => window.schmishape?.engine);
+await settle(800);
+await page.waitForFunction(() => window.schmishape.tabs.tabs().length > 0);
+const reopened = (await a.call('tabs_list')).json;
+await a.call('tab_open', { tab: 'Bearing' });
+const bearingAgain = (await a.call('assembly_show')).json;
+await a.call('tab_open', { tab: 'Seat' });
+const seatAgain = await t.state();
+check('the saved file opens again whole', reopened?.tabs.length === 8 && bearingAgain?.instances.length === 2 && bearingAgain.mates.length === 1 && seatAgain.features.length === 8 && !seatAgain.failed && seatAgain.volume > 15000, `${reopened?.tabs.map((x) => x.name)} ${JSON.stringify(bearingAgain).slice(0, 200)} ${seatAgain.volume}`);
+for (const name of ['Angle', 'Bearing', 'Seat']) await a.call('tab_delete', { tab: name });
+
+// The app stopping: a tab that isn't one breaks the tab bar, as a bug would
+const fine = t.problems.length;
+await page.evaluate(() => { const { setTabs, tabs } = window.schmishape.tabs; try { setTabs([...tabs(), null]); } catch { /* It's the app that has to notice. */ } });
+await page.waitForSelector('[data-testid=crashed]', { timeout: 10_000 });
+const said = await page.$eval('[data-testid=crashed] p', (e) => e.textContent);
+const blank = await a.call('look');
+check('once the app has stopped, look says so, and why', !blank.ok && /stopped/.test(blank.text) && said.length > 5 && blank.text.includes(said), blank.text);
+check('and the document can still be saved', (await a.call('document_save', { path: 'rescued.schmishape' })).ok);
+await page.reload({ waitUntil: 'load' });
+t.problems.splice(fine);
+await page.waitForFunction(() => window.schmishape?.engine);
+await settle(800);
+await a.call('tabs_list');
+await page.click('[data-testid=file-menu]');
+await page.$eval('.app-menu [data-command=claude]', (e) => e.click());
+await page.waitForSelector('[data-testid=claude-connected]', { timeout: 10_000 });
+
 // Another Claude Code, whose bridge passes its calls to the first, and takes over when that one ends.
 const b = start();
 await b.rpc('initialize', {});
@@ -241,8 +391,6 @@ check('a page from anywhere else can\'t connect', (await from({ origin: 'https:/
 const passed = await fetch(`http://127.0.0.1:${port}/pass`, { method: 'POST', headers: { origin: 'http://localhost:1', 'x-schmishape-bridge': '1' }, body: '{"name":"tabs_list"}' });
 check('nor can a page pass calls in', passed.status !== 200, `${passed.status}`);
 
-const deeds = await page.$$eval('[data-testid=claude-deeds] li', (l) => l.map((e) => e.dataset.state));
-check('the panel lists what it did and what was refused', deeds.length > 30 && deeds.includes('refused') && deeds.includes('done'), `${deeds.length}`);
 await shot('claude-panel');
 await page.click('[data-testid=claude-switch]');
 await settle();
