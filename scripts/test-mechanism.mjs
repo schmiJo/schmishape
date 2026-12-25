@@ -8,7 +8,8 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { mechanismOf, partsAt, linksAt } = await import('../src/assembly/mechanism.ts');
+const { quatMul, quatNormalize, quatRotate } = await import('../src/viewport/math.ts');
+const { followed, mechanismOf, partsAt, linksAt } = await import('../src/assembly/mechanism.ts');
 const { energy, equations, step } = await import('../src/assembly/dynamics.ts');
 const { rollPitchYaw, stl, urdfFiles, zip } = await import('../src/assembly/urdf.ts');
 
@@ -187,6 +188,81 @@ console.log('relations');
   const two = mechanismOf(gears.slice(0, 4), [turns('s', 'Sun', 'sun', 'housing'), turns('c', 'Carrier', 'carrier', 'housing'), turns('sc', 'Sun on carrier', 'sun', 'carrier'), turns('p0', 'P0', 'p0', 'carrier', frame(places[0]))], [relation('a', ['sc', 'turn'], ['p0', 'turn'], -12 / 18)]);
   const out = urdfFiles(two, { name: 'x', paths: 'relative', effort: 1, speed: 1 });
   check('one that goes by two joints is said, as mimic can’t', two.follows.length === 1 && two.follows[0].of.length === 2 && out.notes.some((n) => /more than one other joint/.test(n)) && !new TextDecoder().decode(out.files[0].data).includes('<mimic'), JSON.stringify([two.follows, out.notes]));
+}
+
+console.log('copies');
+{
+  // What a copy has to do: be where its place has what it's of, moved as it was moved from the start, wherever the joints are.
+  const compose = (a, b) => ({ p: a.p.map((x, k) => x + quatRotate(a.q, b.p)[k]), q: quatNormalize(quatMul(a.q, b.q)) });
+  const inverse = (a) => { const q = [-a.q[0], -a.q[1], -a.q[2], a.q[3]]; return { p: quatRotate(q, a.p).map((x) => -x), q }; };
+  const aboutZ = (d) => { const h = (d * Math.PI) / 360; return { p: [0, 0, 0], q: [0, 0, Math.sin(h), Math.cos(h)] }; };
+  const same = (a, b) => a && a.p.every((x, k) => near(x, b.p[k], 1e-6)) && Math.abs(a.q.reduce((t, x, k) => t + x * b.q[k], 0)) > 1 - 1e-12;
+  /** The poses a URDF's joints give, read back from its text alone, with the joints that lead at these values. */
+  const readBack = (text, lead) => {
+    const tag = (s, name, at) => new RegExp(`<${name}[^>]*\\b${at}="([^"]*)"`).exec(s)?.[1];
+    const three = (s) => s.split(' ').map(Number);
+    const turn = ([r, p, y]) => { const ax = (d, v) => [...v.map((x) => x * Math.sin(d / 2)), Math.cos(d / 2)]; return quatMul(quatMul(ax(y, [0, 0, 1]), ax(p, [0, 1, 0])), ax(r, [1, 0, 0])); };
+    const joints = [...text.matchAll(/<joint name="([^"]*)" type="([^"]*)">([^]*?)<\/joint>/g)].map(([, name, type, s]) => ({ name, type, parent: tag(s, 'parent', 'link'), child: tag(s, 'child', 'link'), o: three(tag(s, 'origin', 'xyz')), axis: three(tag(s, 'axis', 'xyz') ?? '0 0 1'), mimic: tag(s, 'mimic', 'joint'), by: Number(tag(s, 'mimic', 'multiplier')), offset: Number(tag(s, 'mimic', 'offset')) }));
+    const value = (name) => { const j = joints.find((x) => x.name === name); return j.mimic ? value(j.mimic) * j.by + j.offset : lead[name] ?? 0; };
+    const links = new Map();
+    const link = (name) => {
+      if (!links.has(name)) {
+        const j = joints.find((x) => x.child === name);
+        const v = j && value(j.name), up = j && link(j.parent);
+        links.set(name, !j ? { p: [0, 0, 0], q: [0, 0, 0, 1] } : compose(up, j.type === 'prismatic' ? { p: j.o.map((x, k) => (x + j.axis[k] * v) * 1e3), q: [0, 0, 0, 1] } : { p: j.o.map((x) => x * 1e3), q: [...j.axis.map((x) => x * Math.sin(v / 2)), Math.cos(v / 2)] }));
+      }
+      return links.get(name);
+    };
+    return [...text.matchAll(/<link name="([^"]*)">([^]*?)<\/link>/g)].flatMap(([, name, s]) => [...s.matchAll(/<visual>([^]*?)<\/visual>/g)].map(([, v]) => compose(link(name), { p: three(tag(v, 'origin', 'xyz')).map((x) => x * 1e3), q: turn(three(tag(v, 'origin', 'rpy'))) })));
+  };
+  const goes = (name, parts, mates, places, relations = []) => {
+    const now = new Map(parts.map((p) => [p.id, p.pose]));
+    const world = { p: [0, 0, 0], q: [0, 0, 0, 1] };
+    const places2 = places.map((c) => ({ ...c, id: `${c.place}.${c.of}`, pose: compose(compose(compose(c.by ? now.get(c.by) : world, c.move), inverse(c.by ? now.get(c.by) : world)), now.get(c.of)) }));
+    const m = mechanismOf(parts, mates, relations, places2);
+    const text = new TextDecoder().decode(urdfFiles(m, { name: 'x', paths: 'relative', effort: 1, speed: 1 }).files[0].data);
+    const urdfNames = [...text.matchAll(/<joint name="([^"]*)"/g)].map((x) => x[1]);
+    let good = true, read = true;
+    for (let n = 0; n < 6; n++) {
+      const q = followed(m, m.joints.map((j, i) => (n ? Math.sin(n * 7.3 + i * 2.1) * (j.type === 'prismatic' ? 0.02 : 1.4) : j.value)));
+      const at = partsAt(m, q);
+      for (const c of places2) { const b = c.by ? at.get(c.by) : world; if (!same(at.get(c.id), compose(compose(compose(b, c.move), inverse(b)), at.get(c.of)))) good = false; }
+      const back = readBack(text, Object.fromEntries(urdfNames.map((x, i) => [x, q[i]])));
+      const all = m.links.flatMap((l) => l.parts.map((p) => at.get(p.id)));
+      if (back.length !== all.length || !back.every((p, i) => p.p.every((x, k) => near(x, all[i].p[k], 1e-3)))) read = false;
+    }
+    check(`${name}: each copy goes where the app has it`, good, m.joints.map((j) => `${j.name} on ${m.links[j.parent].name}`).join(', '));
+    check(`${name}: and so it does as the URDF is read`, read);
+    return m;
+  };
+  const wheel = box('Wheel', [10, 10, 5]), Z = frame([0, 0, 0]), turnZ = (d) => aboutZ(d);
+  const hinge = (id, a, b, fb = Z, fa = Z) => ({ id, name: id, type: 'revolute', a, b, fa, fb });
+  const ring = [1, 2].flatMap((k) => ['planet', 'pin', 'bearing'].map((of) => ({ of, by: null, place: `p.${k}`, move: turnZ(120 * k) })));
+  const spun = compose(turnZ(25), at([15, 0, 0]));
+  const gearbox = [part('housing', box('Housing', [60, 60, 5]), at(), true), part('sun', wheel), part('carrier', box('Carrier', [40, 40, 5]), turnZ(25)), part('planet', wheel, compose(spun, turnZ(-40))), part('pin', box('Pin', [2, 2, 9]), spun), part('bearing', box('Bearing', [3, 3, 5]), compose(spun, turnZ(-40)))];
+  const mates = [hinge('Sun', 'sun', 'housing'), hinge('Carrier', 'carrier', 'housing'), hinge('Planet', 'planet', 'carrier', frame([15, 0, 0])), { ...hinge('Pin', 'pin', 'carrier'), type: 'fastened' }, { ...hinge('Bearing', 'bearing', 'planet'), type: 'fastened' }];
+  const relation = (id, a, b, ratio) => ({ id, name: id, first: { mate: a, key: 'turn' }, second: { mate: b, key: 'turn' }, ratio, phase: 0 });
+  const plain = goes('planets', gearbox, mates, ring);
+  const carrier = plain.links.findIndex((l) => l.name === 'carrier');
+  check('planets: three links, each on a joint of its own on the carrier', plain.links.length === 6 && plain.joints.filter((j) => j.parent === carrier).length === 3, plain.links.map((l) => l.name).join());
+  check('planets: a pin’s copies are part of the carrier', plain.links[carrier].parts.map((p) => p.id).join() === 'carrier,pin,p.1.pin,p.2.pin', plain.links[carrier].parts.map((p) => p.id).join());
+  check('planets: a bearing’s copy goes with its planet’s, and both weigh', plain.links[4].parts.map((p) => p.id).join() === 'p.1.planet,p.1.bearing' && near(plain.links[4].mass, 0.0005 + 0.000045, 1e-9), `${plain.links[4].mass}`);
+  const geared = goes('geared planets', gearbox, mates, ring, [relation('Ring', 'Carrier', 'Planet', -3)]);
+  check('geared planets: all three go by the carrier', geared.follows.length === 3 && geared.follows.every((f) => f.of.length === 1 && geared.joints[f.of[0].joint].name === 'Carrier' && near(f.of[0].ratio, -3)), JSON.stringify(geared.follows));
+  // An arm of two parts on a hinge away from the axis: nothing of it can be shared.
+  const arms = [part('base', box('Base', [90, 90, 5]), at(), true), part('upper', box('Upper', [20, 5, 5]), at([30, 0, 0])), part('lower', box('Lower', [20, 5, 5]), at([50, 0, 0]))];
+  const legs = goes('legs', arms, [hinge('Hip', 'upper', 'base', frame([30, 0, 0], Y, [1, 0, 0]), frame([0, 0, 0], Y, [1, 0, 0])), hinge('Knee', 'lower', 'upper', frame([20, 0, 0], Y, [1, 0, 0]), frame([0, 0, 0], Y, [1, 0, 0]))], [1, 2, 3].flatMap((k) => ['upper', 'lower'].map((of) => ({ of, by: null, place: `p.${k}`, move: turnZ(90 * k) }))));
+  check('legs: four whole legs', legs.links.length === 9 && legs.joints.length === 8);
+  goes('only the lower part of a leg', arms, [hinge('Hip', 'upper', 'base', frame([30, 0, 0], Y, [1, 0, 0]), frame([0, 0, 0], Y, [1, 0, 0])), hinge('Knee', 'lower', 'upper', frame([20, 0, 0], Y, [1, 0, 0]), frame([0, 0, 0], Y, [1, 0, 0]))], [{ of: 'lower', by: null, place: 'p.1', move: turnZ(90) }]);
+  const slide = { id: 'Slide', name: 'Slide', type: 'slider', a: 'cart', b: 'base', fa: Z, fb: Z };
+  const row = goes('a row of carts', [part('base', box('Base', [90, 90, 5]), at(), true), part('cart', wheel, at([0, 0, 7]))], [slide], [1, 2].map((k) => ({ of: 'cart', by: null, place: `p.${k}`, move: at([20 * k, 0, 0]) })));
+  check('a row of carts: they slide as one', row.links.length === 2 && row.links[1].parts.length === 3);
+  // On a part that turns itself, and a place that follows a part on another branch.
+  const knob = [part('base', box('Base', [90, 90, 5]), at(), true), part('disc', wheel, turnZ(30)), part('knob', wheel, compose(turnZ(30), at([12, 0, 0]))), part('other', wheel, at([50, 0, 0]))];
+  const on = [hinge('Disc', 'disc', 'base'), hinge('Knob', 'knob', 'disc', frame([12, 0, 0])), hinge('Other', 'other', 'base', frame([50, 0, 0]))];
+  const knobs = goes('knobs on a disc', knob, on, [{ of: 'knob', by: 'disc', place: 'r.1', move: at([0, 9, 0]) }]);
+  check('knobs on a disc: the copy hangs on the disc', knobs.joints[3].parent === 1, JSON.stringify(knobs.joints[3]));
+  goes('a place that follows another branch', knob, on, [{ of: 'knob', by: 'other', place: 'p.1', move: compose(at([0, 0, 5]), aboutZ(70)) }]);
 }
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

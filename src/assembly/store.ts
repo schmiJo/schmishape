@@ -420,16 +420,15 @@ export function heldPoses(start: ReadonlyMap<string, Pose>): Map<string, Pose> {
   return solve(solverBodies(asm()).map((b) => ({ ...b, pose: start.get(b.id) ?? b.pose })), dragMates(), { relations: dragRelations() }).poses;
 }
 
-/** The assembly as links and joints, as it stands: what animations, the URDF export and the simulator work from. */
-export function mechanism(at: ReadonlyMap<string, Pose> = posesNow()): Mechanism {
+/** The assembly as links and joints, as it stands: what animations, the URDF export and the simulator work from. Copies are only worth it where their parts count. */
+export function mechanism(at: ReadonlyMap<string, Pose> = posesNow(), withCopies = true): Mechanism {
   const now = asm(), failures = mateFailures();
   const data = { ...now, instances: now.instances.map((i) => ({ ...i, pose: at.get(i.id) ?? i.pose })) };
   const parts = data.instances.flatMap((i): MechanismPart[] => { const part = partOf(i); return part ? [{ id: i.id, name: i.name ?? part.label, part, pose: i.pose, fixed: i.fixed }] : []; });
-  // A pattern's copies go with what they're copies of.
-  for (const c of derivedCopies(data, partOf)) { const part = partOf(c.of); if (part) parts.push({ id: c.id, name: `${c.of.name ?? part.label} copy`, part, pose: c.pose, fixed: false, with: c.of.id }); }
+  const made = withCopies ? derivedCopies(data, partOf).map((c) => ({ id: c.id, of: c.of.id, pose: c.pose, by: c.by, place: `${c.from}.${c.nth}` })) : [];
   const relations = dragRelations(), mates = dragMates();
   const turned = unwound(solverBodies(data), mates, relations, new Map(data.instances.map((i) => [i.id, i.pose])));
-  return mechanismOf(parts, mates.map((m) => ({ ...m, turned: turned.get(m.id) })), relations);
+  return mechanismOf(parts, mates.map((m) => ({ ...m, turned: turned.get(m.id) })), relations, made);
 }
 
 const publish = (data: AssemblyData) => setAsm({ ...data, instances: data.instances.map((i) => ({ ...i })), mates: data.mates.map((m) => ({ ...m })) });
