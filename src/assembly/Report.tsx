@@ -75,6 +75,9 @@ function Interference() {
                   </tbody>
                 </table>
               </Show>
+              <Show when={c().threaded.length}>
+                <p class="report-note" data-testid="threaded" data-tip={c().threaded.map((x) => `${x.a} in ${x.b}`).join(', ')}>{c().threaded.length === 1 ? 'One screw in its thread, which isn’t counted.' : `${c().threaded.length} screws in their threads, which aren’t counted.`}</p>
+              </Show>
               <Show when={asm().instances.some((i) => i.hidden)}><p class="report-note">Hidden parts aren’t checked.</p></Show>
               <Show when={clashesStale()}><p class="report-note">Parts have moved since this was checked.</p></Show>
             </>
@@ -181,6 +184,7 @@ function TravelCheck() {
                   </tbody>
                 </table>
               </Show>
+              <Show when={t().threaded}><p class="report-note" data-testid="travel-threaded">{t().threaded === 1 ? 'One screw in its thread, which isn’t counted.' : `${t().threaded} screws in their threads, which aren’t counted.`}</p></Show>
               <Show when={t().closest.length}>
                 <table class="report-table" data-testid="travel-gaps">
                   <thead><tr><th scope="col">Closest otherwise</th><th scope="col">Gap</th></tr></thead>
