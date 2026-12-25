@@ -344,7 +344,7 @@ const paper = await a.call('tab_new', { kind: 'drawing', name: 'Bearing sheet', 
 const outside = (await a.call('drawing_show')).json;
 await page.waitForFunction(() => window.schmishape.drawing.rendered());
 const front = outside.views[0].id;
-const sized = await a.call('drawing_edit', { language: 'de', views: [...outside.views, { type: 'section', point: [15, 0, 34], normal: [1, 0, 0], letter: 'A' }], dimensions: [{ view: front, type: 'diameter', near: { face: rim, instance: seat } }] });
+const sized = await a.call('drawing_edit', { language: 'de', views: [...outside.views, { type: 'section', point: [0, 0, 34], normal: [1, 0, 0], letter: 'A' }], dimensions: [{ view: front, type: 'diameter', near: { face: rim, instance: seat } }] });
 check('a dimension on an instance\'s face measures it', paper.ok && sized.ok && sized.json.dimensions[0].value === 44 && sized.json.dimensions[0].follows === undefined, sized.text.slice(0, 600));
 const drawnText = await page.evaluate(() => window.schmishape.drawing.rendered().svg);
 check('and a German drawing says SCHNITT', /SCHNITT/.test(drawnText) && !/SECTION/.test(drawnText));

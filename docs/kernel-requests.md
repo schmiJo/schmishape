@@ -13,7 +13,7 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
 
 - **Exact places:** `faces_list` and `edges_list` give full precision, so a ring mated into its seat only touches it.
 - **Overlaps, drawings, STEP and tools:** `overlap` tells touching from overlapping, drawings take faces and edges as
-  points, draw threads and speak German, STEP files have part names and colors, tools refuse unknown fields, and
+  points, draw threads, speak German and cut an assembly where its parts touch, STEP files have part names and colors, tools refuse unknown fields, and
   `parameter_set` takes several values (2026-12-25).
 
 ## Large imports
@@ -33,8 +33,3 @@ What still builds everything, and what a later change could take on:
    (in Node). Every other feature is still built again after a reload, a crash or Stop, and so is an import that adds to
    or cuts other parts.
 2. **`document_open` after `document_new` keeps nothing,** and a feature deleted more than 8 deletes ago is built again.
-
-## Assemblies
-
-1. **A section view of an assembly fails where two parts touch** ("two outlines on one plane nearly touch"), as a bearing
-   does in its seat, since the parts are cut as one body. Reported 2026-12-25; the kernel is to cut each part alone.
