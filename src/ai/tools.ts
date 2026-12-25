@@ -4,7 +4,7 @@ import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, read
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
 import { loadStudio } from '../assembly/parts';
 import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
-import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, tieDimensions, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
+import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS } from '../assembly/solver';
@@ -205,12 +205,17 @@ function findExplode(ref: unknown) {
 /** Sheet, views and dimensions as they'd be given back, with what each measures, and what's wrong or doesn't follow the model. */
 const showDrawing = () => {
   const d = drawingData()!, r = rendered();
+  // What the app remembers of a view is its own. A tied one says where it is now.
+  const views = d.drawing.views.map(({ made: _, ...v }) => {
+    const s = r?.stands.get(v.id), now = v.point && !Array.isArray(v.point) ? s?.point : v.center && !Array.isArray(v.center) ? s?.center : undefined;
+    return { ...v, ...(Array.isArray(v.breaks) ? { breaks: v.breaks.map(({ made: __, ...b }) => b) } : {}), ...(now ? { now_at: now.map((x) => Number(x.toFixed(4)) || 0) } : {}) };
+  });
   const dimensions = d.drawing.dimensions.map(({ made: _, ...x }) => {
     const s = r?.dims.get(x.id);
-    return { ...x, ...(s?.value !== undefined ? { value: s.value } : {}), ...(s?.why ? { follows: false } : {}) };
+    return { ...x, ...(s?.value !== undefined ? { value: s.value } : {}), ...(s?.says ? { says: s.says } : {}), ...(s?.why ? { follows: false } : {}) };
   });
   const loose = [...(r?.dims ?? [])].filter(([, s]) => s.why && !s.wrong && !s.off).map(([id, s]) => `dimension ${id}: ${s.why}`);
-  return { of: d.source, ...d.drawing, dimensions, next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: [...(r?.notes ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
+  return { of: d.source, ...d.drawing, views, dimensions, next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
 };
 
 async function editDrawing(a: any) {
@@ -225,11 +230,15 @@ async function editDrawing(a: any) {
   const was = drawingData()!, to: any = JSON.parse(JSON.stringify(was.drawing));
   for (const k of known) if (a[k] !== undefined) to[k] = k === 'title' ? { ...to.title, ...a.title } : JSON.parse(JSON.stringify(a[k]));
   // What drawing_show adds to a dimension comes back with it.
-  if (a.dimensions) to.dimensions = to.dimensions.map((x: any) => { if (!x || typeof x !== 'object') return x; const { value: _, follows: __, made: ___, ...d } = x; return d; });
+  if (a.dimensions) to.dimensions = to.dimensions.map((x: any) => { if (!x || typeof x !== 'object') return x; const { value: _, follows: __, made: ___, says: ____, ...d } = x; return d; });
+  if (a.views) to.views = to.views.map((x: any) => { if (!x || typeof x !== 'object' || Array.isArray(x)) return x; const { now_at: _, made: __, ...v } = x; if (Array.isArray(v.breaks)) v.breaks = v.breaks.map((b: any) => { if (!b || typeof b !== 'object') return b; const { made: ___, ...c } = b; return c; }); return v; });
   let next = Math.max(to.next_id ?? 1, 1 + Math.max(0, ...[...to.views, ...to.dimensions].map((x: any) => Number(x?.id) || 0)));
   for (const x of [...to.views, ...to.dimensions]) if (x && typeof x === 'object' && x.id === undefined) x.id = next++;
   to.next_id = next;
   if (a.views) to.views.forEach((v: unknown, i: number) => { const why = wrongView(v, to.views); if (why) throw no(`views[${i}]${why}`); });
+  if (a.views) {
+    try { to.views = await tieViews(to.views); } catch (e) { throw no((e as Error).message); }
+  }
   let made: number[] = [];
   if (a.dimensions) {
     const ids = to.views.concat(to.dimensions).map((x: any) => x?.id);

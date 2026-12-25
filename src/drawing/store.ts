@@ -9,8 +9,11 @@ import { storage } from '../store/doc';
 import { activeTabId, drawingHooks, lastStudioTab, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
 import { add, scale, type V3 } from '../viewport/math';
-import { layOut, measuresSame, modelOf, movedCircles, readNumbers, tieDimension, type DimState, type Model } from './follow';
+import { typedDoubt } from './callout';
+import { layOut, measuresSame, modelOf, movedCircles, tieDimension, type Before, type DimState, type Laid, type Model } from './follow';
 import type { PlacedView, V2 } from './place';
+import { clashing, crossing, crowded, fileAs, pictureOf, readSheet, says, type SheetText } from './sheet';
+import { breakSame, tieView, viewSame, type ViewState } from './views';
 
 /**
  * A Drawing tab, as in Onshape: an engineering drawing of a Part Studio, one of its parts, or an assembly, which the
@@ -28,11 +31,18 @@ export type OnInstance = string | number | (string | number)[];
  */
 export type Spot = V3 | { sketch: number; point: string; instance?: OnInstance } | { faces: string[]; near?: V3; instance?: OnInstance } | { face: string; instance?: OnInstance } | { edge: unknown; instance?: OnInstance };
 /** A stretch of a view left out, between two model points as the view shows them. */
-export interface ViewBreak { along: 'horizontal' | 'vertical'; from: V3; to: V3 }
+export interface ViewBreak {
+  along: 'horizontal' | 'vertical';
+  from: Spot;
+  to: Spot;
+  /** Where its ends were when it was made, if one is tied to the model. The app's own. */
+  made?: { from: V3; to: V3 };
+}
 export interface DrawingView {
   id: number;
   type: ViewType;
-  point?: V3;
+  /** What a section is cut through. */
+  point?: Spot;
   normal?: V3;
   letter?: string;
   at?: [number, number];
@@ -40,9 +50,11 @@ export interface DrawingView {
   hidden?: boolean;
   /** The view a detail or an auxiliary view is taken from. */
   of?: number;
-  center?: V3;
+  center?: Spot;
   radius?: number;
   breaks?: ViewBreak[];
+  /** Where its point or center was when it was made, and what a section went through the middle of or a detail was round. The app's own. */
+  made?: { at: V3; had: string[] };
 }
 export interface DrawingDim {
   id: number;
@@ -124,7 +136,7 @@ export function parseDrawing(text: string | null): DrawingData | null {
 }
 
 export const [drawingData, setDrawingData] = createSignal<DrawingData | null>(null);
-export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; views: PlacedView[]; dims: Map<number, DimState>; filled: KernelDrawing['title'] }
+export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; /** What's drawn and yet doubtful. */ doubts: string[]; views: PlacedView[]; dims: Map<number, DimState>; stands: Map<number, ViewState>; texts: SheetText[]; filled: KernelDrawing['title'] }
 export const [rendered, setRendered] = createSignal<Rendered | null>(null);
 export const [drawingError, setDrawingError] = createSignal<string | null>(null);
 export const [drawingBusy, setDrawingBusy] = createSignal(false);
@@ -145,6 +157,12 @@ const save = () => {
   if (here && d) storage.set(drawingKey(here), JSON.stringify(d));
 };
 
+/** What a view is called: "Front", "Section A-A" or "Detail B". */
+export function viewName(v: DrawingView) {
+  if (v.type === 'detail' || v.type === 'auxiliary') return `${VIEW_NAMES[v.type]} ${v.letter ?? ''}`.trim();
+  return v.type === 'section' ? `Section ${v.letter ?? ''}-${v.letter ?? ''}` : VIEW_NAMES[v.type] ?? 'View';
+}
+
 /** What the source is called: "Part Studio 1", or "Part 2 of Part Studio 1". */
 export async function sourceName(s: DrawingSource) {
   const t = tabById(s.tab);
@@ -159,8 +177,16 @@ const numbered = (id: unknown): unknown => (Array.isArray(id) ? id.map(numbered)
 const withInstances = (x: any): any => (Array.isArray(x) ? x.map(withInstances) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'instance' ? numbered(v) : withInstances(v)])) : x);
 /** What the kernel says of an assembly's drawing, with the instances as the app calls them. */
 const appInstances = (s: string) => s.replace(/("instance": ?|\binstance )(\d+)/g, (_, a, n) => (a.startsWith('"') ? `${a}"i${n}"` : `${a}i${n}`));
+/** The last sheets laid out, by all that went into them, so that going back to one or undoing doesn't lay it out again. */
+const laidOut = new Map<string, DrawingResult & { ok: true }>();
 async function lay(d: DrawingData, drawing: object, more: object): Promise<DrawingResult> {
-  const r = await engine.drawing({ ...(await argsFor(d, drawing)), ...more });
+  const args = { ...(await argsFor(d, drawing)), ...more }, key = JSON.stringify(args), kept = laidOut.get(key);
+  const r = kept ?? await engine.drawing(args);
+  if (r.ok && key.length < 5e6) {
+    laidOut.delete(key);
+    laidOut.set(key, r);
+    if (laidOut.size > 6) laidOut.delete(laidOut.keys().next().value!);
+  }
   if (tabById(d.source.tab)?.kind !== 'assembly') return r;
   if (!r.ok) return { ...r, error: appInstances(r.error) };
   return { ...r, notes: r.notes.map(appInstances), warnings: r.warnings?.map((w) => ({ ...w, text: appInstances(w.text) })) };
@@ -185,8 +211,12 @@ async function argsFor(d: DrawingData, drawing: object): Promise<object> {
   throw new Error(`${t.name} can't be drawn.`);
 }
 
-/** The parts a drawing's dimensions are tied to, which are only read if it has any. */
-const modelFor = (d: DrawingData): Promise<Model | null> => (d.drawing.dimensions.length ? modelOf(d.source).catch(() => null) : Promise.resolve(null));
+/** The parts a drawing is tied to, which are only read if something of it is, or if it may say something of a thread. */
+const modelFor = (d: DrawingData): Promise<Model | null> => {
+  const { dimensions, views, auto_dimensions } = d.drawing, t = tabById(d.source.tab);
+  const tied = dimensions.length || views.some((v) => v.made || (v.point && !Array.isArray(v.point)) || (v.center && !Array.isArray(v.center)) || (Array.isArray(v.breaks) && v.breaks.some((b) => !Array.isArray(b?.from) || !Array.isArray(b?.to))));
+  return tied || (auto_dimensions && (t?.kind === 'assembly' || /"tapped"/.test(tabDocumentText(d.source.tab) ?? ''))) ? modelOf(d.source).catch(() => null) : Promise.resolve(null);
+};
 
 /** The names and materials a studio's parts were given, as its file keeps them. */
 function looksOf(text: string | null): Record<string, { name?: string; material?: string }> {
@@ -212,8 +242,12 @@ let faces: Promise<boolean> | null = null;
 const namesFaces = () => (faces ??= engine.call('format_guide').then((r) => /"face":/.test(/^## Drawings$[^]*?(?=^## |$(?![^]))/m.exec(r.text)?.[0] ?? ''), () => { faces = null; return false; }));
 
 let generation = 0;
-/** The dimensions the sheet on show marks as measuring another circle, for its files to say the same. */
-let lastMoved = new Map<number, string>();
+/** What the sheet on show was laid out by, for its files to say the same. */
+let lastBefore: Before = { moved: new Map(), scales: new Map(), offsets: new Map() };
+/** The offsets the app's own callouts try, one after the other, to be clear of other texts. */
+const FARTHER = new Map([[5, 10], [10, 16], [16, 24]]);
+/** Laying out again only to put a callout elsewhere isn't worth more than this, in milliseconds. */
+const PATIENT = 3000;
 /** Lays the drawing out again, from its source as it is now. */
 export async function redraw() {
   const d = drawingData();
@@ -222,33 +256,62 @@ export async function redraw() {
   setDrawingBusy(true);
   try {
     const model = await modelFor(d), filled = await titleFill(d);
-    let moved = new Map<number, string>();
+    // At a given scale it's known how large each view is before it's drawn.
+    const { scale } = d.drawing;
+    let before: Before = { moved: new Map(), scales: new Map(scale ? d.drawing.views.map((v) => [v.id, scale * (v.scale ?? 1)]) : []), offsets: new Map() };
     const draw = async () => {
-      const laid = layOut(d.drawing, model, filled, moved, true);
-      return { laid, r: await lay(d, laid.drawing, { format: 'svg' }) };
-    };
-    let { laid, r } = await draw();
-    if (mine !== generation) return;
-    if (!r.ok) throw new Error(r.error);
-    let svg = readNumbers(r.data, laid);
-    // Only the sheet says which circle a dimension found. One that's another than it was is written again, with a mark.
-    moved = movedCircles(d.drawing, laid);
-    if (moved.size) {
-      ({ laid, r } = await draw());
-      if (mine !== generation) return;
+      const at = performance.now(), laid = layOut(d.drawing, model, filled, before, true), r = await lay(d, laid.drawing, { format: 'svg' });
+      if (mine !== generation) return null;
       if (!r.ok) throw new Error(r.error);
-      svg = readNumbers(r.data, laid);
+      const doubted = d.drawing.views.filter((v) => laid.views.get(v.id)?.why).map((v) => v.letter ?? 'A');
+      return { laid, r, ...readSheet(r.data, laid, doubted, r.values), took: performance.now() - at };
+    };
+    let made = await draw();
+    if (!made) return;
+    // Only the sheet says which circle a dimension found, how large each view is and what's in a callout's way. What that changes is
+    // laid out again.
+    const moved = movedCircles(d.drawing, made.laid), scales = new Map((made.r.views ?? []).map((v) => [v.id, v.scale]));
+    const callouts = (b: Before) => JSON.stringify([...layOut(d.drawing, model, filled, b, false).own.values()]);
+    if (moved.size || callouts({ ...before, scales }) !== callouts(before)) {
+      before = { ...before, moved, scales };
+      made = await draw();
+      if (!made) return;
     }
+    for (let k = 0; k < FARTHER.size && made.took < PATIENT; k++) {
+      const own: Laid['own'] = made.laid.own, near = clashing(made.texts, new Set(own.keys())), offsets = new Map(before.offsets);
+      for (const id of near) { const key = own.get(id)!, to = FARTHER.get(offsets.get(key) ?? 5); if (to) offsets.set(key, to); }
+      if (!near.length || [...offsets].every(([key, x]) => before.offsets.get(key) === x)) break;
+      before = { ...before, offsets };
+      made = await draw();
+      if (!made) return;
+    }
+    const { laid, r, svg, texts } = made, own = new Set(laid.own.keys());
     // What the kernel has to say of a dimension it did draw.
     for (const w of r.warnings ?? []) { const s = laid.states.get(w.dimension); if (s && !s.why) s.why = w.text; }
     for (const n of r.notes) {
       const [, id, why] = /^dimension (\d+): (.*)/s.exec(n) ?? [], s = laid.states.get(Number(id));
       if (s) Object.assign(s, { off: true, why });
     }
+    const doubts = [...laid.views].flatMap(([id, s]) => (s.why ? [`view ${id}: ${s.why}`] : []));
+    for (const x of d.drawing.dimensions) {
+      const s = laid.states.get(x.id);
+      if (!s || s.off) continue;
+      s.doubt = typedDoubt(x, model, s.value);
+      if (s.doubt) doubts.push(`dimension ${x.id}: ${s.doubt}`);
+    }
+    const letters = (id: number) => { const v = d.drawing.views.find((x) => x.id === id); return !v ? 'another view' : v.letter ? viewName(v).replace(/^[A-Z]/, (c) => c.toLowerCase()) : `the ${viewName(v).toLowerCase()} view`; };
+    const whole = model ?? (crossing(r.views ?? [], r.width) ? await modelOf(d.source).catch(() => null) : null);
+    if (mine !== generation) return;
+    const points = () => (whole?.pieces ?? []).flatMap((p) => { const { segments } = p.mesh, out: V3[] = []; for (let i = 0; i < segments.length; i += 3) out.push(p.out([segments[i], segments[i + 1], segments[i + 2]])); return out; });
+    for (const x of crowded({ width: r.width, height: r.height, views: r.views ?? [], texts }, own, points, letters)) {
+      const s = laid.states.get(x.dimension ?? -1);
+      if (s) s.doubt ??= x.text;
+      doubts.push(`${x.view !== undefined ? `view ${x.view}: ` : x.dimension !== undefined ? `dimension ${x.dimension}: ` : ''}${x.text}`);
+    }
     const old = rendered();
     if (old) URL.revokeObjectURL(old.url);
-    setRendered({ url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })), svg, scale: r.scale, width: r.width, height: r.height, notes: [...laid.notes, ...r.notes.map((n) => n.replaceAll('invalid input: ', ''))], views: r.views ?? [], dims: laid.states, filled });
-    lastMoved = moved;
+    setRendered({ url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })), svg, scale: r.scale, width: r.width, height: r.height, notes: [...laid.notes, ...r.notes.filter((n) => !own.has(Number(/^dimension (\d+): /.exec(n)?.[1]))).map((n) => n.replaceAll('invalid input: ', ''))], doubts, views: r.views ?? [], dims: laid.states, stands: laid.views, texts, filled });
+    lastBefore = before;
     setDrawingError(null);
   } catch (e) {
     if (mine !== generation) return;
@@ -306,7 +369,8 @@ drawingHooks.put = (tab, text) => {
 };
 drawingHooks.create = (tab, source) => {
   const name = tabById(source.tab)?.name ?? '';
-  const d: DrawingData = { format: 'schmishape-drawing', version: 1, source, drawing: { ...standardDrawing(), title: { title: name } } };
+  const standard = standardDrawing();
+  const d: DrawingData = { format: 'schmishape-drawing', version: 1, source, drawing: { ...standard, views: standard.views.map((v) => withoutHidden(v, source)), title: { title: name } } };
   storage.set(drawingKey(tab), JSON.stringify(d));
 };
 
@@ -376,10 +440,37 @@ export const viewLeftOff = (notes: string[], id?: number) => notes.find((n) => {
   return !!m && (id === undefined || Number(m[1]) === id) && !/^its (circle|cutting line) isn't drawn/.test(m[2]);
 });
 
+const SIX: ViewType[] = ['front', 'back', 'top', 'bottom', 'left', 'right'];
+/** A new view of an assembly starts without its hidden lines: they cross all its parts, and take the kernel most of the time. */
+export const withoutHidden = (v: DrawingView, source: DrawingSource): DrawingView => (v.hidden === undefined && SIX.includes(v.type) && tabById(source.tab)?.kind === 'assembly' ? { ...v, hidden: false } : v);
+/** The parts to tie views to, if any has a place to tie. */
+const modelToTie = (d: DrawingData, views: Omit<DrawingView, 'id'>[]) => (views.some((v) => v.point || v.center || v.breaks?.length) ? modelOf(d.source).catch(() => null) : Promise.resolve(null));
+
+/** The views an edit gives, each tied to what its places are on, but for one that's there already and is of the same. Throws, starting with the field. */
+export async function tieViews(views: DrawingView[]): Promise<DrawingView[]> {
+  const now = drawingData()!, model = await modelToTie(now, views);
+  return views.map((v, i) => {
+    const was = now.drawing.views.find((x) => x.id === v.id), same = was && viewSame(was, v);
+    let out: DrawingView;
+    try { out = same && was.made ? { ...v, made: was.made } : withoutHidden(tieView(v, views, model), was ? { tab: '' } : now.source); } catch (e) { throw new Error(`views[${i}]${(e as Error).message}`); }
+    if (v.breaks) out.breaks = v.breaks.map((b, k) => was?.breaks?.find((x) => breakSame(x, b)) ?? out.breaks![k]);
+    return out;
+  });
+}
+
 /** Adds a view. One the kernel leaves off, as a section past the part, is refused with its reason. */
 async function insertView(view: Omit<DrawingView, 'id'>) {
-  let id = 0;
-  return changeDrawing((d) => { id = nextId(d); d.drawing.views.push({ id, ...view }); }, false, undefined, (notes) => viewLeftOff(notes, id)?.replace(/^view \d+: /, 'That view can\'t be drawn: '));
+  const now = drawingData();
+  if (!now) return;
+  let id = 0, tied: DrawingView;
+  try {
+    tied = withoutHidden(tieView({ id, ...view }, now.drawing.views, await modelToTie(now, [view])), now.source);
+  } catch (e) {
+    toast(`That view can't be drawn: ${(e as Error).message.replace(/^\.\S+: /, '')}.`, 'error');
+    return false;
+  }
+  if (JSON.stringify(drawingData()?.source) !== JSON.stringify(now.source)) return;
+  return changeDrawing((d) => { id = nextId(d); d.drawing.views.push({ ...tied, id }); }, false, undefined, (notes) => viewLeftOff(notes, id)?.replace(/^view \d+: /, 'That view can\'t be drawn: '));
 }
 
 export const addView = (type: PlainView) => insertView({ type });
@@ -390,17 +481,22 @@ export function nextLetter(d: DrawingData | null) {
   return [...'ABCDEFGHJKLMNPQRSTUVWXYZ'].find((l) => !used.has(l)) ?? 'Z';
 }
 
-export const addSection = (point: V3, normal: V3, letter: string) => insertView({ type: 'section', point, normal, letter });
+export const addSection = (point: Spot, normal: V3, letter: string) => insertView({ type: 'section', point, normal, letter });
 /** What's within a circle on another view, larger: twice that view's scale, unless it's given one, times the sheet's. */
-export const addDetail = (of: number, center: V3, radius: number, letter: string, scale?: number) => insertView({ type: 'detail', of, center, radius, letter, ...(scale ? { scale } : {}) });
+export const addDetail = (of: number, center: Spot, radius: number, letter: string, scale?: number) => insertView({ type: 'detail', of, center, radius, letter, ...(scale ? { scale } : {}) });
 /** The part seen against a direction that goes across another view, such as a slanted face's. */
 export const addAuxiliary = (of: number, normal: V3, letter: string) => insertView({ type: 'auxiliary', of, normal, letter });
 
 /** Leaves a stretch out of a view. */
-export const addBreak = (id: number, cut: ViewBreak) => changeDrawing((d) => {
-  const v = d.drawing.views.find((x) => x.id === id);
-  if (v) v.breaks = [...(v.breaks ?? []), cut];
-}, false, undefined, (notes) => viewLeftOff(notes, id)?.replace(/^view \d+: its break /, 'That break can\'t be made: it '));
+export async function addBreak(id: number, cut: ViewBreak) {
+  const now = drawingData();
+  if (!now) return;
+  const [tied] = tieView({ id, type: 'front', breaks: [cut] }, now.drawing.views, await modelToTie(now, [{ type: 'front', breaks: [cut] }])).breaks!;
+  return changeDrawing((d) => {
+    const v = d.drawing.views.find((x) => x.id === id);
+    if (v) v.breaks = [...(v.breaks ?? []), tied];
+  }, false, undefined, (notes) => viewLeftOff(notes, id)?.replace(/^view \d+: its break /, 'That break can\'t be made: it '));
+}
 
 export const removeBreak = (id: number, index: number) => changeDrawing((d) => {
   const v = d.drawing.views.find((x) => x.id === id);
@@ -562,10 +658,13 @@ export type DrawingFormat = keyof typeof FORMATS;
 export async function drawingFile(format: DrawingFormat, dpi = 200): Promise<string> {
   const d = drawingData();
   if (!d) throw new Error('There is no drawing open.');
-  const laid = layOut(d.drawing, await modelFor(d), await titleFill(d), lastMoved, false);
+  const sheet = rendered(), texts = sheet?.texts ?? [];
+  // The kernel's own picture wouldn't have the marks that are only on the sheet.
+  if (format === 'png' && sheet && says(texts)) return pictureOf(sheet.svg, sheet.width, sheet.height, dpi);
+  const laid = layOut(d.drawing, await modelFor(d), await titleFill(d), lastBefore, false);
   const r = await lay(d, laid.drawing, { format, dpi });
   if (!r.ok) throw new Error(r.error);
-  return r.data;
+  return format === 'png' ? r.data : fileAs(format, r.data, texts);
 }
 
 /** Writes the drawing as a file to save. PNG at 200 dots per inch. */

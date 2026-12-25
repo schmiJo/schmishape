@@ -1,11 +1,14 @@
 import { parseAssembly } from '../assembly/model';
-import { loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
+import { knownStudio, loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
-import { storage } from '../store/doc';
+import { storage, type HoleInfo } from '../store/doc';
 import { tabById, tabDocumentText } from '../store/tabs';
 import { add, cross, dot, length, normalize, scale, sub, type V3 } from '../viewport/math';
+import { calloutOf, holeCallouts } from './callout';
 import { wrongDimension, wrongView } from './form';
 import { viewFrame, type Frame } from './place';
+import { CHECK, TAG } from './sheet';
+import { instanceOf, middle, placeView, type ViewState } from './views';
 import type { DrawingDim, DrawingSource, DrawingView, KernelDrawing, Spot } from './store';
 
 /**
@@ -16,11 +19,16 @@ import type { DrawingDim, DrawingSource, DrawingView, KernelDrawing, Spot } from
 
 const SPOT_KEYS = ['a', 'b', 'a2', 'b2', 'vertex', 'edge', 'origin', 'near'] as const;
 /** As near as two places are the same one. An AI gives places to two or three decimals. */
-const SAME = 0.006;
+export const SAME = 0.006;
 
-interface Piece { mesh: PartMesh; id: string; out: (p: V3) => V3; turn: (d: V3) => V3; back: (p: V3) => V3 }
+/** `studio` is the Part Studio it's from, which has its sketches and holes. */
+export interface Piece { mesh: PartMesh; id: string; studio: StudioParts; out: (p: V3) => V3; turn: (d: V3) => V3; back: (p: V3) => V3 }
+/** A cylinder at least half round, such as a bore, by its face's key, from one end of its axis to the other. */
+export interface Round { piece: Piece; key: string; radius: number; axis: V3; from: V3; to: V3 }
+/** A hole that a hole feature made, where it is in the model. */
+export interface Hole { info: HoleInfo; round: Round }
 interface Circle { center: V3; radius: number; axis: V3; faces: string[]; spot: Spot }
-interface Corner { at: V3; faces: string[]; near: boolean }
+interface Corner { at: V3; faces: string[]; near: boolean; piece: Piece }
 interface SketchPoint { at: V3; normal: V3; spot: { sketch: number; point: string } }
 export interface Model {
   pieces: Piece[];
@@ -28,13 +36,15 @@ export interface Model {
   named: boolean;
   circles: Circle[];
   corners: Corner[];
+  rounds: Round[];
+  holes: Hole[];
   sketches: SketchPoint[];
   /** The sketch each feature is made from, by their numbers. */
   makers: Map<number, number>;
   size: number;
 }
 
-const parallel = (a: V3, b: V3) => Math.abs(dot(a, b)) > 1 - 1e-9;
+export const parallel = (a: V3, b: V3) => Math.abs(dot(a, b)) > 1 - 1e-9;
 const same = (a: V3, b: V3, tol = SAME) => length(sub(a, b)) < tol;
 const offLine = (p: V3, on: V3, dir: V3) => { const d = sub(p, on); return length(sub(d, scale(dir, dot(d, dir)))); };
 const vertex = (m: PartMesh, i: number): V3 => [m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]];
@@ -72,7 +82,7 @@ function readPiece(piece: Piece, model: Model) {
       const id = at && `${v?.faces.join()} ${at.map((x) => x.toFixed(4))}`;
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      model.corners.push({ at: out(at), faces: v?.faces ?? [], near: !!v?.near });
+      model.corners.push({ at: out(at), faces: v?.faces ?? [], near: !!v?.near, piece });
     }
     if (e.curve !== 'circle' || !e.center || !e.radius) return;
     const c = e.center;
@@ -88,8 +98,39 @@ function readPiece(piece: Piece, model: Model) {
   });
 }
 
+/** Its cylinders that go at least half round. One is often several faces with one key. */
+function readRounds(piece: Piece, model: Model) {
+  const { mesh, out, turn } = piece, found = new Map<string, { axis: { point: V3; direction: V3 }; radius: number; ends: [number, number]; round: number[]; x: V3 }>();
+  const at = mesh.faces.map((f) => {
+    if (f?.surface !== 'cylinder' || !f.axis || !f.radius) return null;
+    let r = found.get(f.key);
+    if (!r) {
+      const d = f.axis.direction, x = normalize(cross(d, Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+      found.set(f.key, r = { axis: f.axis, radius: f.radius, ends: [Infinity, -Infinity], round: [], x });
+    }
+    return Math.abs(r.radius - f.radius) < 1e-6 && offLine(f.axis.point, r.axis.point, r.axis.direction) < 1e-6 ? r : null;
+  });
+  if (!found.size) return;
+  mesh.faceIds.forEach((k, i) => {
+    const r = at[k];
+    if (!r) return;
+    const d = sub(vertex(mesh, i), r.axis.point), t = dot(d, r.axis.direction);
+    r.ends = [Math.min(r.ends[0], t), Math.max(r.ends[1], t)];
+    r.round.push(Math.atan2(dot(d, cross(r.axis.direction, r.x)), dot(d, r.x)));
+  });
+  for (const [key, { axis, radius, ends, round }] of found) {
+    round.sort((a, b) => a - b);
+    const gap = round.reduce((most, a, i) => Math.max(most, (i + 1 < round.length ? round[i + 1] : round[0] + 2 * Math.PI) - a), 0);
+    if (!round.length || gap > Math.PI + 0.01) continue;
+    const end = (t: number) => out(add(axis.point, scale(axis.direction, t)));
+    const r = { piece, key, radius, axis: normalize(turn(axis.direction)), from: end(ends[0]), to: end(ends[1]) };
+    model.rounds.push(r);
+    for (const info of piece.studio.holes ?? []) if (info.bore === key) model.holes.push({ info, round: r });
+  }
+}
+
 /** The places in a studio's sketches that a dimension can name, where they are in the model. */
-function readSketches(s: StudioParts, model: Model) {
+function readSketches(s: StudioParts, model: Pick<Model, 'makers' | 'sketches'>) {
   let features: any[] = [];
   try { features = JSON.parse(s.text ?? '').features ?? []; } catch { /* No sketches to name, then. */ }
   for (const f of features) {
@@ -110,12 +151,12 @@ let last: { of: StudioParts; body: string | null; model: Model } | null = null;
 /** What a drawing's source is made of, for tying dimensions to it. Null if it can't be read. */
 export async function modelOf(source: DrawingSource): Promise<Model | null> {
   const t = tabById(source.tab);
-  const model: Model = { pieces: [], named: t?.kind === 'part-studio', circles: [], corners: [], sketches: [], makers: new Map(), size: 0 };
+  const model: Model = { pieces: [], named: t?.kind === 'part-studio', circles: [], corners: [], rounds: [], holes: [], sketches: [], makers: new Map(), size: 0 };
   if (t?.kind === 'part-studio') {
     const s = await loadStudio(t.id, tabDocumentText(t.id)), body = source.body ?? null;
     if (last?.of === s && last.body === body) return last.model.pieces.length ? last.model : null;
     const still = (p: V3) => p;
-    model.pieces = s.parts.filter((p) => !body || p.body === body).map((mesh) => ({ mesh, id: mesh.body, out: still, turn: still, back: still }));
+    model.pieces = s.parts.filter((p) => !body || p.body === body).map((mesh) => ({ mesh, id: mesh.body, studio: s, out: still, turn: still, back: still }));
     readSketches(s, model);
     last = { of: s, body, model };
   } else if (t?.kind === 'assembly') {
@@ -123,13 +164,15 @@ export async function modelOf(source: DrawingSource): Promise<Model | null> {
     model.pieces = placed.uses.map(({ part, instance, at: f }) => {
       const turn = (d: V3) => add(scale(f.x, d[0]), add(scale(f.y, d[1]), scale(f.z, d[2])));
       const back = (p: V3): V3 => { const d = sub(p, f.origin); return [dot(d, f.x), dot(d, f.y), dot(d, f.z)]; };
-      return { mesh: placed.parts[part].mesh, id: instance, out: (p) => add(f.origin, turn(p)), turn, back };
+      const of = placed.parts[part];
+      return { mesh: of.mesh, id: instance, studio: knownStudio(of.tab) ?? { text: null, parts: [] }, out: (p) => add(f.origin, turn(p)), turn, back };
     });
   }
   if (!model.pieces.length) return null;
   const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
   for (const p of model.pieces) {
     readPiece(p, model);
+    readRounds(p, model);
     for (let i = 0; i < 8; i++) {
       const q = p.out([0, 1, 2].map((k) => (i & (1 << k) ? p.mesh.max : p.mesh.min)[k]) as V3);
       for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
@@ -174,19 +217,19 @@ function whatsAt(model: Model, p: V3): { on: string[]; gap: number } {
 }
 
 /** How a view looks: which way, and whether it's cut. */
-interface Sight { frame: Frame; cut: boolean }
-function sightOf(v: DrawingView | undefined, views: DrawingView[], deep = 0): Sight | null {
+export interface Sight { frame: Frame; cut: boolean }
+export function sightOf(v: DrawingView | undefined, views: DrawingView[], deep = 0): Sight | null {
   if (!v || deep > views.length) return null;
   const of = v.type === 'detail' ? sightOf(views.find((x) => x.id === v.of), views, deep + 1) : null;
   return of ?? { frame: viewFrame(v, views), cut: v.type === 'section' };
 }
 /** A place as a view shows it, whose depth doesn't count. */
-const level = (s: Sight, p: V3): V3 => [dot(p, s.frame.right), dot(p, s.frame.up), 0];
+export const level = (s: Sight, p: V3): V3 => [dot(p, s.frame.right), dot(p, s.frame.up), 0];
 
 /** The circles a view sees face on. */
 const facing = (m: Model, s: Sight) => m.circles.filter((c) => parallel(c.axis, s.frame.toward));
 
-const words = (p: readonly number[]) => `(${p.map((x) => Number(x.toFixed(2)) || 0).join(', ')})`;
+export const words = (p: readonly number[]) => `(${p.map((x) => Number(x.toFixed(2)) || 0).join(', ')})`;
 /** The corners some faces share, in an order that stays as the part moves or grows. */
 function cornersOf(m: Model, faces: string[]) {
   const out: V3[] = [];
@@ -281,6 +324,35 @@ function whereIs(m: Model, spot: Spot): V3 | undefined {
   return all[spot.near ? nearest(all, spot.near) : 0];
 }
 
+const sameEdge = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b) || (Array.isArray(a?.between) && Array.isArray(b?.between) && JSON.stringify([...a.between].sort()) === JSON.stringify([...b.between].sort()) && Object.keys(a).length === 1 && Object.keys(b).length === 1);
+/** The place that stands for whatever a view's point names: the middle of a round thing's axis, of an edge or of a flat face, a corner or a sketch's point. */
+export function knownPlace(m: Model, s: Spot): V3 | undefined {
+  if (Array.isArray(s)) return s;
+  if (m.named === (s.instance !== undefined)) return undefined;
+  if (m.named && ('sketch' in s || 'faces' in s)) return whereIs(m, s);
+  const id = instanceOf(s.instance), pieces = m.named ? m.pieces : m.pieces.filter((p) => p.id === id).slice(0, 1);
+  for (const p of pieces) {
+    if ('face' in s) {
+      const r = m.rounds.find((x) => x.piece === p && x.key === s.face);
+      if (r) return middle(r);
+      const f = p.mesh.faces.find((x) => x?.key === s.face) ?? p.mesh.faces.find((x) => x?.name === s.face);
+      if (f) return p.out(f.axis && f.surface === 'cylinder' ? f.axis.point : f.center);
+    } else if ('edge' in s) {
+      const e = p.mesh.edges.find((x) => x && sameEdge(x.select, s.edge));
+      if (e) return p.out(e.center ?? e.midpoint);
+    } else if ('faces' in s) {
+      const all = m.corners.filter((c) => c.piece === p && s.faces.every((f) => c.faces.includes(f))).map((c) => c.at);
+      if (all.length) return all[s.near ? nearest(all, p.out(s.near)) : 0];
+    } else {
+      const found: Pick<Model, 'makers' | 'sketches'> = { makers: new Map(), sketches: [] };
+      readSketches(p.studio, found);
+      const at = found.sketches.find((x) => x.spot.sketch === s.sketch && x.spot.point === s.point)?.at;
+      if (at) return p.out(at);
+    }
+  }
+  return undefined;
+}
+
 /** A dimension's points, each by the name of its field. */
 function spotsOf(d: DrawingDim): [string, Spot][] {
   return [...SPOT_KEYS.flatMap((k) => (d[k] === undefined ? [] : [[k, d[k]] as [string, Spot]])), ...(d.points ?? []).map((p, i) => [`points[${i}]`, p] as [string, Spot])];
@@ -315,14 +387,13 @@ const MEASURES = ['view', 'type', 'points', 'along', ...SPOT_KEYS] as const;
 /** Whether two are the same measurement, so that one given back unchanged isn't tied afresh to what's there now. */
 export const measuresSame = (a: DrawingDim, b: DrawingDim) => MEASURES.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 
-/** How a dimension stands: why it doesn't follow the model, whether its number may be wrong or it isn't drawn, and its fixed points. */
-export interface DimState { why?: string; wrong?: boolean; off?: boolean; at?: V3[]; value?: number | string | number[]; size?: string }
-export interface Laid { drawing: object; states: Map<number, DimState>; notes: string[]; tags: { id: number; text?: string }[] }
-
-/** What the sheet says beside a number that may be out of date, so that a print says it too. */
-const CHECK = '(check)';
-/** Private characters, one a dimension, on a line of their own under its text, to find it again in the SVG. */
-const TAG = 0xe000;
+/**
+ * How a dimension stands: why it doesn't follow the model, whether its number may be wrong or it isn't drawn, its fixed points,
+ * what it says by itself of a hole, and what else is doubtful about it, such as a typed text that isn't so.
+ */
+export interface DimState { why?: string; wrong?: boolean; off?: boolean; at?: V3[]; value?: number | string | number[]; size?: string; says?: string; doubt?: string }
+/** `own` are the app's own dimensions among the automatic ones, by their numbers. */
+export interface Laid { drawing: object; states: Map<number, DimState>; views: Map<number, ViewState>; notes: string[]; tags: { id: number; text?: string }[]; own: Map<number, string> }
 
 /** Why a dimension's points don't follow the model, and whether one isn't where it was. */
 function standing(d: DrawingDim, m: Model | null): DimState {
@@ -339,10 +410,25 @@ function standing(d: DrawingDim, m: Model | null): DimState {
   return why ? { why, wrong, at } : {};
 }
 
-/** The drawing as the kernel takes it, and how each dimension stands. `moved` are the ones known to measure another circle. */
-export function layOut(d: KernelDrawing, m: Model | null, fill: KernelDrawing['title'], moved: Map<number, string>, tagged: boolean): Laid {
-  const states = new Map<number, DimState>(), notes: string[] = [], tags: Laid['tags'] = [];
-  const views = d.views.filter((v) => { const why = wrongView(v, d.views); if (why) notes.push(`view ${v.id}: it can't be read. ${why.trim()}`); return !why; });
+/** What was seen on the last sheet that the next one is laid out by: dimensions known to measure another circle, the views' scales, and how far out the app's own callouts go. */
+export interface Before { moved: Map<number, string>; scales: Map<number, number>; offsets: Map<string, number> }
+
+/** The drawing as the kernel takes it, and how each view and dimension stands. */
+export function layOut(d: KernelDrawing, m: Model | null, fill: KernelDrawing['title'], { moved, scales, offsets }: Before, tagged: boolean): Laid {
+  const states = new Map<number, DimState>(), stands = new Map<number, ViewState>(), notes: string[] = [], tags: Laid['tags'] = [], own: Laid['own'] = new Map();
+  const views = d.views.flatMap((v) => {
+    const why = wrongView(v, d.views);
+    if (why) { notes.push(`view ${v.id}: it can't be read. ${why.trim()}`); return []; }
+    try {
+      const { view, state } = placeView(v, d.views, m);
+      stands.set(v.id, state);
+      return [view];
+    } catch (e) {
+      notes.push(`view ${v.id}: ${(e as Error).message}`);
+      return [];
+    }
+  });
+  const german = d.language === 'de';
   const dimensions: object[] = [];
   for (const given of d.dimensions) {
     const fail = (why: string) => { states.set(given.id, { why, off: true }); notes.push(`dimension ${given.id}: ${why}`); };
@@ -366,35 +452,27 @@ export function layOut(d: KernelDrawing, m: Model | null, fill: KernelDrawing['t
       });
     }
     if (state.wrong) notes.push(`dimension ${given.id}: ${state.why}`);
+    const says = m ? calloutOf(given, m, german) : undefined;
+    if (says !== undefined) state = { ...state, says };
     states.set(given.id, state);
-    const text = state.wrong ? `${to.text ?? '<>'} ${CHECK}` : to.text;
+    const text = state.wrong ? `${to.text ?? says ?? '<>'} ${CHECK}` : to.text ?? says;
     // The number goes under a text that doesn't have it once, to be read back.
     const tag = String.fromCharCode(TAG + tags.length) + (text !== undefined && text.split('<>').length !== 2 ? '<>' : '');
     const { made: _, ...plain } = to;
     dimensions.push({ ...plain, ...(tagged ? { text: `${text ?? '<>'}\n${tag}` } : text === undefined ? {} : { text }) });
     if (tagged) tags.push({ id: given.id, text });
   }
-  const title = { ...fill, ...Object.fromEntries(Object.entries(d.title ?? {}).filter(([, v]) => v)) };
-  return { drawing: { ...d, views, dimensions, title }, states, notes, tags };
-}
-
-const plain = (s: string) => s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
-/** Reads each dimension's number back from the sheet, as the kernel wrote it, and takes the tags out. */
-export function readNumbers(svg: string, laid: Laid): string {
-  const found = new Map<number, string[]>();
-  const clean = svg.replace(/>([^<\n]*)\n([\ue000-\uf8ff])([^<]*)</g, (_, line: string, tag: string, under: string) => {
-    const t = laid.tags[tag.charCodeAt(0) - TAG];
-    if (t) {
-      const [before, after] = t.text === undefined || under ? ['', ''] : t.text.split('<>'), whole = plain(under || line);
-      found.set(t.id, [...(found.get(t.id) ?? []), whole.slice(before.length, whole.length - after.length)]);
+  if (m) {
+    // Numbers of their own, past any the drawing has.
+    let id = Math.max(0, d.next_id ?? 0, ...d.views.map((v) => v.id), ...d.dimensions.map((x) => x.id));
+    for (const { key, dim } of holeCallouts(d, m, views, scales, offsets)) {
+      own.set(++id, key);
+      dimensions.push({ id, ...dim, ...(tagged ? { text: `${dim.text}\n${String.fromCharCode(TAG + tags.length)}` } : {}) });
+      if (tagged) tags.push({ id, text: dim.text });
     }
-    return `>${line}<`;
-  });
-  for (const [id, sizes] of found) {
-    const values = sizes.map((x) => { const n = Number(x.replace(/^[\u00d8R]|\u00b0$/g, '')); return Number.isFinite(n) ? n : x; });
-    Object.assign(laid.states.get(id)!, { size: sizes[0], value: sizes.length > 1 ? values : values[0] });
   }
-  return clean;
+  const title = { ...fill, ...Object.fromEntries(Object.entries(d.title ?? {}).filter(([, v]) => v)) };
+  return { drawing: { ...d, views, dimensions, title }, states, views: stands, notes, tags, own };
 }
 
 /** The dimensions whose number isn't the one they were made for: the kernel found them another circle. */

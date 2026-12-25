@@ -12,7 +12,7 @@ import { wrongDimension, wrongView } from './form';
 import {
   addAuxiliary, addBreak, addDetail, addDimension, addSection, addView, changeDrawing, cornerAt, drawingBusy, drawingData, drawingError, drawingForm,
   exactPlaces, exportDrawing, nextLetter, placeView, removeBreak, removeItem, rendered, SCALES, setDrawingForm, SHEETS, showsHidden, sketchPoints,
-  sourceBounds, sourceName, TITLE_FIELDS, VIEW_NAMES, type DrawingDim, type DrawingFormat, type DrawingFormName, type DrawingView, type PlainView,
+  sourceBounds, sourceName, TITLE_FIELDS, VIEW_NAMES, viewName, withoutHidden, type DrawingDim, type DrawingFormat, type DrawingFormName, type DrawingView, type PlainView,
   type Rendered, type Spot, type TitleField, type ViewBreak,
 } from './store';
 import './drawing.css';
@@ -27,16 +27,23 @@ const neat = (x: number) => String(Number(x.toFixed(4)));
 
 function viewLabel(v: DrawingView) {
   if (unread(v)) return `${VIEW_NAMES[v.type] ?? 'View'}, can't be read`;
-  if (v.type === 'detail' || v.type === 'auxiliary') return `${VIEW_NAMES[v.type]} ${v.letter ?? ''}`;
-  return v.type === 'section' ? `Section ${v.letter ?? ''}-${v.letter ?? ''}` : VIEW_NAMES[v.type];
+  return viewName(v);
+}
+
+/** What a section or a detail goes along with as the model changes, if it's tied to something. */
+function follows(v: DrawingView) {
+  const s = v.type === 'section' ? v.point : v.type === 'detail' ? v.center : undefined;
+  return !s || Array.isArray(s) ? undefined : `${viewLabel(v)} follows ${spotLabel(s).replace(/^[AC](?=[a-z])/, (c) => c.toLowerCase())}`;
 }
 
 /** Whether a view or a dimension, from an old file, holds something it can't. It's listed, to be deleted. */
 const unread = (v: DrawingView) => !!wrongView(v, drawingData()?.drawing.views ?? []);
 
 /** What a break leaves out, by the model's axis that goes that way across the view. */
-function breakLabel(v: DrawingView, b: ViewBreak) {
-  const { dir, name } = breakAxis(viewFrame(v, drawingData()?.drawing.views ?? []), b.along);
+function breakLabel(v: DrawingView, i: number) {
+  const b = rendered()?.stands.get(v.id)?.breaks?.[i] ?? v.breaks?.[i], along = v.breaks?.[i]?.along;
+  if (!along || !Array.isArray(b?.from) || !Array.isArray(b?.to)) return 'Break';
+  const { dir, name } = breakAxis(viewFrame(v, drawingData()?.drawing.views ?? []), along);
   const [from, to] = [dot(b.from, dir), dot(b.to, dir)].sort((x, y) => x - y);
   return `Break, ${name ? `${name} ` : ''}${neat(from)} to ${neat(to)}`;
 }
@@ -59,6 +66,8 @@ function dimLabel(d: DrawingDim) {
   if (d.type === 'angle') return `Angle ${d.vertex ? `at ${spotLabel(d.vertex)}` : `from ${spotLabel(d.a)} to ${spotLabel(d.b)}`}${where}`;
   if (d.type === 'chamfer') return `Chamfer ${spotLabel(d.a)} to ${spotLabel(d.b)}${where}`;
   if (d.type === 'ordinate') return `Ordinate, ${d.points?.length ?? 0} from ${spotLabel(d.origin)}${where}`;
+  const says = rendered()?.dims.get(d.id)?.says;
+  if (says) return `${says.replace('<>', String(rendered()?.dims.get(d.id)?.size ?? '\u2026'))}, ${spotLabel(d.near)}${where}`;
   if (d.near && !Array.isArray(d.near) && ('face' in d.near || 'edge' in d.near)) return `${d.type === 'diameter' ? 'Diameter' : 'Radius'} of ${spotLabel(d.near)}${where}`;
   return `${d.type === 'diameter' ? 'Diameter' : 'Radius'} near ${spotLabel(d.near)}${where}`;
 }
@@ -88,6 +97,7 @@ export function DrawingPanels() {
     const old = await sourceName(d()!.source);
     void changeDrawing((x) => {
       x.source = { tab, body };
+      x.drawing.views = x.drawing.views.map((v) => withoutHidden(v, x.source));
       if (x.drawing.title.part === old) delete x.drawing.title.part;
     }, true);
   };
@@ -158,21 +168,22 @@ export function DrawingPanels() {
               <For each={data().drawing.views}>
                 {(v) => {
                   const hidden = () => showsHidden(v, data().drawing.views);
+                  const why = () => rendered()?.stands.get(v.id)?.why;
                   return (
                     <>
-                      <div class="feature-row drawing-row" data-view={v.id} onContextMenu={(e) => rowMenu(e, v.id)}>
-                        <Icon name={VIEW_ICONS[v.type] ?? 'drawing'} />
-                        <span class="feature-name">{viewLabel(v)}</span>
+                      <div class="feature-row drawing-row" classList={{ loose: !!why() }} data-view={v.id} onContextMenu={(e) => rowMenu(e, v.id)}>
+                        <Icon name={why() ? 'warn' : VIEW_ICONS[v.type] ?? 'drawing'} />
+                        <span class="feature-name" data-tip={why() ? `${viewLabel(v)}: ${why()}` : follows(v)}>{viewLabel(v)}</span>
                         <Show when={v.type !== 'iso' && v.type !== 'section'}>
                           <button class="row-more" classList={{ held: hidden() }} aria-label={`Hidden lines in ${viewLabel(v)}`} aria-pressed={hidden()} data-tip={hidden() ? 'Hide hidden lines' : 'Show hidden lines'} onClick={() => { const show = !hidden(); void changeDrawing((x) => { const w = x.drawing.views.find((y) => y.id === v.id); if (w) w.hidden = show; }); }}><Icon name={hidden() ? 'eye' : 'eye-off'} size={13} /></button>
                         </Show>
                         <button class="row-more" aria-label={`Delete ${viewLabel(v)}`} data-tip="Delete" onClick={() => removeItem(v.id)}><Icon name="minus" size={13} /></button>
                       </div>
                       <For each={unread(v) ? [] : v.breaks ?? []}>
-                        {(b, i) => (
+                        {(_, i) => (
                           <div class="feature-row drawing-row drawing-break" data-break={`${v.id}.${i()}`}>
                             <Icon name="break-view" />
-                            <span class="feature-name">{breakLabel(v, b)}</span>
+                            <span class="feature-name">{breakLabel(v, i())}</span>
                             <button class="row-more" aria-label={`Delete break in ${viewLabel(v)}`} data-tip="Delete" onClick={() => void removeBreak(v.id, i())}><Icon name="minus" size={13} /></button>
                           </div>
                         )}
@@ -191,7 +202,7 @@ export function DrawingPanels() {
                 {(m) => {
                   // A corner is called by where it is, which is known once the parts are read.
                   const label = () => (parts(), dimLabel(m));
-                  const why = () => rendered()?.dims.get(m.id)?.why;
+                  const why = () => { const s = rendered()?.dims.get(m.id); return s?.wrong || s?.off ? s.why : s?.doubt ?? s?.why; };
                   return (
                     <div class="feature-row drawing-row" classList={{ loose: !!why() }} data-dimension={m.id} onContextMenu={(e) => rowMenu(e, m.id)}>
                       <Icon name={why() ? 'warn' : 'dimension'} />
@@ -359,6 +370,8 @@ export function DrawingSheet() {
     const v = placed().find((x) => x.id === d.view), s = rendered()?.dims.get(d.id);
     return v && s?.at && !s.off ? s.at.map((p) => toSheet(v, p)) : [];
   }));
+  /** What wasn't drawn, and what's drawn and doubtful. */
+  const said = () => [...(rendered()?.notes ?? []), ...(rendered()?.doubts ?? [])];
   const [hover, setHover] = createSignal<{ view: PlacedView; mark?: V2; line?: [V2, V2] } | null>(null);
   const [moving, setMoving] = createSignal<{ view: PlacedView; at: V2; lined: [boolean, boolean] } | null>(null);
   createEffect(() => { rendered(); picking(); setHover(null); });
@@ -481,9 +494,9 @@ export function DrawingSheet() {
         )}
       </Show>
       <Show when={drawingError()}>{(why) => <div class="drawing-problem" role="alert" data-testid="drawing-error">{why()}</div>}</Show>
-      <Show when={!drawingError() && rendered()?.notes.length}>
+      <Show when={!drawingError() && said().length}>
         <div class="drawing-notes" data-testid="drawing-notes">
-          <For each={rendered()!.notes}>{(n) => <p><Icon name="warn" size={13} /> {noteText(n)}</p>}</For>
+          <For each={said()}>{(n) => <p><Icon name="warn" size={13} /> {noteText(n)}</p>}</For>
         </div>
       </Show>
       <Show when={drawingBusy() && !rendered()}><div class="drawing-wait">Drawing…</div></Show>
@@ -521,6 +534,8 @@ function SectionForm() {
   const [bounds] = createResource(() => drawingData()?.source, sourceBounds);
   // Through the middle of the part, until a place is typed.
   let typed = false;
+  /** What was clicked, until something else is typed. */
+  let picked: V3 | null = null;
   createEffect(() => {
     const b = bounds(), k = AXES[axis()].k;
     if (b && !typed) setOffset(String(Number(((b.min[k] + b.max[k]) / 2).toFixed(3))));
@@ -531,8 +546,17 @@ function SectionForm() {
     const a = AXES[axis()];
     const point: V3 = [0, 0, 0];
     point[a.k] = v;
+    const through = picked ?? point;
     const normal = a.normal.map((x) => (flip() ? -x : x) || 0) as V3;
-    if (await addSection(point, normal, letter().trim().toUpperCase() || 'A')) setDrawingForm(null);
+    if (await addSection(through, normal, letter().trim().toUpperCase() || 'A')) setDrawingForm(null);
+  };
+  const take = (p: Picked) => {
+    const { k, label, normal } = AXES[axis()];
+    if (Math.abs(dot(p.view.toward, normal)) > 1e-6) return void toast(`Pick it in a view that sees a section parallel to ${label} edge on.`);
+    typed = true;
+    picked = p.at;
+    setOffset(neat(p.at[k]));
+    setPicking(null);
   };
   return (
     <DialogFrame
@@ -550,21 +574,22 @@ function SectionForm() {
       <div class="field">
         <span class="field-label">Parallel to</span>
         <div class="segment" role="radiogroup" aria-label="Section plane">
-          <For each={Object.keys(AXES) as Axis[]}>{(k) => <button classList={{ on: axis() === k }} role="radio" aria-checked={axis() === k} data-section-axis={k} onClick={() => { typed = false; setAxis(k); }}>{AXES[k].label}</button>}</For>
+          <For each={Object.keys(AXES) as Axis[]}>{(k) => <button classList={{ on: axis() === k }} role="radio" aria-checked={axis() === k} data-section-axis={k} onClick={() => { typed = false; picked = null; setAxis(k); }}>{AXES[k].label}</button>}</For>
         </div>
       </div>
       <label class="field">
         <span class="field-label">At</span>
         <span class="field-control">
-          <span class="field-input"><input data-testid="section-offset" value={offset()} onInput={(e) => { typed = true; setOffset(e.currentTarget.value); }} onKeyDown={formKey(() => void add())} /></span>
+          <span class="field-input"><input data-testid="section-offset" value={offset()} onInput={(e) => { typed = true; picked = null; setOffset(e.currentTarget.value); }} onKeyDown={formKey(() => void add())} /></span>
           <button class="field-flip" classList={{ on: flip() }} aria-label="Look from the other side" data-tip="Look from the other side" aria-pressed={flip()} data-testid="section-flip" onClick={() => setFlip(!flip())}><Icon name="flip" size={14} /></button>
+          <PickButton field="section-offset" take={take} />
         </span>
       </label>
       <label class="field">
         <span class="field-label">Letter</span>
         <span class="field-input"><input data-testid="section-letter" value={letter()} maxLength={2} onInput={(e) => setLetter(e.currentTarget.value)} onKeyDown={formKey(() => void add())} /></span>
       </label>
-      <p class="field-hint">Cuts the part {AXES[axis()].label === 'Top' ? 'level' : 'upright'} at that distance along the {['x', 'y', 'z'][AXES[axis()].k]} axis, and looks at what's left from the side taken away.</p>
+      <p class="field-hint">Cuts the part {AXES[axis()].label === 'Top' ? 'level' : 'upright'} at that distance along the {['x', 'y', 'z'][AXES[axis()].k]} axis, and looks at what's left from the side taken away. Through the middle of a hole or an edge, or a corner, it goes along with that.</p>
     </DialogFrame>
   );
 }
@@ -886,7 +911,7 @@ function DimensionForm() {
       </Show>
       <TextField label="Offset" value={offset()} set={setOffset} testid="dimension-offset" enter={() => void add()} unit="mm" />
       <TextField label="Text" value={label()} set={setLabel} testid="dimension-text" enter={() => void add()} placeholder="The value" />
-      <p class="field-hint">{DIMENSION_HINTS[type()]} In the text, &lt;&gt; stands for the value.</p>
+      <p class="field-hint">{DIMENSION_HINTS[type()]} In the text, &lt;&gt; stands for the value. Without one, a tapped hole says its thread, as 4× M5.</p>
     </ToolForm>
   );
 }

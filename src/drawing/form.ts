@@ -46,12 +46,15 @@ export function wrongView(v: unknown, views: unknown[]): string | null {
   const type = v.type as string;
   if (typeof type !== 'string' || !Object.hasOwn(VIEW_NAMES, type)) return `.type is ${said(type)}, and a view is ${Object.keys(VIEW_NAMES).join(', ')}`;
   const own = VIEW_KEYS[type] ?? [];
-  const extra = others(v, ['id', 'type', ...own, 'at', 'scale', 'hidden', 'breaks'], `a ${type} view`);
+  const extra = others(v, ['id', 'type', ...own, 'at', 'scale', 'hidden', 'breaks', 'made'], `a ${type} view`);
   if (extra) return extra;
   if (!whole(v.id)) return `.id is ${said(v.id)}, and has to be a whole number, or left out for a new view`;
   if (views.some((x) => x !== v && thing(x) && x.id === v.id)) return `.id is ${v.id}, which another view has`;
-  for (const k of ['point', 'normal', 'center']) {
-    if (own.includes(k) && !(k === 'point' && v[k] === undefined) && !place(v[k])) return `.${k} is ${said(v[k])}, and has to be three numbers, [x, y, z]`;
+  if (own.includes('normal') && !place(v.normal)) return `.normal is ${said(v.normal)}, and has to be three numbers, [x, y, z]`;
+  for (const k of ['point', 'center']) {
+    if (!own.includes(k) || (k === 'point' && v[k] === undefined)) continue;
+    const why = wrongSpot(v[k]);
+    if (why) return `.${k} is ${said(v[k])}, and ${why}`;
   }
   if (own.includes('normal') && Math.hypot(...(v.normal as number[])) < 1e-9) return '.normal is [0, 0, 0], which is no direction';
   if (own.includes('radius') && !(number(v.radius) && v.radius > 0)) return `.radius is ${said(v.radius)}, and has to be a number above 0`;
@@ -62,8 +65,8 @@ export function wrongView(v: unknown, views: unknown[]): string | null {
   if (v.hidden !== undefined && v.hidden !== null && typeof v.hidden !== 'boolean') return `.hidden is ${said(v.hidden)}, and has to be true or false`;
   if (v.breaks !== undefined) {
     if (!Array.isArray(v.breaks)) return `.breaks is ${said(v.breaks)}, and has to be a list`;
-    const i = v.breaks.findIndex((b) => !thing(b) || (b.along !== 'horizontal' && b.along !== 'vertical') || !place(b.from) || !place(b.to));
-    if (i >= 0) return `.breaks[${i}] is ${said(v.breaks[i])}, and has to be {"along": "horizontal" or "vertical", "from": [x, y, z], "to": [x, y, z]}`;
+    const i = v.breaks.findIndex((b) => !thing(b) || (b.along !== 'horizontal' && b.along !== 'vertical') || wrongSpot(b.from) !== null || wrongSpot(b.to) !== null);
+    if (i >= 0) return `.breaks[${i}] is ${said(v.breaks[i])}, and has to be {"along": "horizontal" or "vertical", "from": [x, y, z], "to": [x, y, z]}, whose ends can be corners or other points of the model too`;
   }
   return null;
 }
