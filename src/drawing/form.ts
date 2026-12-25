@@ -111,6 +111,7 @@ export function wrongDimension(d: unknown, views: unknown[]): string | null {
 export function wrongSheet(a: Record<string, unknown>): string | null {
   if (a.sheet !== undefined && typeof a.sheet !== 'string') return `sheet is ${said(a.sheet)}, and has to be a size, like "A3"`;
   if (a.projection !== undefined && a.projection !== 'first_angle' && a.projection !== 'third_angle') return `projection is ${said(a.projection)}, and has to be first_angle or third_angle`;
+  if (a.language !== undefined && a.language !== 'en' && a.language !== 'de') return `language is ${said(a.language)}, and has to be en or de`;
   if (a.scale !== undefined && a.scale !== null && !(number(a.scale) && a.scale > 0)) return `scale is ${said(a.scale)}, and has to be a number above 0, 0.5 for 1:2, or null to fit`;
   if (a.auto_dimensions !== undefined && typeof a.auto_dimensions !== 'boolean') return `auto_dimensions is ${said(a.auto_dimensions)}, and has to be true or false`;
   for (const k of ['views', 'dimensions'] as const) if (a[k] !== undefined && !Array.isArray(a[k])) return `${k} is ${said(a[k])}, and has to be the whole list`;

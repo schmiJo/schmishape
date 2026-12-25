@@ -235,7 +235,7 @@ check('the title block says which', texts(await svg()).includes(`${partOpts[1][1
 await page.select('[data-testid=drawing-part]', partOpts[2][0]);
 await drawn();
 const said = await page.$eval('[data-testid=drawing-notes]', (e) => e.textContent).catch(() => '');
-check('a part the section misses says so, and the rest is drawn', /Section A-A: section A's plane misses the part/.test(said) && /Diameter near .*: this view sees no circle face on/.test(said) && !(await error()) && texts(await svg()).includes('5'), said);
+check('a part the section misses says so, and the rest is drawn', /Section A-A: section A's plane misses the part/.test(said) && /Diameter of f3:bore\.0.*isn't on the part that's drawn/.test(said) && !(await error()) && texts(await svg()).includes('5'), said);
 await page.select('[data-testid=drawing-part]', '');
 await drawn();
 
@@ -600,7 +600,7 @@ let list = given.json?.dimensions ?? [];
 check('dimensions are taken', given.ok && list.length === 6, given.text.slice(0, 300));
 check('each says what it measures', list.map((x) => x.value).join() === '22,80,4.5,6,34,26', list.map((x) => x.value).join());
 check('a place on a corner is kept by its faces', list[1]?.b.faces?.length === 3 && list[1].follows === undefined, JSON.stringify(list[1]));
-check('one in the middle of a hole by the sketch it was made from', list[4]?.b.sketch === 2 && list[4].b.point === '1.center' && list[2]?.near.sketch === 4, JSON.stringify([list[4], list[2]]));
+check('one in the middle of a hole by the sketch it was made from, or for a diameter by its face', list[4]?.b.sketch === 2 && list[4].b.point === '1.center' && list[2]?.near.face === 'f5:bore.0', JSON.stringify([list[4], list[2]]));
 check('what can\'t be tied is marked, and the notes say so', list[0]?.follows === false && [1, 2, 4].every((i) => list[i]?.follows === undefined) && /its point a, \(40, 1, 45\), is a fixed place/.test(given.json.notes.join()), given.json?.notes.join(' | '));
 const loose = list.filter((x) => x.follows === false).length;
 check('in the list and on the sheet too', loose > 0 && (await page.$$('.drawing-row.loose')).length === loose && (await page.$$('[data-testid=drawing-fixed]')).length >= 2, `${(await page.$$('.drawing-row.loose')).length} ${(await page.$$('[data-testid=drawing-fixed]')).length}`);

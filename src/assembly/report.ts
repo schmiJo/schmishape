@@ -16,7 +16,7 @@ export const [reportBusy, setReportBusy] = createSignal(false);
 export interface PartsRow { name: string; studio: string; count: number; material: string | null; volume: number; mass: number | null }
 export const [partsRows, setPartsRows] = createSignal<PartsRow[]>([]);
 
-export interface Clash { a: string; b: string; instances: string[]; volume: number | null; why?: string }
+export interface Clash { a: string; b: string; instances: string[]; volume: number | null; why?: string; /** How far off the volume can be, for parts within rounding of only touching. */ offBy?: number }
 /** Null until it's been checked, with which assembly and how its parts stood then. */
 const [checked, setChecked] = createSignal<{ list: Clash[]; of: string; tab: string } | null>(null);
 const shape = () => JSON.stringify(asm().instances.map((i) => [i.id, i.tab, i.body, i.hidden, i.pose]));
@@ -27,7 +27,7 @@ export const unchecked = () => (clashes()?.list ?? []).filter((c) => c.volume ==
 
 const forEngine = (p: Placed) => ({
   docs: p.docs,
-  parts: p.parts.map(({ doc, body, name }) => ({ doc, body, name })),
+  parts: p.parts.map(({ doc, body, name, color }) => ({ doc, body, name, ...(color ? { color } : {}) })),
   uses: p.uses.map(({ part, name, at }) => ({ part, name, at })),
 });
 
@@ -89,7 +89,7 @@ async function checkNow(): Promise<string | null> {
       of,
       tab,
       list: [
-        ...r.found!.map((x) => ({ ...pair(x), volume: x.volume })).sort((x, y) => y.volume - x.volume),
+        ...r.found!.map((x) => ({ ...pair(x), volume: x.volume, ...(x.off_by ? { offBy: x.off_by } : {}) })).sort((x, y) => y.volume - x.volume),
         ...r.unknown!.map((x) => ({ ...pair(x), volume: null, why: x.why })),
       ],
     });

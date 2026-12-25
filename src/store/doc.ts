@@ -598,7 +598,7 @@ const DROPS_EXPRESSIONS = ['feature_edit', 'feature_delete', 'parameter_set', 'p
  */
 async function bringShared(tool: string, args: object): Promise<(() => Promise<void>) | null> {
   if (!shared().length || !TAKES_EXPRESSIONS.includes(tool)) return null;
-  const used = namesUsed(tool === 'parameter_set' ? { value: (args as { value: unknown }).value } : tool === 'bend_edit' ? args : { feature: (args as { feature: unknown }).feature });
+  const used = namesUsed(tool === 'parameter_set' ? { value: (args as { value: unknown }).value, values: Object.values((args as { values?: object }).values ?? {}) } : tool === 'bend_edit' ? args : { feature: (args as { feature: unknown }).feature });
   const missing = shared().filter((v) => used.has(v.name) && !doc.parameters.some((p) => p.name === v.name));
   if (!missing.length) return null;
   const app = (copies: string[]) => engine.call('app_set', (({ app }) => (app ? { app } : {}))({ app: appNaming(doc.app, copies) }));
@@ -817,45 +817,16 @@ export async function commit(tool: string, args: object = {}) {
   return r;
 }
 
-/**
- * Sets several variables as one change to undo, in whatever order lets them use each other. If one can't be set, none is,
- * and the reason is thrown.
- */
+/** Sets several variables as one change to undo, all or none. They can use each other in any order. Null if they all have those values already. */
 export async function setParameters(values: Record<string, number | string>): Promise<ToolResult | null> {
   for (const name of Object.keys(values)) if (isShared(name)) throw new ToolError(sharedWords(name));
   const now = new Map(doc.parameters.map((p) => [p.name, String(p.value)]));
-  let left = Object.entries(values).filter(([name, value]) => now.get(name) !== String(value));
-  if (!left.length) return null;
+  const changed = Object.entries(values).filter(([name, value]) => now.get(name) !== String(value));
+  if (!changed.length) return null;
   const before = lastGood;
-  const done = await serial(async () => {
-    let last!: ToolResult;
-    while (left.length) {
-      const refused: typeof left = [];
-      let why = '';
-      for (const [name, value] of left) {
-        try {
-          last = await mutateNow('parameter_set', { name, value });
-        } catch (e) {
-          // The model is put back after a crash, to how it was before any of these.
-          if (!(e instanceof ToolError) || e.crash) {
-            lastGood = before;
-            throw e;
-          }
-          refused.push([name, value]);
-          why ||= `${name}: ${e.message}`;
-        }
-      }
-      if (refused.length === left.length) {
-        // Those that went in come out again.
-        if (last) await returnNow(before);
-        throw new ToolError(why);
-      }
-      left = refused;
-    }
-    return last;
-  });
+  const r = await mutate('parameter_set', { values: Object.fromEntries(changed) });
   pushUndo(before);
-  return done;
+  return r;
 }
 
 /**

@@ -9,6 +9,7 @@ import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS } from '../assembly/solver';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
+import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
@@ -213,7 +214,7 @@ const showDrawing = () => {
 };
 
 async function editDrawing(a: any) {
-  const known: (keyof KernelDrawing)[] = ['sheet', 'projection', 'scale', 'auto_dimensions', 'views', 'dimensions', 'title'];
+  const known: (keyof KernelDrawing)[] = ['sheet', 'projection', 'language', 'scale', 'auto_dimensions', 'views', 'dimensions', 'title'];
   const wrong = Object.keys(a).filter((k) => !known.includes(k as keyof KernelDrawing));
   if (wrong.length) throw new Refused(`A drawing has no ${wrong.join(' or ')}. It has ${known.join(', ')}.`);
   if (a.views && !a.views.length) throw new Refused('A drawing needs at least one view.');
@@ -329,9 +330,7 @@ async function exportFile(path: string): Promise<Answer> {
   if (format === 'coreshape') return { content: [], file: { text: await wholeText(documentText()) } };
   if (!doc.solid) throw new Refused('There is no part to save in this Part Studio yet.');
   if (format === 'step') {
-    const r = await serial(() => engine.call('export', { format: 'step' }));
-    if (!r.ok) throw new Refused(r.text);
-    return { content: [], file: { text: r.text } };
+    return { content: [], file: { text: await serial(stepText) } };
   }
   const bytes = await serial(() => engine.stl());
   return { content: [], file: { base64: base64(bytes) } };
@@ -499,7 +498,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (why) throw new Refused(why);
       return say({
         result: verdict(),
-        in_the_same_place: clashes()!.list.filter((c) => c.volume !== null).map((c) => ({ a: c.a, b: c.b, mm3: r3([c.volume!])[0] })),
+        in_the_same_place: clashes()!.list.filter((c) => c.volume !== null).map((c) => ({ a: c.a, b: c.b, mm3: r3([c.volume!])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}) })),
         ...(unchecked().length ? { could_not_be_checked: unchecked().map((c) => ({ a: c.a, b: c.b, why: c.why })) } : {}),
         parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
       });
@@ -536,15 +535,15 @@ function unknownField(schema: Schema, given: any, where: string, all = schema.$d
   return null;
 }
 
-/** The kernel's tools as they're offered: without the fields the app has its own way of doing, and with those it adds. */
+/** The kernel's tools as they're offered: without the fields the app has its own way of doing. */
 let kernelSchemas: Map<string, Schema> | null = null;
 async function schemaOf(name: string): Promise<Schema | undefined> {
   if (!defs.kernel.read.includes(name) && !defs.kernel.change.includes(name)) return defs.app.find((t) => t.name === name)?.inputSchema as Schema | undefined;
-  kernelSchemas ??= new Map(((await engine.tools()) as { name: string; inputSchema: Schema }[]).map((t) => [t.name, { ...t.inputSchema, properties: { ...(defs.kernel.adds as Record<string, Record<string, Schema>>)[t.name], ...Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k))) } }]));
+  kernelSchemas ??= new Map(((await engine.tools()) as { name: string; inputSchema: Schema }[]).map((t) => [t.name, { ...t.inputSchema, properties: Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k))) }]));
   return kernelSchemas.get(name);
 }
 
-/** parameter_set with several values, which the kernel doesn't take yet. */
+/** parameter_set with several values, of which those that stay the same aren't built again. */
 async function setSeveral(a: any): Promise<Answer> {
   const { values } = a;
   if (a.name !== undefined || a.value !== undefined) throw new Refused('Give either values, or a name and a value.');
@@ -645,6 +644,11 @@ export async function runTool(name: string, args: any): Promise<Answer> {
     const given: any = { ...a };
     if (name === 'sketch_solve') given.parameters = { ...(activeTab()?.kind === 'part-studio' ? namedValues() : {}), ...given.parameters };
     if (name === 'document_show') given.omit_texts_over = BIG_TEXT;
+    // In the parts' own colors, as the person sees them.
+    if (name === 'render' && given.colors === undefined && given.part_colors === undefined) {
+      const looks = partLooks(), colored = (mesh()?.parts ?? []).filter((p) => looks[p.name]?.color && (!given.body || p.name === given.body));
+      if (colored.length) given.part_colors = Object.fromEntries(colored.map((p) => [p.name, looks[p.name].color]));
+    }
     if (name === 'parameter_set' && given.values !== undefined) {
       const answer = await setSeveral(given);
       showNew(before);

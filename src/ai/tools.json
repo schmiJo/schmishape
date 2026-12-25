@@ -3,14 +3,11 @@
     "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "bends_list", "render"],
     "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move", "bend_edit"],
     "without": ["path", "explode", "omit_texts_over"],
-    "adds": {
-      "parameter_set": { "values": { "type": "object", "description": "Several at once, in place of name and value: each one's value by its name, {\"width\": 40, \"half\": \"width / 2\"}." } }
-    },
     "notes": {
-      "parameter_set": "With values it sets several as one step to undo, all or none, and they can use each other in any order.",
+      "parameter_set": "However many it sets, it's one step to undo.",
       "document_show": "It's the open Part Studio only: tabs_list gives the other tabs, and document_save saves them all.",
       "sketch_solve": "The open Part Studio's variables are known by themselves. parameters adds to them, and wins where both have one, but others worked out from it keep their values.",
-      "render": "Several parts are told apart by tints of their own, not by the colors part_look gave them, which look shows."
+      "render": "Parts have the colors part_look gave them, unless colors or part_colors says otherwise."
     }
   },
   "app": [
@@ -257,6 +254,7 @@
         "properties": {
           "sheet": { "type": "string", "description": "A4 to A0, or ANSI A to ANSI E." },
           "projection": { "type": "string", "enum": ["first_angle", "third_angle"] },
+          "language": { "type": "string", "enum": ["en", "de"], "description": "For what it says itself: SECTION or SCHNITT, and the title block's words." },
           "scale": { "type": ["number", "null"], "description": "0.5 for 1:2, or null to fit." },
           "auto_dimensions": { "type": "boolean" },
           "views": { "type": "array", "items": { "type": "object" } },

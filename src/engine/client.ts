@@ -50,7 +50,7 @@ export interface AssemblyResult {
   error?: string;
   data?: string;
   /** Pairs of uses, by their place in the list. */
-  found?: { a: number; b: number; volume: number }[];
+  found?: { a: number; b: number; volume: number; off_by?: number }[];
   unknown?: { a: number; b: number; why: string }[];
   parts?: { volume: number; area: number }[];
 }
@@ -291,7 +291,7 @@ export class Engine {
     return JSON.parse(await this.send<string>('drawing', { message: JSON.stringify(args) }));
   }
 
-  /** An assembly's STEP or STL, which of its parts run into each other, or their exact volumes. See `sx_assembly` in the engine. */
+  /** An assembly's STEP or STL, which of its parts run into each other, or their exact volumes, or the open Part Studio's STEP. See `sx_assembly` in the engine. */
   async assembly(args: object): Promise<AssemblyResult> {
     return JSON.parse(await this.send<string>('assembly', { message: JSON.stringify(args) }));
   }

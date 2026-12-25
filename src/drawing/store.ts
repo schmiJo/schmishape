@@ -3,7 +3,7 @@ import { parseAssembly } from '../assembly/model';
 import { knownStudio, loadStudio } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
 import { wholeText } from '../engine/blobs';
-import { engine } from '../engine/client';
+import { engine, type DrawingResult } from '../engine/client';
 import { base64Bytes, saveBlob } from '../files';
 import { storage } from '../store/doc';
 import { activeTabId, drawingHooks, lastStudioTab, tabById, tabDocumentText, tabs } from '../store/tabs';
@@ -70,6 +70,8 @@ export type TitleField = (typeof TITLE_FIELDS)[number];
 export interface KernelDrawing {
   sheet: string;
   projection: 'first_angle' | 'third_angle';
+  /** What it says itself, such as SECTION and the title block's words, in English or German. */
+  language?: 'en' | 'de';
   scale?: number | null;
   auto_dimensions: boolean;
   next_id: number;
@@ -152,6 +154,18 @@ export async function sourceName(s: DrawingSource) {
   return `${parts.parts.find((p) => p.body === s.body)?.label ?? s.body} of ${t.name}`;
 }
 
+/** The kernel knows an instance by a number, and the app by a text with that number in it, such as i3. */
+const numbered = (id: unknown): unknown => (Array.isArray(id) ? id.map(numbered) : typeof id === 'string' && /^i\d+$/.test(id) ? Number(id.slice(1)) : id);
+const withInstances = (x: any): any => (Array.isArray(x) ? x.map(withInstances) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'instance' ? numbered(v) : withInstances(v)])) : x);
+/** What the kernel says of an assembly's drawing, with the instances as the app calls them. */
+const appInstances = (s: string) => s.replace(/("instance": ?|\binstance )(\d+)/g, (_, a, n) => (a.startsWith('"') ? `${a}"i${n}"` : `${a}i${n}`));
+async function lay(d: DrawingData, drawing: object, more: object): Promise<DrawingResult> {
+  const r = await engine.drawing({ ...(await argsFor(d, drawing)), ...more });
+  if (tabById(d.source.tab)?.kind !== 'assembly') return r;
+  if (!r.ok) return { ...r, error: appInstances(r.error) };
+  return { ...r, notes: r.notes.map(appInstances), warnings: r.warnings?.map((w) => ({ ...w, text: appInstances(w.text) })) };
+}
+
 /** The kernel's arguments for drawing this: a Part Studio's whole text, or an assembly's parts where they are now. */
 async function argsFor(d: DrawingData, drawing: object): Promise<object> {
   const t = tabById(d.source.tab);
@@ -164,9 +178,9 @@ async function argsFor(d: DrawingData, drawing: object): Promise<object> {
   if (t.kind === 'assembly') {
     const a = parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
     const placed = await placedParts(a);
-    const parts = placed.uses.map((u) => ({ doc: placed.docs[placed.parts[u.part].doc], body: placed.parts[u.part].body, at: u.at }));
+    const parts = placed.uses.map((u) => ({ doc: placed.docs[placed.parts[u.part].doc], body: placed.parts[u.part].body, instance: numbered(u.instance), at: u.at }));
     if (!parts.length) throw new Error(`${t.name} has no parts shown to draw yet.`);
-    return { drawing, parts };
+    return { drawing: withInstances(drawing), parts };
   }
   throw new Error(`${t.name} can't be drawn.`);
 }
@@ -211,7 +225,7 @@ export async function redraw() {
     let moved = new Map<number, string>();
     const draw = async () => {
       const laid = layOut(d.drawing, model, filled, moved, true);
-      return { laid, r: await engine.drawing({ ...(await argsFor(d, laid.drawing)), format: 'svg' }) };
+      return { laid, r: await lay(d, laid.drawing, { format: 'svg' }) };
     };
     let { laid, r } = await draw();
     if (mine !== generation) return;
@@ -549,7 +563,7 @@ export async function drawingFile(format: DrawingFormat, dpi = 200): Promise<str
   const d = drawingData();
   if (!d) throw new Error('There is no drawing open.');
   const laid = layOut(d.drawing, await modelFor(d), await titleFill(d), lastMoved, false);
-  const r = await engine.drawing({ ...(await argsFor(d, laid.drawing)), format, dpi });
+  const r = await lay(d, laid.drawing, { format, dpi });
   if (!r.ok) throw new Error(r.error);
   return r.data;
 }

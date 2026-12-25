@@ -132,6 +132,13 @@ export function DrawingPanels() {
                   <button classList={{ on: data().drawing.projection === 'third_angle' }} role="radio" aria-checked={data().drawing.projection === 'third_angle'} data-tip="Third angle, as in America: the top view goes above the front" onClick={() => void changeDrawing((x) => { x.drawing.projection = 'third_angle'; })}>Third</button>
                 </div>
               </div>
+              <div class="drawing-field">
+                <span>Language</span>
+                <div class="segment" role="radiogroup" aria-label="Language" data-testid="drawing-language">
+                  <button classList={{ on: data().drawing.language !== 'de' }} role="radio" aria-checked={data().drawing.language !== 'de'} data-tip="SECTION, and the title block in English" onClick={() => void changeDrawing((x) => { delete x.drawing.language; })}>English</button>
+                  <button classList={{ on: data().drawing.language === 'de' }} role="radio" aria-checked={data().drawing.language === 'de'} data-tip="SCHNITT, and the title block in German" onClick={() => void changeDrawing((x) => { x.drawing.language = 'de'; })}>German</button>
+                </div>
+              </div>
               <label class="drawing-field">
                 <span>Scale</span>
                 <select class="select" data-testid="drawing-scale" onChange={(e) => { const v = e.currentTarget.value; void changeDrawing((x) => { x.drawing.scale = v ? Number(v) : null; }); }}>

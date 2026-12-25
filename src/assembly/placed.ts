@@ -11,7 +11,7 @@ import { knownStudio, loadStudio, type PartMesh } from './parts';
  */
 export interface Placed {
   docs: string[];
-  parts: { doc: number; body: string; name: string; tab: string; mesh: PartMesh }[];
+  parts: { doc: number; body: string; name: string; color?: string; tab: string; mesh: PartMesh }[];
   uses: { part: number; name: string; instance: string; at: { origin: V3; x: V3; y: V3; z: V3 } }[];
 }
 
@@ -32,7 +32,7 @@ export async function placedParts(a: AssemblyData, hiddenToo = false): Promise<P
       docAt.set(i.tab, out.docs.push(await wholeText(text)) - 1);
     }
     const key = `${i.tab} ${i.body}`;
-    if (!partAt.has(key)) partAt.set(key, out.parts.push({ doc: docAt.get(i.tab)!, body: mesh.kernel, name: mesh.label, tab: i.tab, mesh }) - 1);
+    if (!partAt.has(key)) partAt.set(key, out.parts.push({ doc: docAt.get(i.tab)!, body: mesh.kernel, name: mesh.label, color: mesh.color, tab: i.tab, mesh }) - 1);
     out.uses.push({
       part: partAt.get(key)!,
       name: i.name ?? `${mesh.label} <${i.number}>`,

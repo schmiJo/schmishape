@@ -61,6 +61,7 @@ name = "schmishape-engine"
 version = "0.1.0"
 dependencies = [
  "coreshape",
+ "coreshape-assembly",
  "coreshape-document",
  "coreshape-drawing",
  "coreshape-mcp",

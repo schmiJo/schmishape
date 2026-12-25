@@ -313,6 +313,16 @@ const put = await page.evaluate((id) => window.schmishape.assembly.instanceById(
 check('mated by them it\'s exactly in its seat', seated.ok && put.every((v) => Math.abs(v) < 1e-9), JSON.stringify(put));
 const inSeat = await a.call('assembly_check');
 check('where the check can tell that it only touches', inSeat.json?.in_the_same_place.length === 0 && !inSeat.json.could_not_be_checked, inSeat.text.slice(0, 400));
+// Off by rounding is still only touching, and too deep is said to be, with how much.
+const mateless = (await a.call('assembly_show')).json.mates[0].id;
+await a.call('mate_set', { id: mateless, suppressed: true });
+const pushed = async (y) => { await a.call('instance_edit', { instance: inner, position: [0, y, 0] }); return (await a.call('assembly_check')).json; };
+const hair = await pushed(1.6e-7);
+check('a ten-millionth of a millimetre into the shoulder is touching', hair.in_the_same_place.length === 0 && !hair.could_not_be_checked, JSON.stringify(hair).slice(0, 300));
+const deep = await pushed(1);
+check('and a millimetre is an overlap, by its volume', deep.in_the_same_place.length === 1 && near(deep.in_the_same_place[0].mm3, Math.PI * (121 - 81), 1e-4), JSON.stringify(deep).slice(0, 300));
+await a.call('undo', { steps: 3 });
+
 const ends = (await a.call('assembly_show')).json.mates[0];
 check('a mate is shown with the faces it connects', ends.first.instance === inner && ends.first.face === side.face && ends.second.face === shoulder.face, JSON.stringify(ends));
 const again = await a.call('mate_set', { id: ends.id, first: ends.first, second: ends.second });
@@ -327,6 +337,20 @@ await pretend({ ok: false, error: 'out of order' });
 const failed = await a.call('assembly_check');
 check('and a check that couldn\'t finish is refused', !failed.ok && /out of order/.test(failed.text), failed.text);
 await page.evaluate(() => { delete window.schmishape.engine.assembly; });
+
+// A drawing of the assembly, in German, with a dimension on one instance's face
+const rim = (await a.call('connectors_list', { instance: seat })).json.find((f) => f.surface === 'cylinder' && /^f2:/.test(f.face)).face;
+const paper = await a.call('tab_new', { kind: 'drawing', name: 'Bearing sheet', of: 'Bearing' });
+const outside = (await a.call('drawing_show')).json;
+await page.waitForFunction(() => window.schmishape.drawing.rendered());
+const front = outside.views[0].id;
+const sized = await a.call('drawing_edit', { language: 'de', views: [...outside.views, { type: 'section', point: [15, 0, 34], normal: [1, 0, 0], letter: 'A' }], dimensions: [{ view: front, type: 'diameter', near: { face: rim, instance: seat } }] });
+check('a dimension on an instance\'s face measures it', paper.ok && sized.ok && sized.json.dimensions[0].value === 44 && sized.json.dimensions[0].follows === undefined, sized.text.slice(0, 600));
+const drawnText = await page.evaluate(() => window.schmishape.drawing.rendered().svg);
+check('and a German drawing says SCHNITT', /SCHNITT/.test(drawnText) && !/SECTION/.test(drawnText));
+const nowhere = await a.call('drawing_edit', { dimensions: [{ view: front, type: 'diameter', near: { face: rim, instance: 'i99' } }] });
+check('an instance that isn\'t there is said by its own name', /instance "?i99/.test(nowhere.text), nowhere.text.slice(0, 300));
+await a.call('tab_delete', { tab: 'Bearing sheet' });
 
 // Sheet metal bends
 await a.call('tab_new', { kind: 'part-studio', name: 'Angle' });

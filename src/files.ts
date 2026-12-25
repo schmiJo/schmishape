@@ -296,10 +296,21 @@ export async function importStep() {
   fitView();
 }
 
+/** The open Part Studio's parts as STEP, each with the name and color it has here. */
+export async function stepText(): Promise<string> {
+  const looks = partLooks(), parts = mesh()?.parts ?? [];
+  const named = Object.fromEntries(parts.map((p) => [p.name, { name: partLabel(parts, p.name, looks), ...(looks[p.name]?.color ? { color: looks[p.name].color } : {}) }]));
+  const r = await engine.assembly({ do: 'studio', name: safeName(), parts: named });
+  if (!r.ok) throw new Error(r.error);
+  return r.data!;
+}
+
 export async function exportStep() {
-  const r = await engine.call('export', { format: 'step' });
-  if (!r.ok) return toast(r.text, 'error');
-  await saveBlob(new Blob([r.text], { type: 'application/step' }), `${safeName()}.step`, 'STEP file', '.step');
+  try {
+    await saveBlob(new Blob([await stepText()], { type: 'application/step' }), `${safeName()}.step`, 'STEP file', '.step');
+  } catch (e) {
+    toast((e as Error).message, 'error');
+  }
 }
 
 /** The flat pattern on show, or the only one, as a DXF to cut it from. */

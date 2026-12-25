@@ -73,6 +73,8 @@ const run = async (id) => { await page.evaluate(() => document.activeElement?.bl
 await run('Export STEP');
 const step = await saved();
 check('STEP has each part once, by name, and a use of each', step.name === 'Assembly 1.step' && step.text.includes("'Base plate'") && (step.text.match(/NEXT_ASSEMBLY_USAGE_OCCURRENCE/g) ?? []).length >= 2 && (step.text.match(/MANIFOLD_SOLID_BREP/g) ?? []).length === 2, `${step.name} ${(step.text.match(/NEXT_ASSEMBLY_USAGE_OCCURRENCE/g) ?? []).length} ${(step.text.match(/MANIFOLD_SOLID_BREP/g) ?? []).length}`);
+const rgb = (step.text.match(/COLOUR_RGB\('[^']*',([^)]*)\)/)?.[1] ?? '').split(',').map((v) => Math.round(Number(v) * 255));
+check('and the color of the one that has one', rgb.join() === [0x3f, 0x6f, 0xb0].join() && (step.text.match(/COLOUR_RGB/g) ?? []).length === 1, rgb.join());
 await run('Export STL');
 const stl = await saved();
 check('STL has it all as one mesh', stl.name === 'Assembly 1.stl' && stl.size > 84 + 50 * 24, `${stl.name} ${stl.size}`);

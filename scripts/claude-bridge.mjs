@@ -30,11 +30,8 @@ async function kernelTools() {
   const at = x.sx_tools() >>> 0;
   const all = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, x.sx_out_len() >>> 0))).result.tools;
   return [...defs.kernel.read, ...defs.kernel.change].map((name) => all.find((t) => t.name === name)).filter(Boolean).map((t) => {
-    const own = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)));
-    // What the app takes for the kernel, until the kernel does itself. Then nothing the kernel needs alone is needed.
-    const adds = Object.entries(defs.kernel.adds[t.name] ?? {}).filter(([k]) => !(k in own));
-    const properties = { ...own, ...Object.fromEntries(adds) };
-    return { ...t, description: [t.description, defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties, ...(adds.length ? { required: [] } : {}) } };
+    const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)));
+    return { ...t, description: [t.description, defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };
   });
 }
 let listed = null;

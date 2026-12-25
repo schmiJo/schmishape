@@ -4,11 +4,13 @@
 //!
 //! Meshes come from the session's own rebuild, so nothing is built twice.
 
+use coreshape::export::step::{write_step_assembly_parts, write_step_parts, StepPart};
 use coreshape::{export, tessellate, v3, Aabb, Body, Frame, Mesh, TessParams, Vec3};
 use coreshape_document::json::{self, Value};
 use coreshape_document::Outcome;
 use coreshape::saved::{self, SavedError};
 use coreshape_document::FeatureId;
+use coreshape_drawing::{find_on, Found, Thing};
 use coreshape_mcp::{ImportSource, Server, Session};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -663,12 +665,41 @@ fn studio_body(text: &str, name: &str) -> Result<Arc<Body>, String> {
     })
 }
 
+/// A part's `"color"`, `#rrggbb`, if it has one.
+fn color_of(part: &Value) -> Option<[u8; 3]> {
+    let hex = part.get("color")?.as_str()?.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
+    let two = |k: usize| u8::from_str_radix(&hex[k..k + 2], 16).ok();
+    Some([two(0)?, two(2)?, two(4)?])
+}
+
+/// The open Part Studio's parts as STEP, each with the name and color the app gives it:
+/// `{"do": "studio", "name", "parts": {"f2": {"name", "color"}}}`. Answers `{"ok": true, "data"}`.
+fn studio_step(e: &mut Engine, args: &Value) -> Result<Value, String> {
+    let outcome = e.outcome(None);
+    let of = |id: &str| args.get("parts").and_then(|p| p.get(id));
+    let named: Vec<(String, Option<[u8; 3]>, Arc<Body>)> = outcome
+        .bodies
+        .iter()
+        .map(|b| {
+            let (id, look) = (b.id.text(), of(&b.id.text()));
+            (look.and_then(|l| l.get("name")).and_then(Value::as_str).map_or(id, str::to_string), look.and_then(color_of), b.body.clone())
+        })
+        .collect();
+    if named.is_empty() {
+        return Err("there is no part to export yet".into());
+    }
+    let parts: Vec<StepPart> = named.iter().map(|(name, color, body)| StepPart { name, body, color: *color }).collect();
+    let name = args.get("name").and_then(Value::as_str).unwrap_or("model");
+    Ok(Value::obj(vec![("ok", Value::Bool(true)), ("data", Value::str(write_step_parts(&parts, name)))]))
+}
+
 /// What the kernel makes of an assembly the app has placed: a STEP assembly, an STL of it all, which parts run into each
 /// other, or each part's exact volume and area.
 ///
 /// `{"do": "step" | "stl" | "interference" | "parts", "name", "docs": ["<.coreshape text>"], "parts": [{"doc": 0, "body":
-/// "f2", "name"}], "uses": [{"part": 0, "name", "at": {"origin", "x", "y", "z"}}]}`. Answers `{"ok": true}` with `data`
-/// (STEP text, or the STL in base64), `found` and `unknown` pairs of uses, or `parts`; or `{"ok": false, "error"}`.
+/// "f2", "name", "color": "#rrggbb"}], "uses": [{"part": 0, "name", "at": {"origin", "x", "y", "z"}}]}`. Answers `{"ok": true}` with `data`
+/// (STEP text, or the STL in base64), `found` and `unknown` pairs of uses, or `parts`; or `{"ok": false, "error"}`. A pair found
+/// has `off_by` if its volume could be off by that much, as where the parts are within rounding of only touching.
 fn assembly(args: &Value) -> Result<Value, String> {
     let list = |key: &str| args.get(key).and_then(Value::as_array).ok_or_else(|| format!("\"{key}\" is needed"));
     let word = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
@@ -689,9 +720,9 @@ fn assembly(args: &Value) -> Result<Value, String> {
     let num = |n: usize| Value::Num(n as f64);
     match args.get("do").and_then(Value::as_str).unwrap_or("") {
         "step" => {
-            let bodies: Vec<(&str, &Body)> = parts.iter().map(|(n, b)| (n.as_str(), b.as_ref())).collect();
+            let bodies: Vec<StepPart> = parts.iter().zip(list("parts")?).map(|((name, body), p)| StepPart { name, body, color: color_of(p) }).collect();
             let placed: Vec<(usize, &str, Frame)> = uses.iter().map(|(p, n, at)| (*p, n.as_str(), *at)).collect();
-            ok("data", Value::str(export::step::write_step_assembly(&bodies, &placed, &word(args, "name"))))
+            ok("data", Value::str(write_step_assembly_parts(&bodies, &placed, &word(args, "name"))))
         }
         "stl" => {
             let moved: Vec<Body> = uses.iter().map(|(p, _, at)| parts[*p].1.transformed(at)).collect();
@@ -710,14 +741,16 @@ fn assembly(args: &Value) -> Result<Value, String> {
                     if moved[i].sheet || moved[j].sheet || !meet(&boxes[i], &boxes[j]) {
                         continue;
                     }
-                    match coreshape::boolean::intersect(&moved[i], &moved[j]) {
-                        Ok(common) => {
-                            let volume = if common.faces.is_empty() { 0.0 } else { coreshape::mass_properties(&common).volume };
-                            if volume > 1e-6 {
-                                found.push(Value::obj(vec![("a", num(i)), ("b", num(j)), ("volume", Value::Num(volume))]));
+                    match coreshape_assembly::overlap::overlap(&moved[i], &moved[j]) {
+                        Ok(None) => {}
+                        Ok(Some(o)) => {
+                            let mut pair = vec![("a", num(i)), ("b", num(j)), ("volume", Value::Num(o.volume))];
+                            if o.off_by > 0.0 {
+                                pair.push(("off_by", Value::Num(o.off_by)));
                             }
+                            found.push(Value::obj(pair));
                         }
-                        Err(why) => unknown.push(Value::obj(vec![("a", num(i)), ("b", num(j)), ("why", Value::str(why.to_string()))])),
+                        Err(why) => unknown.push(Value::obj(vec![("a", num(i)), ("b", num(j)), ("why", Value::str(why))])),
                     }
                 }
             }
@@ -734,7 +767,8 @@ fn assembly(args: &Value) -> Result<Value, String> {
     }
 }
 
-/// Works on an assembly. Takes ownership of its JSON arguments, allocated by `sx_alloc`; see [`assembly`].
+/// Works on an assembly, or writes the open Part Studio as STEP. Takes ownership of its JSON arguments, allocated by
+/// `sx_alloc`; see [`assembly`] and [`studio_step`].
 ///
 /// # Safety
 /// `p` must come from `sx_alloc(n)` and hold `n` initialised bytes.
@@ -742,60 +776,187 @@ fn assembly(args: &Value) -> Result<Value, String> {
 pub unsafe extern "C" fn sx_assembly(p: *mut u8, n: usize) -> *const u8 {
     let text = String::from_utf8_lossy(&Vec::from_raw_parts(p, n, n)).into_owned();
     ENGINE.with(|e| {
-        let result = json::parse(&text).map_err(|w| format!("not valid JSON: {w}")).and_then(|args| assembly(&args));
+        let mut e = e.borrow_mut();
+        let result = json::parse(&text).map_err(|w| format!("not valid JSON: {w}")).and_then(|args| match args.get("do").and_then(Value::as_str) {
+            Some("studio") => studio_step(&mut e, &args),
+            _ => assembly(&args),
+        });
         let value = result.unwrap_or_else(|why| Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str(why))]));
-        answer(&mut e.borrow_mut(), value.to_text().into_bytes())
+        answer(&mut e, value.to_text().into_bytes())
     })
+}
+
+/// One part a drawing shows, or all of a Part Studio's: where its Part Studio is, and where its faces and edges are in the
+/// body that's drawn.
+struct Drawn {
+    /// The instance it is, in an assembly.
+    instance: Option<f64>,
+    /// Its Part Studio's text, or none for the one open in the session.
+    doc: Option<String>,
+    outcome: Outcome,
+    part: Option<coreshape_document::BodyId>,
+    at: Frame,
+    first: (usize, usize),
+}
+
+impl Drawn {
+    fn body(&self) -> Option<&Body> {
+        match self.part {
+            Some(id) => self.outcome.find_body(id).map(|b| b.body.as_ref()),
+            None => self.outcome.body.as_deref(),
+        }
+    }
+
+    /// Its first face and edge among all of its Part Studio's.
+    fn whole(&self) -> (usize, usize) {
+        self.part.and_then(|id| self.outcome.find_body(id)).map_or((0, 0), |b| (b.first_face, b.first_edge))
+    }
+
+    /// The face or edge a dimension names, by its number in the body that's drawn. Names are looked up among all the Part
+    /// Studio's parts first, as `faces_list` gives them, and then on this part alone, as a plain name can fit several.
+    fn find(&self, v: &Value, env: &coreshape_document::Env) -> coreshape::Result<Found> {
+        let gone = || coreshape::Error::InvalidInput("its part isn't there now".into());
+        let body = self.body().ok_or_else(gone)?;
+        let from = self.whole();
+        let shift = |found: Found, from: (usize, usize)| {
+            let here = |list: Vec<usize>, from: usize, n: usize, to: usize| list.into_iter().filter(|i| (from..from + n).contains(i)).map(|i| i - from + to).collect::<Vec<_>>();
+            match found {
+                Found::Faces(l) => Found::Faces(here(l, from.0, body.faces.len(), self.first.0)),
+                Found::Edges(l) => Found::Edges(here(l, from.1, body.edges.len(), self.first.1)),
+                point => point,
+            }
+        };
+        let among_all = find_on(self.outcome.body.as_deref().ok_or_else(gone)?, v, env).ok_or_else(gone)?;
+        let elsewhere = among_all.is_ok();
+        if let Ok(found) = among_all {
+            let found = shift(found, from);
+            if !matches!(&found, Found::Faces(l) | Found::Edges(l) if l.is_empty()) {
+                return Ok(found);
+            }
+        }
+        match find_on(body, v, env).ok_or_else(gone)? {
+            Ok(found) => Ok(shift(found, (0, 0))),
+            Err(_) if elsewhere => Err(coreshape::Error::InvalidInput(format!("{} isn't on the part that's drawn, but on another one", v.get("face").or(v.get("edge")).map(Value::to_text).unwrap_or_default()))),
+            Err(why) => Err(why),
+        }
+    }
 }
 
 /// An engineering drawing, laid out by the kernel's drawing crate and written as `format` (svg, dxf, pdf or png).
 ///
 /// Of a Part Studio: `{"drawing": {...}, "doc": "<.coreshape text>", "body": "f2"}`, without `body` for all its parts,
-/// and without `doc` for the one open in the session. Its dimensions' points can
-/// be sketch points or corners, looked up in a copy of the document so the session is left as it is. Of an assembly:
-/// `{"drawing": {...}, "parts": [{"doc": "<.coreshape text>", "body": "f2", "at": {"origin", "x", "y", "z"}}]}`, whose
-/// dimensions take places only. Answers `{"ok": true, "data", "scale", "notes", "width", "height", "views"}`, with a PDF's or
-/// PNG's bytes in base64 and `views` saying where each view went on the sheet, or `{"ok": false, "error"}`.
+/// and without `doc` for the one open in the session, which is left as it is. Of an assembly: `{"drawing": {...}, "parts":
+/// [{"doc": "<.coreshape text>", "body": "f2", "instance": 3, "at": {"origin", "x", "y", "z"}}]}`, whose dimensions say which
+/// `instance` a name is on. Answers `{"ok": true, "data", "scale", "notes", "warnings", "width", "height", "views"}`, with a
+/// PDF's or PNG's bytes in base64, `warnings` as `[{"dimension", "text"}]` on what was drawn all the same, and `views` saying
+/// where each view went on the sheet, or `{"ok": false, "error"}`.
 fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
-    use coreshape_drawing::{out, page, Drawing};
+    use coreshape::Error::InvalidInput;
+    use coreshape_drawing::{out, page_of, threads_of, Drawing, Names, Shown};
     let spec = args.get("drawing").ok_or("\"drawing\" is needed")?;
     let d = Drawing::from_json(spec).map_err(|x| x.to_string())?;
     let format = args.get("format").and_then(Value::as_str).unwrap_or("svg");
-    let made = if let Some(parts) = args.get("parts").and_then(Value::as_array) {
-        let mut moved = Vec::new();
-        for p in parts {
+    let own = RefCell::new(e.session.document().clone());
+    let body_id = |name: &str| coreshape_document::BodyId::parse(name).map_err(|x| x.to_string());
+    let assembly = args.get("parts").and_then(Value::as_array);
+    let mut parts: Vec<Drawn> = Vec::new();
+    if let Some(list) = assembly {
+        let mut first = (0, 0);
+        for (n, p) in list.iter().enumerate() {
             let text = p.get("doc").and_then(Value::as_str).ok_or("each part needs its Part Studio's \"doc\"")?;
             let name = p.get("body").and_then(Value::as_str).ok_or("each part needs its \"body\"")?;
-            moved.push(studio_body(text, name)?.transformed(&frame_of(p.get("at"))?));
+            let part = Drawn {
+                instance: Some(p.get("instance").and_then(Value::as_f64).unwrap_or(n as f64)),
+                doc: Some(text.to_string()),
+                outcome: with_studio(text, |doc| Ok(doc.rebuild(None)))?,
+                part: Some(body_id(name)?),
+                at: frame_of(p.get("at"))?,
+                first,
+            };
+            let body = part.body().ok_or_else(|| format!("part {name} isn't there now"))?;
+            first = (first.0 + body.faces.len(), first.1 + body.edges.len());
+            parts.push(part);
         }
-        if moved.is_empty() {
+        if parts.is_empty() {
             return Err("the assembly has no parts to draw".into());
         }
-        let list: Vec<&Body> = moved.iter().collect();
-        let whole = Body::side_by_side(&list);
-        page(&d, &whole, &|_| Err(coreshape::Error::InvalidInput("a drawing of an assembly takes its dimensions' points as places, [x, y, z]".into()))).map_err(|x| x.to_string())
     } else {
-        let draw = |doc: &mut coreshape_document::Document| -> Result<coreshape_drawing::Page, String> {
-            let outcome = doc.rebuild(None);
-            let body: Body = match args.get("body").and_then(Value::as_str) {
-                Some(name) => {
-                    let id = coreshape_document::BodyId::parse(name).map_err(|x| x.to_string())?;
-                    outcome.find_body(id).ok_or_else(|| format!("part {name} isn't there now"))?.body.as_ref().clone()
-                }
-                None => outcome.body.as_ref().ok_or("there are no parts to draw")?.as_ref().clone(),
-            };
-            let doc = RefCell::new(doc);
-            page(&d, &body, &|v| {
-                let r = coreshape_document::read_point_ref(v)?;
-                doc.borrow_mut().locate_point(&r)
-            })
-            .map_err(|x| x.to_string())
+        let doc = args.get("doc").and_then(Value::as_str).map(str::to_string);
+        let outcome = match &doc {
+            Some(text) => with_studio(text, |doc| Ok(doc.rebuild(None)))?,
+            None => own.borrow_mut().rebuild(None),
         };
-        match args.get("doc").and_then(Value::as_str) {
-            Some(text) => with_studio(text, draw),
-            None => draw(&mut e.session.document().clone()),
+        let part = args.get("body").and_then(Value::as_str).map(body_id).transpose()?;
+        parts.push(Drawn { instance: None, doc, outcome, part, at: Frame::WORLD, first: (0, 0) });
+        if parts[0].body().is_none() {
+            return Err(args.get("body").and_then(Value::as_str).map_or("there are no parts to draw".to_string(), |name| format!("part {name} isn't there now")));
         }
-    }?;
+    }
+    let body = if assembly.is_some() {
+        let moved: Vec<Body> = parts.iter().filter_map(|p| Some(p.body()?.transformed(&p.at))).collect();
+        Body::side_by_side(&moved.iter().collect::<Vec<_>>())
+    } else {
+        parts[0].body().cloned().ok_or("there are no parts to draw")?
+    };
+    let threads: Vec<coreshape_drawing::Thread> = parts
+        .iter()
+        .filter(|p| p.outcome.holes.iter().any(|h| h.thread.is_some()))
+        .filter_map(|p| Some(threads_of(p.body()?, &p.outcome.holes).iter().map(|t| t.moved(&p.at)).collect::<Vec<_>>()))
+        .flatten()
+        .collect();
+    // Asks a part's Part Studio something, whichever that is.
+    fn ask<T>(p: &Drawn, own: &RefCell<coreshape_document::Document>, f: impl FnOnce(&mut coreshape_document::Document) -> coreshape::Result<T>) -> coreshape::Result<T> {
+        match &p.doc {
+            Some(text) => {
+                let mut said = None;
+                with_studio(text, |doc| {
+                    said = Some(f(doc));
+                    Ok(())
+                })
+                .map_err(InvalidInput)?;
+                said.unwrap_or_else(|| Err(InvalidInput("its Part Studio can't be read".into())))
+            }
+            None => f(&mut own.borrow_mut()),
+        }
+    }
+    let find = |v: &Value| -> coreshape::Result<Found> {
+        let (part, bare) = match (v.get("instance"), assembly) {
+            (Some(on), Some(_)) => {
+                // One in a list alone is that one, as there are no assemblies within assemblies here.
+                let id = on.as_f64().or_else(|| on.as_array().filter(|l| l.len() == 1).and_then(|l| l[0].as_f64()));
+                let part = parts.iter().find(|p| p.instance == id).ok_or_else(|| InvalidInput(format!("there's no part shown at instance {} in the assembly now", on.to_text())))?;
+                let Value::Obj(items) = v else { return Err(InvalidInput("a name on an instance is an object".into())) };
+                (part, Value::Obj(items.iter().filter(|(k, _)| k != "instance").cloned().collect()))
+            }
+            (None, Some(_)) => return Err(InvalidInput("in a drawing of an assembly, say which instance it's on, as in {\"face\": \"f7:side.1\", \"instance\": 3}".into())),
+            (Some(_), None) => return Err(InvalidInput("\"instance\" is only for a drawing of an assembly".into())),
+            (None, None) => (&parts[0], v.clone()),
+        };
+        if bare.get("face").is_some() || bare.get("edge").is_some() {
+            let env = ask(part, &own, |doc| doc.environment())?;
+            return part.find(&bare, &env);
+        }
+        let r = coreshape_document::read_point_ref(&bare)?;
+        Ok(Found::Point(part.at.to_world(ask(part, &own, |doc| doc.locate_point(&r))?)))
+    };
+    // Named as faces_list and edges_list do, among all of the Part Studio's parts.
+    let names: Vec<Option<Names>> = parts.iter().map(|p| p.outcome.body.as_deref().map(Names::of)).collect();
+    let name = |thing: Thing| -> Option<Value> {
+        let k = parts.iter().rposition(|p| match thing {
+            Thing::Face(f) => f >= p.first.0,
+            Thing::Edge(e) => e >= p.first.1,
+        })?;
+        let (part, from) = (&parts[k], parts[k].whole());
+        let mut value = names[k].as_ref()?.name(match thing {
+            Thing::Face(f) => Thing::Face(f - part.first.0 + from.0),
+            Thing::Edge(e) => Thing::Edge(e - part.first.1 + from.1),
+        })?;
+        if let (Some(id), Value::Obj(items)) = (part.instance, &mut value) {
+            items.push(("instance".into(), Value::Num(id)));
+        }
+        Some(value)
+    };
+    let made = page_of(&d, &Shown { body: &body, find: &find, name: &name, threads: &threads }).map_err(|x| x.to_string())?;
     let data = match format {
         "svg" => Value::str(out::svg(&made)),
         "dxf" => Value::str(out::dxf(&made)),
@@ -813,6 +974,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         ("width", Value::Num(made.width)),
         ("height", Value::Num(made.height)),
         ("notes", Value::Arr(made.notes.iter().map(Value::str).collect())),
+        ("warnings", Value::Arr(made.warnings.iter().map(|w| Value::obj(vec![("dimension", Value::Num(w.dimension as f64)), ("text", Value::str(&w.text))])).collect())),
         ("views", made.views_json()),
     ]))
 }
