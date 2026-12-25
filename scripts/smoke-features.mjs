@@ -1044,7 +1044,8 @@ console.log('Planes, as Onshape’s Plane feature');
   await cmd('plane');
   await select('planeType', 'mid_plane');
   await clickSegment('Between', 'Two points');
-  await hoverClick([0, -30, 0], 0, 0);
+  // Just clear of the sidebar, which is over the end itself.
+  await hoverClick([0, -30, 0], 7, 0);
   await hoverClick([40, -30, 0], 0, 0);
   made = last(await state());
   check('Mid plane between two sketch points', JSON.stringify(made.points) === JSON.stringify([{ sketch: marks, point: '1.start' }, { sketch: marks, point: '1.end' }]) && close((await planeOf(made.id))?.origin, [20, -30, 0]) && close((await planeOf(made.id))?.normal, [1, 0, 0]), JSON.stringify(made.points));
