@@ -64,6 +64,8 @@ export interface Studio { id: string; name: string; text: string; put: (text: st
 /** An assembly or a drawing, when that's what's open: why it can't change just now, and what it does once a shared variable has. */
 export interface Outside { midway: () => string | null; follow: (undoing: SharedOp[]) => Promise<void> }
 export const studios = { others: (): Studio[] => [], here: () => 'This Part Studio', outside: (): Outside | null => null };
+/** The assemblies, whose mates and named positions can use shared variables. The assembly code fills this in. */
+export const assemblies = { using: (_name: string): { id: string; name: string }[] => [], renamed: (_from: string, _to: string) => {} };
 
 // Expressions, read as the kernel reads them: a number may have an exponent, and a name before a bracket is a function.
 const TOKEN = /[\d.](?:[eE][+-]?|[\d.])*|([\p{Alphabetic}_][\p{Alphabetic}\p{N}_]*)(?=(\s*\()?)/gu;
@@ -72,7 +74,7 @@ export function namesIn(value: unknown): string[] {
   if (typeof value !== 'string') return [];
   return [...value.matchAll(TOKEN)].filter((m) => m[1] && !m[2]).map((m) => m[1]);
 }
-const renameIn = (value: string, from: string, to: string) => value.replace(TOKEN, (all, name, call) => (name === from && !call ? to : all));
+export const renameIn = (value: string, from: string, to: string) => value.replace(TOKEN, (all, name, call) => (name === from && !call ? to : all));
 
 /** Fields whose text is a word or a name of something in the model, not an expression. */
 const WORDS = new Set(['type', 'name', 'mode', 'side', 'plane', 'plane_type', 'on_plane', 'face', 'on_face', 'keep_to_face', 'axis', 'axis_of', 'edges', 'edge', 'bend_edges', 'part', 'region', 'vertex', 'point',
@@ -277,9 +279,16 @@ export function applied(list: Shared[], ops: SharedOp[]): { name: string; value:
 /** An engine with nothing in it, for working out expressions the kernel's way. Made when there's first one to work out. */
 let scratch: Engine | null = null;
 
+let scratchTail: Promise<unknown> = Promise.resolve();
 /** What variables come to, or the kernel's reason why they can't be. Those a value uses go in before it. */
 export async function evaluate(list: { name: string; value: Value }[]): Promise<Map<string, number>> {
   if (list.every((v) => typeof v.value === 'number')) return new Map(list.map((v) => [v.name, v.value as number]));
+  // One at a time, as they share an engine.
+  const run = scratchTail.then(() => evaluateNow(list));
+  scratchTail = run.catch(() => {});
+  return run;
+}
+async function evaluateNow(list: { name: string; value: Value }[]): Promise<Map<string, number>> {
   const e = (scratch ??= new Engine());
   try {
     await e.call('document_new');
@@ -301,16 +310,39 @@ export async function evaluate(list: { name: string; value: Value }[]): Promise<
   }
 }
 
+/** What expressions of the shared variables come to now, or for one that can't be worked out, why. */
+export async function workOut(expressions: string[], list = shared()): Promise<Map<string, number | { why: string }>> {
+  const out = new Map<string, number | { why: string }>();
+  let free = 'value';
+  const known = new Map(list.map((v) => [v.name, v.now]));
+  while (known.has(free)) free += '_';
+  for (const e of new Set(expressions)) {
+    const names = [...new Set(namesIn(e))].filter((n) => n !== 'pi');
+    const gone = names.find((n) => !known.has(n));
+    if (gone) {
+      out.set(e, { why: `${gone} isn’t a shared variable.` });
+      continue;
+    }
+    try {
+      const now = (await evaluate([...names.map((n) => ({ name: n, value: known.get(n)! })), { name: free, value: e }])).get(free)!;
+      out.set(e, Number.isFinite(now) ? now : { why: 'It doesn’t come to a number.' });
+    } catch (x) {
+      out.set(e, { why: (x as Error).message });
+    }
+  }
+  return out;
+}
+
 /** Whether a document has a variable of its own that uses one of the copies in it, and so may refuse a value. */
 export function ownUsesCopies(d: any) {
   const copies = copiesIn(d);
   return (d.parameters ?? []).some((p: any) => namesIn(p.value).some((n) => copies.includes(n)));
 }
 
-/** The names of the Part Studios that use a shared variable, the open one by its text. */
+/** The names of the Part Studios and assemblies that use a shared variable, the open Part Studio by its text. */
 export function usersOf(name: string, here: string): string[] {
   const uses = (text: string) => text.includes('"shared"') && copiesIn(JSON.parse(text)).includes(name);
-  return [...(uses(here) ? [studios.here()] : []), ...studios.others().filter((s) => uses(s.text)).map((s) => s.name)];
+  return [...(uses(here) ? [studios.here()] : []), ...studios.others().filter((s) => uses(s.text)).map((s) => s.name), ...assemblies.using(name).map((t) => t.name)];
 }
 /** The shared variables whose values use one, and those that use them in turn if `all` are asked for. */
 export function variablesUsing(name: string, all = false): string[] {

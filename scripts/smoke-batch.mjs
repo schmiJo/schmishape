@@ -198,7 +198,7 @@ check('one that can’t be worked out is refused', !r.ok, r.text);
 r = await run('what_if', { values: { strok: 1 } });
 check('and a name there isn’t', !r.ok && /no shared variable strok/.test(r.text), r.text);
 r = await run('what_if', { values: { spare: 4 } });
-check('one nothing uses changes nothing', r.json.result === 'No Part Studio uses what would change.', r.text);
+check('one nothing uses changes nothing', r.json.result === 'Nothing uses what would change.', r.text);
 r = await run('what_if', { values: { stroke: 12 } });
 check('nor does the value it has', r.json.result === 'They have those values already.', r.text);
 await tab('Plate');

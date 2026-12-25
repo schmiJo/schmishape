@@ -25,13 +25,13 @@ export const clashesStale = () => !!clashes() && clashes()!.of !== shape();
 /** Pairs the kernel couldn't tell about, which may be in the same place all the same. */
 export const unchecked = () => (clashes()?.list ?? []).filter((c) => c.volume === null);
 
-const forEngine = (p: Placed) => ({
+const forEngine = (p: Pick<Placed, 'docs' | 'parts' | 'uses'>) => ({
   docs: p.docs,
   parts: p.parts.map(({ doc, body, name, color }) => ({ doc, body, name, ...(color ? { color } : {}) })),
   uses: p.uses.map(({ part, name, at }) => ({ part, name, at })),
 });
 
-async function ask(doing: string, placed: Placed): Promise<AssemblyResult> {
+export async function ask(doing: string, placed: Pick<Placed, 'docs' | 'parts' | 'uses'>): Promise<AssemblyResult> {
   const r = await engine.assembly({ do: doing, name: tabById(activeTabId())?.name ?? 'Assembly', ...forEngine(placed) });
   if (!r.ok) throw new Error(r.error);
   return r;

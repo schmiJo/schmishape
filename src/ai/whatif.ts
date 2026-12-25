@@ -9,7 +9,7 @@ import { wholeText } from '../engine/blobs';
 import { Engine, EngineCrash, heavyText } from '../engine/client';
 import { storage, tidyError } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
-import { applied, copiesIn, evaluate, shared, sharedByName, upToDate, type SharedOp, type Value } from '../store/variables';
+import { applied, assemblies as usingAssemblies, copiesIn, evaluate, shared, sharedByName, upToDate, type Shared, type SharedOp, type Value } from '../store/variables';
 
 /**
  * What would happen if some variables had other values, found out on copies: the texts are changed here and built in an
@@ -22,9 +22,9 @@ const assemblyOf = (t: Tab) => parseAssembly(storage.get(`schmishape.assembly.${
 const drawingOf = (t: Tab) => parseDrawing(storage.get(`schmishape.drawing.${t.id}`));
 const ofKind = (kind: Tab['kind']) => tabs().filter((t) => t.kind === kind);
 
-/** The assemblies and drawings made from these Part Studios, a drawing of such an assembly too. */
-export function madeFrom(studios: Set<string>): Tab[] {
-  const assemblies = ofKind('assembly').filter((t) => assemblyOf(t).instances.some((i) => studios.has(i.tab)));
+/** The assemblies and drawings made from these Part Studios, a drawing of such an assembly too. `also` has other assemblies that count. */
+export function madeFrom(studios: Set<string>, also = new Set<string>()): Tab[] {
+  const assemblies = ofKind('assembly').filter((t) => also.has(t.id) || assemblyOf(t).instances.some((i) => studios.has(i.tab)));
   const sources = new Set([...studios, ...assemblies.map((t) => t.id)]);
   return [...assemblies, ...ofKind('drawing').filter((t) => sources.has(drawingOf(t)?.source.tab ?? ''))];
 }
@@ -75,10 +75,10 @@ function compareStudio(t: Tab, was: Built, now: Built) {
 }
 
 type Parts = Map<string, StudioParts>;
-function compareAssembly(t: Tab, was: Parts, now: Parts, stays: string[]) {
+async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], stays: string[]) {
   const from = (parts: Parts) => (i: InstanceData): PartMesh | undefined => parts.get(i.tab)?.parts.find((p) => p.body === i.body);
   const before = assemblyOf(t), after = assemblyOf(t);
-  const a = suppose(before, from(was)), b = suppose(after, from(now));
+  const a = await suppose(before, from(was), shared()), b = await suppose(after, from(now), next);
   const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
   const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
   for (const id of b.gone) if (!a.gone.includes(id)) breaks.push({ instance: `${id} ${a.names.get(id)}`, why: 'Its part would be gone.' });
@@ -87,17 +87,31 @@ function compareAssembly(t: Tab, was: Parts, now: Parts, stays: string[]) {
     const turned = 1 - Math.abs(p.q.reduce((s, x, k) => s + x * q.q[k], 0)) > 1e-9;
     return turned || p.p.some((x, k) => Math.abs(x - q.p[k]) > 1e-3) ? [{ instance: `${i.id} ${b.names.get(i.id)}`, position: [p.p.map(r3), q.p.map(r3)], ...(turned ? { turned: true } : {}) }] : [];
   });
-  const numbers = (o: object | undefined) => Object.entries(o ?? {}).filter(([, v]) => (Array.isArray(v) ? v.some((x) => typeof x === 'number') : typeof v === 'number' && v !== 0)).map(([k, v]) => `${k} ${JSON.stringify(v)}`);
+  // Those typed as expressions follow, and are told as they were and would be. A limit with one end typed is told with both.
+  const follows: object[] = [];
+  const numbers = (o: object | undefined, typed: (k: string) => boolean) => Object.entries(o ?? {}).filter(([k, v]) => !typed(k) && (Array.isArray(v) ? v.some((x) => typeof x === 'number') : typeof v === 'number' && v !== 0)).map(([k, v]) => `${k} ${JSON.stringify(v)}`);
   for (const m of after.mates) {
-    const fixed = [...numbers(m.offset).map((x) => `offset ${x}`), ...numbers(m.limits).map((x) => `limit ${x}`)];
+    const typed = (what: string) => Object.keys(m.typed ?? {}).some((k) => k === what || k.startsWith(`${what}.`)), then = before.mates.find((x) => x.id === m.id)!;
+    for (const what of ['offset', 'limits'] as const) for (const [k, v] of Object.entries(m[what] ?? {})) {
+      const old = (then[what] as Record<string, unknown>)[k];
+      if (!m.suppressed && typed(`${what}.${k}`) && JSON.stringify(old) !== JSON.stringify(v)) follows.push({ mate: `${m.id} ${m.name}`, [`${what}_${k}`]: [old, v] });
+    }
+    const fixed = [...numbers(m.offset, (k) => typed(`offset.${k}`)).map((x) => `offset ${x}`), ...numbers(m.limits, (k) => typed(`limits.${k}`)).map((x) => `limit ${x}`)];
     if (fixed.length && !m.suppressed) stays.push(`${t.name}, ${m.id} ${m.name}: ${fixed.join(', ')}`);
   }
   for (const r of after.relations ?? []) {
-    const fixed = numbers({ teeth: r.teeth, ratio: r.ratio, radius: r.radius, per_turn: r.perTurn });
+    const then = before.relations!.find((x) => x.id === r.id)!;
+    const fixed = [];
+    for (const [k, key] of [['teeth', 'teeth'], ['ratio', 'ratio'], ['radius', 'radius'], ['per_turn', 'perTurn']] as const) {
+      if (r[key] === undefined) continue;
+      if (!Object.keys(r.typed ?? {}).some((x) => x.split('.')[0] === key)) fixed.push(...numbers({ [k]: r[key] }, () => false));
+      else if (!r.suppressed && JSON.stringify(then[key]) !== JSON.stringify(r[key])) follows.push({ relation: `${r.id} ${r.name}`, [k]: [then[key], r[key]] });
+    }
     if (fixed.length && !r.suppressed) stays.push(`${t.name}, ${r.id} ${r.name}: ${fixed.join(', ')}`);
   }
-  if (after.positions?.length) stays.push(`${t.name}, saved positions: ${after.positions.map((p) => p.name).join(', ')}`);
-  return { tab: t.name, ...(breaks.length ? { breaks } : {}), moved, ...(a.dof !== b.dof ? { ways_to_move: [a.dof, b.dof] } : {}) };
+  const kept = (after.positions ?? []).filter((p) => !Object.keys(p.typed ?? {}).length);
+  if (kept.length) stays.push(`${t.name}, saved positions: ${kept.map((p) => p.name).join(', ')}`);
+  return { tab: t.name, ...(breaks.length ? { breaks } : {}), ...(follows.length ? { follows } : {}), moved, ...(a.dof !== b.dof ? { ways_to_move: [a.dof, b.dof] } : {}) };
 }
 
 /** What a drawing says for itself, whatever the model does. */
@@ -195,7 +209,9 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
         }
       }
     }
-    const reached = madeFrom(new Set([...texts.keys(), ...unknown]));
+    // An assembly may only use one in its mates.
+    const mated = next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).flatMap((v) => usingAssemblies.using(v.name)).map((x) => x.id);
+    const reached = madeFrom(new Set([...texts.keys(), ...unknown]), new Set(mated));
     for (const t of reached.filter((x) => x.kind === 'assembly')) {
       const uses = new Set(assemblyOf(t).instances.map((i) => i.tab));
       if ([...uses].some((id) => unknown.has(id))) {
@@ -203,8 +219,8 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
         continue;
       }
       for (const id of uses) if (!was.has(id) && tabById(id)) { const s = await loadStudio(id, tabDocumentText(id)); was.set(id, s); now.set(id, s); }
-      assemblies.push(compareAssembly(t, was, now, stays));
-      not.push(`whether parts of ${t.name} would be in the same place, and its patterns and exploded views`);
+      assemblies.push(await compareAssembly(t, was, now, next, stays));
+      not.push(`whether parts of ${t.name} would be in the same place, ${assemblyOf(t).positions?.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`);
     }
     for (const t of reached.filter((x) => x.kind === 'drawing')) {
       const d = drawingOf(t)!, both = texts.get(d.source.tab);
@@ -224,7 +240,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   }
   const broken = [...studios, ...assemblies, ...drawings].reduce((n: number, x: any) => n + (x.breaks?.length ?? 0), 0);
   const result = !Object.keys(took).length ? 'They have those values already.'
-    : !studios.length && !not.length ? 'No Part Studio uses what would change.'
+    : !studios.length && !not.length ? 'Nothing uses what would change.'
     : `${broken ? `${broken} ${broken === 1 ? 'thing' : 'things'} would break.` : 'Nothing looked at would break.'} Nothing has been changed.`;
   return {
     result,

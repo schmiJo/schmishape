@@ -26,8 +26,8 @@ const call = async (name, args = {}) => {
   try { json = JSON.parse(text); } catch { /* Words, not data. */ }
   return { ok: !error && !result.isError, text, json };
 };
-/** One that has to work. */
-const must = async (name, args) => { const r = await call(name, args); if (!r.ok) check(`${name} works`, false, r.text.slice(0, 300)); return r.json; };
+/** One that has to work. A change is answered with what changed, so the assembly as it is then goes with it. */
+const must = async (name, args) => { const r = await call(name, args); if (!r.ok) check(`${name} works`, false, r.text.slice(0, 300)); return r.json?.ways_to_move !== undefined ? { ...(await call('assembly_show')).json, ...r.json } : r.json; };
 await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
 await page.evaluate((p) => localStorage.setItem('schmishape.claude-port', String(p)), port);
 await page.reload({ waitUntil: 'networkidle0' });

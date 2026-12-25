@@ -1,5 +1,5 @@
-import type { AssemblyData, MateData, RelationData } from './model';
-import type { Limits, MateType, SolverRelation } from './solver';
+import type { AssemblyData, JointValue, MateData, RelationData } from './model';
+import type { Limits, MateType, Range, SolverRelation } from './solver';
 
 /**
  * Relations: two joints that move together, as Onshape's do. What they relate is what the mates themselves measure, the
@@ -26,6 +26,52 @@ export const toSolverRelation = (r: RelationData): SolverRelation => {
   const [a, b] = RELATION_ENDS[r.type];
   return { id: r.id, name: r.name, first: { mate: r.first, key: a }, second: { mate: r.type === 'screw' ? r.first : r.second, key: b }, ratio: relationRatio(r), phase: r.phase ?? 0 };
 };
+
+/** The numbers that say how fast it goes, with what they're called. */
+export const relationNumbers = (r: Omit<RelationData, 'first' | 'second'>): { key: string; what: string; value: number }[] =>
+  (r.type === 'gear' && r.teeth ? [{ key: 'teeth.0', what: 'first’s teeth', value: r.teeth[0] }, { key: 'teeth.1', what: 'second’s teeth', value: r.teeth[1] }]
+    : r.type === 'gear' || r.type === 'linear' ? [{ key: 'ratio', what: 'ratio', value: r.ratio ?? 1 }]
+      : r.radius !== undefined ? [{ key: 'radius', what: 'radius', value: r.radius }] : [{ key: 'perTurn', what: 'way each turn', value: r.perTurn ?? 1 }]);
+
+/**
+ * Joints' values with those that relations couple made to agree. Of each lot of coupled joints one leads and the others go
+ * where that has them: one of `lead`, as `m4.turn`, or else one that's a relation's first and no other's second. With
+ * `limits`, one that would go past its own stops there and leads.
+ */
+export function coupledValues(relations: SolverRelation[], values: ReadonlyMap<string, JointValue>, lead: string[] = [], limits?: (mate: string, key: keyof Limits) => Range | undefined): Map<string, JointValue> {
+  const key = (j: { mate: string; key: string }): string => `${j.mate}.${j.key}`;
+  const firsts = relations.map((r) => key(r.first)), seconds = relations.map((r) => key(r.second));
+  const order: string[] = [...lead.filter((k) => firsts.includes(k) || seconds.includes(k)), ...firsts.filter((k) => !seconds.includes(k)), ...firsts, ...seconds];
+  const want = new Map<string, number>([...values].flatMap(([mate, v]) => Object.entries(v).map(([k, x]) => [`${mate}.${k}`, x as number] as const)));
+  let at = new Map<string, number>();
+  for (const stopped = new Set<string>(); ;) {
+    at = new Map();
+    for (const k of [...[...stopped].reverse(), ...order]) {
+      if (at.has(k) || !want.has(k)) continue;
+      at.set(k, want.get(k)!);
+      for (let more = true; more;) {
+        more = false;
+        for (const r of relations) {
+          const a = at.get(key(r.first)), b = at.get(key(r.second));
+          if ((a === undefined) === (b === undefined)) continue;
+          if (a !== undefined) at.set(key(r.second), r.phase + r.ratio * a);
+          else at.set(key(r.first), (b! - r.phase) / r.ratio);
+          more = true;
+        }
+      }
+    }
+    const past = limits && [...at].map(([k, v]) => {
+      const [mate, way] = k.split('.'), [least, most] = limits(mate, way as keyof Limits) ?? [null, null];
+      return { k, v, to: least !== null && v < least ? least : most !== null && v > most ? most : v };
+    }).find((x) => Math.abs(x.to - x.v) > 1e-6 && !stopped.has(x.k));
+    if (!past) break;
+    want.set(past.k, past.to);
+    stopped.add(past.k);
+  }
+  const out = new Map([...values].map(([id, v]) => [id, { ...v }]));
+  for (const [k, v] of at) { const [mate, way] = k.split('.'); if (out.get(mate)?.[way as keyof Limits] !== undefined) out.get(mate)![way as keyof Limits] = v; }
+  return out;
+}
 
 /** What it does, in a sentence. */
 export function relationWords(r: RelationData, mates: MateData[]): string {

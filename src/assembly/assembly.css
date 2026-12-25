@@ -45,6 +45,16 @@
 .report-pair:hover { text-decoration: underline; }
 .report-note { margin: 0 0 8px; color: var(--text-2); }
 .report-warn { margin: 0 0 8px; padding-left: 8px; border-left: 2px solid var(--marker); }
+.report-at { color: var(--text-2); }
+.travel { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--alloy-3); }
+.travel h3 { margin: 0; font-size: 12px; font-weight: 500; }
+.travel .select { width: 100%; min-width: 0; height: 24px; padding: 0 3px; background: var(--alloy-1); border: 1px solid transparent; border-radius: var(--radius); outline: none; }
+.travel .btn { align-self: flex-start; }
+.travel .report-note { margin: 0; }
+.travel .report-table { margin: 6px 0; }
+.travel-run { display: flex; align-items: center; gap: 8px; }
+.travel-run progress { flex: 1; min-width: 0; height: 4px; accent-color: var(--accent); }
+.extra-note { display: grid; flex: none; color: var(--icon-accent); }
 .limit-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-width: 0; }
 .limit-pair .field-input, .limit-pair input { min-width: 0; }
 h2.with-action { display: flex; align-items: center; justify-content: space-between; }

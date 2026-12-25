@@ -1,14 +1,16 @@
 import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
-import type { ConnectorRef } from '../assembly/model';
+import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
+import { replicatePlaces } from '../assembly/extras';
+import { checkTravel, jointWay, positionWay, travel, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, setRelation, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { loadStudio } from '../assembly/parts';
 import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
 import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
-import { MATE_LIMITS } from '../assembly/solver';
+import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
@@ -19,7 +21,7 @@ import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, i
 import { importRunning } from '../store/imports';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { glProblem, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
-import { copiesIn, shared, studios, variablesUsing } from '../store/variables';
+import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
 import { documentFile } from '../store/versions';
 import { view } from '../viewport/instance';
 import { quatRotate, type V3 } from '../viewport/math';
@@ -113,6 +115,34 @@ function endOf(instance: string, c: ConnectorRef) {
   return { instance, [c.kind]: c.ref, near: r3(c.frame.o) };
 }
 
+/** A mate's offset and limits as they were typed, and what the expressions among them come to now. */
+function typedMate(m: MateData) {
+  const e = (key: string, v: number | null) => m.typed?.[key] ?? v;
+  const offset = Object.fromEntries(Object.entries(m.offset ?? {}).map(([k, v]) => [k, e(`offset.${k}`, v)]));
+  const limits = Object.fromEntries(Object.entries(m.limits ?? {}).map(([k, r]) => [k, (r as Range).map((v, i) => e(`limits.${k}.${i}`, v))]));
+  const typed = Object.keys(m.typed ?? {});
+  return {
+    ...(Object.keys(offset).length ? { offset } : {}),
+    ...(Object.keys(limits).length ? { limits } : {}),
+    ...(typed.some((k) => k.startsWith('offset')) ? { offset_now: rounded(m.offset!) } : {}),
+    ...(typed.some((k) => k.startsWith('limits')) ? { limits_now: m.limits } : {}),
+  };
+}
+
+/** A position's joints, as position_save takes them, and what no longer fits, if something doesn't. */
+function showPosition(p: PositionData) {
+  const joints = new Map<string, Record<string, unknown>>();
+  for (const { mate, key, value, typed } of positionJoints(p)) joints.set(mate.id, { ...(joints.get(mate.id) ?? { mate: mate.id }), [key]: typed ?? r3([value])[0] });
+  const problem = positionProblem(p);
+  return { id: p.id, name: p.name, ...(joints.size ? { joints: [...joints.values()] } : {}), ...(problem ? { no_longer_fits: problem } : {}) };
+}
+
+const axisOf = (a: PatternData['axis']) => (typeof a === 'string' ? a : endOf(a.instance, a.connector));
+const showPatterns = () => [
+  ...(asm().patterns ?? []).map((p) => ({ id: p.id, name: p.name, type: p.type, instances: p.of, axis: axisOf(p.axis), ...(p.type === 'linear' ? { spacing: p.spacing } : { degrees: p.degrees }), count: p.count, ...(p.suppressed ? { suppressed: true } : {}) })),
+  ...(asm().replicates ?? []).map((r) => ({ id: r.id, name: r.name, type: 'replicate', instances: r.of, at: endOf(r.target, r.connector), copies: copies().filter((c) => c.from === r.id).length, ...(r.suppressed ? { suppressed: true } : {}) })),
+];
+
 function showAssembly() {
   const joints = jointValues();
   return {
@@ -135,8 +165,7 @@ function showAssembly() {
       second: endOf(m.b, m.cb),
       ...(m.flip ? { flip: true } : {}),
       ...(m.quarter ? { quarter: m.quarter } : {}),
-      ...(m.offset && Object.keys(m.offset).length ? { offset: m.offset } : {}),
-      ...(m.limits && Object.keys(m.limits).length ? { limits: m.limits } : {}),
+      ...typedMate(m),
       ...(joints.has(m.id) ? { now: rounded(joints.get(m.id)!) } : {}),
       ...(m.suppressed ? { suppressed: true } : {}),
       ...(mateFailures().get(m.id) ? { problem: mateFailures().get(m.id) } : {}),
@@ -144,16 +173,84 @@ function showAssembly() {
     ...(asm().groups?.length ? { groups: asm().groups!.map((g) => ({ id: g.id, name: g.name, instances: Object.keys(g.poses), ...(g.suppressed ? { suppressed: true } : {}), ...(mateFailures().get(g.id) ? { problem: mateFailures().get(g.id) } : {}) })) } : {}),
     ...(asm().relations?.length ? { relations: asm().relations!.map((r) => {
       const { id, name, type, first, second, teeth, ratio, radius, perTurn, reverse } = r, rests = relationRests(asm(), r), problem = mateFailures().get(id);
-      return { id, name, type, first, ...(type === 'screw' ? {} : { second }), ...(teeth ? { teeth } : {}), ...(ratio !== undefined && !teeth ? { ratio } : {}), ...(radius !== undefined ? { radius } : {}), ...(perTurn !== undefined ? { per_turn: perTurn } : {}), reverse, means: relationWords(r, asm().mates), ...(r.suppressed ? { suppressed: true } : {}), ...(rests ? { rests } : {}), ...(problem ? { problem } : {}) };
+      return { id, name, type, first, ...(type === 'screw' ? {} : { second }), ...(teeth ? { teeth: teeth.map((v, i) => r.typed?.[`teeth.${i}`] ?? v) } : {}), ...(ratio !== undefined && !teeth ? { ratio: r.typed?.ratio ?? ratio } : {}), ...(radius !== undefined ? { radius: r.typed?.radius ?? radius } : {}), ...(perTurn !== undefined ? { per_turn: r.typed?.perTurn ?? perTurn } : {}), ...(r.typed ? { now: teeth ?? ratio ?? radius ?? perTurn } : {}), reverse, means: relationWords(r, asm().mates), ...(r.suppressed ? { suppressed: true } : {}), ...(rests ? { rests } : {}), ...(problem ? { problem } : {}) };
     }) } : {}),
     ways_to_move: asmFreedom(),
-    ...(asm().patterns?.length || asm().replicates?.length ? { patterns: [...(asm().patterns ?? []), ...(asm().replicates ?? [])].map((p) => p.name) } : {}),
-    ...(asm().positions?.length ? { positions: asm().positions!.map((p) => p.name) } : {}),
+    ...(asm().patterns?.length || asm().replicates?.length ? { patterns: showPatterns() } : {}),
+    ...(asm().positions?.length ? { positions: asm().positions!.map(showPosition) } : {}),
     ...(asm().explodes?.length ? { exploded_views: asm().explodes!.map((x) => ({ id: x.id, name: x.name, steps: x.steps })) } : {}),
   };
 }
 
-function setMate(a: any) {
+/** The lists of an assembly, whose things have ids. */
+const LISTS = ['instances', 'mates', 'groups', 'relations', 'patterns', 'positions', 'exploded_views'] as const;
+/** More of one list than this isn't told one by one. */
+const MANY = 40;
+/**
+ * A change's answer: what was done, what's different for it, and what's wrong. assembly_show gives all there is, which is
+ * a lot to read after each step. Something new is told whole, and of the rest only what changed, with null for what it
+ * doesn't have any more.
+ */
+async function assemblyChange(run: () => object | void | Promise<object | void>): Promise<Answer> {
+  const before: any = showAssembly();
+  const said = (await run()) ?? {};
+  const after: any = showAssembly();
+  const changed: Record<string, unknown> = {}, gone: string[] = [];
+  for (const list of LISTS) {
+    const was = new Map<string, any>((before[list] ?? []).map((x: any) => [x.id, x])), now: any[] = after[list] ?? [];
+    const out = now.flatMap((x) => {
+      const old = was.get(x.id);
+      was.delete(x.id);
+      if (!old) return [x];
+      const keys = [...new Set([...Object.keys(old), ...Object.keys(x)])].filter((k) => k !== 'problem' && k !== 'no_longer_fits' && JSON.stringify(old[k]) !== JSON.stringify(x[k]));
+      return keys.length ? [{ id: x.id, name: x.name, ...Object.fromEntries(keys.map((k) => [k, x[k] ?? null])) }] : [];
+    });
+    if (out.length) changed[list] = out.slice(0, MANY);
+    if (out.length > MANY) changed[`more_${list}`] = `${out.length - MANY} more changed. assembly_show has them.`;
+    gone.push(...was.keys());
+  }
+  const wrong = [
+    ...LISTS.flatMap((list) => (after[list] ?? []).filter((x: any) => x.problem || x.no_longer_fits).map((x: any) => ({ id: x.id, name: x.name, problem: x.problem ?? x.no_longer_fits }))),
+  ];
+  // A batch takes the id of what a step made from the first field, so what else there is comes after the ways to move.
+  return say({ ...said, ways_to_move: after.ways_to_move, ...(Object.keys(changed).length ? { changed } : gone.length ? {} : { changed: 'nothing' }), ...(gone.length ? { deleted: gone } : {}), ...(wrong.length ? { problems: wrong } : {}) });
+}
+
+/** A number, or an expression of the shared variables with what it comes to. */
+async function amount(v: unknown, what: string): Promise<{ now: number; typed?: string }> {
+  if (typeof v === 'number' && Number.isFinite(v)) return { now: v };
+  if (typeof v !== 'string' || !v.trim()) throw new Refused(`${what} has to be a number, or an expression of the shared variables such as "stroke / 2".`);
+  const e = numberOr(v);
+  if (typeof e === 'number') return { now: e };
+  const now = await numberFor(e);
+  if (typeof now !== 'number') throw new Refused(`${what} is "${e}", which can't be worked out. ${now.why} shared_variables lists those there are.`);
+  return { now, typed: e };
+}
+
+/** An offset and limits as they're kept, with what was typed. Either replaces all the mate had of it. */
+async function amountsOf(a: any, was: Record<string, string>): Promise<Partial<MateDraft>> {
+  const out: Partial<MateDraft> = {}, typed = { ...was };
+  const take = async (key: string, v: unknown) => { const x = await amount(v, key.replace(/^limits\.(\w+)\.(\d)$/, (_, k, n) => `The ${n === '0' ? 'least' : 'most'} ${k}`)); if (x.typed) typed[key] = x.typed; return x.now; };
+  const forget = (what: string) => { for (const k of Object.keys(typed)) if (k.startsWith(`${what}.`)) delete typed[k]; };
+  if (a.offset !== undefined) {
+    forget('offset');
+    const offset: Offset = {};
+    for (const [k, v] of Object.entries(a.offset ?? {})) offset[k as keyof Offset] = await take(`offset.${k}`, v);
+    out.offset = offset;
+  }
+  if (a.limits !== undefined) {
+    forget('limits');
+    const limits: Limits = {};
+    for (const [k, r] of Object.entries(a.limits ?? {})) {
+      if (!Array.isArray(r) || r.length !== 2) throw new Refused(`The limits of ${k} are [least, most], with null for none.`);
+      limits[k as keyof Limits] = [r[0] === null ? null : await take(`limits.${k}.0`, r[0]), r[1] === null ? null : await take(`limits.${k}.1`, r[1])] as Range;
+    }
+    out.limits = limits;
+  }
+  return { ...out, typed };
+}
+
+async function setMate(a: any) {
   const was = a.id === undefined ? null : asm().mates.find((m) => m.id === a.id);
   if (was === undefined) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
   if (!was && (!a.type || !a.first || !a.second)) throw new Refused('A new mate needs a type, a first connector and a second.');
@@ -161,13 +258,15 @@ function setMate(a: any) {
   const first = a.first && connectorFrom(a.first), second = a.second && connectorFrom(a.second);
   const ends = [first?.instance ?? was?.a, second?.instance ?? was?.b];
   if (ends[0] === ends[1]) throw new Refused('A mate is between two instances.');
+  const amounts = await amountsOf(a, was?.typed ?? {});
   if (was) editMate(was.id);
   else startMate(a.type);
   const to: Partial<MateDraft> = {};
   if (was && a.type) to.type = a.type;
   if (first) to.first = first;
   if (second) to.second = second;
-  for (const k of ['flip', 'quarter', 'offset', 'limits', 'name', 'suppressed'] as const) if (a[k] !== undefined) (to as any)[k] = a[k];
+  Object.assign(to, amounts);
+  for (const k of ['flip', 'quarter', 'name', 'suppressed'] as const) if (a[k] !== undefined) (to as any)[k] = a[k];
   updateDraft(to);
   const draft = mateDraft()!;
   if (draft.error) {
@@ -175,14 +274,14 @@ function setMate(a: any) {
     throw new Refused(`That mate can't hold, so nothing changed. ${draft.error}`);
   }
   acceptMate();
-  return { mate: draft.id, ...showAssembly() };
+  return { mate: draft.id };
 }
 
 /** What says how fast, by type, and what each is kept as. */
 const RATES = { gear: ['teeth', 'ratio'], rack: ['radius', 'per_turn'], screw: ['per_turn'], linear: ['ratio'] } as const;
 
 /** Adds a relation between two mates, or changes one. */
-function coupleMates(a: any) {
+async function coupleMates(a: any) {
   const was = a.id === undefined ? null : asm().relations?.find((r) => r.id === a.id);
   if (was === undefined) throw new Refused(`There's no relation ${a.id}. assembly_show lists them.`);
   const type = (a.type ?? was?.type) as keyof typeof RATES;
@@ -202,40 +301,155 @@ function coupleMates(a: any) {
   const wrong = given.find((k) => !rates.includes(k));
   if (wrong) throw new Refused(`A ${type} relation takes ${rates.join(' or ')}, not ${wrong}.`);
   if (given.length > 1 || (!given.length && other)) throw new Refused(`A ${type} relation needs ${rates.length > 1 ? `either ${rates.join(' or ')}` : rates[0]}.`);
-  const above = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
-  if (given.length && !(given[0] === 'teeth' ? Array.isArray(a.teeth) && a.teeth.length === 2 && a.teeth.every(above) : above(a[given[0]]))) throw new Refused(given[0] === 'teeth' ? 'teeth is both counts, like [24, 12].' : `${given[0]} has to be a number above zero. For the other direction, give reverse.`);
+  if (given[0] === 'teeth' && !(Array.isArray(a.teeth) && a.teeth.length === 2)) throw new Refused('teeth is both counts, like [24, 12].');
+  const typed: Record<string, string> = {}, numbers: number[] = [];
+  for (const [i, v] of (given.length ? given[0] === 'teeth' ? a.teeth : [a[given[0]]] : []).entries()) {
+    const x = await amount(v, given[0]);
+    if (!(x.now > 0)) throw new Refused(`${given[0]} has to be above zero${x.typed ? `, and "${x.typed}" comes to ${r3([x.now])[0]}` : ''}. ${given[0] === 'teeth' ? 'teeth is both counts, like [24, 12].' : 'For the other direction, give reverse.'}`);
+    if (x.typed) typed[given[0] === 'teeth' ? `teeth.${i}` : given[0] === 'per_turn' ? 'perTurn' : given[0]] = x.typed;
+    numbers.push(x.now);
+  }
   const to: Partial<RelationDraft> = { type, first, second: type === 'screw' ? first : second };
-  if (given.length) Object.assign(to, { teeth: undefined, ratio: undefined, radius: undefined, perTurn: undefined, [given[0] === 'per_turn' ? 'perTurn' : given[0]]: a[given[0]] });
+  if (given.length) Object.assign(to, { teeth: undefined, ratio: undefined, radius: undefined, perTurn: undefined, [given[0] === 'per_turn' ? 'perTurn' : given[0]]: given[0] === 'teeth' ? numbers : numbers[0], typed: Object.keys(typed).length ? typed : undefined });
   if (a.reverse !== undefined || (other && was)) to.reverse = a.reverse ?? type === 'gear';
   if (a.name !== undefined && String(a.name).trim()) to.name = String(a.name).trim();
   if (a.suppressed !== undefined) to.suppressed = a.suppressed;
   const r = setRelation(was?.id ?? null, to);
   if ('why' in r) throw new Refused(`That relation can't hold, so nothing changed. ${r.why}`);
-  return { relation: r.id, ...showAssembly() };
+  return { relation: r.id };
 }
 
-const rounded = (v: JointValue) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, r3([x])[0]]));
+const rounded = (v: object) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, r3([x])[0]]));
 
-/** Moves joints to where they're asked to be, within their limits. */
-function moveJoints(list: any) {
+function findMate(ref: unknown) {
+  const m = asm().mates.find((x) => x.id === ref) ?? asm().mates.find((x) => x.name === ref);
+  if (!m) throw new Refused(`There's no mate ${ref}. assembly_show lists them.`);
+  return m;
+}
+
+/** Joints as they're asked to be, within their limits, and what was typed for those that are expressions. */
+async function jointsFrom(list: any) {
   if (!Array.isArray(list) || !list.length) throw new Refused('Give joints, a list like [{"mate": "m4", "turn": 30}].');
-  const to = new Map<string, JointValue>();
+  const to = new Map<string, JointValue>(), typed: Record<string, string> = {};
   for (const j of list) {
-    const m = asm().mates.find((x) => x.id === j?.mate || x.name === j?.mate);
-    if (!m) throw new Refused(`There's no mate ${j?.mate}. assembly_show lists them.`);
+    const m = findMate(j?.mate);
     const takes: readonly string[] = MATE_LIMITS[m.type] ?? [];
     const given = Object.keys(j).filter((k) => k !== 'mate');
-    if (!given.length || given.some((k) => !takes.includes(k) || !Number.isFinite(j[k]))) throw new Refused(takes.length ? `${m.name} takes ${takes.join(' and ')}, as a number.` : `${m.name} is a ${m.type} mate, which has no turn or travel to set.`);
+    if (!given.length || given.some((k) => !takes.includes(k))) throw new Refused(takes.length ? `${m.name} takes ${takes.join(' and ')}, as a number or an expression.` : `${m.name} is a ${m.type} mate, which has no turn or travel to set.`);
     if (m.suppressed || mateFailures().has(m.id)) throw new Refused(`${m.name} isn't holding, so it can't be moved.`);
+    const at: JointValue = {};
     for (const k of given as (keyof JointValue)[]) {
-      const [least, most] = m.limits?.[k] ?? [null, null];
-      if ((least !== null && j[k] < least) || (most !== null && j[k] > most)) throw new Refused(`${m.name} goes from ${least ?? 'anywhere'} to ${most ?? 'anywhere'}, and ${j[k]} is past that.`);
+      const v = await amount(j[k], `${m.name}'s ${k}`);
+      inLimits(m, k, v.now);
+      at[k] = v.now;
+      if (v.typed) typed[`${m.id}.${k}`] = v.typed;
     }
-    to.set(m.id, Object.fromEntries(given.map((k) => [k, j[k]])));
+    to.set(m.id, at);
   }
-  const why = setJoints(to);
+  return { to, typed };
+}
+function inLimits(m: MateData, k: keyof JointValue, v: number) {
+  const [least, most] = m.limits?.[k] ?? [null, null];
+  if ((least !== null && v < least - 1e-6) || (most !== null && v > most + 1e-6)) throw new Refused(`${m.name} goes from ${least ?? 'anywhere'} to ${most ?? 'anywhere'}, and ${v} is past that.`);
+}
+
+/** Moves joints to where they're asked to be. */
+async function moveJoints(list: any) {
+  const why = setJoints((await jointsFrom(list)).to);
   if (why) throw new Refused(`The parts can't get there, so nothing changed. ${why}`);
-  return showAssembly();
+}
+
+function findPosition(ref: unknown) {
+  const p = asm().positions?.find((x) => x.name === ref || x.id === ref);
+  if (!p) throw new Refused(`There's no position ${ref}. There ${asm().positions?.length ? `are ${asm().positions!.map((x) => x.name).join(', ')}` : 'are none yet'}.`);
+  return p;
+}
+
+/** Keeps a position: where the parts are, or with some joints somewhere else, which then may follow shared variables. */
+async function keepPosition(a: any) {
+  const name = String(a.name ?? '').trim();
+  if (!name) throw new Refused('A position needs a name.');
+  if (a.joints === undefined) return savePosition(name);
+  const { to, typed } = await jointsFrom(a.joints);
+  const at = jointPoses(to);
+  if (typeof at === 'string') throw new Refused(`The parts can't get there, so nothing was kept. ${at}`);
+  savePosition(name, { at, typed });
+}
+
+/** The instances a pattern or replicate copies, by id. */
+function copied(list: unknown): string[] {
+  if (!Array.isArray(list) || !list.length) throw new Refused('Give instances, the ids of those to copy.');
+  return [...new Set(list.map((i) => findInstance(i).id))];
+}
+
+function addPattern(a: any) {
+  const was = a.id === undefined ? null : asm().patterns?.find((p) => p.id === a.id || p.name === a.id);
+  if (was === undefined) throw new Refused(asm().replicates?.some((r) => r.id === a.id || r.name === a.id) ? `${a.id} is a replicate, which replicate_set changes.` : `There's no pattern ${a.id}. assembly_show lists them.`);
+  if (!was && (!a.instances || !a.type)) throw new Refused('A new pattern needs instances and a type, linear or circular.');
+  const type: PatternData['type'] = a.type ?? was!.type;
+  if (type !== 'linear' && type !== 'circular') throw new Refused('A pattern is linear or circular.');
+  const axis: PatternData['axis'] = a.axis === undefined ? was?.axis ?? (type === 'linear' ? 'x' : 'z') : typeof a.axis === 'string' ? a.axis : connectorFrom(a.axis);
+  if (typeof axis === 'string' && !['x', 'y', 'z'].includes(axis)) throw new Refused('An axis is x, y or z, or a connector like {"instance": "i1", "face": key}, whose Z it goes along.');
+  const count = a.count ?? was?.count, spacing = a.spacing ?? was?.spacing ?? 20, degrees = a.degrees ?? was?.degrees ?? (count ? 360 / count : 60);
+  if (!Number.isInteger(count) || count < 2 || count > 1000) throw new Refused('Give count, how many in all with the instances themselves, 2 or more.');
+  if (!Number.isFinite(spacing) || !Number.isFinite(degrees)) throw new Refused('The spacing is in mm and degrees is the angle between copies, both numbers.');
+  if (!was && type === 'linear' && a.spacing === undefined) throw new Refused('A linear pattern needs its spacing, in mm between copies.');
+  const id = was?.id ?? `p${asm().next}`;
+  setPattern({ id, name: a.name ?? was?.name ?? '', of: a.instances ? copied(a.instances) : was!.of, type, axis, spacing, degrees, count, suppressed: a.suppressed ?? was?.suppressed ?? false });
+  return { pattern: id, copies: copies().filter((c) => c.from === id).length };
+}
+
+function addReplicate(a: any) {
+  const was = a.id === undefined ? null : asm().replicates?.find((r) => r.id === a.id || r.name === a.id);
+  if (was === undefined) throw new Refused(asm().patterns?.some((p) => p.id === a.id || p.name === a.id) ? `${a.id} is a pattern, which pattern_set changes.` : `There's no replicate ${a.id}. assembly_show lists them.`);
+  if (!was && (!a.instances || !a.at)) throw new Refused('A new replicate needs instances and at, the face they are at, such as the hole a screw is in.');
+  const at = a.at ? connectorFrom(a.at) : { instance: was!.target, connector: was!.connector }, of = a.instances ? copied(a.instances) : was!.of;
+  if (of.includes(at.instance)) throw new Refused('The face has to be on the part the copies go on, not on one being copied.');
+  if (at.connector.kind !== 'face') throw new Refused('A replicate goes from one face to those like it, so give a face without across.');
+  const { i, part } = facesOf(at.instance), places = replicatePlaces(part, at.connector).length;
+  if (!places) throw new Refused(`${instanceName(i)} has no other face like ${at.connector.ref}, so there's nowhere to put copies. Holes are alike if they have the same radius and point the same way, and flat faces if they face the same way.`);
+  const id = was?.id ?? `r${asm().next}`;
+  setReplicate({ id, name: a.name ?? was?.name ?? '', of, target: at.instance, connector: at.connector, suppressed: a.suppressed ?? was?.suppressed ?? false });
+  return { replicate: id, places, copies: copies().filter((c) => c.from === id).length };
+}
+
+/** How long a check over a travel may take when Claude asks for it, in ms, as it waits for the answer. */
+const PATIENCE = 50_000;
+/** Which parts run into each other on the way of a joint, or between two named positions, and how close the others come. */
+async function checkWay(a: any) {
+  const steps = a.steps ?? 25;
+  if (!Number.isInteger(steps) || steps < 2 || steps > 200) throw new Refused('steps is how many places on the way to check, both ends with them: 2 to 200.');
+  let way: Way | string;
+  if (a.joint === undefined) {
+    if (a.from === undefined || a.to === undefined) throw new Refused('Give a joint, a mate that moves, with from and to, or two named positions as from and to.');
+    way = await positionWay(findPosition(a.from), findPosition(a.to), steps);
+  } else {
+    const m = findMate(a.joint), takes = (MATE_LIMITS[m.type] ?? []) as (keyof JointValue)[];
+    if (!takes.length) throw new Refused(`${m.name} is a ${m.type} mate, which has no turn or travel to go along.`);
+    if (m.suppressed || mateFailures().has(m.id)) throw new Refused(`${m.name} isn't holding, so it can't be moved.`);
+    const key = (a.along ?? (takes.length === 1 ? takes[0] : null)) as keyof JointValue | null;
+    if (!key || !takes.includes(key)) throw new Refused(`Say along which ${m.name} goes: ${takes.join(' or ')}.`);
+    const end = async (v: unknown, n: 0 | 1) => {
+      const limit = m.limits?.[key]?.[n] ?? null;
+      if (v === undefined && limit === null) throw new Refused(`${m.name} has no ${n ? 'most' : 'least'} ${key}, so say ${n ? 'to' : 'from'} where.`);
+      const to = v === undefined ? limit! : (await amount(v, n ? 'to' : 'from')).now;
+      inLimits(m, key, to);
+      return to;
+    };
+    way = await jointWay(m, key, await end(a.from, 0), await end(a.to, 1), steps);
+  }
+  if (typeof way === 'string') throw new Refused(way);
+  const why = await checkTravel(way, PATIENCE);
+  if (why) throw new Refused(why);
+  const t = travel()!, total = t.way.places.length;
+  const joints = (place: number) => ({ place: place + 1, joints: Object.entries(t.way.places[place].joints).map(([mate, v]) => ({ mate, ...rounded(v) })) });
+  const n = t.clashes.length, some = `${t.checked < total ? `Only the first ${t.checked} of ${total}` : `All ${total}`} places were checked${t.checked < total ? ', as it was stopped or took too long. Check the rest from there, or with fewer steps' : ''}.`;
+  return {
+    result: `${n ? `${pairs(n)} ${n === 1 ? 'runs' : 'run'} into each other on the way.` : t.unsure.length ? '' : t.checked ? 'No parts run into each other at the places checked.' : ''} ${t.unsure.length ? `${pairs(t.unsure.length)} couldn't be checked everywhere, so this isn't a clean result.` : ''} ${some} The parts are where they were. Pairs that keep still against each other aren't in this: assembly_check without a joint has them.${asm().instances.some((i) => i.hidden) ? ' Nor are hidden instances.' : ''}`.trim().replace(/ {2,}/g, ' '),
+    run_into_each_other: t.clashes.map((c) => ({ a: c.a, b: c.b, worst_mm3: r3([c.volume])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}), worst_at: joints(c.place), at_places: c.places })),
+    ...(t.unsure.length ? { could_not_be_checked: t.unsure.map((c) => ({ a: c.a, b: c.b, why: c.why, first_at: joints(c.place) })) } : {}),
+    closest_otherwise: t.closest.map((c) => ({ a: c.a, b: c.b, gap_mm: Number(c.gap.toFixed(4)), off_by_up_to: Number(Math.max(c.offBy, 1e-4).toFixed(4)), at: joints(c.place) })),
+  };
 }
 
 /** An exploded view, by its id or name. */
@@ -322,7 +536,15 @@ async function formatGuide(section?: string) {
 
 async function whatIsSelected() {
   const t = activeTab();
-  if (t?.kind === 'assembly') return { instances: selectedInstances().map((id) => ({ id, name: instanceName(instanceById(id)!) })) };
+  if (t?.kind === 'assembly') {
+    const m = asm().mates.find((x) => x.id === selectedMate()), g = asm().groups?.find((x) => x.id === selectedMate());
+    return {
+      instances: selectedInstances().map((id) => ({ id, name: instanceName(instanceById(id)!) })),
+      ...(m ? { mate: { id: m.id, name: m.name } } : {}),
+      // Its parts are lit in the view.
+      ...(g ? { group: { id: g.id, name: g.name, instances: Object.keys(g.poses) } } : {}),
+    };
+  }
   if (t?.kind !== 'part-studio') return { nothing: true };
   const sel = selection();
   const faces = sel.faces.length ? await faceList() : [], edges = sel.edges.length ? await edgeList() : [];
@@ -405,9 +627,11 @@ function showShared() {
   return shared().map((v) => {
     const direct = using([v.name]), by = variablesUsing(v.name), all = variablesUsing(v.name, true), reached = using([v.name, ...all]);
     const own = [...known.values()].filter((s) => s.own.includes(v.name)).map((s) => s.name);
-    const variables = all.filter((n) => !by.includes(n)), further = [...reached.filter((id) => !direct.includes(id)).map((id) => known.get(id)!.name), ...madeFrom(new Set(reached)).map((t) => t.name)];
+    const mated = assemblies.using(v.name), later = all.flatMap((n) => assemblies.using(n));
+    const variables = all.filter((n) => !by.includes(n)), follows = madeFrom(new Set(reached), new Set([...mated, ...later].map((t) => t.id))).filter((t) => !mated.some((m) => m.id === t.id));
+    const further = [...reached.filter((id) => !direct.includes(id)).map((id) => known.get(id)!.name), ...follows.map((t) => t.name)];
     return {
-      name: v.name, value: v.value, ...(typeof v.value === 'string' ? { now: v.now } : {}), used_in: direct.map((id) => known.get(id)!.name), ...(by.length ? { used_by: by } : {}),
+      name: v.name, value: v.value, ...(typeof v.value === 'string' ? { now: v.now } : {}), used_in: [...direct.map((id) => known.get(id)!.name), ...mated.map((t) => t.name)], ...(by.length ? { used_by: by } : {}),
       ...(variables.length || further.length ? { further: { ...(variables.length ? { variables } : {}), ...(further.length ? { tabs: further } : {}) } } : {}),
       ...(own.length ? { but_its_own_in: own } : {}),
     };
@@ -506,51 +730,61 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (!studio.parts.length) throw new Refused(studio.error ? `${t.name} couldn't be read. ${studio.error}` : `${t.name} has no parts yet.`);
       const part = a.part === undefined ? null : studio.parts.find((p) => p.body === a.part || p.kernel === a.part || p.label.toLowerCase() === String(a.part).toLowerCase());
       if (part === undefined) throw new Refused(`${t.name} has no part ${a.part}. It has ${studio.parts.map((p) => p.label).join(', ')}.`);
-      await insertParts(t.id, part?.body ?? null);
-      return say({ added: selectedInstances(), ...showAssembly() });
+      return assemblyChange(async () => {
+        await insertParts(t.id, part?.body ?? null);
+        return { added: selectedInstances() };
+      });
     }
     case 'instance_edit': {
       needs('assembly');
       const i = findInstance(a.instance);
       const { name, fixed, hidden, position } = a;
       if (position && !(Array.isArray(position) && position.length === 3 && position.every(Number.isFinite))) throw new Refused('A position is [x, y, z] in mm.');
-      editInstance(i.id, { name, fixed, hidden, position });
-      return say(showAssembly());
+      return assemblyChange(() => editInstance(i.id, { name, fixed, hidden, position }));
     }
-    case 'instance_delete': needs('assembly'); deleteInstances([findInstance(a.instance).id]); return say(showAssembly());
+    case 'instance_delete': needs('assembly'); return assemblyChange(() => deleteInstances([findInstance(a.instance).id]));
     case 'connectors_list': {
       needs('assembly');
       if (a.face !== undefined) return say(spotsOn(a.instance, a.face).spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how, ...(s.circles ? { circle_radii: s.circles.map((x) => r3([x])[0]) } : {}) })));
       return say(facesOf(a.instance).part.faces.filter(Boolean).map((f) => ({ face: f.key, surface: f.surface, center: r3(f.center), normal: r3(f.normal), ...(f.radius ? { radius: r3([f.radius])[0] } : {}) })));
     }
-    case 'mate_set': needs('assembly'); return say(setMate(a));
-    case 'relation_set': needs('assembly'); return say(coupleMates(a));
+    case 'mate_set': needs('assembly'); return assemblyChange(() => setMate(a));
+    case 'relation_set': needs('assembly'); return assemblyChange(() => coupleMates(a));
     case 'mate_delete': {
       needs('assembly');
       if (![...asm().mates, ...(asm().groups ?? []), ...(asm().relations ?? [])].some((m) => m.id === a.id)) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
-      deleteMate(a.id);
-      return say(showAssembly());
+      return assemblyChange(() => deleteMate(a.id));
     }
     case 'group_add': {
       needs('assembly');
       const ids = [...new Set((a.instances as string[]).map((i) => findInstance(i).id))];
       if (ids.length < 2) throw new Refused('A group needs two instances or more.');
-      return say({ group: groupInstances(ids, a.name), ...showAssembly() });
+      // What the person has selected stays as it is.
+      return assemblyChange(() => ({ group: groupInstances(ids, a.name, false) }));
     }
-    case 'joints_set': needs('assembly'); return say(moveJoints(a.joints));
+    case 'joints_set': needs('assembly'); return assemblyChange(() => moveJoints(a.joints));
     case 'position_save': {
       needs('assembly');
-      const name = String(a.name ?? '').trim();
-      if (!name) throw new Refused('A position needs a name.');
-      savePosition(name);
-      return say({ positions: asm().positions!.map((p) => p.name) });
+      await keepPosition(a);
+      const p = asm().positions!.find((x) => x.name === String(a.name).trim())!;
+      return say({ position: p.id, kept: showPosition(p), positions: asm().positions!.map((p) => p.name) });
     }
     case 'position_go': {
       needs('assembly');
-      const p = asm().positions?.find((x) => x.name === a.name || x.id === a.name);
-      if (!p) throw new Refused(`There's no position ${a.name}. There ${asm().positions?.length ? `are ${asm().positions!.map((x) => x.name).join(', ')}` : 'are none yet'}.`);
-      await goTo(p.id);
-      return say(showAssembly());
+      return assemblyChange(() => goTo(findPosition(a.name).id));
+    }
+    case 'position_delete': {
+      needs('assembly');
+      return assemblyChange(() => deleteExtra('position', findPosition(a.name).id));
+    }
+    case 'pattern_set': needs('assembly'); return assemblyChange(() => addPattern(a));
+    case 'replicate_set': needs('assembly'); return assemblyChange(() => addReplicate(a));
+    case 'pattern_delete': {
+      needs('assembly');
+      const kind = asm().patterns?.some((p) => p.id === a.id || p.name === a.id) ? 'pattern' : 'replicate';
+      const x = (kind === 'pattern' ? asm().patterns : asm().replicates)?.find((p) => p.id === a.id || p.name === a.id);
+      if (!x) throw new Refused(`There's no pattern or replicate ${a.id}. assembly_show lists them.`);
+      return assemblyChange(() => deleteExtra(kind, x.id));
     }
     case 'explode_set': {
       needs('assembly');
@@ -570,6 +804,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'assembly_check': {
       needs('assembly');
+      if (['joint', 'along', 'from', 'to', 'steps'].some((k) => a[k] !== undefined)) return say(await checkWay(a));
       // One the person started may be of how the parts stood before.
       const why = (await checkInterference()) ?? (clashesStale() ? await checkInterference() : null) ?? (await readPartsList());
       if (why) throw new Refused(why);

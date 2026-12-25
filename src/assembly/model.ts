@@ -15,6 +15,9 @@ export interface ConnectorRef {
   frame: Frame;
 }
 
+/** What a joint can be set to: how far it's turned, in degrees, and how far along it is, in mm. */
+export interface JointValue { turn?: number; travel?: number }
+
 export interface InstanceData {
   id: string;
   tab: string;
@@ -41,6 +44,11 @@ export interface MateData {
   quarter: number;
   offset?: Offset;
   limits?: Limits;
+  /**
+   * Which of those were typed as expressions of the shared variables, by where they are: `offset.z`, or `limits.travel.0`
+   * for the least travel. The number beside it is what it came to last.
+   */
+  typed?: Record<string, string>;
   suppressed: boolean;
   /** How far it's turned, in degrees and counting whole turns, while a relation needs that told apart. */
   turned?: number;
@@ -65,6 +73,10 @@ export interface RelationData {
   reverse: boolean;
   /** Where the second is with the first at zero, in degrees or mm. It's taken from where they are when they're coupled. */
   phase?: number;
+  /** Which of its numbers were typed as expressions, by `teeth.0`, `teeth.1`, `ratio`, `radius` or `perTurn`. */
+  typed?: Record<string, string>;
+  /** A shared variable has changed how fast the second goes, and its parts haven't been put where that has them yet. */
+  loose?: boolean;
   suppressed: boolean;
 }
 
@@ -96,8 +108,19 @@ export interface ReplicateData { id: string; name: string; of: string[]; target:
 /** An exploded view: steps that move instances by a shift, one after another, only for showing. */
 export interface ExplodeData { id: string; name: string; steps: { instances: string[]; shift: [number, number, number] }[] }
 
-/** A named position: where each instance was, to take them all back there, as far as the mates let them go. */
-export interface PositionData { id: string; name: string; poses: Record<string, Pose> }
+/**
+ * A named position: where each instance was, to take them all back there, as far as the mates let them go. Ones saved since
+ * 2026-12-25 also have each joint's value, by its mate's id, which of them were at a limit, 0 for the least and 1 for the
+ * most, and under `typed`, as `m4.travel`, those given as expressions of the shared variables.
+ */
+export interface PositionData {
+  id: string;
+  name: string;
+  poses: Record<string, Pose>;
+  joints?: Record<string, JointValue>;
+  ends?: Record<string, { turn?: 0 | 1; travel?: 0 | 1 }>;
+  typed?: Record<string, string>;
+}
 
 export interface AssemblyData {
   format: 'schmishape-assembly';

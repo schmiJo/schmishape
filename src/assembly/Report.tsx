@@ -1,7 +1,12 @@
-import { createEffect, For, on, Show } from 'solid-js';
+import { createEffect, createSignal, For, on, Show } from 'solid-js';
 import { fmtNum } from '../features/words';
 import { Icon } from '../ui/icons';
-import { asm, selectInstances } from './store';
+import type { JointValue } from './model';
+import { MATE_LIMITS } from './solver';
+import { asm, jointValues, mateFailures, keepPoses, posesNow, selectInstances } from './store';
+import { checkTravel, jointWay, positionWay, stopTravel, travel, travelling, travelStale, type Way } from './travel';
+import { NumberField } from './ui';
+import { toast } from '../store/ui';
 import { checkInterference, clashes, clashesStale, partsRows, readPartsList, report, reportBusy, savePartsCsv, setReport, unchecked } from './report';
 
 const grams = (g: number) => (g >= 1000 ? `${fmtNum(g / 1000)} kg` : `${fmtNum(g)} g`);
@@ -77,7 +82,127 @@ function Interference() {
         </Show>
         <button class="btn" data-testid="check-again" onClick={() => void checkInterference()}>{clashes() ? 'Check again' : 'Check'}</button>
       </Show>
+      <TravelCheck />
     </div>
+  );
+}
+
+const unitOf = (key: string) => (key === 'turn' ? '°' : ' mm');
+/** Where on the way something was found: the joints' values there. */
+function placeWords(way: Way, place: number) {
+  const joints = Object.entries(way.places[place].joints);
+  const said = joints.slice(0, 2).flatMap(([id, v]) => Object.entries(v).map(([k, x]) => `${joints.length > 1 ? `${asm().mates.find((m) => m.id === id)?.name ?? id} ` : ''}${fmtNum(x)}${unitOf(k)}`));
+  return said.length ? `at ${said.join(', ')}${joints.length > 2 ? ', …' : ''}` : `place ${place + 1} of ${way.places.length}`;
+}
+
+/** The same check along the way of a joint, or between two named positions. */
+function TravelCheck() {
+  /** What moves: a mate's id and which way, or the positions. */
+  const joints = () => asm().mates.filter((m) => !m.suppressed && !mateFailures().has(m.id)).flatMap((m) => (MATE_LIMITS[m.type] ?? []).map((key) => ({ id: `${m.id}.${key}`, mate: m, key, name: MATE_LIMITS[m.type]!.length > 1 ? `${m.name}, ${key}` : m.name })));
+  const positions = () => asm().positions ?? [];
+  const [picked, setPicked] = createSignal<string | null>(null);
+  const what = () => { const p = picked(); return p === 'positions' && positions().length > 1 ? p : (joints().find((j) => j.id === p) ?? joints()[0])?.id ?? (positions().length > 1 ? 'positions' : null); };
+  const joint = () => joints().find((j) => j.id === what());
+  const [ends, setEnds] = createSignal<[number | null, number | null]>([null, null]);
+  const [between, setBetween] = createSignal<[string | null, string | null]>([null, null]);
+  const [places, setPlaces] = createSignal(25);
+  /** From limit to limit, or where there's none, a whole turn or 10 mm from where it is. */
+  const end = (n: 0 | 1): number => {
+    const j = joint();
+    if (!j) return 0;
+    const typed = ends()[n], range = j.mate.limits?.[j.key] ?? [null, null];
+    const now = Math.round((jointValues().get(j.mate.id)?.[j.key as keyof JointValue] ?? 0) * 1000) / 1000, span = j.key === 'turn' ? 360 : 10;
+    return typed ?? range[n] ?? (n ? (range[0] ?? now) + span : range[1] !== null ? range[1] - span : now);
+  };
+  const position = (n: 0 | 1) => positions().find((p) => p.id === between()[n]) ?? positions()[n];
+  const setOne = <T,>(pair: [T, T], n: 0 | 1, v: T): [T, T] => (n ? [pair[0], v] : [v, pair[1]]);
+  const check = async () => {
+    const j = joint();
+    const way = j ? await jointWay(j.mate, j.key, end(0), end(1), places()) : await positionWay(position(0), position(1), places());
+    const why = typeof way === 'string' ? way : await checkTravel(way);
+    if (why) toast(why, 'error');
+  };
+  /** Takes the parts to a place on the way, as a change that can be undone, and selects the pair. */
+  const show = (instances: string[], place: number) => {
+    const t = travel();
+    if (!t) return;
+    if (!travelStale()) keepPoses(posesNow(), t.way.places[place].poses);
+    selectInstances([...new Set(instances)]);
+  };
+  return (
+    <Show when={what()}>
+      <section class="travel" aria-label="Over a travel" data-testid="travel">
+        <h3>Over a travel</h3>
+        <label class="field">
+          <span class="field-label">Move</span>
+          <select class="select" data-testid="travel-what" value={what()!} onChange={(e) => { setPicked(e.currentTarget.value); setEnds([null, null]); }}>
+            <For each={joints()}>{(j) => <option value={j.id} selected={j.id === what()}>{j.name}</option>}</For>
+            <Show when={positions().length > 1}><option value="positions" selected={what() === 'positions'}>Between two positions</option></Show>
+          </select>
+        </label>
+        <Show
+          when={joint()}
+          fallback={
+            <For each={[0, 1] as const}>
+              {(n) => (
+                <label class="field">
+                  <span class="field-label">{n ? 'To' : 'From'}</span>
+                  <select class="select" data-testid={`travel-position-${n}`} value={position(n)?.id} onChange={(e) => setBetween(setOne(between(), n, e.currentTarget.value))}>
+                    <For each={positions()}>{(p) => <option value={p.id} selected={p.id === position(n)?.id}>{p.name}</option>}</For>
+                  </select>
+                </label>
+              )}
+            </For>
+          }
+        >
+          {(j) => <For each={[0, 1] as const}>{(n) => <NumberField label={n ? 'To' : 'From'} value={end(n)} unit={j().key === 'turn' ? '°' : 'mm'} testid={`travel-${n ? 'to' : 'from'}`} set={(v) => setEnds(setOne(ends(), n, v))} />}</For>}
+        </Show>
+        <NumberField label="Places" value={places()} testid="travel-places" set={(v) => setPlaces(Math.max(2, Math.min(200, Math.round(v))))} />
+        <Show when={travelling() === null} fallback={<div class="travel-run"><progress max="1" value={travelling()!} aria-label="How far the check has got" /><button class="btn" data-testid="travel-stop" onClick={stopTravel}>Stop</button></div>}>
+          <button class="btn" data-testid="travel-check" onClick={() => void check()}>Check the travel</button>
+        </Show>
+        <Show when={travelling() === null && travel()}>
+          {(t) => (
+            <div data-testid="travel-found">
+              <p class="report-note">{t().way.what}, {t().checked < t().way.places.length ? `stopped after ${t().checked} of ${t().way.places.length} places` : `${t().checked} places`}.</p>
+              <Show when={t().unsure.length}><p class="report-warn" role="status">{t().unsure.length === 1 ? 'One pair' : `${t().unsure.length} pairs`} couldn’t be checked everywhere, so {t().unsure.length === 1 ? 'it' : 'they'} may run into each other.</p></Show>
+              <Show when={t().clashes.length || t().unsure.length} fallback={<p class="report-note" data-testid="travel-clear">{t().checked ? 'No parts run into each other at the places checked.' : 'Nothing was checked.'}</p>}>
+                <table class="report-table" data-testid="travel-clashes">
+                  <thead><tr><th scope="col">Parts</th><th scope="col">Worst</th></tr></thead>
+                  <tbody>
+                    <For each={[...t().clashes, ...t().unsure]}>
+                      {(x) => (
+                        <tr>
+                          <td><button class="report-pair" data-tip="Take the parts there. Ctrl Z brings them back." onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
+                          <td data-tip={'why' in x ? x.why : `At ${x.places} of the places`}>{'why' in x ? 'Not checked' : `${fmtNum(x.volume)} mm³`}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </Show>
+              <Show when={t().closest.length}>
+                <table class="report-table" data-testid="travel-gaps">
+                  <thead><tr><th scope="col">Closest otherwise</th><th scope="col">Gap</th></tr></thead>
+                  <tbody>
+                    <For each={t().closest}>
+                      {(x) => (
+                        <tr>
+                          <td><button class="report-pair" data-tip="Take the parts there. Ctrl Z brings them back." onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
+                          <td data-tip="Measured on the parts as they’re drawn, which is off by up to this much on round faces.">{x.gap + x.offBy < 1e-3 ? 'Touching' : <>{x.gap.toFixed(3)} mm<Show when={x.offBy >= 5e-4}><br />± {x.offBy.toFixed(3)}</Show></>}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </Show>
+              <Show when={travelStale()}><p class="report-note">The assembly has changed since this was checked.</p></Show>
+            </div>
+          )}
+        </Show>
+        <p class="report-note">Parts that keep still against each other aren’t in it. Nothing on show moves.</p>
+      </section>
+    </Show>
   );
 }
 
