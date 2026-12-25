@@ -29,6 +29,9 @@
 .drawing-marks rect, .drawing-marks line { fill: none; vector-effect: non-scaling-stroke; }
 .drawing-marks .around { stroke: #9ea5ab; stroke-dasharray: 3 3; }
 .drawing-marks .moving, .drawing-marks .snap { stroke: var(--icon-accent); stroke-width: 1.5; }
+/* A dimension's point that stays where it is, whatever the model does. */
+.drawing-marks .fixed { stroke: var(--icon-accent); }
+.drawing-row.loose > .icon svg { stroke: var(--icon-accent); }
 .drawing-marks .lined { stroke: var(--icon-accent); stroke-dasharray: 6 4; }
 .drawing-pick.on, .drawing-pick.on:hover:not(:disabled) { background: #fff7e6; box-shadow: inset 0 0 0 1px #c77f0a; }
 .drawing-break { padding-left: 26px; }

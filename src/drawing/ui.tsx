@@ -8,6 +8,7 @@ import { Icon } from '../ui/icons';
 import { covered } from '../ui/layout';
 import { dot, scale, sub, type V3 } from '../viewport/math';
 import { across, breakAxis, segmentAt, sheetLines, snapTo, toModel, toSheet, viewAt, viewFrame, type PlacedView, type V2 } from './place';
+import { wrongDimension, wrongView } from './form';
 import {
   addAuxiliary, addBreak, addDetail, addDimension, addSection, addView, changeDrawing, cornerAt, drawingBusy, drawingData, drawingError, drawingForm,
   exactPlaces, exportDrawing, nextLetter, placeView, removeBreak, removeItem, rendered, SCALES, setDrawingForm, SHEETS, showsHidden, sketchPoints,
@@ -25,9 +26,13 @@ const VIEW_ICONS: Partial<Record<DrawingView['type'], string>> = { section: 'sec
 const neat = (x: number) => String(Number(x.toFixed(4)));
 
 function viewLabel(v: DrawingView) {
+  if (unread(v)) return `${VIEW_NAMES[v.type] ?? 'View'}, can't be read`;
   if (v.type === 'detail' || v.type === 'auxiliary') return `${VIEW_NAMES[v.type]} ${v.letter ?? ''}`;
   return v.type === 'section' ? `Section ${v.letter ?? ''}-${v.letter ?? ''}` : VIEW_NAMES[v.type];
 }
+
+/** Whether a view or a dimension, from an old file, holds something it can't. It's listed, to be deleted. */
+const unread = (v: DrawingView) => !!wrongView(v, drawingData()?.drawing.views ?? []);
 
 /** What a break leaves out, by the model's axis that goes that way across the view. */
 function breakLabel(v: DrawingView, b: ViewBreak) {
@@ -45,6 +50,7 @@ function spotLabel(s: Spot | undefined): string {
 }
 
 function dimLabel(d: DrawingDim) {
+  if (wrongDimension(d, drawingData()?.drawing.views ?? [])) return `${typeof d.type === 'string' && d.type ? d.type[0].toUpperCase() + d.type.slice(1) : 'Dimension'}, can't be read`;
   const view = drawingData()?.drawing.views.find((v) => v.id === d.view);
   const where = view ? ` · ${viewLabel(view)}` : '';
   if (d.type === 'distance') return `Distance ${spotLabel(d.a)} to ${spotLabel(d.b)}${where}`;
@@ -59,6 +65,8 @@ function noteText(n: string) {
   const m = /^(view|dimension) (\d+): (.*)$/s.exec(n), d = drawingData()?.drawing;
   if (!m || !d) return n;
   const v = d.views.find((x) => x.id === Number(m[2])), x = d.dimensions.find((y) => y.id === Number(m[2]));
+  // What's wrong inside one that can't be read is for Claude and its tools. Here it can only go.
+  if (/^it can't be read/.test(m[3]) && (v || x)) return `${v ? viewLabel(v) : dimLabel(x!)}. Delete it from the list.`;
   return v ? `${viewLabel(v)}: ${m[3]}` : x ? `${dimLabel(x)}: ${m[3]}` : n;
 }
 
@@ -72,12 +80,14 @@ export function DrawingPanels() {
     () => { const s = d()?.source; return s && tabById(s.tab)?.kind === 'part-studio' ? { tab: s.tab, text: tabDocumentText(s.tab) } : null; },
     (k) => loadStudio(k.tab, k.text),
   );
-  const setSource = (tab: string, body: string | null) => void changeDrawing((x) => {
-    x.source = { tab, body };
-  }, true).then(async () => {
-    const part = await sourceName({ tab, body });
-    void changeDrawing((x) => { x.drawing.title.part = part; }, true);
-  });
+  const setSource = async (tab: string, body: string | null) => {
+    // The title block names the part by itself. A drawing made before it did has the name written in it.
+    const old = await sourceName(d()!.source);
+    void changeDrawing((x) => {
+      x.source = { tab, body };
+      if (x.drawing.title.part === old) delete x.drawing.title.part;
+    }, true);
+  };
   const rowMenu = (e: MouseEvent, id: number) => {
     e.preventDefault();
     const placed = d()?.drawing.views.find((v) => v.id === id)?.at;
@@ -92,7 +102,7 @@ export function DrawingPanels() {
             <div class="drawing-fields">
               <label class="drawing-field">
                 <span>Source</span>
-                <select class="select" data-testid="drawing-source" value={data().source.tab} onChange={(e) => setSource(e.currentTarget.value, null)}>
+                <select class="select" data-testid="drawing-source" value={data().source.tab} onChange={(e) => void setSource(e.currentTarget.value, null)}>
                   <Show when={!tabById(data().source.tab)}><option value={data().source.tab} selected>(deleted tab)</option></Show>
                   <For each={sources()}>{(t) => <option value={t.id} selected={t.id === data().source.tab}>{t.name}</option>}</For>
                 </select>
@@ -100,7 +110,7 @@ export function DrawingPanels() {
               <Show when={tabById(data().source.tab)?.kind === 'part-studio'}>
                 <label class="drawing-field">
                   <span>Part</span>
-                  <select class="select" data-testid="drawing-part" value={data().source.body ?? ''} onChange={(e) => setSource(data().source.tab, e.currentTarget.value || null)}>
+                  <select class="select" data-testid="drawing-part" value={data().source.body ?? ''} onChange={(e) => void setSource(data().source.tab, e.currentTarget.value || null)}>
                     <option value="" selected={!data().source.body}>All parts</option>
                     <For each={parts()?.parts ?? []}>{(p) => <option value={p.body} selected={p.body === data().source.body}>{p.label}</option>}</For>
                   </select>
@@ -148,7 +158,7 @@ export function DrawingPanels() {
                         </Show>
                         <button class="row-more" aria-label={`Delete ${viewLabel(v)}`} data-tip="Delete" onClick={() => removeItem(v.id)}><Icon name="minus" size={13} /></button>
                       </div>
-                      <For each={v.breaks ?? []}>
+                      <For each={unread(v) ? [] : v.breaks ?? []}>
                         {(b, i) => (
                           <div class="feature-row drawing-row drawing-break" data-break={`${v.id}.${i()}`}>
                             <Icon name="break-view" />
@@ -171,10 +181,11 @@ export function DrawingPanels() {
                 {(m) => {
                   // A corner is called by where it is, which is known once the parts are read.
                   const label = () => (parts(), dimLabel(m));
+                  const why = () => rendered()?.dims.get(m.id)?.why;
                   return (
-                    <div class="feature-row drawing-row" data-dimension={m.id} onContextMenu={(e) => rowMenu(e, m.id)}>
-                      <Icon name="dimension" />
-                      <span class="feature-name" data-tip={label()}>{m.text ? m.text.replace('<>', '…') : label()}</span>
+                    <div class="feature-row drawing-row" classList={{ loose: !!why() }} data-dimension={m.id} onContextMenu={(e) => rowMenu(e, m.id)}>
+                      <Icon name={why() ? 'warn' : 'dimension'} />
+                      <span class="feature-name" data-tip={why() ? `${label()}: ${why()}` : label()}>{m.text ? m.text.replace('<>', '…') : label()}</span>
                       <button class="row-more" aria-label="Delete dimension" data-tip="Delete" onClick={() => removeItem(m.id)}><Icon name="minus" size={13} /></button>
                     </div>
                   );
@@ -193,7 +204,7 @@ export function DrawingPanels() {
                   {(k) => (
                     <label class="drawing-field">
                       <span>{TITLE_LABELS[k]}</span>
-                      <input class="drawing-input" data-title-field={k} value={data().drawing.title[k] ?? ''} onKeyDown={(e) => { keep(e); if (e.key === 'Enter') e.currentTarget.blur(); }} onChange={(e) => { const v = e.currentTarget.value.trim(); void changeDrawing((x) => { if (v) x.drawing.title[k] = v; else delete x.drawing.title[k]; }); }} />
+                      <input class="drawing-input" data-title-field={k} placeholder={rendered()?.filled[k]} value={data().drawing.title[k] ?? ''} onKeyDown={(e) => { keep(e); if (e.key === 'Enter') e.currentTarget.blur(); }} onChange={(e) => { const v = e.currentTarget.value.trim(); void changeDrawing((x) => { if (v) x.drawing.title[k] = v; else delete x.drawing.title[k]; }); }} />
                     </label>
                   )}
                 </For>
@@ -333,6 +344,11 @@ export function DrawingSheet() {
     }
     return best;
   };
+  /** The places on the sheet of points that don't follow the model. */
+  const fixed = createMemo(() => (drawingData()?.drawing.dimensions ?? []).flatMap((d) => {
+    const v = placed().find((x) => x.id === d.view), s = rendered()?.dims.get(d.id);
+    return v && s?.at && !s.off ? s.at.map((p) => toSheet(v, p)) : [];
+  }));
   const [hover, setHover] = createSignal<{ view: PlacedView; mark?: V2; line?: [V2, V2] } | null>(null);
   const [moving, setMoving] = createSignal<{ view: PlacedView; at: V2; lined: [boolean, boolean] } | null>(null);
   createEffect(() => { rendered(); picking(); setHover(null); });
@@ -431,6 +447,7 @@ export function DrawingSheet() {
               style={style(r())}
             />
             <svg class="drawing-marks" viewBox={`0 0 ${r().width} ${r().height}`} style={style(r())} aria-hidden="true">
+              <For each={fixed()}>{([x, y]) => <rect class="fixed" data-testid="drawing-fixed" x={x - 3 / zoom()} y={r().height - y - 3 / zoom()} width={6 / zoom()} height={6 / zoom()} />}</For>
               <Show when={!moving() && hover()}>
                 {(h) => (
                   <>
@@ -765,7 +782,7 @@ function SpotField(props: { label: string; value: Spot | null; set: (s: Spot | n
 
 const DIMENSIONS = ['distance', 'diameter', 'radius', 'angle', 'chamfer', 'ordinate'] as const;
 const DIMENSION_HINTS: Record<DrawingDim['type'], string> = {
-  distance: 'Sketch points and picked corners follow the model as it changes.',
+  distance: 'Sketch points and corners follow the model as it changes. A point on anything else is fixed, and marked.',
   diameter: 'The circle seen face on in that view nearest the point, such as a hole\'s sketch point.',
   radius: 'The circle seen face on in that view nearest the point, such as a hole\'s sketch point.',
   angle: 'The angle between two edges, as the view shows them.',

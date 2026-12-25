@@ -9,6 +9,7 @@ import { storage } from '../store/doc';
 import { activeTabId, drawingHooks, lastStudioTab, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
 import { add, scale, type V3 } from '../viewport/math';
+import { layOut, measuresSame, modelOf, movedCircles, readNumbers, tieDimension, type DimState, type Model } from './follow';
 import type { PlacedView, V2 } from './place';
 
 /**
@@ -56,6 +57,8 @@ export interface DrawingDim {
   along?: 'horizontal' | 'vertical' | 'aligned';
   offset?: number;
   text?: string;
+  /** For what isn't tied to the model, what each point was on when it was made, and the number a circle had. The app's own. */
+  made?: { was?: Record<string, string>; size?: string };
 }
 export const TITLE_FIELDS = ['title', 'number', 'part', 'material', 'author', 'date', 'company', 'revision'] as const;
 export type TitleField = (typeof TITLE_FIELDS)[number];
@@ -97,7 +100,16 @@ export function parseDrawing(text: string | null): DrawingData | null {
   if (!text) return null;
   try {
     const v = JSON.parse(text);
-    if (v?.format === 'schmishape-drawing' && v.source && v.drawing && Array.isArray(v.drawing.views)) return v;
+    if (v?.format === 'schmishape-drawing' && v.source && v.drawing && Array.isArray(v.drawing.views)) {
+      // What isn't even a view or a dimension goes, and the rest gets a number, so that a wrong one can be deleted.
+      const d = v.drawing;
+      for (const k of ['views', 'dimensions']) d[k] = (Array.isArray(d[k]) ? d[k] : []).filter((x: unknown) => x && typeof x === 'object' && !Array.isArray(x));
+      const taken = new Set<unknown>(), all = [...d.views, ...d.dimensions];
+      let next = 1 + Math.max(0, ...all.map((x: any) => (Number.isInteger(x.id) ? x.id : 0)));
+      for (const x of all) { if (!Number.isInteger(x.id) || x.id < 1 || taken.has(x.id)) x.id = next++; taken.add(x.id); }
+      if (!d.title || typeof d.title !== 'object') d.title = {};
+      return v;
+    }
   } catch {
     /* It can't be read, so it's as if there were none. */
   }
@@ -105,7 +117,7 @@ export function parseDrawing(text: string | null): DrawingData | null {
 }
 
 export const [drawingData, setDrawingData] = createSignal<DrawingData | null>(null);
-export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; views: PlacedView[] }
+export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; views: PlacedView[]; dims: Map<number, DimState>; filled: KernelDrawing['title'] }
 export const [rendered, setRendered] = createSignal<Rendered | null>(null);
 export const [drawingError, setDrawingError] = createSignal<string | null>(null);
 export const [drawingBusy, setDrawingBusy] = createSignal(false);
@@ -136,25 +148,49 @@ export async function sourceName(s: DrawingSource) {
 }
 
 /** The kernel's arguments for drawing this: a Part Studio's whole text, or an assembly's parts where they are now. */
-async function argsFor(d: DrawingData): Promise<object> {
+async function argsFor(d: DrawingData, drawing: object): Promise<object> {
   const t = tabById(d.source.tab);
   if (!t) throw new Error('The tab this drawing shows has been deleted. Pick what to draw under Source.');
   if (t.kind === 'part-studio') {
     const text = tabDocumentText(t.id);
     if (!text) throw new Error(`${t.name} has nothing in it to draw yet.`);
-    return { drawing: d.drawing, doc: await wholeText(text), ...(d.source.body ? { body: d.source.body } : {}) };
+    return { drawing, doc: await wholeText(text), ...(d.source.body ? { body: d.source.body } : {}) };
   }
   if (t.kind === 'assembly') {
     const a = parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
     const placed = await placedParts(a);
     const parts = placed.uses.map((u) => ({ doc: placed.docs[placed.parts[u.part].doc], body: placed.parts[u.part].body, at: u.at }));
     if (!parts.length) throw new Error(`${t.name} has no parts shown to draw yet.`);
-    return { drawing: d.drawing, parts };
+    return { drawing, parts };
   }
   throw new Error(`${t.name} can't be drawn.`);
 }
 
+/** The parts a drawing's dimensions are tied to, which are only read if it has any. */
+const modelFor = (d: DrawingData): Promise<Model | null> => (d.drawing.dimensions.length ? modelOf(d.source).catch(() => null) : Promise.resolve(null));
+
+/** The names and materials a studio's parts were given, as its file keeps them. */
+function looksOf(text: string | null): Record<string, { name?: string; material?: string }> {
+  try { return JSON.parse(text ?? '').app?.parts ?? {}; } catch { return {}; }
+}
+
+/** What the title block says where it's left empty: what the part is called and made of. */
+async function titleFill(d: DrawingData): Promise<KernelDrawing['title']> {
+  const { part, material } = d.drawing.title, t = tabById(d.source.tab), text = t?.kind === 'part-studio' ? tabDocumentText(t.id) : null;
+  const out: KernelDrawing['title'] = part ? {} : { part: await sourceName(d.source) };
+  const looks = looksOf(text);
+  if (!t || (part && material) || !Object.values(looks).some((p) => p?.name || p?.material)) return out;
+  const parts = (await loadStudio(t.id, text)).parts.filter((p) => !d.source.body || p.body === d.source.body);
+  // The only part of a studio goes by its own name, if it was given one.
+  if (!part && !d.source.body && parts.length === 1 && looks[parts[0].kernel]?.name) out.part = parts[0].label;
+  // Several parts share the block, so it only says what they're all made of.
+  if (!material && parts[0]?.material && parts.every((p) => p.material === parts[0].material)) out.material = parts[0].material;
+  return out;
+}
+
 let generation = 0;
+/** The dimensions the sheet on show marks as measuring another circle, for its files to say the same. */
+let lastMoved = new Map<number, string>();
 /** Lays the drawing out again, from its source as it is now. */
 export async function redraw() {
   const d = drawingData();
@@ -162,12 +198,32 @@ export async function redraw() {
   const mine = ++generation;
   setDrawingBusy(true);
   try {
-    const r = await engine.drawing({ ...(await argsFor(d)), format: 'svg' });
+    const model = await modelFor(d), filled = await titleFill(d);
+    let moved = new Map<number, string>();
+    const draw = async () => {
+      const laid = layOut(d.drawing, model, filled, moved, true);
+      return { laid, r: await engine.drawing({ ...(await argsFor(d, laid.drawing)), format: 'svg' }) };
+    };
+    let { laid, r } = await draw();
     if (mine !== generation) return;
     if (!r.ok) throw new Error(r.error);
+    let svg = readNumbers(r.data, laid);
+    // Only the sheet says which circle a dimension found. One that's another than it was is written again, with a mark.
+    moved = movedCircles(d.drawing, laid);
+    if (moved.size) {
+      ({ laid, r } = await draw());
+      if (mine !== generation) return;
+      if (!r.ok) throw new Error(r.error);
+      svg = readNumbers(r.data, laid);
+    }
+    for (const n of r.notes) {
+      const [, id, why] = /^dimension (\d+): (.*)/s.exec(n) ?? [], s = laid.states.get(Number(id));
+      if (s) Object.assign(s, { off: true, why });
+    }
     const old = rendered();
     if (old) URL.revokeObjectURL(old.url);
-    setRendered({ url: URL.createObjectURL(new Blob([r.data], { type: 'image/svg+xml' })), svg: r.data, scale: r.scale, width: r.width, height: r.height, notes: r.notes.map((n) => n.replaceAll('invalid input: ', '')), views: r.views ?? [] });
+    setRendered({ url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })), svg, scale: r.scale, width: r.width, height: r.height, notes: [...laid.notes, ...r.notes.map((n) => n.replaceAll('invalid input: ', ''))], views: r.views ?? [], dims: laid.states, filled });
+    lastMoved = moved;
     setDrawingError(null);
   } catch (e) {
     if (mine !== generation) return;
@@ -188,7 +244,7 @@ async function enterDrawing(tab: string) {
   let d = parseDrawing(storage.get(drawingKey(tab)));
   if (!d) {
     const source = defaultSource();
-    d = { format: 'schmishape-drawing', version: 1, source, drawing: { ...standardDrawing(), title: { title: tabById(tab)?.name ?? '', part: await sourceName(source) } } };
+    d = { format: 'schmishape-drawing', version: 1, source, drawing: { ...standardDrawing(), title: { title: tabById(tab)?.name ?? '' } } };
   }
   setDrawingData(d);
   setRendered(null);
@@ -227,13 +283,6 @@ drawingHooks.create = (tab, source) => {
   const name = tabById(source.tab)?.name ?? '';
   const d: DrawingData = { format: 'schmishape-drawing', version: 1, source, drawing: { ...standardDrawing(), title: { title: name } } };
   storage.set(drawingKey(tab), JSON.stringify(d));
-  void sourceName(source).then((part) => {
-    const kept = parseDrawing(storage.get(drawingKey(tab)));
-    if (!kept || kept.drawing.title.part) return;
-    kept.drawing.title.part = part;
-    storage.set(drawingKey(tab), JSON.stringify(kept));
-    if (here === tab) setDrawingData(kept);
-  });
 };
 
 /**
@@ -258,6 +307,11 @@ export async function changeDrawing(fn: (d: DrawingData) => void, keepIfFails = 
     await redraw();
     failed(why);
     return false;
+  }
+  // A circle found by a point is known by its number, which the sheet has only just said.
+  const sizes = rendered()?.dims;
+  if (next.drawing.dimensions.some((x) => x.made && !x.made.was && x.made.size === undefined && sizes?.get(x.id)?.size)) {
+    setDrawingData({ ...next, drawing: { ...next.drawing, dimensions: next.drawing.dimensions.map((x) => (x.made && !x.made.was && x.made.size === undefined ? { ...x, made: { size: sizes?.get(x.id)?.size } } : x)) } });
   }
   const s = stack();
   s.undo.push(before);
@@ -346,11 +400,42 @@ export function showsHidden(v: DrawingView, views: DrawingView[], deep = 0): boo
   return !of || deep > views.length || showsHidden(of, views, deep + 1);
 }
 
-/** Adds a dimension. One the kernel can't place, as when its point isn't in the view, is refused with its reason. */
-export function addDimension(dim: Omit<DrawingDim, 'id'>) {
-  let id = 0;
-  return changeDrawing((d) => { id = nextId(d); d.drawing.dimensions.push({ ...dim, id }); }, false, undefined,
-    (notes) => notes.find((n) => n.startsWith(`dimension ${id}: `))?.replace(/^dimension \d+: /, 'That dimension can\'t be drawn: '));
+/** Why one of these dimensions isn't drawn, as the notes say it. */
+export const dimensionLeftOff = (notes: string[], ids: number[]) => notes.find((n) => { const m = /^dimension (\d+): /.exec(n); return !!m && ids.includes(Number(m[1])); });
+
+/**
+ * Adds a dimension, tied to what its points are on. One the kernel can't place, as when its point isn't in the view, or
+ * whose point is nowhere near the model, is refused with the reason.
+ */
+export async function addDimension(dim: Omit<DrawingDim, 'id'>) {
+  const now = drawingData();
+  if (!now) return;
+  let id = 0, tied: DrawingDim;
+  try {
+    tied = tieDimension({ ...dim, id }, now.drawing.views, await modelOf(now.source).catch(() => null));
+  } catch (e) {
+    toast(`That dimension can't be drawn: ${(e as Error).message.replace(/^\.\S+: /, '')}.`, 'error');
+    return false;
+  }
+  if (drawingData()?.source !== now.source && JSON.stringify(drawingData()?.source) !== JSON.stringify(now.source)) return;
+  return changeDrawing((d) => { id = nextId(d); d.drawing.dimensions.push({ ...tied, id }); }, false, undefined,
+    (notes) => dimensionLeftOff(notes, [id])?.replace(/^dimension \d+: /, 'That dimension can\'t be drawn: '));
+}
+
+/**
+ * The dimensions an edit gives, each tied to what its points are on, but for one that's there already and measures the same:
+ * that keeps what it was tied to. Throws, starting with the field, if one is nowhere near the model.
+ */
+export async function tieDimensions(dims: DrawingDim[], views: DrawingView[]): Promise<{ dims: DrawingDim[]; made: number[] }> {
+  const now = drawingData()!, made: number[] = [];
+  const model = dims.length ? await modelOf(now.source).catch(() => null) : null;
+  const out = dims.map((d, i) => {
+    const was = now.drawing.dimensions.find((x) => x.id === d.id && measuresSame(x, d));
+    if (was) return { ...d, ...(was.made ? { made: was.made } : {}) };
+    made.push(d.id);
+    try { return tieDimension(d, views, model); } catch (e) { throw new Error(`dimensions[${i}]${(e as Error).message}`); }
+  });
+  return { dims: out, made };
 }
 
 /** Takes out a view, with its dimensions and the views taken from it, or a dimension. A drawing keeps at least one view. */
@@ -452,7 +537,8 @@ export type DrawingFormat = keyof typeof FORMATS;
 export async function drawingFile(format: DrawingFormat, dpi = 200): Promise<string> {
   const d = drawingData();
   if (!d) throw new Error('There is no drawing open.');
-  const r = await engine.drawing({ ...(await argsFor(d)), format, dpi });
+  const laid = layOut(d.drawing, await modelFor(d), await titleFill(d), lastMoved, false);
+  const r = await engine.drawing({ ...(await argsFor(d, laid.drawing)), format, dpi });
   if (!r.ok) throw new Error(r.error);
   return r.data;
 }

@@ -1,8 +1,13 @@
 // Drawing tabs: made from a Part Studio, laid out by the kernel, with views, sections and dimensions added, the sheet and
 // title block changed, undo, following the model, one part or an assembly as the source, export, coming back after a
-// reload, details, auxiliary views and breaks, every kind of dimension, and moving views and picking places on the sheet. Usage: node scripts/smoke-drawing.mjs <url> <screenshot folder>
+// reload, details, auxiliary views and breaks, every kind of dimension, moving views and picking places on the sheet, and what
+// dimensions are tied to, by Claude's tools. Usage: node scripts/smoke-drawing.mjs <url> <screenshot folder>
 import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const url = process.argv[2] ?? 'http://localhost:5183/';
 const out = process.argv[3] ?? '/tmp/schmishape-drawing';
@@ -226,7 +231,7 @@ await drawn();
 await wait(300);
 d = await data();
 check('the drawing is of that part', d.source.body === partOpts[1][0] && !(await error()), await error());
-check('the title block says which', d.drawing.title.part === `${partOpts[1][1]} of Part Studio 1`, d.drawing.title.part);
+check('the title block says which', texts(await svg()).includes(`${partOpts[1][1]} of Part Studio 1`), texts(await svg()).slice(-24).join('|'));
 await page.select('[data-testid=drawing-part]', partOpts[2][0]);
 await drawn();
 const said = await page.$eval('[data-testid=drawing-notes]', (e) => e.textContent).catch(() => '');
@@ -236,12 +241,10 @@ await drawn();
 
 console.log('export');
 const exported = await page.evaluate(async () => {
-  const d = window.schmishape.drawing.drawingData();
-  const text = await window.schmishape.wholeText(window.schmishape.tabs.tabDocumentText('t1'));
   const out = {};
   for (const f of ['svg', 'pdf', 'dxf', 'png']) {
-    const r = await window.schmishape.engine.drawing({ drawing: d.drawing, doc: text, format: f });
-    out[f] = r.ok ? (f === 'pdf' || f === 'png' ? atob(r.data).slice(0, 8) : r.data.slice(0, 40)) : r.error;
+    const data = await window.schmishape.drawing.drawingFile(f).catch((e) => e.message);
+    out[f] = /^(pdf|png)$/.test(f) && !data.includes(' ') ? atob(data).slice(0, 8) : data.slice(0, 40);
   }
   return out;
 });
@@ -524,6 +527,127 @@ await drawn();
 check('deleting a view takes its detail, auxiliary view and dimensions', (await viewsNow()).map((v) => v.type).join() === 'top' && (await dims()).length === 0, JSON.stringify((await data()).drawing));
 await press('[data-view="2"] [aria-label^="Delete"]');
 check('but not the last one', (await viewsNow()).length === 1);
+
+console.log('what follows the model and what says it doesn\'t');
+// Claude's tools, over the bridge as Claude Code calls them, on a block with a fillet along one edge, two M4 holes in its
+// top and a bore through it with a rounded mouth.
+const port = await new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => done(p)); }); });
+const bridge = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'claude-bridge.mjs')], { env: { ...process.env, SCHMISHAPE_PORT: String(port) }, stdio: ['pipe', 'pipe', 'inherit'] });
+const asked = new Map();
+let calls = 1, rest = '';
+bridge.stdout.setEncoding('utf8').on('data', (x) => {
+  const lines = (rest + x).split('\n');
+  rest = lines.pop();
+  for (const l of lines) { const m = JSON.parse(l); asked.get(m.id)?.(m.result); asked.delete(m.id); }
+});
+const rpc = (method, params) => new Promise((done) => { const id = calls++; asked.set(id, done); bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+const tool = async (name, args = {}) => {
+  const r = await rpc('tools/call', { name, arguments: args }), text = r.content.map((c) => c.text ?? '').join('\n');
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* Words, not data. */ }
+  return { ok: !r.isError, text, json };
+};
+await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+await page.evaluate((p) => { localStorage.clear(); localStorage.setItem('schmishape.claude-port', String(p)); localStorage.setItem('schmishape.claude', 'on'); }, port);
+await page.reload({ waitUntil: 'load' });
+await page.waitForFunction(() => document.querySelector('[data-testid=status-claude].on'), { timeout: 20000 });
+await settle(400);
+const bore = (r) => ({ type: 'constrained_sketch', plane: { origin: [0, 0, 0], z: [0, 1, 0], x: [1, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities: [{ id: 1, type: 'circle', center: [40, -34], radius: r }], constraints: [] } });
+const edge = (a, b) => page.evaluate(async (x, y) => JSON.parse((await window.schmishape.engine.call('edges_list')).text).find((e) => e.name.includes(x) && e.name.includes(y)).select, a, b);
+await mutate('feature_add', { name: 'Block', feature: { type: 'solid', shape: 'box', dx: 80, dy: 30, dz: 60 } });
+await mutate('feature_add', { feature: bore(11) });
+await mutate('feature_add', { name: 'Bore', feature: { type: 'extrude', sketch: 2, mode: 'remove', end: 'through_all' } });
+await mutate('feature_add', { feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 60] }, sketch: { format: 'coreshape-sketch', version: 1, entities: [{ id: 1, type: 'point', at: [10, 8] }, { id: 2, type: 'point', at: [70, 8] }], constraints: [] } } });
+await mutate('feature_add', { feature: { type: 'hole', sketch: 4, points: ['1', '2'], size: 'M4', end: 'blind', depth: 10 } });
+await mutate('feature_add', { feature: { type: 'fillet', edges: await edge('f1:side.1', 'f1:side.2'), radius: 6 } });
+await mutate('feature_add', { feature: { type: 'fillet', edges: await edge('f1:side.0', 'f3:side.1'), radius: 2 } });
+await settle(500);
+check('the block is built', await page.evaluate(() => window.schmishape.doc.features.length === 7 && window.schmishape.doc.steps.every((x) => x.state !== 'failed')));
+await tool('part_look', { body: 'f1', name: 'Bearing block', material: 'Steel' });
+const studio = (await tool('tabs_list')).json.tabs[0].id;
+await tool('tab_new', { kind: 'drawing', of: studio });
+await drawn();
+const V = { front: 1, top: 2, cut: 3 };
+await tool('drawing_edit', { sheet: 'A2', scale: 1, auto_dimensions: false, views: [{ id: V.front, type: 'front', at: [120, 330] }, { id: V.top, type: 'top', at: [120, 200] }, { id: V.cut, type: 'section', point: [40, 0, 0], normal: [1, 0, 0], letter: 'A', at: [320, 330] }] });
+
+const kept = async () => JSON.stringify((await data()).drawing);
+const blank = await kept();
+for (const [what, dimension, why] of [
+  ['a face where a point goes', { view: 1, type: 'diameter', near: 'f3:side.1' }, /dimensions\[0\]\.near is "f3:side\.1".*\[x, y, z\]/],
+  ['a place of two numbers', { view: 1, type: 'distance', a: [0, 0, 0], b: [1, 2] }, /dimensions\[0\]\.b is \[1,2\].*three numbers/],
+  ['a view that isn\'t there', { view: 77, type: 'distance', a: [0, 0, 0], b: [80, 0, 0] }, /dimensions\[0\]\.view is 77.*1, 2, 3/],
+  ['a field there is none of', { view: 1, type: 'distance', from: [0, 0, 0], a: [0, 0, 0], b: [80, 0, 0] }, /dimensions\[0\]\.from/],
+  ['a point 500 mm off', { view: 1, type: 'distance', a: [0, 0, 0], b: [580, 0, 0] }, /dimensions\[0\]\.b: \(580, 0, 0\) is 500 mm from anything/],
+  ['a circle nowhere near', { view: 2, type: 'diameter', near: [40, 0, 60] }, /dimensions\[0\]\.near: .* mm from any circle/],
+  ['a corner whose faces don\'t meet', { view: 1, type: 'distance', a: [0, 0, 0], b: { faces: ['f1:start', 'f1:end'] } }, /dimensions\[0\]/],
+]) {
+  const r = await tool('drawing_edit', { dimensions: [dimension] });
+  check(`${what} is refused, and says so`, !r.ok && why.test(r.text) && (await kept()) === blank, r.text.slice(0, 220));
+}
+const noView = await tool('drawing_edit', { views: [{ type: 'front' }, { type: 'section', normal: 'x' }] });
+check('a view with a wrong field is too', !noView.ok && /views\[1\]\.normal is "x"/.test(noView.text) && (await kept()) === blank, noView.text);
+
+const given = await tool('drawing_edit', { dimensions: [
+  { view: V.cut, type: 'distance', a: [40, 1, 45], b: [40, 1, 23], along: 'vertical', offset: -40 },
+  { view: V.front, type: 'distance', a: [0, 0, 0], b: [80, 0, 0], along: 'horizontal', offset: -10 },
+  { view: V.top, type: 'diameter', near: [10, 8, 60], text: '2x M4' },
+  { view: V.top, type: 'radius', near: [78.24, 28.24, 60] },
+  { view: V.front, type: 'distance', a: [0, 0, 0], b: [40, 0, 34], along: 'vertical', offset: 30 },
+  { view: V.front, type: 'diameter', near: [53, 0, 34] },
+] });
+const now = async () => (await tool('drawing_show')).json;
+let list = given.json?.dimensions ?? [];
+check('dimensions are taken', given.ok && list.length === 6, given.text.slice(0, 300));
+check('each says what it measures', list.map((x) => x.value).join() === '22,80,4.5,6,34,26', list.map((x) => x.value).join());
+check('a place on a corner is kept by its faces', list[1]?.b.faces?.length === 3 && list[1].follows === undefined, JSON.stringify(list[1]));
+check('one in the middle of a hole by the sketch it was made from', list[4]?.b.sketch === 2 && list[4].b.point === '1.center' && list[2]?.near.sketch === 4, JSON.stringify([list[4], list[2]]));
+check('what can\'t be tied is marked, and the notes say so', list[0]?.follows === false && [1, 2, 4].every((i) => list[i]?.follows === undefined) && /its point a, \(40, 1, 45\), is a fixed place/.test(given.json.notes.join()), given.json?.notes.join(' | '));
+const loose = list.filter((x) => x.follows === false).length;
+check('in the list and on the sheet too', loose > 0 && (await page.$$('.drawing-row.loose')).length === loose && (await page.$$('[data-testid=drawing-fixed]')).length >= 2, `${(await page.$$('.drawing-row.loose')).length} ${(await page.$$('[data-testid=drawing-fixed]')).length}`);
+check('but nothing on it says check while it\'s right', !texts(await svg()).some((x) => /check|\n/.test(x)), texts(await svg()).join('|'));
+await shot('d09-tied');
+const back2 = await tool('drawing_edit', { dimensions: list });
+check('given back as they were shown they stay as they were', back2.ok && JSON.stringify(back2.json.dimensions) === JSON.stringify(list), back2.text.slice(0, 300));
+
+check('an empty title block says what the part is called and made of', texts(await svg()).includes('Bearing block') && texts(await svg()).includes('Steel') && !(await data()).drawing.title.material && given.json.title_filled_in?.material === 'Steel', JSON.stringify(given.json.title_filled_in));
+await tool('drawing_edit', { title: { material: 'S235' } });
+check('but not over what\'s written there', texts(await svg()).includes('S235') && !texts(await svg()).includes('Steel') && texts(await svg()).includes('Bearing block'), texts(await svg()).slice(-24).join('|'));
+
+/** Changes the part, and gives the drawing as it is then. */
+const after = async (id, feature) => { await tool('tab_open', { tab: studio }); await mutate('feature_edit', { id, feature }); await settle(500); await clickTab('Drawing 1'); await drawn(); return now(); };
+let s2 = await after(2, bore(14));
+list = s2.dimensions;
+check('a bigger bore: a distance between fixed places is marked, on the sheet and in the notes', list[0].follows === false && texts(await svg()).includes('22 (check)') && !texts(await svg()).includes('22') && s2.notes.some((x) => x.startsWith(`dimension ${list[0].id}: `) && /isn't on the model/.test(x)), `${texts(await svg()).join('|')} ${s2.notes.join(' | ')}`);
+check('one to the bore\'s middle still measures that', list[4].value === 34 && list[4].follows === undefined, JSON.stringify(list[4]));
+const file = await page.evaluate(() => window.schmishape.drawing.drawingFile('svg'));
+check('a file of it has the marks, and nothing private', texts(file).includes('22 (check)') && !/[\ue000-\uf8ff]/.test(file) && !/[\ue000-\uf8ff]/.test(await svg()));
+await shot('d10-marked');
+s2 = await after(1, { type: 'solid', shape: 'box', dx: 100, dy: 30, dz: 60 });
+check('a longer block: what\'s tied to its corners and holes follows', s2.dimensions[1].value === 100 && s2.dimensions[2].value === 4.5 && [1, 2].every((i) => s2.dimensions[i].follows === undefined), JSON.stringify(s2.dimensions.map((x) => [x.value, x.follows])));
+await tool('tab_open', { tab: studio });
+await mutate('feature_suppress', { id: 6, suppressed: true });
+await settle(500);
+await clickTab('Drawing 1');
+await drawn();
+s2 = await now();
+check('a radius whose fillet is gone never says another one\'s without a mark', !texts(await svg()).some((x) => /^R[\d.]+$/.test(x)) && s2.dimensions[3].follows === false && s2.notes.some((x) => x.startsWith(`dimension ${s2.dimensions[3].id}: `)), `${texts(await svg()).filter((x) => /^R/.test(x)).join('|')} ${s2.notes.join(' | ')}`);
+
+console.log('a drawing from an old file with wrong things in it');
+await page.evaluate(() => {
+  const tab = window.schmishape.tabs.activeTabId(), key = `schmishape.drawing.${tab}`;
+  window.schmishape.drawing.setDrawingData((v) => { const x = JSON.parse(JSON.stringify(v)); x.drawing.dimensions = [{ id: 90, view: 1, type: 'diameter', near: 'f7:side.1' }, { id: 91, view: 1, type: 'distance', a: { faces: 'x' }, b: 5 }, { id: 92, view: 1, type: 'distance', a: [0, 0, 0], b: [100, 0, 0], along: 'horizontal' }]; x.drawing.views.push({ id: 93, type: 'nonsense', breaks: 'no' }); return x; });
+  localStorage.setItem(key, JSON.stringify(window.schmishape.drawing.drawingData()));
+});
+await page.reload({ waitUntil: 'load' });
+await page.waitForSelector('[data-testid=drawing-sheet]', { timeout: 30000 }).catch(() => {});
+await wait(500);
+const rows = () => page.$$eval('[data-dimension], [data-view]', (r) => r.map((x) => x.textContent));
+check('it opens', !!(await page.$('[data-testid=drawing-sheet]')) && !/schmishape stopped/.test(await page.evaluate(() => document.body.innerText)), (await page.evaluate(() => document.body.innerText)).slice(0, 120));
+check('with what can\'t be read marked', (await rows()).filter((x) => /can't be read/.test(x)).length === 3 && texts(await svg()).some((x) => /^100/.test(x)), (await rows()).join('|'));
+await shot('d11-old-file');
+if (await page.$('[data-dimension="90"]')) for (const x of ['[data-dimension="90"]', '[data-dimension="91"]', '[data-view="93"]']) { await press(`${x} [aria-label^="Delete"]`); await drawn(); }
+check('and it can be deleted', !(await rows()).some((x) => /can't be read/.test(x)) && (await rows()).length === 4, (await rows()).join('|'));
+bridge.stdin.end();
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 for (const p of problems) console.log(`problem: ${p}`);
