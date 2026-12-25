@@ -178,8 +178,9 @@ function ToolRow(props: { label: string; groups: ToolGroup[] }) {
   onMount(() => {
     const ro = new ResizeObserver(() => measure());
     ro.observe(holder());
-    onCleanup(() => ro.disconnect());
-    requestAnimationFrame(measure);
+    // A tab opened and left at once takes the bar away before it's measured.
+    const first = requestAnimationFrame(measure);
+    onCleanup(() => { ro.disconnect(); cancelAnimationFrame(first); });
   });
   const hidden = () => props.groups.slice(fits());
   let moreButton!: HTMLButtonElement;
