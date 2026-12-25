@@ -1,7 +1,8 @@
 import { createSignal } from 'solid-js';
-import { setDoc, setMesh, storage } from '../store/doc';
+import { returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
+import { pushStep, undoStacks, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, findSpot, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type MateData, type PatternData, type ReplicateData } from './model';
@@ -52,14 +53,17 @@ export const [mateDraft, setMateDraft] = createSignal<MateDraft | null>(null);
 let here = '';
 let baked: Baked | null = null;
 let bakedIds: string[] = [];
-const stacks = new Map<string, { undo: string[]; redo: string[] }>();
+const stacks = new Map<string, { undo: UndoStep[]; redo: UndoStep[] }>();
+undoStacks.push(() => [...stacks.values()]);
 const stack = () => {
   if (!stacks.has(here)) stacks.set(here, { undo: [], redo: [] });
   return stacks.get(here)!;
 };
 
 export const instanceById = (id: string) => asm().instances.find((i) => i.id === id);
-export const partOf = (i: InstanceData): PartMesh | undefined => (tabById(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
+/** Other parts than the Part Studios have now, while `suppose` works out where they'd go. */
+let supposed: ((i: InstanceData) => PartMesh | undefined) | null = null;
+export const partOf = (i: InstanceData): PartMesh | undefined => (supposed ? supposed(i) : tabById(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
 const studioCount = () => tabs().filter((t) => t.kind === 'part-studio').length;
 
 /** As in Onshape's list: "Part 1 <1>". With several Part Studios it says which one, since each has its own Part 1. */
@@ -165,8 +169,8 @@ function reportProblems(data: AssemblyData, failures: Map<string, string>) {
   setDoc('failed', text);
 }
 
-/** Puts every part where its mates say. */
-function resolve(data: AssemblyData, light?: string[]) {
+/** Puts every part where its mates say, and gives the mates that can't hold and how much can still move. */
+function settle(data: AssemblyData, light?: string[]) {
   const failures = new Map<string, string>();
   const mates = liveMates(data, failures);
   // Groups go first, so when not everything can hold it's a mate that's named and not the group.
@@ -176,9 +180,26 @@ function resolve(data: AssemblyData, light?: string[]) {
     if (pose) i.pose = pose;
   }
   for (const f of result.failed) failures.set(f.mate.split(':')[0], f.reason);
+  return { failures, dof: result.dof };
+}
+function resolve(data: AssemblyData, light?: string[]) {
+  const { failures, dof } = settle(data, light);
   setMateFailures(failures);
-  setAsmFreedom(result.dof);
+  setAsmFreedom(dof);
   reportProblems(data, failures);
+}
+
+/** What the mates would make of an assembly if its parts were these. Only `data` is changed. */
+export function suppose(data: AssemblyData, parts: (i: InstanceData) => PartMesh | undefined) {
+  const kept = [...shapes];
+  supposed = parts;
+  try {
+    return { ...settle(data), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
+  } finally {
+    supposed = null;
+    shapes.clear();
+    for (const [id, s] of kept) shapes.set(id, s);
+  }
 }
 
 /** Ends whatever is moving the parts for show, an animation or the simulator, before the assembly is changed. */
@@ -285,10 +306,9 @@ export function selectInstances(ids: string[]) {
   lightSelection();
 }
 
-function commit(before: string) {
+function commit(before: string, sharing?: SharedOp[]) {
   const s = stack();
-  s.undo.push(before);
-  if (s.undo.length > 200) s.undo.shift();
+  pushStep(s.undo, before, sharing);
   s.redo = [];
   setAsmCanUndo(true);
   setAsmCanRedo(false);
@@ -319,33 +339,23 @@ function showSaved(text: string) {
   save();
 }
 
-export function asmUndo() {
+/** Goes a step back or forward. Shared variables go with the step that changed them, as in a Part Studio. */
+async function takeStep(from: UndoStep[], to: UndoStep[]) {
   motionHooks.settle();
-  const s = stack();
-  const text = s.undo.pop();
-  if (text === undefined || mateDraft() || extraDraft()) {
-    if (text !== undefined) s.undo.push(text);
-    return;
+  if (!from.length || mateDraft() || extraDraft()) return;
+  const step = from.pop()!, tab = here, now: UndoStep = { text: snapshot() };
+  to.push(now);
+  setAsmCanUndo(stack().undo.length > 0);
+  setAsmCanRedo(stack().redo.length > 0);
+  if (step.shared) {
+    now.shared = (await returnShared(step.shared)) ?? undefined;
+    await loadAll(parseAssembly(step.text));
+    if (tab !== here) return;
   }
-  s.redo.push(snapshot());
-  setAsmCanUndo(s.undo.length > 0);
-  setAsmCanRedo(true);
-  showSaved(text);
+  showSaved(step.text);
 }
-
-export function asmRedo() {
-  motionHooks.settle();
-  const s = stack();
-  const text = s.redo.pop();
-  if (text === undefined || mateDraft()) {
-    if (text !== undefined) s.redo.push(text);
-    return;
-  }
-  s.undo.push(snapshot());
-  setAsmCanUndo(true);
-  setAsmCanRedo(s.redo.length > 0);
-  showSaved(text);
-}
+export const asmUndo = () => takeStep(stack().undo, stack().redo);
+export const asmRedo = () => takeStep(stack().redo, stack().undo);
 
 async function loadAll(data: AssemblyData) {
   const wanted = new Set(data.instances.map((i) => i.tab));
@@ -386,6 +396,21 @@ function leaveAssembly() {
   here = '';
 }
 
+/** A shared variable changed with this assembly open: its parts are read again, and it's a step to undo here. */
+async function followShared(undoing: SharedOp[]) {
+  motionHooks.settle();
+  const before = snapshot(), tab = here;
+  const data: AssemblyData = JSON.parse(before);
+  await loadAll(data);
+  if (tab !== here) return;
+  resolve(data);
+  publish(data);
+  rebake();
+  commit(before, undoing);
+}
+
+assemblyHooks.midway = () => (mateDraft() || extraDraft() ? 'Close the open dialog first.' : motionHooks.simulating() ? 'Close the simulator first.' : null);
+assemblyHooks.follow = followShared;
 assemblyHooks.enter = enterAssembly;
 assemblyHooks.leave = leaveAssembly;
 assemblyHooks.copy = (from, to) => {

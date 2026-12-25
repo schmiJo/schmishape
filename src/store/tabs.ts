@@ -7,7 +7,7 @@ import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
 import { boot, doc, documentText, flushAutosave, mesh, rememberDoc, serial, setAutosaveKey, showDoc, storage, type DocMemory } from './doc';
 import { clearSelection, mode, setHiddenParts, setMode, toast } from './ui';
-import { adopted, sharedByName, studios, upToDate } from './variables';
+import { adopted, sharedByName, studios, undoStacks, upToDate, type SharedOp } from './variables';
 
 /**
  * A document's tabs, as in Onshape. A kernel holds one document at a time, so each Part Studio is its own kernel
@@ -71,6 +71,8 @@ export const assemblyHooks = {
   copy: (_from: string, _to: string) => {},
   take: (_tab: string): string | null => null,
   put: (_tab: string, _text: string | null) => {},
+  midway: (): string | null => null,
+  follow: async (_undoing: SharedOp[]) => {},
 };
 
 /** The same for a Drawing tab, filled in by the drawing code. `enter` can be given what a new drawing shows. */
@@ -80,6 +82,8 @@ export const drawingHooks = {
   copy: (_from: string, _to: string) => {},
   take: (_tab: string): string | null => null,
   put: (_tab: string, _text: string | null) => {},
+  midway: (): string | null => null,
+  follow: async (_undoing: SharedOp[]) => {},
   /** A new drawing's first contents, of a Part Studio and maybe one of its parts. */
   create: (_tab: string, _source: { tab: string; body?: string | null }) => {},
 };
@@ -95,6 +99,8 @@ const docOf = (id: string): DocMemory => memory.get(id)?.doc ?? { text: tabById(
 export const tabDocumentText = (id: string) => (id === activeTabId() ? documentText() : docOf(id).text);
 
 // Shared variables: the Part Studios that aren't open, whose texts change with a variable they use.
+undoStacks.push(() => [...memory].filter(([id]) => id !== activeTabId()).map(([, m]) => m.doc));
+studios.outside = () => hooksFor(activeTab()?.kind);
 studios.here = () => activeTab()?.name ?? 'This Part Studio';
 studios.others = () => tabs().filter((t) => t.kind === 'part-studio' && t.id !== activeTabId()).flatMap((t) => {
   const d = docOf(t.id);
@@ -104,7 +110,7 @@ studios.others = () => tabs().filter((t) => t.kind === 'part-studio' && t.id !==
     if (kept) kept.doc.text = text;
     storage.set(docKey(t.id), text);
   };
-  return [{ name: t.name, text: d.text, put, steps: [...d.undo, ...d.redo] }];
+  return [{ id: t.id, name: t.name, text: d.text, put }];
 });
 
 function firstFreeName(kind: TabKind) {
@@ -273,8 +279,8 @@ export async function restoreTab(id = lastDeleted()?.id) {
   if (at >= 0) await deleted.splice(at, 1)[0].back();
 }
 
-/** Deletes a tab, with a moment to change your mind. A document always keeps at least one. */
-export function deleteTab(id: string) {
+/** Deletes a tab, with a moment to change your mind unless it's `forGood`. A document always keeps at least one. */
+export function deleteTab(id: string, forGood = false) {
   return inTurn(async () => {
     const t = tabById(id);
     if (!t || t.kind === 'folder') return;
@@ -295,6 +301,7 @@ export function deleteTab(id: string) {
     dropPlaces(id);
     setTabs(tabs().filter((x) => x.id !== id));
     save();
+    if (forGood) return;
     deleted.push({
       tab: t,
       back: () => inTurn(async () => {

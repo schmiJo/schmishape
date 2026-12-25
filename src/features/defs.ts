@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, isHidden, numberOr, sketchRegions } from '../store/doc';
+import { engine } from '../engine/client';
+import { doc, isHidden, numberOr, serial, sketchRegions } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
 import { isSheetMetalFeature, sheetParts } from '../store/sheetmetal';
 import { canonical, edgesPicked } from './refs';
@@ -1230,16 +1231,28 @@ const inchThread = (v: Values) => (bothThreads(v) ? v.inchThread : inchRow(v)?.[
 /** A pipe thread is only for a tapped hole. */
 const tappedHole = (v: Values) => v.standard === 'pipe' || (sized(v) && !!v.tapped);
 
-/** The size as the kernel names it: an inch one with its thread if it's tapped. */
-function sizeJson(v: Values): string {
+/** Whether the kernel takes a metric size as an expression, `{"metric": "screw_d"}`: its guide to holes says so if it does. */
+const [sizeByExpression, setSizeByExpression] = createSignal(false);
+let askedSize = false;
+function askSize() {
+  if (askedSize) return;
+  askedSize = true;
+  serial(() => engine.call('format_guide')).then((r) => setSizeByExpression(/"metric"\s*:/.test(/^## Holes$[^]*?(?=^## |$(?![^]))/m.exec(r.text)?.[0] ?? '')), () => { askedSize = false; });
+}
+const byExpression = (v: Values) => v.standard === 'metric' && v.sizeBy === 'expression';
+
+/** The size as the kernel names it: an inch one with its thread if it's tapped, and a metric one maybe as an expression. */
+function sizeJson(v: Values): string | { metric: number | string } {
   if (v.standard === 'pipe') return v.pipeSize;
+  if (byExpression(v)) return { metric: num(v.sizeExpr) };
   if (v.standard !== 'inch') return v.size;
   const thread = inchThread(v);
   return v.tapped ? `${v.inchSize}-${inchRow(v)?.[thread === 'UNF' ? 2 : 1]} ${thread}` : v.inchSize;
 }
 
 /** A size in any of the ways the kernel reads one, such as "1/4-28", "1-1/4 UNC" or "1/4-18 NPT". */
-function readSize(text: string): Values {
+function readSize(text: string | { metric: unknown }): Values {
+  if (typeof text !== 'string') return { standard: 'metric', sizeBy: 'expression', sizeExpr: str(text.metric) };
   const t = text.trim().toUpperCase();
   const npt = /^(\d+(?:[ -]\d+\/\d+|\/\d+)?)(?:\s*-\s*[\d. /]+)?\s*NPT$/.exec(t);
   if (npt) return { standard: 'pipe', pipeSize: `${npt[1].replace('-', ' ')} NPT` };
@@ -1265,7 +1278,7 @@ function sketchPointsOf(sketch: number | null): HolePoint[] {
 
 const HOLE_DEFAULTS = {
   style: 'simple', on: 'sketch', sketch: null as number | null, at: [] as HolePoint[], face: null as string | null, places: [] as HolePlace[],
-  standard: 'metric', size: 'M6', inchSize: '1/4', inchThread: 'UNC', pipeSize: '1/4 NPT', fit: 'normal', tapped: false, pitch: '', threadDepth: '',
+  standard: 'metric', sizeBy: 'table', sizeExpr: '6', size: 'M6', inchSize: '1/4', inchThread: 'UNC', pipeSize: '1/4 NPT', fit: 'normal', tapped: false, pitch: '', threadDepth: '',
   diameter: '6', cboreDiameter: '11', cboreDepth: '6', csinkDiameter: '13', csinkAngle: '90', spotDepth: '', cdrillDiameter: '11', cdrillDepth: '5', cdrillAngle: '118',
   ownDiameter: '', ownCboreDiameter: '', ownCboreDepth: '', ownCsinkDiameter: '', ownCsinkAngle: '',
   end: 'blind', endFace: null, endPart: null, endVertex: null, depth: '10', flat: false, tipAngle: '118', opposite: false, fromSketch: false, bodies: [] as string[],
@@ -1295,7 +1308,9 @@ const HOLE_DEF: FeatureDef = {
     { key: 'places', label: 'Places on a round face', kind: 'places', when: onFace, hint: 'Along its axis and round it. Each hole goes in square to the face.' },
     { key: 'at', label: 'Sketch points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Click points of one sketch: points, circle centres or line ends. A hole goes in at each, against the sketch’s normal.' },
     { key: 'standard', label: 'Standard', kind: 'segment', options: [{ value: 'metric', label: 'Metric' }, { value: 'inch', label: 'Inch' }, { value: 'pipe', label: 'Pipe' }, { value: 'custom', label: 'Custom' }] },
-    { key: 'size', label: 'Size', kind: 'select', when: (v) => v.standard === 'metric', options: HOLE_SIZES.map((x) => ({ value: x, label: x })) },
+    { key: 'sizeBy', label: 'Size by', kind: 'segment', when: (v) => v.standard === 'metric' && (sizeByExpression() || byExpression(v)), options: [{ value: 'table', label: 'Table' }, { value: 'expression', label: 'Expression' }] },
+    { ...dim('sizeExpr', 'Metric size'), when: byExpression, hint: 'The number after the M, such as a variable that’s 6 for M6. It has to come to a size in the table.' },
+    { key: 'size', label: 'Size', kind: 'select', when: (v) => v.standard === 'metric' && !byExpression(v), options: HOLE_SIZES.map((x) => ({ value: x, label: x })) },
     { key: 'inchSize', label: 'Size', kind: 'select', when: (v) => v.standard === 'inch', options: INCH_SIZES.map(([x]) => ({ value: x, label: x.startsWith('#') ? x : `${x} in` })) },
     { key: 'pipeSize', label: 'Size', kind: 'select', when: (v) => v.standard === 'pipe', options: PIPE_SIZES.map((x) => ({ value: x, label: x })) },
     { key: 'tapped', label: 'Tapped', kind: 'check', when: (v) => v.standard === 'metric' || v.standard === 'inch', hint: 'Drilled at the tap drill. The thread is noted, not modelled.' },
@@ -1330,6 +1345,7 @@ const HOLE_DEF: FeatureDef = {
     { key: 'bodies', label: 'Parts to cut', kind: 'parts', hint: 'None picked means every part it reaches.' },
   ],
   defaults: () => {
+    askSize();
     const sketch = lastSketchId();
     return { ...HOLE_DEFAULTS, sketch, at: sketchPointsOf(sketch) };
   },
@@ -1383,6 +1399,7 @@ const HOLE_DEF: FeatureDef = {
     return out;
   },
   read(f) {
+    askSize();
     const at: HolePoint[] = f.plane !== undefined && f.plane !== null && Array.isArray(f.points) ? f.points.map((p: unknown[]) => ({ plane: f.plane, at: p }))
       : f.face ? [] : Array.isArray(f.points) ? f.points.map((p: unknown) => ({ sketch: f.sketch, point: String(p) })) : sketchPointsOf(f.sketch ?? null);
     const v: Values = { ...HOLE_DEFAULTS, sketch: f.sketch ?? null, at, style: f.style ?? 'simple', opposite: !!f.opposite, fromSketch: !!f.from_sketch, bodies: f.bodies ?? [] };

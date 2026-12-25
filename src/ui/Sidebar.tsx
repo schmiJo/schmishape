@@ -6,7 +6,7 @@ import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketch
 import { PLANES } from '../sketch/geometry';
 import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, setPartLook, setRollback, setSuppressed, type ToolError } from '../store/doc';
 import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, toast, toggleGeometry, togglePart } from '../store/ui';
-import { shared, sharedByName, type Shared } from '../store/variables';
+import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { exportFlatDxf } from '../files';
@@ -532,7 +532,10 @@ function SharedRow(props: { v: Shared }) {
           <span
             class="variable-name"
             data-tip={users()}
-            onPointerEnter={() => { const list = sharedUsers(props.v.name); setUsers(list.length ? `Used in ${list.join(', ')}` : 'Not used yet'); }}
+            onPointerEnter={() => {
+              const list = sharedUsers(props.v.name), by = variablesUsing(props.v.name);
+              setUsers([list.length ? `Used in ${list.join(', ')}` : '', by.length ? `${list.length ? 'used' : 'Used'} by ${by.join(', ')}` : ''].filter(Boolean).join(', ') || 'Not used yet');
+            }}
             onDblClick={() => { if (!midway()) setRenaming(true); }}
           >
             {props.v.name}
@@ -615,13 +618,9 @@ function VariableRow(props: { name: string; value: number | string }) {
 }
 
 export function Variables() {
-  const [adding, setAdding] = createSignal<'own' | 'shared' | null>(null);
+  const [adding, setAdding] = createSignal(false);
   const [naming, setNaming] = createSignal(false);
   const [menu, setMenu] = createSignal<Menu | null>(null);
-  const addShared = async (name: string, value: number | string) => {
-    if (sharedByName(name)) throw new Error(`${name} is shared already.`);
-    await changeShared({ set: { [name]: value } });
-  };
   const active = () => activeConfiguration();
   /** Whether the variables still have the values of the configuration chosen. */
   const changed = () => {
@@ -647,7 +646,7 @@ export function Variables() {
         Variables ({ownParameters().length})
         <span class="panel-tools">
           <button class="mini" aria-label="Configurations" data-tip="Configurations" onClick={more} data-testid="configurations"><Icon name="caret" size={13} /></button>
-          <button class="mini" aria-label="Add a variable" data-tip="Add a variable" onClick={() => setAdding('own')}><Icon name="plus" size={13} /></button>
+          <button class="mini" aria-label="Add a variable" data-tip="Add a variable" onClick={() => setAdding(true)}><Icon name="plus" size={13} /></button>
         </span>
       </h2>
       <Show when={configurations().length}>
@@ -678,16 +677,36 @@ export function Variables() {
         </div>
       </Show>
       <For each={ownParameters()}>{(p) => <VariableRow name={p.name} value={p.value} />}</For>
-      <Show when={adding() === 'own'}><NewVariable what="variable" add={(name, value) => commit('parameter_set', { name, value })} close={() => setAdding(null)} /></Show>
-      <h2 class="subhead">
-        Shared ({shared().length})
-        <span class="panel-tools">
-          <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => setAdding('shared')}><Icon name="plus" size={13} /></button>
-        </span>
-      </h2>
-      <For each={shared()}>{(v) => <SharedRow v={v} />}</For>
-      <Show when={adding() === 'shared'}><NewVariable what="shared variable" add={addShared} close={() => setAdding(null)} /></Show>
+      <Show when={adding()}><NewVariable what="variable" add={(name, value) => commit('parameter_set', { name, value })} close={() => setAdding(false)} /></Show>
+      <SharedList />
       <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
     </section>
   );
 }
+
+/** Beside an assembly or a drawing the list is folded away until it's wanted, as it can be longer than all else there. */
+const [sharedOpen, setSharedOpen] = createSignal(false);
+function SharedList(props: { folds?: boolean }) {
+  const open = () => !props.folds || sharedOpen();
+  const [adding, setAdding] = createSignal(false);
+  const add = async (name: string, value: number | string) => {
+    if (sharedByName(name)) throw new Error(`${name} is shared already.`);
+    await changeShared({ set: { [name]: value } });
+  };
+  return (
+    <>
+      <h2 class="subhead">
+        Shared ({shared().length})
+        <span class="panel-tools">
+          <Show when={props.folds}><button class="mini" aria-label={open() ? 'Hide shared variables' : 'Show shared variables'} data-tip={open() ? 'Hide' : 'Show'} data-testid="shared-toggle" onClick={() => setSharedOpen(!open())}><Icon name="caret" size={13} /></button></Show>
+          <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => { setSharedOpen(true); setAdding(true); }}><Icon name="plus" size={13} /></button>
+        </span>
+      </h2>
+      <Show when={open()}><For each={shared()}>{(v) => <SharedRow v={v} />}</For></Show>
+      <Show when={adding()}><NewVariable what="shared variable" add={add} close={() => setAdding(false)} /></Show>
+    </>
+  );
+}
+
+/** The shared variables beside an assembly or a drawing, which have none of their own. */
+export const SharedVariables = () => <section class="panel variables" aria-label="Shared variables"><SharedList folds /></section>;
