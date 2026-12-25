@@ -1,7 +1,7 @@
 import { Engine, engine, engineTab, type MeshData } from '../engine/client';
 import { doc, documentText, engineUpToDate } from '../store/doc';
 import { partLabel } from '../features/words';
-import type { EdgeInfo, FaceInfo, PartLook } from '../store/doc';
+import type { EdgeInfo, FaceInfo, PartLook, PlaneInfo } from '../store/doc';
 import type { V3 } from '../viewport/math';
 
 /** One part out of a Part Studio: its own mesh, in the studio's coordinates, with face and edge numbers of its own. */
@@ -32,7 +32,8 @@ export interface PartMesh {
 export type FaceData = FaceInfo & { body?: string };
 export type EdgeData = EdgeInfo & { body?: string; center?: V3; direction?: V3 };
 
-export interface StudioParts { text: string | null; parts: PartMesh[]; error?: string }
+/** `planes` has where each of its sketches is, among others. */
+export interface StudioParts { text: string | null; parts: PartMesh[]; planes?: PlaneInfo[]; error?: string }
 
 /** The names, colors and materials a Part Studio's parts were given, which its file keeps as the app's own data. */
 function looksIn(text: string): Record<string, PartLook> {
@@ -139,8 +140,9 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
       if (!built.ok) throw new Error(built.text);
       const faces = await from.call('faces_list');
       const edges = await from.call('edges_list');
+      const planes = await from.call('planes_list');
       const mesh = await from.mesh(null);
-      found = { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)) };
+      found = { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [] };
     } catch (e) {
       found = { text, parts: [], error: (e as Error).message };
     }

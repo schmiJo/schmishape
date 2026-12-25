@@ -3,7 +3,8 @@ import type { ConnectorRef } from '../assembly/model';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointValues, mateDraft, mateFailures, partOf, savePosition, selectedInstances, setExplode, setJoints, showExplode, startMate, updateDraft, type JointValue, type MateDraft, type PickedConnector } from '../assembly/store';
 import { loadStudio } from '../assembly/parts';
-import { changeDrawing, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
+import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
+import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, rendered, tieDimensions, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS } from '../assembly/solver';
@@ -200,10 +201,15 @@ function findExplode(ref: unknown) {
   return x;
 }
 
-/** Sheet, views and dimensions as they'd be given back, with what couldn't be drawn. */
+/** Sheet, views and dimensions as they'd be given back, with what each measures, and what's wrong or doesn't follow the model. */
 const showDrawing = () => {
-  const d = drawingData()!;
-  return { of: d.source, ...d.drawing, next_id: undefined, drawn_at: rendered()?.scale, placed: rendered()?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: rendered()?.notes ?? [], ...(drawingError() ? { problem: drawingError() } : {}) };
+  const d = drawingData()!, r = rendered();
+  const dimensions = d.drawing.dimensions.map(({ made: _, ...x }) => {
+    const s = r?.dims.get(x.id);
+    return { ...x, ...(s?.value !== undefined ? { value: s.value } : {}), ...(s?.why ? { follows: false } : {}) };
+  });
+  const loose = [...(r?.dims ?? [])].filter(([, s]) => s.why && !s.wrong && !s.off).map(([id, s]) => `dimension ${id}: ${s.why}`);
+  return { of: d.source, ...d.drawing, dimensions, next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: [...(r?.notes ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
 };
 
 async function editDrawing(a: any) {
@@ -211,17 +217,39 @@ async function editDrawing(a: any) {
   const wrong = Object.keys(a).filter((k) => !known.includes(k as keyof KernelDrawing));
   if (wrong.length) throw new Refused(`A drawing has no ${wrong.join(' or ')}. It has ${known.join(', ')}.`);
   if (a.views && !a.views.length) throw new Refused('A drawing needs at least one view.');
-  let why: string | null = null;
-  const ok = await changeDrawing((d) => {
-    const to = d.drawing as any;
-    for (const k of known) if (a[k] !== undefined) to[k] = k === 'title' ? { ...to.title, ...a.title } : a[k];
-    let next = Math.max(to.next_id ?? 1, 1 + Math.max(0, ...[...to.views, ...to.dimensions].map((x: any) => Number(x.id) || 0)));
-    for (const x of [...to.views, ...to.dimensions]) if (typeof x.id !== 'number') x.id = next++;
-    to.next_id = next;
+  const no = (why: string) => new Refused(`Nothing changed. ${why}${why.endsWith('.') ? '' : '.'}`);
+  const sheet = wrongSheet(a);
+  if (sheet) throw no(sheet);
+  // All of it is made and checked first, so that nothing wrong is ever kept.
+  const was = drawingData()!, to: any = JSON.parse(JSON.stringify(was.drawing));
+  for (const k of known) if (a[k] !== undefined) to[k] = k === 'title' ? { ...to.title, ...a.title } : JSON.parse(JSON.stringify(a[k]));
+  // What drawing_show adds to a dimension comes back with it.
+  if (a.dimensions) to.dimensions = to.dimensions.map((x: any) => { if (!x || typeof x !== 'object') return x; const { value: _, follows: __, made: ___, ...d } = x; return d; });
+  let next = Math.max(to.next_id ?? 1, 1 + Math.max(0, ...[...to.views, ...to.dimensions].map((x: any) => Number(x?.id) || 0)));
+  for (const x of [...to.views, ...to.dimensions]) if (x && typeof x === 'object' && x.id === undefined) x.id = next++;
+  to.next_id = next;
+  if (a.views) to.views.forEach((v: unknown, i: number) => { const why = wrongView(v, to.views); if (why) throw no(`views[${i}]${why}`); });
+  let made: number[] = [];
+  if (a.dimensions) {
+    const ids = to.views.concat(to.dimensions).map((x: any) => x?.id);
+    to.dimensions.forEach((d: any, i: number) => {
+      const why = wrongDimension(d, to.views) ?? (ids.indexOf(d.id) !== ids.lastIndexOf(d.id) ? `.id is ${d.id}, which something else has` : null);
+      if (why) throw no(`dimensions[${i}]${why}`);
+    });
+    try {
+      ({ dims: to.dimensions, made } = await tieDimensions(to.dimensions, to.views));
+    } catch (e) {
+      throw no((e as Error).message);
+    }
+  } else {
     // A dimension goes with its view.
     const there = new Set(to.views.map((v: any) => v.id));
     to.dimensions = to.dimensions.filter((x: any) => there.has(x.view));
-  }, false, (e) => { why = e; }, viewLeftOff);
+  }
+  if (drawingData() !== was) throw no('The person changed the drawing meanwhile. Look at it again with drawing_show');
+  let why: string | null = null;
+  const ok = await changeDrawing((d) => { d.drawing = to; }, false, (e) => { why = e; },
+    (notes) => viewLeftOff(notes) ?? dimensionLeftOff(notes, made)?.replace(/^dimension (\d+)/, (_, id) => `dimensions[${to.dimensions.findIndex((x: any) => x.id === Number(id))}]`));
   if (ok === false) throw new Refused(`That couldn't be drawn, so nothing changed. ${why ?? ''}`);
   return showDrawing();
 }
