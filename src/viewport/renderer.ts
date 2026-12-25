@@ -1,6 +1,6 @@
 import type { MeshData } from '../engine/client';
 import { Camera } from './camera';
-import { add, scale, type Quat, type V3 } from './math';
+import { add, cross, normalize, scale, type Quat, type V3 } from './math';
 
 const TEX_W = 2048;
 const MARK_RGBA = [0.91, 0.55, 0.03, 1];
@@ -43,17 +43,9 @@ uniform float uClipOn;
 out vec4 o;
 const vec3 ALLOY = vec3(0.77, 0.80, 0.82);
 const vec3 MARK = vec3(0.91, 0.55, 0.03);
-// Whether a triangle faces the camera. Not every face's triangles wind the same way, so it goes by the normal, against
-// the triangle's own plane turned toward the camera, which keeps curved faces right up to their outline.
-bool facing(vec3 w, vec3 n, vec3 back){
-  vec3 g = cross(dFdx(w), dFdy(w));
-  if (dot(g, back) < 0.0) g = -g;
-  return dot(n, g) >= 0.0;
-}
 void main(){
-  // A section view cuts away what's in front of its plane. What's seen of the inside through the cut is the cap's,
-  // drawn in a pass of its own.
-  if (uClipOn > 0.5 && (dot(vW, uClip.xyz) > uClip.w || !facing(vW, vN, uBack))) discard;
+  // A section view cuts away what's in front of its plane. The cut itself is filled in afterwards, over what's inside.
+  if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
   if (uOverlay > 0.5) {
     if (vState == 0u) discard;
     o = vec4(MARK, 0.5);
@@ -80,10 +72,10 @@ void main(){
 }`;
 
 /**
- * A section view's cap: the inside of a part, seen from behind through the cut, drawn flat and at the cut's depth, so
- * the cut looks filled in and nothing inside shows through it.
+ * Counts, for a section view, how many of a part's faces are left behind the cut, those facing the camera and those
+ * facing away apart. Where they differ the cut goes through the part, and the stencil keeps where that is.
  */
-const CAP_FS = `#version 300 es
+const COUNT_FS = `#version 300 es
 precision highp float;
 in vec3 vN;
 in vec3 vW;
@@ -92,9 +84,7 @@ flat in uint vId;
 flat in vec4 vColor;
 uniform vec3 uBack;
 uniform vec4 uClip;
-uniform mat4 uVP;
-out vec4 o;
-const vec3 MARK = vec3(0.91, 0.55, 0.03);
+uniform float uAway;
 // Whether a triangle faces the camera. Not every face's triangles wind the same way, so it goes by the normal, against
 // the triangle's own plane turned toward the camera, which keeps curved faces right up to their outline.
 bool facing(vec3 w, vec3 n, vec3 back){
@@ -103,14 +93,7 @@ bool facing(vec3 w, vec3 n, vec3 back){
   return dot(n, g) >= 0.0;
 }
 void main(){
-  if (facing(vW, vN, uBack) || dot(vW, uClip.xyz) > uClip.w) discard;
-  float along = dot(uBack, uClip.xyz);
-  vec3 p = abs(along) > 1e-6 ? vW + uBack * ((uClip.w - dot(vW, uClip.xyz)) / along) : vW;
-  vec4 c = uVP * vec4(p, 1.0);
-  gl_FragDepth = clamp((c.z / c.w) * 0.5 + 0.5, 0.0, 1.0);
-  vec3 cap = vColor.a > 0.5 ? vColor.rgb * 0.8 : vec3(0.62, 0.66, 0.69);
-  if (vState >= 2u) cap = mix(cap, MARK, 0.3);
-  o = vec4(cap, 1.0);
+  if (dot(vW, uClip.xyz) > uClip.w || facing(vW, vN, uBack) != (uAway < 0.5)) discard;
 }`;
 
 const LINE_VS = `#version 300 es
@@ -238,7 +221,10 @@ function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
 }
 
 interface GpuLines { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; count: number; states: StateTex }
-interface GpuMesh { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; indexCount: number; lines: GpuLines; faceStates: StateTex; faceColors: ColorTex }
+interface GpuMesh { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; indexCount: number; lines: GpuLines; faceStates: StateTex; faceColors: ColorTex; data: MeshData; /** Each part's triangles, once a section view wants them apart. */ parts?: PartRange[]; cut?: Cut }
+interface PartRange { start: number; count: number; face: number; sheet: boolean }
+/** Where a section plane goes through a mesh: the parts it cuts, and the outlines it makes. */
+interface Cut { of: string; parts: PartRange[]; lines: GpuLines | null }
 interface GpuRegions { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; count: number; states: StateTex }
 
 /** A color for each face, as RGBA bytes. Alpha zero means the default. */
@@ -312,7 +298,7 @@ export interface PickHit { kind: 'face' | 'edge' | 'plane' | 'region'; id: numbe
 export class Renderer {
   gl: WebGL2RenderingContext;
   camera = new Camera();
-  private solid; private cap; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion;
+  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion;
   private regions: GpuRegions | null = null;
   private quad: WebGLBuffer;
   private fillVao: WebGLVertexArrayObject;
@@ -348,11 +334,11 @@ export class Renderer {
   private raf = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     if (!gl) throw new Error('This browser has no WebGL2.');
     this.gl = gl;
     this.solid = program(gl, SOLID_VS, SOLID_FS);
-    this.cap = program(gl, SOLID_VS, CAP_FS);
+    this.count = program(gl, SOLID_VS, COUNT_FS);
     this.line = program(gl, LINE_VS, LINE_FS);
     this.pickSolid = program(gl, SOLID_VS, PICK_FS);
     this.pickLine = program(gl, LINE_VS, PICK_FS);
@@ -434,7 +420,7 @@ export class Renderer {
     gl.bindVertexArray(null);
     const lines = this.makeLines(m.segments, m.segmentIds);
     this.meshLines.add(lines);
-    return { vao, buffers: [pos, nor, face, idx], indexCount: m.indices.length, lines, faceStates: new StateTex(gl), faceColors: new ColorTex(gl) };
+    return { vao, buffers: [pos, nor, face, idx], indexCount: m.indices.length, lines, faceStates: new StateTex(gl), faceColors: new ColorTex(gl), data: m };
   }
 
   private freeMesh(m: GpuMesh | null) {
@@ -444,6 +430,7 @@ export class Renderer {
     m.faceStates.dispose();
     m.faceColors.dispose();
     this.freeLines(m.lines);
+    this.freeLines(m.cut?.lines ?? null);
   }
 
   setMesh(m: MeshData | null) {
@@ -607,24 +594,74 @@ export class Renderer {
     this.invalidate();
   }
 
+  /** What's drawn to in place of the canvas, for a picture. */
+  private aside: { fbo: WebGLFramebuffer; w: number; h: number } | null = null;
+  private get outW() { return this.aside?.w ?? this.canvas.width; }
+  private get outH() { return this.aside?.h ?? this.canvas.height; }
+
   /**
-   * The view as a PNG in base64, as it is or from another side with a box fitted in, at most `longest` pixels across.
-   * The view on screen stays where it was. It draws at once, so it works while the page is in the background.
+   * The view as a PNG in base64: as it is, or from another side with some points fitted in, cut by a section of its own.
+   * It's drawn apart from the canvas, so what's on screen stays as it is, and at once, so it works while the page is in
+   * the background.
    */
-  picture(from: { rot: Quat; min: V3; max: V3 } | null, longest = 1200): string {
-    const cam = this.camera;
-    const was = { target: cam.target, rot: cam.rot, halfH: cam.halfH };
-    if (from) cam.fitBox(from.min, from.max, 0, from.rot);
-    this.draw();
+  picture(o: { rot?: Quat; points?: Float32Array; size?: [number, number]; section?: Renderer['section'] } = {}, longest = 1200): string {
+    const gl = this.gl, cam = this.camera;
     const k = Math.min(1, longest / Math.max(this.canvas.width, this.canvas.height));
+    const [w, h] = o.size ?? [Math.max(1, Math.round(this.canvas.width * k)), Math.max(1, Math.round(this.canvas.height * k))];
+    const { dpr, section, displayMode, ghostPreview } = this;
+    const fbos = [gl.createFramebuffer()!, gl.createFramebuffer()!], buffers = [gl.createRenderbuffer()!, gl.createRenderbuffer()!, gl.createRenderbuffer()!];
+    const [drawn, flat] = fbos, [color, depth, plain] = buffers;
+    const pixels = new Uint8ClampedArray(w * h * 4);
+    try {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, drawn);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, color);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.RGBA8, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.DEPTH24_STENCIL8, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, depth);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, flat);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, plain);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, plain);
+      this.aside = { fbo: drawn, w, h };
+      if (o.section !== undefined) this.section = o.section;
+      if (o.section) {
+        // Only what's drawn solid is filled in where it's cut.
+        if (displayMode === 'translucent' || displayMode === 'wireframe') this.displayMode = 'shaded';
+        this.ghostPreview = false;
+      }
+      cam.aside(() => {
+        this.dpr = w / cam.width;
+        if (o.size) {
+          // All that's in view stays in view, whatever the picture's shape.
+          cam.halfH *= Math.max(1, cam.width / cam.height / (w / h));
+          cam.width = w;
+          cam.height = h;
+          this.dpr = Math.max(1, Math.max(w, h) / 1200);
+        }
+        if (o.points) cam.fitPoints(o.points, o.rot);
+        this.draw();
+      });
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, drawn);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, flat);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    } finally {
+      this.aside = null;
+      Object.assign(this, { dpr, section, displayMode, ghostPreview });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      fbos.forEach((f) => gl.deleteFramebuffer(f));
+      buffers.forEach((b) => gl.deleteRenderbuffer(b));
+    }
     const copy = document.createElement('canvas');
-    copy.width = Math.max(1, Math.round(this.canvas.width * k));
-    copy.height = Math.max(1, Math.round(this.canvas.height * k));
-    const g = copy.getContext('2d')!;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(this.canvas, 0, 0, copy.width, copy.height);
-    if (from) cam.animateTo(was, 0);
-    this.invalidate();
+    copy.width = w;
+    copy.height = h;
+    const image = new ImageData(w, h);
+    // WebGL's rows go from the bottom up.
+    for (let y = 0; y < h; y++) image.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    copy.getContext('2d')!.putImageData(image, 0, 0);
     return copy.toDataURL('image/png').replace(/^[^,]*,/, '');
   }
 
@@ -644,7 +681,119 @@ export class Renderer {
     const gl = this.gl;
     const s = on ? this.section : null;
     gl.uniform1f(prog.u.uClipOn, s ? 1 : 0);
-    if (s) gl.uniform4f(prog.u.uClip, s.normal[0], s.normal[1], s.normal[2], s.offset);
+    if (s) gl.uniform4f(prog.u.uClip, s.normal[0], s.normal[1], s.normal[2], this.cutAt(s));
+  }
+
+  /** A hair behind the plane, so a face lying in it is always cut off, and a part only touching it from the far side is gone. */
+  private cutAt = (s: { offset: number }) => s.offset - Math.max(1e-4, this.meshSize * 1e-5);
+
+  /** Each part's triangles together in the index buffer, which is put in that order if it isn't yet. */
+  private partRanges(m: GpuMesh): PartRange[] {
+    if (m.parts) return m.parts;
+    const { data } = m, gl = this.gl;
+    const partOf = new Map(data.parts.flatMap((p, i) => p.faces.map((f) => [f, i] as const)));
+    const triangles: number[][] = data.parts.map(() => []);
+    for (let t = 0; t < data.indices.length; t += 3) triangles[partOf.get(data.faceIds[data.indices[t]]) ?? 0]?.push(t);
+    const sorted = new Uint32Array(data.indices.length);
+    let at = 0;
+    m.parts = triangles.map((list, i) => {
+      const start = at;
+      for (const t of list) for (let k = 0; k < 3; k++) sorted[at++] = data.indices[t + k];
+      return { start, count: at - start, face: data.parts[i].faces[0] ?? 0, sheet: data.parts[i].sheet };
+    });
+    m.data = { ...data, indices: sorted };
+    gl.bindVertexArray(m.vao);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, sorted, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return m.parts;
+  }
+
+  /** Which parts the section goes through, and the outlines of the cut, worked out once for each place of the plane. */
+  private cutOf(m: GpuMesh, s: { normal: V3; offset: number }): Cut {
+    const of = `${s.normal} ${s.offset}`;
+    if (m.cut?.of === of) return m.cut;
+    this.freeLines(m.cut?.lines ?? null);
+    const ranges = this.partRanges(m), { positions: p, indices, faceIds } = m.data;
+    const [nx, ny, nz] = s.normal, w = this.cutAt(s);
+    const parts: PartRange[] = [], segments: number[] = [], ids: number[] = [];
+    for (const r of ranges) {
+      const before = ids.length;
+      for (let t = r.start; t < r.start + r.count; t += 3) {
+        const v = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+        const d = v.map((i) => p[i] * nx + p[i + 1] * ny + p[i + 2] * nz - w);
+        if (d[0] > 0 === d[1] > 0 && d[1] > 0 === d[2] > 0) continue;
+        for (let k = 0; k < 3; k++) {
+          const a = v[k], b = v[(k + 1) % 3], da = d[k], db = d[(k + 1) % 3];
+          if (da > 0 === db > 0) continue;
+          const f = da / (da - db);
+          segments.push(p[a] + (p[b] - p[a]) * f, p[a + 1] + (p[b + 1] - p[a + 1]) * f, p[a + 2] + (p[b + 2] - p[a + 2]) * f);
+        }
+        ids.push(faceIds[indices[t]]);
+      }
+      if (ids.length > before) parts.push(r);
+    }
+    m.cut = { of, parts, lines: ids.length ? this.makeLines(new Float32Array(segments), new Uint32Array(ids)) : null };
+    return m.cut;
+  }
+
+  /**
+   * Fills in where a section cuts the parts, each in its own color. Part by part, as in a part's hole there may be
+   * another, and parts that fit into each other have their faces in the same place.
+   */
+  private drawCut(m: GpuMesh, vp: Float32Array, back: V3, width: number) {
+    const gl = this.gl, s = this.section!, cut = this.cutOf(m, s);
+    const n = s.normal, t = this.camera.target, away = this.cutAt(s) - (t[0] * n[0] + t[1] * n[1] + t[2] * n[2]);
+    // A square in the plane, large enough to go past the view's edges.
+    const half = 4 * this.camera.depthRange(), u = normalize(cross(Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], n)), v = cross(n, u);
+    const c = this.corners({ id: 0, origin: add(t, scale(n, away)), u, v, half, lit: false });
+    gl.bindVertexArray(this.fillVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fillBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...c[0], ...c[1], ...c[3], ...c[2]]), gl.DYNAMIC_DRAW);
+    gl.enable(gl.STENCIL_TEST);
+    for (const r of cut.parts) {
+      const state = m.faceStates.data[r.face];
+      if (r.sheet || state === 4) continue;
+      gl.colorMask(false, false, false, false);
+      gl.depthMask(false);
+      gl.disable(gl.DEPTH_TEST);
+      gl.stencilFunc(gl.ALWAYS, 0, 255);
+      gl.useProgram(this.count.p);
+      gl.uniformMatrix4fv(this.count.u.uVP, false, vp);
+      gl.uniform3fv(this.count.u.uBack, back);
+      this.setClip(this.count, true);
+      m.faceStates.bind(0);
+      gl.uniform1i(this.count.u.uStates, 0);
+      m.faceColors.bind(1);
+      gl.uniform1i(this.count.u.uColors, 1);
+      gl.bindVertexArray(m.vao);
+      for (const facingAway of [1, 0]) {
+        gl.stencilOp(gl.KEEP, gl.KEEP, facingAway ? gl.INCR_WRAP : gl.DECR_WRAP);
+        gl.uniform1f(this.count.u.uAway, facingAway);
+        gl.drawElements(gl.TRIANGLES, r.count, gl.UNSIGNED_INT, r.start * 4);
+      }
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(true);
+      gl.enable(gl.DEPTH_TEST);
+      // It leaves the stencil empty for the next part.
+      gl.stencilFunc(gl.NOTEQUAL, 0, 255);
+      gl.stencilOp(gl.ZERO, gl.ZERO, gl.ZERO);
+      const own = this.colors.main.get(r.face);
+      const base = own ? own.map((x) => x * 0.8) : [0.62, 0.66, 0.69];
+      gl.useProgram(this.fill.p);
+      gl.uniformMatrix4fv(this.fill.u.uVP, false, vp);
+      gl.uniform4fv(this.fill.u.uColor, [...(state >= 2 ? base.map((x, i) => x * 0.7 + MARK_RGBA[i] * 0.3) : base), 1]);
+      gl.bindVertexArray(this.fillVao);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.disable(gl.STENCIL_TEST);
+    if (!cut.lines) return;
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(this.line.p);
+    const dark = [0.13, 0.16, 0.19, 1];
+    // By the faces' states, so a hidden part has no outline.
+    this.drawLines(this.line, { ...cut.lines, states: m.faceStates }, vp, [width, width, width], [dark, dark, dark]);
+    gl.disable(gl.BLEND);
   }
 
   private drawMeshSolid(prog: { u: Record<string, WebGLUniformLocation | null> }, m: GpuMesh, vp: Float32Array) {
@@ -664,7 +813,7 @@ export class Renderer {
     const d = this.dpr;
     this.setClip(prog, this.meshLines.has(l));
     gl.uniformMatrix4fv(prog.u.uVP, false, vp);
-    gl.uniform2f(prog.u.uRes, this.canvas.width, this.canvas.height);
+    gl.uniform2f(prog.u.uRes, this.outW, this.outH);
     gl.uniform3f(prog.u.uWidths, widths[0] * d, widths[1] * d, widths[2] * d);
     gl.uniform1f(prog.u.uBias, bias);
     l.states.bind(0);
@@ -686,15 +835,15 @@ export class Renderer {
 
   private draw() {
     const gl = this.gl, cam = this.camera;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.aside?.fbo ?? null);
+    gl.viewport(0, 0, this.outW, this.outH);
     gl.clearColor(0.985, 0.988, 0.99, 1);
     gl.clearDepth(1);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     const vp = cam.viewProj();
     const r = cam.right(), u = cam.up(), b = cam.back();
 
@@ -717,11 +866,7 @@ export class Renderer {
       gl.polygonOffset(1.5, 1.5);
       this.drawMeshSolid(this.solid, this.mesh, vp);
       gl.disable(gl.POLYGON_OFFSET_FILL);
-      if (this.section) {
-        gl.useProgram(this.cap.p);
-        gl.uniform3fv(this.cap.u.uBack, b);
-        this.drawMeshSolid(this.cap, this.mesh, vp);
-      }
+      if (this.section) this.drawCut(this.mesh, vp, b, this.edgeWidth() * 1.2);
     }
 
     gl.enable(gl.BLEND);

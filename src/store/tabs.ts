@@ -194,6 +194,9 @@ function inTurn<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** When the tabs asked for so far are open. */
+export const tabsSettled = () => queue;
+
 export const activateTab = (id: string) => inTurn(() => switchTo(id));
 
 /** Makes a tab, in the folder on show. A folder waits for its name, and anything else opens. */

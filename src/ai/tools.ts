@@ -19,12 +19,13 @@ import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
 import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
-import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
-import { glProblem, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
+import { clipPlane, SECTION_PLANES } from '../store/section';
+import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, tabsSettled, type Tab } from '../store/tabs';
+import { glProblem, hiddenParts, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
 import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
 import { documentFile } from '../store/versions';
 import { view } from '../viewport/instance';
-import { quatRotate, type V3 } from '../viewport/math';
+import { add, cross, dot, normalize, quatFromBasis, quatRotate, type V3 } from '../viewport/math';
 import { runBatch, wrongSteps } from './batch';
 import defs from './tools.json';
 import { madeFrom, whatIf } from './whatif';
@@ -560,16 +561,116 @@ async function whatIsSelected() {
 
 const GL_GONE = { missing: 'The app can’t draw 3D here: there’s no WebGL.', lost: 'The app’s 3D view has stopped, because the graphics driver went away. It comes back with a reload.' };
 
-async function look(from: string): Promise<Answer> {
-  const png = (data: string): Answer => ({ content: [{ type: 'image', data, mimeType: 'image/png' }] });
-  if (activeTab()?.kind === 'drawing') return png(await drawingFile('png', 110));
+const VIEW_NAMES = ['iso', 'front', 'back', 'left', 'right', 'top', 'bottom'];
+/** From the front round Z, and up from the XY plane, in degrees, as render takes them. */
+function viewFrom(azimuth: number, elevation: number) {
+  const a = (azimuth * Math.PI) / 180, e = (Math.max(-90, Math.min(90, elevation)) * Math.PI) / 180;
+  const right: V3 = [Math.cos(a), Math.sin(a), 0], back: V3 = [Math.sin(a) * Math.cos(e), -Math.cos(a) * Math.cos(e), Math.sin(e)];
+  return quatFromBasis(right, cross(back, right), back);
+}
+
+/** The parts on show, each with what it's called and its faces in the mesh. */
+function shownParts() {
+  const parts = mesh()?.parts ?? [];
+  if (activeTab()?.kind !== 'assembly') return parts.flatMap((p, i) => (hiddenParts().has(i) ? [] : [{ names: [p.name, partLabel(parts, p.name, partLooks())], faces: p.faces }]));
+  // The mesh has the instances on show in their order, and then the copies patterns make of them, which have no names.
+  const on = asm().instances.filter((i) => !i.hidden && partOf(i));
+  return parts.map((p, n) => ({ names: on[n] ? [on[n].id, instanceName(on[n])] : [], faces: p.faces }));
+}
+
+/** The corners of what's to be fitted in: all that's on show, or the parts named. */
+function pointsOf(focus: unknown): Float32Array {
+  const m = mesh()!, shown = shownParts();
+  let wanted = shown;
+  if (focus !== undefined) {
+    if (!Array.isArray(focus) || !focus.length) throw new Refused('Give focus as a list of parts, like ["f2"], or in an assembly of instances, like ["i1", "i4"].');
+    wanted = focus.map((x) => {
+      const p = shown.find((s) => s.names[0] === x) ?? shown.find((s) => s.names[1] === x);
+      if (!p) throw new Refused(`There's no ${activeTab()!.kind === 'assembly' ? 'instance' : 'part'} ${x} on show. There ${shown.length > 1 ? 'are' : 'is'} ${shown.filter((s) => s.names.length).map((s) => [...new Set(s.names)].join(' ')).join(', ')}.`);
+      return p;
+    });
+  }
+  const faces = new Set(wanted.flatMap((p) => p.faces)), out: number[] = [];
+  m.faceIds.forEach((f, i) => { if (faces.has(f)) out.push(m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]); });
+  return new Float32Array(out);
+}
+
+/** A section to look at, as the plane the app's section view would cut with. */
+async function sectionFrom(a: any): Promise<{ normal: V3; offset: number }> {
+  const v3 = (v: unknown, what: string): V3 => {
+    if (!Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite)) throw new Refused(`The section's ${what} is [x, y, z].`);
+    return v as V3;
+  };
+  const by = ['plane', 'face', 'normal'].filter((k) => a[k] !== undefined);
+  if (by.length !== 1) throw new Refused('Give a section either plane, which is top, front or right, or face, a flat face, or normal, like [1, 1, 0].');
+  if (a.offset !== undefined && !Number.isFinite(a.offset)) throw new Refused('The section\'s offset is a number, in mm.');
+  let normal: V3, point: V3 = [0, 0, 0];
+  if (a.plane !== undefined) {
+    if (!Object.hasOwn(SECTION_PLANES, a.plane)) throw new Refused('The section\'s plane is top, front or right.');
+    normal = SECTION_PLANES[a.plane as keyof typeof SECTION_PLANES];
+  } else if (a.normal !== undefined) {
+    normal = v3(a.normal, 'normal');
+    if (!Math.hypot(...normal)) throw new Refused('The section\'s normal has no direction.');
+    normal = normalize(normal);
+  } else {
+    const inAsm = activeTab()?.kind === 'assembly';
+    if (inAsm && a.instance === undefined) throw new Refused('In an assembly, say which instance the section\'s face is on, as in {"face": "f2:end", "instance": "i1"}.');
+    const on = inAsm ? facesOf(a.instance) : null, f = (on ? on.part.faces : await faceList()).find((x) => x?.key === a.face || x?.name === a.face);
+    if (!f) throw new Refused(`There's no face ${a.face}. ${on ? 'connectors_list' : 'faces_list'} has them.`);
+    if (f.surface !== 'plane') throw new Refused(`${a.face} isn't flat, so it can't cut.`);
+    normal = normalize(f.normal);
+    point = f.center;
+    if (on) {
+      const { p, q } = on.i.pose;
+      normal = quatRotate(q, normal);
+      point = add(quatRotate(q, point), p);
+    }
+  }
+  if (a.point !== undefined) point = v3(a.point, 'point');
+  return clipPlane({ by: a.plane ?? 'face', point, normal, offset: a.offset ?? 0, flip: !!a.flip });
+}
+
+async function look(a: any): Promise<Answer> {
+  const png = (data: string, words?: string): Answer => ({ content: [{ type: 'image', data, mimeType: 'image/png' }, ...(words ? [{ type: 'text', text: words }] : [])] });
+  if (activeTab()?.kind === 'drawing') {
+    const other = Object.keys(a).filter((k) => k !== 'view');
+    if (other.length) throw new Refused(`A drawing is shown whole, so ${listed(other)} ${other.length > 1 ? 'are' : 'is'} for a Part Studio or an assembly. export_file saves the sheet as a PNG or PDF.`);
+    return png(await drawingFile('png', 110));
+  }
   const r = view.renderer, m = mesh();
   const gone = glProblem();
   if (gone) throw new Refused(`${GL_GONE[gone]} In a Part Studio, render draws without it.`);
   if (!r) throw new Refused('The app has no 3D view here. In a Part Studio, render draws without it.');
-  if (from === 'as-is') return png(r.picture(null));
+  const size = a.size;
+  if (size !== undefined && !(Array.isArray(size) && size.length === 2 && size.every((x) => Number.isInteger(x) && x >= 100) && size[0] <= 1600 && size[1] <= 1200)) throw new Refused('size is [width, height] in pixels, from 100 to 1600 wide and 100 to 1200 high.');
+  const turned = a.azimuth !== undefined || a.elevation !== undefined;
+  if (turned && a.view !== undefined) throw new Refused('Give either a view, or an azimuth and elevation.');
+  if (a.view !== undefined && a.view !== 'as-is' && !VIEW_NAMES.includes(a.view)) throw new Refused(`A view is as-is, ${listed(VIEW_NAMES)}.`);
+  // The person's own section is in what they see, and not in the other views.
+  if (a.view === 'as-is' && a.focus === undefined && !a.section) return png(r.picture({ size }));
   if (!m?.indices.length) throw new Refused('There is nothing to see in this tab yet.');
-  return png(r.picture({ rot: r.camera.viewRot(from), min: m.min, max: m.max }));
+  const section = a.section ? await sectionFrom(a.section) : null;
+  const all = pointsOf(undefined), points = a.focus === undefined ? all : pointsOf(a.focus);
+  if (!all.length) throw new Refused('Everything in this tab is hidden.');
+  let words: string | undefined;
+  // Left to itself, a section is seen square on.
+  const straight = section && a.view === undefined && !turned;
+  const rot = turned ? viewFrom(a.azimuth ?? 0, a.elevation ?? 0)
+    : straight ? viewFrom((Math.atan2(section.normal[0], 0 - section.normal[1]) * 180) / Math.PI, (Math.asin(Math.max(-1, Math.min(1, section.normal[2]))) * 180) / Math.PI)
+    : a.view === 'as-is' ? r.camera.rot : r.camera.viewRot(a.view ?? 'iso');
+  if (section) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < all.length; i += 3) {
+      const d = all[i] * section.normal[0] + all[i + 1] * section.normal[1] + all[i + 2] * section.normal[2];
+      lo = Math.min(lo, d);
+      hi = Math.max(hi, d);
+    }
+    const ends = [lo, hi].map((d) => r3([(d - section.offset) * (a.section.flip ? -1 : 1) + (a.section.offset ?? 0)])[0]).sort((x, y) => x - y);
+    if (section.offset <= lo || section.offset > hi) throw new Refused(`That section misses what's on show. An offset between ${ends[0]} and ${ends[1]} goes through it.`);
+    const at = r3(section.normal.map((x) => x * section.offset));
+    words = `Cut through [${at.join(', ')}]. What's on the side of [${r3(section.normal).join(', ')}] is taken away.${dot(quatRotate(rot, [0, 0, 1]), section.normal) < 1e-3 ? ' This view is from behind the cut, so it doesn\'t show. Use flip or another view.' : ''}`;
+  }
+  return png(r.picture({ rot, points: a.view === 'as-is' && a.focus === undefined ? undefined : points, size: size ?? (a.view === 'as-is' ? undefined : [1000, 750]), section }), words);
 }
 
 const pairs = (n: number) => (n === 1 ? 'One pair of parts' : `${n} pairs of parts`);
@@ -690,7 +791,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
       return say(done ? `${done} ${done === 1 ? 'change' : 'changes'} taken back.` : 'There is nothing to take back in this tab.');
     }
     case 'selection': return say(await whatIsSelected());
-    case 'look': return look(a.view ?? 'iso');
+    case 'look': return look(a);
     case 'part_look': {
       needs('part-studio');
       const parts = mesh()?.parts ?? [];
@@ -936,6 +1037,8 @@ export async function runTool(name: string, args: any): Promise<Answer> {
   try {
     // The document is still there to save.
     if (stopped() !== null && name !== 'document_save') throw new Refused(`The app has stopped, and needs a reload: ask the person to press Reload in it. It said: ${stopped()}`);
+    // A tab the person has just clicked may still be opening, and isn't what it will be yet.
+    await tabsSettled();
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;
@@ -952,6 +1055,7 @@ export async function runTool(name: string, args: any): Promise<Answer> {
       if (name === 'instance_add') showNew(before);
       return answer;
     }
+    if (name === 'render' && activeTab()?.kind === 'assembly') throw new Refused(`${activeTab()!.name} is an assembly, and render draws a Part Studio's parts. look draws an assembly, from any side, with a size, a focus and a section.`);
     if (name !== 'sketch_solve') needs('part-studio');
     const given: any = { ...a };
     if (name === 'sketch_solve') given.parameters = { ...(activeTab()?.kind === 'part-studio' ? namedValues() : {}), ...given.parameters };
