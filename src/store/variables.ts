@@ -78,7 +78,7 @@ export const renameIn = (value: string, from: string, to: string) => value.repla
 
 /** Fields whose text is a word or a name of something in the model, not an expression. */
 const WORDS = new Set(['type', 'name', 'mode', 'side', 'plane', 'plane_type', 'on_plane', 'face', 'on_face', 'keep_to_face', 'axis', 'axis_of', 'edges', 'edge', 'bend_edges', 'part', 'region', 'vertex', 'point',
-  'shape', 'alignment', 'corner', 'corner_relief', 'bend_relief', 'relief', 'kind', 'position', 'moves', 'tool', 'keep', 'keep_tool', 'style', 'fit', 'end', 'direction', 'operation', 'orientation', 'reference', 'neutral',
+  'shape', 'alignment', 'corner', 'corner_relief', 'bend_relief', 'relief', 'kind', 'position', 'moves', 'tool', 'keep', 'keep_tool', 'style', 'fit', 'hand', 'end', 'direction', 'operation', 'orientation', 'reference', 'neutral',
   'up_to_face', 'up_to_part', 'a', 'b', 'about', 'what', 'of', 'from', 'to', 'text', 'font', 'format', 'units', 'sha256', 'bend']);
 /** Fields that list such names. A list inside one is a place, with expressions. */
 const LISTS = new Set(['faces', 'between', 'ends', 'bodies', 'open', 'points', 'planes', 'regions', 'picked_regions', 'edges', 'any', 'both', 'free', 'of']);

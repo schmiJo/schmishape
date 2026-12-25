@@ -144,6 +144,7 @@ export const COMMANDS: Command[] = [
   { id: 'shell', title: 'Shell', icon: 'shell', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('shell') },
   { id: 'sweep', title: 'Sweep', icon: 'sweep', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('sweep') },
   { id: 'helix', title: 'Helix', icon: 'helix', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('helix') },
+  { id: 'gear', title: 'Gear', icon: 'relation-gear', group: 'Model', enabled: inPart, run: () => startFeature('gear') },
   { id: 'loft', title: 'Loft', icon: 'loft', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('loft') },
   { id: 'draft', title: 'Draft', icon: 'draft', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('draft') },
   { id: 'rib', title: 'Rib', icon: 'rib', group: 'Model', enabled: () => inPart() && hasSolid() && hasSketch(), run: () => startFeature('rib') },

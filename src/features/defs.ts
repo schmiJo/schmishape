@@ -426,6 +426,8 @@ const loftEnds = (point: 'startPoint' | 'endPoint') => [
   { value: 'round', label: 'Round', disabled: (v: Values) => !v[point] },
 ];
 
+const ring = (v: Values) => v.internal === 'ring';
+
 /** One step of a sweep's path, as the dialog edits it. */
 export interface PathStep { kind: 'line' | 'bend'; length: string; radius: string; degrees: string; toward: string }
 export const newStep = (kind: PathStep['kind']): PathStep => ({ kind, length: '30', radius: '20', degrees: '90', toward: '0' });
@@ -1627,6 +1629,72 @@ export const DEFS: FeatureDef[] = ([
       sketch: f.sketch, ...(isVector(f.axis) || !has(f.axis) ? { axis: axisName(f.axis), axisLine: null } : { axis: 'line', axisLine: f.axis }),
       pitch: str(f.pitch), turns: str(f.turns), left: !!f.left_handed,
       px: str(f.point?.[0] ?? 0), py: str(f.point?.[1] ?? 0), pz: str(f.point?.[2] ?? 0), ...readMode(f),
+    }),
+  },
+  {
+    id: 'gear',
+    title: 'Gear',
+    icon: 'relation-gear',
+    namePrefix: 'Gear',
+    fields: [
+      MODE,
+      { key: 'internal', label: 'Gear type', kind: 'segment', options: [{ value: 'outside', label: 'Outside' }, { value: 'ring', label: 'Ring' }] },
+      planeField('plane', 'Plane', { hint: 'The teeth start on it.' }),
+      { key: 'opposite', label: 'Opposite direction', kind: 'check' },
+      { ...dim('module', 'Module'), scrub: 0.1, hint: 'The pitch diameter is this times the teeth. Gears that mesh have the same.' },
+      { key: 'teeth', label: 'Teeth', kind: 'expr', scrub: 1 },
+      dim('width', 'Width'),
+      { key: 'ringBy', label: 'Outside', kind: 'segment', options: [{ value: 'rim', label: 'Rim' }, { value: 'outer', label: 'Diameter' }], when: ring },
+      { ...dim('rim', 'Rim'), when: (v) => ring(v) && v.ringBy === 'rim', hint: 'How thick the ring is outside its teeth.' },
+      { ...dim('outer', 'Outer diameter'), when: (v) => ring(v) && v.ringBy === 'outer' },
+      { key: 'boreOn', label: 'Bore', kind: 'group', checkable: true, when: (v) => !ring(v), fields: [dim('bore', 'Diameter')] },
+      { ...dim('backlash', 'Backlash'), scrub: 0.01, hint: 'How much thinner each tooth is along the pitch circle. A pair’s play is both gears’ together.' },
+      { ...angle('phase', 'Phase'), hint: 'Turns the teeth. At 0 the middle of a tooth is on the plane’s X axis, or of a gap in a ring.' },
+      { key: 'centerOn', label: 'Center', kind: 'group', checkable: true, fields: [dim('cx', 'X'), dim('cy', 'Y')] },
+      { key: 'helixOn', label: 'Helical', kind: 'group', checkable: true, fields: [angle('helix', 'Helix angle'), { key: 'hand', label: 'Hand', kind: 'segment', options: [{ value: 'right', label: 'Right' }, { value: 'left', label: 'Left' }], hint: 'Two outside gears that mesh have opposite hands, a ring and its planet the same.' }] },
+      {
+        key: 'shapeOn', label: 'Tooth shape', kind: 'group', checkable: true,
+        fields: [
+          angle('pressure', 'Pressure angle'),
+          { key: 'shift', label: 'Profile shift', kind: 'expr', scrub: 0.05, hint: 'In modules. Moves the teeth out, which strengthens a gear with few of them.' },
+          { key: 'addendum', label: 'Addendum', kind: 'expr', scrub: 0.05, hint: 'How far a tooth goes out from the pitch circle, in modules. Empty takes 1, or for a ring what clears its planet.' },
+          { key: 'dedendum', label: 'Dedendum', kind: 'expr', scrub: 0.05, hint: 'How far the gap goes in, in modules. Empty takes 1.25.' },
+          { ...dim('root', 'Root fillet'), hint: 'Empty takes the usual size.' },
+        ],
+      },
+    ],
+    defaults: () => ({
+      mode: 'new_body', body: 'solid', internal: 'outside', plane: 'top', opposite: false, module: '1', teeth: '24', width: '8', ringBy: 'rim', rim: '3', outer: '60', boreOn: false, bore: '5', backlash: '0', phase: '0',
+      centerOn: false, cx: '0', cy: '0', helixOn: false, helix: '15', hand: 'right', shapeOn: false, pressure: '20', shift: '0', addendum: '', dedendum: '', root: '',
+    }),
+    missing: (v) => (!has(v.plane) ? 'Click a plane or a flat face' : null),
+    make(v) {
+      if (this.missing!(v)) return null;
+      const out: any = { type: 'gear', plane: v.plane, module: num(v.module), teeth: num(v.teeth), width: num(v.width), mode: modeOf(v) };
+      // What's the kernel's own is left out.
+      const given = (key: string, text: unknown, own: number | null) => { const t = str(text).trim(); if (t && num(t) !== own) out[key] = num(t); };
+      if (ring(v)) { out.internal = true; if (v.ringBy === 'rim') out.rim = num(v.rim); else out.outer_diameter = num(v.outer); }
+      else if (v.boreOn) out.bore = num(v.bore);
+      if (v.opposite) out.opposite = true;
+      given('backlash', v.backlash, 0);
+      given('phase', v.phase, 0);
+      if (v.centerOn) out.center = [num(v.cx), num(v.cy)];
+      if (v.helixOn) { given('helix_angle', v.helix, 0); if (v.hand === 'left') out.hand = 'left'; }
+      if (v.shapeOn) {
+        given('pressure_angle', v.pressure, 20);
+        given('profile_shift', v.shift, 0);
+        given('addendum', v.addendum, null);
+        given('dedendum', v.dedendum, null);
+        given('root_fillet', v.root, null);
+      }
+      return out;
+    },
+    read: (f) => ({
+      ...readMode(f), internal: f.internal ? 'ring' : 'outside', plane: f.plane ?? 'top', opposite: !!f.opposite, module: str(f.module), teeth: str(f.teeth), width: str(f.width),
+      ringBy: has(f.outer_diameter) ? 'outer' : 'rim', rim: str(f.rim ?? 3), outer: str(f.outer_diameter ?? 60), boreOn: has(f.bore), bore: str(f.bore ?? 5), backlash: str(f.backlash ?? 0), phase: str(f.phase ?? 0),
+      centerOn: has(f.center), cx: str(f.center?.[0] ?? 0), cy: str(f.center?.[1] ?? 0), helixOn: has(f.helix_angle), helix: str(f.helix_angle ?? 15), hand: f.hand ?? 'right',
+      shapeOn: ['pressure_angle', 'profile_shift', 'addendum', 'dedendum', 'root_fillet'].some((k) => has(f[k])),
+      pressure: str(f.pressure_angle ?? 20), shift: str(f.profile_shift ?? 0), addendum: str(f.addendum), dedendum: str(f.dedendum), root: str(f.root_fillet),
     }),
   },
   {
