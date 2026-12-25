@@ -12,6 +12,9 @@ import { mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
 import { fmtNum } from '../features/words';
 import { quatRotate } from '../viewport/math';
 import { dragTo, freedom, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type Pose, type Range, type SolverBody, type SolverMate, type SolverRelation, type SolveResult, turnedBy, unwound } from './solver';
+import { isTrial, standardOf } from '../standard/parts';
+import { shortName } from '../standard/tables';
+import type { StandardItem } from '../standard/store';
 import { canRelate, coupledValues, RELATION_NAMES, relationNumbers, relationProblem, relationRatio, relationRests, toSolverRelation, type RelationType } from './relations';
 
 const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
@@ -67,19 +70,22 @@ const stack = () => {
 export const instanceById = (id: string) => asm().instances.find((i) => i.id === id);
 /** Other parts than the Part Studios have now, while `suppose` works out where they'd go. */
 let supposed: ((i: InstanceData) => PartMesh | undefined) | null = null;
-export const partOf = (i: InstanceData): PartMesh | undefined => (supposed ? supposed(i) : tabById(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
-const studioCount = () => tabs().filter((t) => t.kind === 'part-studio').length;
+export const partOf = (i: InstanceData): PartMesh | undefined => (supposed ? supposed(i) : tabById(i.tab) || isTrial(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
+const studioCount = () => tabs().filter((t) => t.kind === 'part-studio' && !standardOf(t.id)).length;
 
 /** As in Onshape's list: "Part 1 <1>". With several Part Studios it says which one, since each has its own Part 1. */
 export function instanceName(i: InstanceData) {
   if (i.name) return i.name;
-  const label = partOf(i)?.label ?? 'Part';
+  const label = partOf(i)?.label ?? 'Part', standard = standardOf(i.tab);
+  // Its size has to be in sight where there's little room, and the parts list has its whole name.
+  if (standard) return `${shortName(standard)}${/,.*$/.exec(label)?.[0] ?? ''} <${i.number}>`;
   const tab = tabById(i.tab);
   return `${tab && studioCount() > 1 ? `${tab.name}: ` : ''}${label} <${i.number}>`;
 }
 
 /** Why an instance can't be shown, if it can't. */
 export function instanceProblem(i: InstanceData): string | null {
+  if (isTrial(i.tab)) return null;
   const tab = tabById(i.tab);
   if (!tab) return 'Its Part Studio was deleted.';
   const studio = knownStudio(i.tab);
@@ -506,7 +512,7 @@ function commit(before: string, sharing?: SharedOp[]) {
 const snapshot = () => JSON.stringify(asm());
 
 /** A change to the assembly with its own undo step. */
-function change(edit: (data: AssemblyData) => void, light?: string[]) {
+export function change(edit: (data: AssemblyData) => void, light?: string[]) {
   motionHooks.settle();
   const before = snapshot();
   const data: AssemblyData = JSON.parse(before);
@@ -632,7 +638,7 @@ export async function openInsert() {
   setInsertRows(null);
   const rows: InsertRow[] = [];
   // Each Part Studio shows as soon as it's read, so a slow one doesn't hold up the rest.
-  for (const t of tabs().filter((x) => x.kind === 'part-studio')) {
+  for (const t of tabs().filter((x) => x.kind === 'part-studio' && !standardOf(x.id))) {
     const studio = await loadStudio(t.id, tabDocumentText(t.id));
     if (!insertOpen()) return;
     rows.push({ tab: t.id, name: t.name, parts: studio.parts.map((p) => ({ body: p.body, label: p.label })), error: studio.error });
@@ -859,7 +865,7 @@ export function finishDrag(before: string) {
 
 // Mates
 
-function firstFreeMateName(data: AssemblyData, type: MateType) {
+export function firstFreeMateName(data: AssemblyData, type: MateType) {
   const names = new Set(data.mates.map((m) => m.name));
   let n = 1;
   while (names.has(`${mateTypeName(type)} ${n}`)) n++;
@@ -1096,9 +1102,13 @@ export type ExtraDraft =
   | { kind: 'replicate'; item: ReplicateData | (Omit<ReplicateData, 'connector'> & { connector: ConnectorRef | null }); editing: boolean; before: string; picking: boolean }
   | { kind: 'explode'; item: ExplodeData; editing: boolean; before: string; picking: false }
   | { kind: 'position'; item: PositionData; editing: true; before: string; picking: false }
+  | { kind: 'standard'; item: StandardItem; editing: boolean; before: string; picking: boolean }
   | { kind: 'relation'; item: RelationDraft; editing: boolean; before: string; picking: false };
 export type RelationDraft = Omit<RelationData, 'first' | 'second'> & { first: string | null; second: string | null };
 export const [extraDraft, setExtraDraft] = createSignal<ExtraDraft | null>(null);
+
+/** What inserting a standard part does to an assembly, which its own code fills in: puts it there, says what's missing, and keeps it. */
+export const standardHooks = { place: (_data: AssemblyData, _item: StandardItem) => {}, missing: (_item: StandardItem): string | null => null, keep: (_data: AssemblyData, _item: StandardItem) => {} };
 
 function nextName(list: { name: string }[], base: string) {
   const names = new Set(list.map((x) => x.name));
@@ -1115,6 +1125,7 @@ function previewExtra() {
   if (d.kind === 'pattern') data.patterns = [...(data.patterns ?? []).filter((p) => p.id !== d.item.id), d.item];
   if (d.kind === 'replicate' && d.item.connector) data.replicates = [...(data.replicates ?? []).filter((p) => p.id !== d.item.id), d.item as ReplicateData];
   if (d.kind === 'explode') data.explodes = [...(data.explodes ?? []).filter((p) => p.id !== d.item.id), d.item];
+  if (d.kind === 'standard') standardHooks.place(data, d.item);
   if (d.kind === 'position') {
     data.positions = (data.positions ?? []).map((p) => (p.id === d.item.id ? d.item : p));
     const poses = positionPoses(d.item);
@@ -1138,7 +1149,7 @@ export function updateExtra(change: Record<string, unknown>, picking?: boolean) 
   previewExtra();
 }
 
-function openExtra(d: ExtraDraft) {
+export function openExtra(d: ExtraDraft) {
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   if (extraDraft()) cancelExtra();
@@ -1239,7 +1250,7 @@ export function editExtra(kind: 'pattern' | 'replicate' | 'explode' | 'relation'
 export function toggleExtraInstance(id: string) {
   const d = extraDraft();
   if (!d || d.picking) return;
-  if (d.kind === 'explode' || d.kind === 'relation' || d.kind === 'position') return;
+  if (d.kind === 'explode' || d.kind === 'relation' || d.kind === 'position' || d.kind === 'standard') return;
   const of = d.item.of.includes(id) ? d.item.of.filter((x) => x !== id) : [...d.item.of, id];
   if (d.kind === 'replicate' && id === d.item.target) return toast('That’s the part the copies go on.');
   updateExtra({ of });
@@ -1255,7 +1266,7 @@ export function pickExtraConnector(picked: PickedConnector) {
     const inst = instanceById(picked.instance);
     const part = inst && partOf(inst);
     if (picked.connector.kind !== 'face' || !part) return toast('Click a face, such as the hole a screw is in.');
-    if (!replicatePlaces(part, picked.connector).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
+    if (!replicatePlaces(part, picked.connector, d.item.whole).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
     updateExtra({ target: picked.instance, connector: picked.connector }, false);
   }
 }
@@ -1265,6 +1276,7 @@ export function extraMissing(): string | null {
   const d = extraDraft();
   if (!d) return null;
   if (d.kind === 'position') return null;
+  if (d.kind === 'standard') return standardHooks.missing(d.item);
   if (d.kind === 'explode') return d.item.steps.length ? null : 'Select parts and add a step';
   if (d.kind === 'relation') {
     if (!d.item.first || (!d.item.second && d.item.type !== 'screw')) return d.item.type === 'screw' ? 'Click a cylindrical mate in the list' : 'Click two mates in the list';
@@ -1280,7 +1292,8 @@ export function acceptExtra() {
   if (!d || extraMissing()) return;
   setExtraDraft(null);
   const data = asm();
-  if (!d.editing) data.next = Math.max(data.next, Number(d.item.id.slice(1)) + 1);
+  if (d.kind === 'standard') standardHooks.keep(data, d.item);
+  else if (!d.editing) data.next = Math.max(data.next, Number(d.item.id.slice(1)) + 1);
   publish(data);
   commit(d.before);
   if (d.kind === 'explode') setShownExplode(null);
