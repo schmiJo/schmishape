@@ -7,6 +7,7 @@ import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
 import { boot, doc, documentText, flushAutosave, mesh, rememberDoc, serial, setAutosaveKey, showDoc, storage, type DocMemory } from './doc';
 import { clearSelection, mode, setHiddenParts, setMode, toast } from './ui';
+import { adopted, sharedByName, studios, upToDate } from './variables';
 
 /**
  * A document's tabs, as in Onshape. A kernel holds one document at a time, so each Part Studio is its own kernel
@@ -92,6 +93,19 @@ const docOf = (id: string): DocMemory => memory.get(id)?.doc ?? { text: tabById(
 
 /** A Part Studio's document, wherever it is just now, for an assembly to read its parts from. */
 export const tabDocumentText = (id: string) => (id === activeTabId() ? documentText() : docOf(id).text);
+
+// Shared variables: the Part Studios that aren't open, whose texts change with a variable they use.
+studios.here = () => activeTab()?.name ?? 'This Part Studio';
+studios.others = () => tabs().filter((t) => t.kind === 'part-studio' && t.id !== activeTabId()).flatMap((t) => {
+  const d = docOf(t.id);
+  if (!d.text) return [];
+  const put = (text: string) => {
+    const kept = memory.get(t.id);
+    if (kept) kept.doc.text = text;
+    storage.set(docKey(t.id), text);
+  };
+  return [{ name: t.name, text: d.text, put, steps: [...d.undo, ...d.redo] }];
+});
 
 function firstFreeName(kind: TabKind) {
   const names = new Set(tabs().map((t) => t.name));
@@ -205,17 +219,22 @@ export function openBlankStudio(name: string) {
 }
 
 /** Opens a saved document as a Part Studio of its own. If it can't be read, nothing changes and the reason is thrown. */
-export function openInTab(text: string, name: string) {
+export function openInTab(given: string, name: string) {
   return inTurn(async () => {
+    const { text, differ } = adopted(given);
+    const say = () => {
+      if (differ.length) toast(`${name} was saved with ${differ.map((n) => `another value of ${n} than the shared one, ${sharedByName(n)?.now}`).join(', and ')}. It keeps its own.`, 'info');
+    };
     if (activeIsEmpty()) {
       await showDoc({ text, rollback: null, undo: [], redo: [] }, activeTabId());
       renameTab(activeTabId(), name);
-      return;
+      return say();
     }
     const from = activeTabId();
     const t = addTab('part-studio', name);
     try {
       await switchTo(t.id, text);
+      say();
     } catch (e) {
       setTabs(tabs().filter((x) => x.id !== t.id));
       memory.delete(t.id);
@@ -272,6 +291,8 @@ export function deleteTab(id: string) {
         const list = tabs().slice();
         list.splice(Math.min(at, list.length), 0, { ...t, parent: tabById(t.parent) ? t.parent : null });
         setTabs(list);
+        // Shared variables may have changed while it was gone.
+        if (kept.doc.text) kept.doc.text = upToDate(kept.doc.text);
         memory.set(id, kept);
         if (t.kind === 'part-studio' && kept.doc.text) storage.set(docKey(id), kept.doc.text);
         restorePlaces(id, places);
@@ -349,6 +370,16 @@ function restoreTabs() {
 
 export async function bootTabs() {
   restoreTabs();
+  // Each Part Studio agrees with the shared variables already, unless the page went away in the middle of a change.
+  for (const s of tabs().filter((x) => x.kind === 'part-studio')) {
+    const text = storage.get(docKey(s.id));
+    try {
+      const now = text && upToDate(text);
+      if (now && now !== text) storage.set(docKey(s.id), now);
+    } catch {
+      // It can't be read, which opening it says.
+    }
+  }
   const t = activeTab()!;
   useEngine(engineKeyOf(t), null);
   setAutosaveKey(t.kind === 'part-studio' ? docKey(t.id) : null);

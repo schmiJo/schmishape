@@ -12,10 +12,11 @@ import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { canUndo, commit, doc, edgeList, faceList, insertPosition, mesh, partLooks, serial, setPartLook, undo } from '../store/doc';
+import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, numberOr, partLooks, serial, setPartLook, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, renameTab, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { selectedFeature, selectedRegions, selection } from '../store/ui';
+import { ownersOf, shared, usersOf } from '../store/variables';
 import { view } from '../viewport/instance';
 import { quatRotate, type V3 } from '../viewport/math';
 import defs from './tools.json';
@@ -287,6 +288,9 @@ function base64(bytes: Uint8Array) {
   return btoa(chars);
 }
 
+/** The open Part Studio's document, or nothing in an assembly or a drawing. */
+const inTheOpen = () => (activeTab()?.kind === 'part-studio' ? documentText() : '');
+
 async function runApp(name: string, a: any): Promise<Answer> {
   switch (name) {
     case 'tabs_list': {
@@ -335,6 +339,20 @@ async function runApp(name: string, a: any): Promise<Answer> {
       const { name, color, material } = a;
       await setPartLook(a.body, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(material !== undefined ? { material } : {}) });
       return say('Done.');
+    }
+    case 'shared_variables': {
+      if (a.set || a.remove || a.share) {
+        needs('part-studio');
+        if (a.set && (typeof a.set !== 'object' || Array.isArray(a.set) || !Object.values(a.set).every((v) => Number.isFinite(v) || (typeof v === 'string' && v.trim())))) throw new Refused('Give set as names and values, like {"bore_d": 22, "wall": "bore_d / 4"}.');
+        for (const k of ['remove', 'share']) if (a[k] && !(Array.isArray(a[k]) && a[k].every((n: unknown) => typeof n === 'string'))) throw new Refused(`Give ${k} as a list of names.`);
+        const set = a.set && Object.fromEntries(Object.entries(a.set).map(([k, v]) => [k, numberOr(String(v))]));
+        await changeShared({ set, remove: a.remove, share: a.share });
+      }
+      const here = inTheOpen();
+      return say(shared().map((v) => {
+        const used = usersOf(v.name, here), own = ownersOf(v.name, here);
+        return { name: v.name, value: v.value, ...(typeof v.value === 'string' ? { now: v.now } : {}), used_in: used, ...(own.length ? { but_its_own_in: own } : {}) };
+      }));
     }
     case 'assembly_show': needs('assembly'); return say(showAssembly());
     case 'instance_add': {
@@ -457,7 +475,9 @@ export async function runTool(name: string, args: any): Promise<Answer> {
   const a = args && typeof args === 'object' ? args : {};
   try {
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
-    if (!reads && !LOOKING.has(name)) {
+    // Without anything to change, it only lists them.
+    const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;
+    if (!reads && !lists && !LOOKING.has(name)) {
       const busy = inTheWay();
       if (busy) throw new Refused(busy);
     }

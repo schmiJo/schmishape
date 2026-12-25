@@ -7,7 +7,7 @@ import { blobHashes, blobsFor, storeBlob } from '../engine/blobs';
 import { doc, flushAutosave, setAutosaveKey, storage, UNTITLED } from './doc';
 
 /** What a version or a document file holds: the browser's keys for this document, and what's in them. */
-const WORKSPACE = /^schmishape\.(tabs|title|(document|assembly|drawing|dimension-places)\.[^.]+)$/;
+const WORKSPACE = /^schmishape\.(tabs|title|variables|(document|assembly|drawing|dimension-places)\.[^.]+)$/;
 export const FILE_FORMAT = 'schmishape-document';
 
 export interface VersionInfo { id: string; name: string; description: string; created: number; auto: boolean }

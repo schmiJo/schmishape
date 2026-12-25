@@ -55,6 +55,18 @@
       "inputSchema": { "type": "object", "properties": { "view": { "type": "string", "enum": ["as-is", "iso", "front", "back", "left", "right", "top", "bottom"], "description": "as-is is what the person sees. The rest fit the model in, and leave the person's view alone." } } }
     },
     {
+      "name": "shared_variables",
+      "description": "The variables shared by the whole document, which every Part Studio's features, sketches and variables can use by name, and which Part Studios use each. Use one for a size that parts in different Part Studios have in common, such as a bore. With set, remove or share it changes them first, all at once and as one step to undo, and every Part Studio that uses one follows. parameter_set is for the open Part Studio's own variables, which win over a shared one of the same name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "set": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Names and values, new or not, like {\"bore_d\": 22, \"wall\": \"bore_d / 4\"}. An expression can use other shared ones." },
+          "remove": { "type": "array", "items": { "type": "string" }, "description": "Names of shared ones that nothing uses." },
+          "share": { "type": "array", "items": { "type": "string" }, "description": "Names of the open Part Studio's own variables, to be shared from now on." }
+        }
+      }
+    },
+    {
       "name": "part_look",
       "description": "Names a part of the open Part Studio, colors it or gives it a material, which its mass comes from. An empty string puts one back to the default.",
       "inputSchema": {

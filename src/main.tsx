@@ -15,6 +15,8 @@ import { setValue as dialogSetValue, startFeature, values as dialogValues } from
 import { busy, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, stopEngine } from './store/doc';
 import * as assembly from './assembly/store';
 import * as tabs from './store/tabs';
+import * as variables from './store/variables';
+import { changeShared, commit, undo, redo, useSharedFor } from './store/doc';
 import * as drawing from './drawing/store';
 import { finishSketch, session } from './sketch/controller';
 import { view } from './viewport/instance';
@@ -24,7 +26,7 @@ import { Tooltip } from './ui/Tooltip';
 import { sheetParts } from './store/sheetmetal';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, robot: { mechanism, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, drawing, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, changeShared, commit, undo, redo, useSharedFor }, robot: { mechanism, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, drawing, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

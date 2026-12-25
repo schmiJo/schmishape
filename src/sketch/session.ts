@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { engine } from '../engine/client';
-import { doc, numberOr } from '../store/doc';
+import { namedValues, numberOr } from '../store/doc';
 import { snapsOn, toast } from '../store/ui';
 import type { Camera } from '../viewport/camera';
 import { bareExpression, defaultPlace, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
@@ -223,7 +223,7 @@ export class SketchSession {
   }
 
   private async solve(): Promise<{ ok: boolean; message?: string }> {
-    const r = await engine.call('sketch_solve', { sketch: this.data, parameters: { ...doc.env }, ...this.where() });
+    const r = await engine.call('sketch_solve', { sketch: this.data, parameters: namedValues(), ...this.where() });
     if (!r.ok) {
       let message = r.text;
       try { message = JSON.parse(r.text).message; } catch { /* It wasn't structured, so say it as it came. */ }
@@ -362,7 +362,7 @@ export class SketchSession {
     }
     if (!fixes.length) return;
     this.data.constraints = [...kept, ...fixes];
-    const r = await engine.call('sketch_solve', { sketch: this.data, parameters: { ...doc.env }, ...this.where() });
+    const r = await engine.call('sketch_solve', { sketch: this.data, parameters: namedValues(), ...this.where() });
     const solved = r.ok ? (JSON.parse(r.text).sketch as SketchData) : null;
     this.data.constraints = kept;
     if (solved) {
@@ -1682,7 +1682,7 @@ export class SketchSession {
     }
     this.dragBusy = true;
     const grab = typeof d.grab === 'string' ? d.grab : { edge: d.grab.edge, at: d.last };
-    void engine.call('sketch_drag', { sketch: this.data, grab, to, parameters: { ...doc.env }, ...this.where() }).then((r) => {
+    void engine.call('sketch_drag', { sketch: this.data, grab, to, parameters: namedValues(), ...this.where() }).then((r) => {
       this.dragBusy = false;
       if (r.ok) {
         this.data = JSON.parse(r.text).sketch;

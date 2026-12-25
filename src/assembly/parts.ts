@@ -1,5 +1,5 @@
-import { Engine, engine, engineTab, keptEngine, type MeshData } from '../engine/client';
-import { doc, documentText } from '../store/doc';
+import { Engine, engine, engineTab, type MeshData } from '../engine/client';
+import { doc, documentText, engineUpToDate } from '../store/doc';
 import { partLabel } from '../features/words';
 import type { EdgeInfo, FaceInfo, PartLook } from '../store/doc';
 import type { V3 } from '../viewport/math';
@@ -125,7 +125,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
     // The Part Studio's own engine has it built already, if it's been kept, or is the one in use and idle. Opening it
     // here would build it all again, which with a large import takes minutes.
     // Not while it's rolled back: the faces it lists follow its last rebuild, which this would change.
-    const own = keptEngine(tab, text) ?? (engineTab() === tab && !engine.busy && doc.rollback === null && documentText() === text ? engine : null);
+    const own = (await engineUpToDate(tab, text)) ?? (engineTab() === tab && !engine.busy && doc.rollback === null && documentText() === text ? engine : null);
     let found: StudioParts;
     try {
       let from: Engine;

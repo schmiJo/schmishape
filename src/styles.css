@@ -165,6 +165,8 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .variable-value:focus, .variable-row.adding input:focus { background: #fff; border-color: var(--accent); outline: none; }
 .variable-row.adding input { flex: 1; width: 0; background: #fff; border-color: var(--alloy-3); text-align: left; }
 .variable-computed { color: var(--text-2); font-size: 11px; }
+.variable-own { display: grid; color: var(--icon-accent); }
+.row-more:disabled { visibility: hidden; }
 
 /* Viewport */
 .stage { position: relative; overflow: hidden; }

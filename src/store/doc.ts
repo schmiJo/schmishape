@@ -1,12 +1,13 @@
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regions';
-import { engine, EngineCrash, heavyText, listenToEngine, useEngine, type MeshData, type Progress, type ToolResult } from '../engine/client';
+import { engine, EngineCrash, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
 import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
+import { applied, appNaming, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
 export interface Step { id: number; name: string; type: string; state: string; error?: string; notes?: string[] }
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
@@ -70,6 +71,7 @@ export const storage = {
   },
 };
 
+setShared(readShared(storage.get(SHARED_KEY)));
 const savedTitle = storage.get(TITLE_KEY);
 
 export const [doc, setDoc] = createStore({
@@ -123,8 +125,8 @@ const onProgress = (p: Progress) => {
 };
 
 let lastGood = '';
-let undoStack: string[] = [];
-let redoStack: string[] = [];
+let undoStack: UndoStep[] = [];
+let redoStack: UndoStep[] = [];
 let facesCache: FaceInfo[] | null = null;
 let edgesCache: EdgeInfo[] | null = null;
 let saveTimer = 0;
@@ -407,10 +409,15 @@ export function mutate(tool: string, args: object = {}, called?: (r: ToolResult)
  */
 interface Change { tool: string; args: object; rebuilds: boolean; adds?: number; suppress?: boolean }
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-/** A document as it reads for comparing: the next free id isn't part of what it is. */
+/**
+ * A document as it reads for comparing: the next free id isn't part of what it is, nor is where among its variables the
+ * copies of shared ones are.
+ */
 const comparable = (d: any) => {
-  const { next_id: _n, ...rest } = d;
-  return JSON.stringify(rest);
+  const { next_id: _n, app, features, parameters = [], ...rest } = d;
+  const copies = copiesIn(d);
+  const isCopy = (p: any) => copies.includes(p.name);
+  return JSON.stringify([rest, parameters.filter((p: any) => !isCopy(p)), parameters.filter(isCopy).sort((a: any, b: any) => (a.name < b.name ? -1 : 1)), app ?? null, features]);
 };
 
 /**
@@ -441,11 +448,13 @@ function stepsBetween(fromText: string, toText: string): Change[] | null {
   const willParams: any[] = to.parameters ?? [];
   const order = wasParams.map((p) => p.name).filter((n) => willParams.some((p) => p.name === n));
   for (const p of willParams) if (!order.includes(p.name)) order.push(p.name);
-  if (!sameJson(order, willParams.map((p) => p.name))) return null;
-  for (const p of willParams) {
-    const old = wasParams.find((x) => x.name === p.name);
-    if (!old || !sameJson(old.value, p.value)) steps.push({ tool: 'parameter_set', args: { name: p.name, value: p.value }, rebuilds: true });
-  }
+  const copies = copiesIn(to);
+  const own = (names: string[]) => names.filter((n) => !copies.includes(n));
+  if (!sameJson(own(order), own(willParams.map((p) => p.name)))) return null;
+  const set = (p: any) => steps.push({ tool: 'parameter_set', args: { name: p.name, value: p.value }, rebuilds: true });
+  // New ones first, as those that change may use them.
+  for (const p of willParams) if (!wasParams.some((x) => x.name === p.name)) set(p);
+  for (const p of willParams) if (wasParams.some((x) => x.name === p.name && !sameJson(x.value, p.value))) set(p);
   // Later features first, as one may use an earlier one that goes too.
   const keep = new Set(will.map((f) => f.id));
   for (const f of [...was].reverse()) if (!keep.has(f.id)) steps.push({ tool: 'feature_delete', args: { id: f.id }, rebuilds: true });
@@ -488,69 +497,238 @@ function stepsBetween(fromText: string, toText: string): Change[] | null {
  * differs, so what's built stays built, and opens the text whole only when that can't be done or doesn't come out the same.
  */
 export function returnTo(text: string): Promise<ToolResult> {
-  return serial(() => returnNow(text));
+  // Shared variables may have changed since it was that.
+  return serial(() => returnNow(upToDate(text)));
 }
 
-async function returnNow(text: string): Promise<ToolResult> {
-  if (lastGood && text === lastGood) {
+/**
+ * The steps from one text to another, if that's the quick way. Each step builds what it changed and all after it, so many
+ * of them, as a configuration that sets every variable, take longer than opening it, where the kernel builds only what differs.
+ */
+function quickSteps(from: string, to: string) {
+  const found = from ? stepsBetween(from, to) : null;
+  return found && found.filter((s) => s.rebuilds).length <= 12 ? found : null;
+}
+
+/** Takes an engine's document through some steps. Null if one was refused, or it didn't come out as `text`. */
+async function takeSteps(on: Engine, steps: Change[], text: string): Promise<{ last: ToolResult | null; shown: ToolResult } | null> {
+  let last: ToolResult | null = null;
+  for (const s of steps) {
+    let r = await on.call(s.tool, s.args);
+    if (r.ok && s.adds !== undefined) {
+      const id = Number(/\(id (\d+)\)/.exec(r.text)?.[1]);
+      // It comes back under the id it had, or not at all.
+      if (id !== s.adds) return null;
+      if (s.suppress) r = await on.call('feature_suppress', { id, suppressed: true });
+    }
+    if (!r.ok) return null;
+    // A summary is only good if nothing changed after it.
+    last = s.rebuilds ? r : null;
+  }
+  const shown = await on.call('document_show', { omit_texts_over: BIG_TEXT });
+  try {
+    return comparable(JSON.parse(shown.text)) === comparable(JSON.parse(text)) ? { last, shown } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `selected` keeps what's selected, for a change that leaves every feature there. */
+async function returnNow(text: string, selected = false): Promise<ToolResult> {
+  const deselect = () => {
+    if (selected) return;
     setSelectedFeature(null);
     setSelectedRegions(null);
+  };
+  if (lastGood && text === lastGood) {
+    deselect();
     await syncFrom(null, performance.now());
     return { ok: true, text: '', content: [] };
   }
-  // Each step builds what it changed and all after it, so many of them, as a configuration that sets every variable, take
-  // longer than opening it, where the kernel builds only what differs.
-  const found = lastGood ? stepsBetween(lastGood, text) : null;
-  const steps = found && found.filter((s) => s.rebuilds).length <= 12 ? found : null;
+  const steps = quickSteps(lastGood, text);
   if (steps) {
     const t0 = performance.now();
-    let last: ToolResult | null = null;
-    let ok = true;
-    const call = async (tool: string, args: object) => {
-      try {
-        return await engine.call(tool, args);
-      } catch (e) {
-        if (e instanceof EngineCrash) throw new ToolError(e.message === 'Stopped' ? 'Stopped. The model is back to its last good state.' : 'The kernel crashed on this step, so that change was undone.', e.message);
-        throw e;
-      }
-    };
-    for (const s of steps) {
-      let r = await call(s.tool, s.args);
-      if (r.ok && s.adds !== undefined) {
-        const id = Number(/\(id (\d+)\)/.exec(r.text)?.[1]);
-        // It comes back under the id it had, or not at all.
-        if (id !== s.adds) ok = false;
-        else if (s.suppress) r = await call('feature_suppress', { id, suppressed: true });
-      }
-      if (!r.ok || !ok) {
-        ok = false;
-        break;
-      }
-      // A summary is only good if nothing changed after it.
-      last = s.rebuilds ? r : null;
+    let done;
+    try {
+      done = await takeSteps(engine, steps, text);
+    } catch (e) {
+      if (e instanceof EngineCrash) throw new ToolError(e.message === 'Stopped' ? 'Stopped. The model is back to its last good state.' : 'The kernel crashed on this step, so that change was undone.', e.message);
+      throw e;
     }
-    if (ok) {
-      const shown = await engine.call('document_show', { omit_texts_over: BIG_TEXT });
-      try {
-        const expected = JSON.parse(text);
-        if (comparable(JSON.parse(shown.text)) === comparable(expected)) {
-          // As opening it would: what was selected may be gone.
-          setSelectedFeature(null);
-          setSelectedRegions(null);
-          await syncFrom(last, t0, shown);
-          return last ?? shown;
-        }
-      } catch {
-        // Then it's opened whole, below.
-      }
+    if (done) {
+      // As opening it would: what was selected may be gone.
+      deselect();
+      await syncFrom(done.last, t0, done.shown);
+      return done.last ?? done.shown;
     }
   }
   return mutateNow('document_open', { text });
 }
 
+/** An engine set aside is being brought up to date. Its Part Studio waits for that before it opens. */
+let catching: Promise<unknown> = Promise.resolve();
+/**
+ * The engine kept for a Part Studio that isn't open, holding `text`. If a shared variable changed since it was left, its
+ * document takes that change here, so only what uses the variable is built. Null if it has none, or it can't be done so.
+ */
+export function engineUpToDate(tab: string, text: string): Promise<Engine | null> {
+  const run = catching.then(async () => {
+    const held = heldEngine(tab);
+    if (!held || held.text === null || held.engine.busy) return null;
+    if (held.text === text) return held.engine;
+    const steps = quickSteps(held.text, text);
+    if (!steps) return null;
+    // Until it's done, what it holds isn't known.
+    held.text = null;
+    const done = await takeSteps(held.engine, steps, text).catch(() => null);
+    if (!done) return null;
+    held.text = text;
+    return held.engine;
+  });
+  catching = run;
+  return run;
+}
+
+const TAKES_EXPRESSIONS = ['feature_add', 'feature_edit', 'parameter_set', 'bend_edit'];
+const DROPS_EXPRESSIONS = ['feature_edit', 'feature_delete', 'parameter_set', 'parameter_remove', 'bend_edit'];
+
+/**
+ * Gives the kernel's document the shared variables a change is about to use and it doesn't have yet. Gives back how to take
+ * them out again, for a change that's refused, or null when there were none.
+ */
+async function bringShared(tool: string, args: object): Promise<(() => Promise<void>) | null> {
+  if (!shared().length || !TAKES_EXPRESSIONS.includes(tool)) return null;
+  const used = namesUsed(tool === 'parameter_set' ? { value: (args as { value: unknown }).value } : tool === 'bend_edit' ? args : { feature: (args as { feature: unknown }).feature });
+  const missing = shared().filter((v) => used.has(v.name) && !doc.parameters.some((p) => p.name === v.name));
+  if (!missing.length) return null;
+  const app = (copies: string[]) => engine.call('app_set', (({ app }) => (app ? { app } : {}))({ app: appNaming(doc.app, copies) }));
+  const had = copiesIn(doc);
+  for (const v of missing) await engine.call('parameter_set', { name: v.name, value: v.now });
+  await app([...had, ...missing.map((v) => v.name)]);
+  return async () => {
+    for (const v of missing) await engine.call('parameter_remove', { name: v.name });
+    await app(had);
+  };
+}
+
+/** Takes out the copies of shared variables a change has left unused, so the Part Studio isn't built again for them. */
+async function dropShared(tool: string): Promise<ToolResult | undefined> {
+  if (!DROPS_EXPRESSIONS.includes(tool) || (!shared().length && !copiesIn(doc).length)) return undefined;
+  const shown = await engine.call('document_show', { omit_texts_over: BIG_TEXT });
+  const d = JSON.parse(shown.text);
+  const gone: string[] = [];
+  for (const name of unusedCopies(d)) if ((await engine.call('parameter_remove', { name })).ok) gone.push(name);
+  if (!gone.length) return shown;
+  const app = appNaming(d.app, copiesIn(d).filter((n) => !gone.includes(n)));
+  await engine.call('app_set', app ? { app } : {});
+  return undefined;
+}
+
+/** Whether a name in the open Part Studio means the shared variable, rather than one of its own. */
+export const isShared = (name: string) => !!sharedByName(name) && (copiesIn(doc).includes(name) || !doc.parameters.some((p) => p.name === name));
+/** The open Part Studio's own variables, without its copies of shared ones. */
+export const ownParameters = () => {
+  const copies = copiesIn(doc);
+  return doc.parameters.filter((p) => !copies.includes(p.name));
+};
+/** What every name an expression here can use comes to, for the sketch solver. */
+export const namedValues = (): Record<string, number> => ({ ...Object.fromEntries(shared().map((v) => [v.name, v.now])), ...doc.env });
+
+const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
+
+/**
+ * Changes the shared variables, and takes the open Part Studio to `goal`, a text of its own, with them. The other Part
+ * Studios that use what changed have their texts changed here, and are built when they're next needed. It's all or
+ * nothing: a variable in use can't go, and a value a Part Studio can't take is refused, before anything has changed.
+ */
+async function shareNow(ops: SharedOp[], goal: string) {
+  if (!saveKey) throw new ToolError('Open a Part Studio to change the shared variables.');
+  const refuse = (e: unknown): never => { throw e instanceof EngineCrash ? e : new ToolError((e as Error).message); };
+  const others = studios.others();
+  const texts = [{ name: studios.here(), text: goal }, ...others];
+  let next: Shared[];
+  try {
+    for (const o of ops) {
+      if (isRename(o)) {
+        for (const t of texts) {
+          const d = JSON.parse(t.text || '{}');
+          if (copiesIn(d).includes(o.rename) && d.parameters.some((p: any) => p.name === o.to)) throw new Error(`${t.name} uses ${o.rename} and has a variable ${o.to} of its own.`);
+        }
+      } else if (o.to === null) {
+        const users = texts.filter((t) => t.text && copiesIn(JSON.parse(upToDate(t.text))).includes(o.name)).map((t) => t.name);
+        if (users.length) throw new Error(`${o.name} can’t be removed while ${listed(users)} ${users.length > 1 ? 'use' : 'uses'} it.`);
+      }
+    }
+    const list = applied(shared(), ops);
+    const now = await evaluate(list);
+    // Those that stay the same stay the same objects, so the panel keeps their rows, and where the person is typing.
+    next = list.map((v) => {
+      const was = sharedByName(v.name), to = { ...v, now: now.get(v.name)! };
+      return was && was.value === to.value && was.now === to.now ? was : to;
+    });
+  } catch (e) {
+    return refuse(e);
+  }
+  const after = texts.map((t) => (t.text ? upToDate(renamed(t.text, ops), next) : t.text));
+  for (const [i, text] of after.entries()) {
+    if (!text || text === texts[i].text) continue;
+    const d = JSON.parse(text);
+    if (!ownUsesCopies(d)) continue;
+    await evaluate(d.parameters).catch((e) => refuse(e instanceof EngineCrash ? e : new Error(`${texts[i].name} can’t take that: ${(e as Error).message}`)));
+  }
+  // The open one first: if that's stopped, or the kernel crashes, nothing has changed anywhere.
+  if (after[0] !== lastGood) await returnNow(after[0], true);
+  setShared(next);
+  storage.set(SHARED_KEY, JSON.stringify(next));
+  others.forEach((s, i) => { if (after[i + 1] !== s.text) s.put(after[i + 1]); });
+  renameSteps([...undoStack, ...redoStack, ...others.flatMap((s) => s.steps)], ops);
+  flushAutosave();
+}
+
+/** What can be asked of the shared variables at once, as one step to undo. `share` takes names of the open Part Studio's own. */
+export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string } }
+export function changeShared(c: SharedChange): Promise<void> {
+  return serial(async () => {
+    const before = lastGood;
+    const ops: SharedOp[] = [];
+    let goal = before;
+    for (const name of c.share ?? []) {
+      const p = ownParameters().find((x) => x.name === name);
+      if (!p) throw new ToolError(`This Part Studio has no variable ${name} of its own.`);
+      ops.push({ name, from: null, to: p.value });
+      goal = madeCopy(goal, name);
+    }
+    for (const [name, to] of Object.entries(c.set ?? {})) {
+      const from = sharedByName(name)?.value ?? null;
+      if (from !== to) ops.push({ name, from, to });
+    }
+    for (const name of c.remove ?? []) {
+      const v = sharedByName(name);
+      if (!v) throw new ToolError(`There’s no shared variable ${name}.`);
+      ops.push({ name, from: v.value, to: null });
+    }
+    if (c.rename && c.rename.from !== c.rename.to) ops.push({ rename: c.rename.from, to: c.rename.to });
+    if (!ops.length) return;
+    await shareNow(ops, goal);
+    pushUndo(renamed(before, ops), inverse(ops));
+  });
+}
+
+/** Has the open Part Studio use the shared variable in place of its own of the same name. */
+export function useSharedFor(name: string): Promise<void> {
+  return serial(async () => {
+    const before = lastGood;
+    await returnNow(upToDate(madeCopy(before, name)), true);
+    pushUndo(before);
+  });
+}
+export const sharedUsers = (name: string) => usersOf(name, lastGood);
+
 async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
   {
     const t0 = performance.now();
+    const name = (args as { name?: string }).name;
+    if ((tool === 'parameter_set' || tool === 'parameter_remove') && name && copiesIn(doc).includes(name)) throw new ToolError(sharedWords(name));
     try {
       const deleting = tool === 'feature_delete' ? doc.features.findIndex((f) => f.id === (args as { id: number }).id) : -1;
       let notice: number | null = null;
@@ -567,15 +745,21 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         }
       }
       let r: ToolResult;
+      const takeOut = await bringShared(tool, args);
       try {
-        r = await engine.call(tool, args);
-      } finally {
-        opening = null;
-        clearTimeout(slow);
-        if (notice !== null) dismissToast(notice);
+        try {
+          r = await engine.call(tool, args);
+        } finally {
+          opening = null;
+          clearTimeout(slow);
+          if (notice !== null) dismissToast(notice);
+        }
+        if (!r.ok) throw new ToolError(tidyError(r.text));
+        await called?.(r);
+      } catch (e) {
+        if (!(e instanceof EngineCrash)) await takeOut?.();
+        throw e;
       }
-      if (!r.ok) throw new ToolError(tidyError(r.text));
-      await called?.(r);
       // Adding at the rollback bar moves the bar past the new feature, and deleting above it keeps it where it was.
       if (tool === 'feature_add' && doc.rollback !== null && ((args as { position?: number }).position ?? Infinity) <= doc.rollback + 1) setDoc('rollback', doc.rollback + 1);
       if (deleting >= 0 && doc.rollback !== null && deleting <= doc.rollback) setDoc('rollback', Math.max(doc.rollback - 1, 0));
@@ -584,7 +768,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         setSelectedRegions(null);
       }
       const upgraded = tool === 'document_open' && [await upgradeHiddenCopies(), await upgradeAxes()].some(Boolean);
-      await syncFrom(upgraded ? null : r, t0);
+      await syncFrom(upgraded ? null : r, t0, await dropShared(tool));
       return r;
     } catch (e) {
       // Stopped while opening, which a large import makes slow: open it again with the feature it was on suppressed.
@@ -612,16 +796,21 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
   }
 }
 
-export function pushUndo(before: string) {
-  undoStack.push(before);
+/** `sharing` is what going back does to the shared variables, for a step that changed them. */
+export function pushUndo(before: string, sharing?: SharedOp[]) {
+  undoStack.push({ text: before, shared: sharing });
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
   setCanUndo(true);
   setCanRedo(false);
 }
 
+const sharedWords = (name: string) => `${name} is shared by the whole document, so it’s changed there and not in this Part Studio.`;
+
 /** A change with its own undo step. */
 export async function commit(tool: string, args: object = {}) {
+  // Two of one name by accident would leave this Part Studio with another value than the rest.
+  if (tool === 'parameter_set' && isShared((args as { name: string }).name)) throw new ToolError(sharedWords((args as { name: string }).name));
   const before = lastGood;
   const r = await mutate(tool, args);
   pushUndo(before);
@@ -630,7 +819,8 @@ export async function commit(tool: string, args: object = {}) {
 
 /**
  * Configurations, as Onshape's: named sets of the variables' values, kept in the document's app data. Choosing one sets
- * every variable it names, as one change to undo.
+ * every variable it names, as one change to undo. They're of the Part Studio's own: a shared variable isn't in one, and
+ * one shared since stays as it is.
  */
 export interface Configuration { name: string; values: Record<string, number | string> }
 export const configurations = (): Configuration[] => (Array.isArray(doc.app?.configurations) ? doc.app.configurations : []);
@@ -648,7 +838,7 @@ export function appWith(patch: Record<string, unknown>) {
 
 /** Keeps the variables' values as they are now, under a name, replacing one of that name. */
 export async function saveConfiguration(name: string) {
-  const values = Object.fromEntries(doc.parameters.map((p) => [p.name, p.value]));
+  const values = Object.fromEntries(ownParameters().map((p) => [p.name, p.value]));
   const list = configurations().filter((c) => c.name !== name);
   await commit('app_set', appWith({ configurations: [...list, { name, values }], configuration: name }));
 }
@@ -663,6 +853,7 @@ export async function applyConfiguration(name: string) {
   if (!c) return;
   const before = lastGood;
   for (const [param, value] of Object.entries(c.values)) {
+    if (isShared(param)) continue;
     const now = doc.parameters.find((p) => p.name === param);
     if (!now || String(now.value) !== String(value)) await mutate('parameter_set', { name: param, value });
   }
@@ -670,27 +861,40 @@ export async function applyConfiguration(name: string) {
   pushUndo(before);
 }
 
-async function openText(text: string) {
-  await returnTo(text);
+/**
+ * Goes a step back or forward. Shared variables go back only with the step that changed them, and in every Part Studio;
+ * past any other step they stay as they are. One that can't go back, because it's been changed since or another Part
+ * Studio uses it, stays, and that's said.
+ */
+function takeStep(from: () => UndoStep[], to: () => UndoStep[]) {
+  return serial(async () => {
+    const step = from().pop();
+    if (!step) return;
+    const here: UndoStep = { text: lastGood };
+    to().push(here);
+    setCanUndo(undoStack.length > 0);
+    setCanRedo(redoStack.length > 0);
+    if (step.shared) {
+      try {
+        await shareNow(step.shared, step.text);
+        // Its text took any new name along with the rest of the steps.
+        here.shared = inverse(step.shared);
+        setSelectedFeature(null);
+        setSelectedRegions(null);
+        return;
+      } catch (e) {
+        if (!(e instanceof ToolError) || e.crash) throw e;
+        toast(`The shared variables stay as they are. ${e.message}`, 'info');
+      }
+    }
+    const lost = step.text.includes('"shared"') ? copiesIn(JSON.parse(step.text)).filter((n) => !sharedByName(n)) : [];
+    if (lost.length) toast(`${listed(lost)} ${lost.length > 1 ? 'aren’t' : 'isn’t'} shared any more, so this Part Studio has its own.`, 'info');
+    await returnNow(upToDate(step.text));
+  });
 }
 
-export async function undo() {
-  const text = undoStack.pop();
-  if (text === undefined) return;
-  redoStack.push(lastGood);
-  setCanUndo(undoStack.length > 0);
-  setCanRedo(true);
-  await openText(text);
-}
-
-export async function redo() {
-  const text = redoStack.pop();
-  if (text === undefined) return;
-  undoStack.push(lastGood);
-  setCanUndo(true);
-  setCanRedo(redoStack.length > 0);
-  await openText(text);
-}
+export const undo = () => takeStep(() => undoStack, () => redoStack);
+export const redo = () => takeStep(() => redoStack, () => undoStack);
 
 /** Writes the autosave now, for when the page is about to go away. */
 export function flushAutosave() {
@@ -709,13 +913,14 @@ export function setAsideAutosave() {
 }
 
 /** What a tab has to remember about its document while another tab is open. */
-export interface DocMemory { text: string | null; rollback: number | null; undo: string[]; redo: string[] }
+export interface DocMemory { text: string | null; rollback: number | null; undo: UndoStep[]; redo: UndoStep[] }
 export const rememberDoc = (): DocMemory => ({ text: lastGood, rollback: doc.rollback, undo: undoStack, redo: redoStack });
 
 /** Replaces the open document with a tab's. If it can't be read this throws, and the kernel keeps what it had. */
 export async function showDoc(m: DocMemory, tab?: string) {
   setDoc('rollback', m.rollback);
   await serial(async () => {
+    await catching;
     // The tab's own engine, if it's been kept, still has its document built: only what changed since is done again.
     const held = tab !== undefined ? useEngine(tab, lastGood || null).text : null;
     if (held !== null && m.text) {

@@ -413,14 +413,8 @@ export function heavyText(text: string | null) {
   return bytes > BIG_OPEN;
 }
 
-/**
- * An engine that already holds this tab's document as `text`, built, set aside and doing nothing: reading parts from it
- * takes moments, where opening the text again would build it all.
- */
-export function keptEngine(tab: string, text: string): Engine | null {
-  const held = pool.get(tab);
-  return held && held.text === text && !held.engine.busy ? held.engine : null;
-}
+/** The engine kept for a tab that isn't open, and the document it holds. */
+export const heldEngine = (tab: string) => pool.get(tab);
 
 /** The tab whose engine is in use. */
 export const engineTab = () => engineKey;
