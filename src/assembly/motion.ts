@@ -4,7 +4,7 @@ import { activeTabId, tabById } from '../store/tabs';
 import { toast } from '../store/ui';
 import { lerp3, quatSlerp, sub } from '../viewport/math';
 import { step, type Drive, type Motion } from './dynamics';
-import { partsAt, type Joint, type Mechanism } from './mechanism';
+import { followed, partsAt, type Joint, type Mechanism } from './mechanism';
 import type { Pose } from './solver';
 import { asm, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, posesNow, showPoses } from './store';
 import { urdfFiles, zip, type UrdfOptions } from './urdf';
@@ -23,8 +23,10 @@ function toward(j: Joint, from: number, to: number) {
   const allowed = ways.filter((v) => (least === null || v >= least - 1e-6) && (most === null || v <= most + 1e-6));
   return (allowed.length ? allowed : [to]).sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0];
 }
+/** The joints that relations couple, whose turns are told apart already. */
+const coupled = (m: Mechanism) => new Set(m.follows.flatMap((f) => [f.joint, ...f.of.map((x) => x.joint)]));
 /** The joints' values as they are, each within its limits where a full turn more or less would put it there. */
-const values = (m: Mechanism, from?: ArrayLike<number>) => m.joints.map((j, i) => toward(j, from?.[i] ?? Math.max(j.limits[0] ?? -Infinity, Math.min(j.limits[1] ?? Infinity, j.value)), j.value));
+const values = (m: Mechanism, from?: ArrayLike<number>, whole = coupled(m)) => m.joints.map((j, i) => (whole.has(i) ? j.value : toward(j, from?.[i] ?? Math.max(j.limits[0] ?? -Infinity, Math.min(j.limits[1] ?? Infinity, j.value)), j.value)));
 
 // Between named positions
 
@@ -40,7 +42,10 @@ let before: Map<string, Pose> | null = null;
 /** How the parts get from where they are to other places: each joint by its own turn, or straight there with the mates held. */
 function wayTo(to: Map<string, Pose>): { at: (t: number) => Map<string, Pose>; seconds: number } {
   const from = posesNow();
-  const m = mechanism(), a = values(m), b = values(mechanism(to), a);
+  const m = mechanism(), a = followed(m, values(m));
+  // Joints that are coupled have to get there together, so it's to where the relations have the position.
+  if (m.follows.length) to = heldPoses(to);
+  const b = followed(m, values(mechanism(to), a, coupled(m)));
   const ends = partsAt(m, b);
   const off = Math.max(0, ...[...to].map(([id, p]) => { const e = ends.get(id); return e ? Math.hypot(...sub(e.p, p.p)) : 0; }));
   // A joint at 120° a second, or 150 mm, and never so short that it's a jump or so long that it's a wait.
@@ -125,7 +130,7 @@ export const stopTour = () => { if (touring()) arrive(); };
 
 // The simulator
 
-export interface Reading { name: string; joint: number; type: Joint['type']; /** Degrees and N m, or millimetres and N. */ value: number; goal: number; load: number; peak: number; least: number; most: number }
+export interface Reading { name: string; joint: number; /** The joint whose motor moves it, when a relation has it follow. */ by?: string; type: Joint['type']; /** Degrees and N m, or millimetres and N. */ value: number; goal: number; load: number; peak: number; least: number; most: number }
 export const [simulating, setSimulating] = createSignal(false);
 export const [running, setRunning] = createSignal(false);
 export const [gravity, setGravity] = createSignal(true);
@@ -148,15 +153,17 @@ const unit = (j: Joint) => (j.type === 'revolute' ? 180 / Math.PI : 1000);
 function read(at: number) {
   if (!sim) return;
   sim.told = at;
+  const goals = followed(sim.m, sim.plan.map((p) => p.to));
   setReadings(sim.m.joints.flatMap((j, i): Reading[] => {
     if (j.type === 'fixed') return [];
     const u = unit(j), wide = j.type === 'revolute' ? Math.PI : 0.1;
-    return [{ name: j.name, joint: i, type: j.type, value: sim!.s.q[i] * u, goal: sim!.plan[i].to * u, load: sim!.load[i], peak: sim!.peak[i], least: (j.limits[0] ?? Math.min(-wide, sim!.s.q[i])) * u, most: (j.limits[1] ?? Math.max(wide, sim!.s.q[i])) * u }];
+    const f = sim!.m.follows.find((x) => x.joint === i);
+    return [{ name: j.name, joint: i, ...(f ? { by: f.of.map((x) => sim!.m.joints[x.joint].name).join(' and ') } : {}), type: j.type, value: sim!.s.q[i] * u, goal: goals[i] * u, load: sim!.load[i], peak: sim!.peak[i], least: (j.limits[0] ?? Math.min(-wide, sim!.s.q[i])) * u, most: (j.limits[1] ?? Math.max(wide, sim!.s.q[i])) * u }];
   }));
 }
 
 function begin() {
-  const from = posesNow(), m = mechanism(), q = values(m), n = q.length;
+  const from = posesNow(), m = mechanism(), q = followed(m, values(m)), n = q.length;
   sim = { m, s: { q: Float64Array.from(q), v: new Float64Array(n) }, from, plan: q.map((v) => ({ from: v, to: v, at: 0, seconds: 0 })), load: new Float64Array(n), peak: new Float64Array(n), time: 0, last: 0, frame: 0, told: 0 };
   setSimNotes(m.notes);
   read(0);
@@ -211,7 +218,13 @@ export function runSimulator(on: boolean) {
 
 /** Sends a joint's motor somewhere, in degrees or millimetres, at a steady pace and gently at both ends. */
 export function aim(joint: number, to: number, at = to / unit(sim!.m.joints[joint])) {
-  const x = sim!, p = x.plan[joint], j = x.m.joints[joint];
+  const x = sim!, f = x.m.follows.find((y) => y.joint === joint);
+  if (f) {
+    // Its place is up to the joint it follows. One that goes by several is moved by theirs.
+    if (f.of.length === 1) aim(f.of[0].joint, 0, (at - f.offset) / f.of[0].ratio);
+    return;
+  }
+  const p = x.plan[joint], j = x.m.joints[joint];
   const t = p.seconds ? Math.min(1, (x.time - p.at) / p.seconds) : 1;
   const from = p.from + (p.to - p.from) * smooth(t);
   x.plan[joint] = { from, to: at, at: x.time, seconds: Math.max(0.15, (1.9 * Math.abs(at - from)) / PACE[j.type]) };
@@ -219,9 +232,9 @@ export function aim(joint: number, to: number, at = to / unit(sim!.m.joints[join
 }
 function aimAt(poses: Map<string, Pose>) {
   const x = sim!;
-  const to = values(mechanism(new Map([...x.from, ...poses])), x.s.q);
+  const to = values(mechanism(new Map([...x.from, ...poses])), x.s.q, coupled(x.m));
   // They set off together and arrive together.
-  x.m.joints.forEach((j, i) => { if (j.type !== 'fixed') aim(i, 0, to[i]); });
+  x.m.joints.forEach((j, i) => { if (j.type !== 'fixed' && !x.m.follows.some((f) => f.joint === i)) aim(i, 0, to[i]); });
   const seconds = Math.max(...x.plan.map((p) => p.seconds));
   for (const p of x.plan) if (p.at === x.time) p.seconds = seconds;
 }

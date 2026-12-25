@@ -247,7 +247,7 @@ export function ToolBar() {
         <Show when={session()} keyed fallback={inDrawing() ? <DrawingTools /> : inAssembly() ? (
           <div class="tools" role="toolbar" aria-label="Assembly tools">
             <div class="tool-group"><ToolButton id="asm.insert" /></div>
-            <div class="tool-group"><For each={MATE_TYPES}>{(t) => <ToolButton id={`asm.mate.${t}`} />}</For><ToolButton id="asm.group" /></div>
+            <div class="tool-group"><For each={MATE_TYPES}>{(t) => <ToolButton id={`asm.mate.${t}`} />}</For><ToolButton id="asm.relation" /><ToolButton id="asm.group" /></div>
             <div class="tool-group"><ToolButton id="asm.pattern.linear" /><ToolButton id="asm.pattern.circular" /><ToolButton id="asm.replicate" /></div>
             <div class="tool-group"><ToolButton id="asm.explode" /><ToolButton id="asm.position" /></div>
             <div class="tool-group"><ToolButton id="asm.parts" held={() => report() === 'parts'} /><ToolButton id="asm.interference" held={() => report() === 'interference'} /></div>
