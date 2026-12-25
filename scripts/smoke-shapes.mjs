@@ -325,6 +325,24 @@ console.log('Lofts');
   check('a loft can name a region', !!region && !s.failed, `${region} ${s.steps.at(-1).error}`);
   await unchanged('a loft with a region and a pull by a formula');
 
+  // Corners meet a circle by themselves, and a profile can be told where to start.
+  await t.fresh();
+  await add(sketch(rect(1, -20, -20, 40, 40)), 'Square');
+  await add(sketch([{ id: 1, type: 'circle', center: [0, 0], radius: 15 }], { origin: [0, 0, 40] }), 'Circle');
+  await add({ type: 'loft', sections: [1, 2], mode: 'new_body' }, 'Loft');
+  s = await state();
+  check('a square goes to a circle without a twist', near(s.volume, 45096.01, 1e-5), `${s.volume}`);
+  const straight = s.volume;
+  await mutate('feature_edit', { id: 3, feature: { type: 'loft', sections: [1, { sketch: 2, start: [15, 0, 40] }], mode: 'new_body' } });
+  s = await state();
+  check('a profile told to start elsewhere turns it', !s.failed && s.volume < straight - 100, `${s.volume} ${s.steps.at(-1).error}`);
+  await unchanged('a loft with a start on a profile');
+  await t.edit(3);
+  await tick('align');
+  s = await state();
+  check('without it the corners are matched again', last(s).sections.join() === '1,2' && near(s.volume, straight, 1e-6), `${JSON.stringify(last(s).sections)} ${s.volume}`);
+  await t.accept();
+
   await t.fresh();
   const arc = (r) => [{ id: 1, type: 'arc', center: [0, 0], radius: r, start: [r, 0], end: [-r, 0] }];
   await add(sketch(arc(20)), 'Low');

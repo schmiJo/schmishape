@@ -5,7 +5,7 @@ import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, 
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
-import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
 
@@ -458,11 +458,18 @@ export function toggleSection(section: Section) {
   const whole = wholeSketch(sketchRegions().get(section.sketch));
   const matches = (x: Section) => sameSection(x, section) || (x.sketch === section.sketch && (!x.id || !section.id) && whole.length === 1 && whole[0] === (x.id ?? section.id));
   const i = list.findIndex(matches);
-  setValue('sections', i >= 0 ? list.filter((_, at) => at !== i) : [...list, section]);
+  if (i >= 0) removeSection(i);
+  else setValue('sections', [...list, section]);
 }
 
 export function removeSection(at: number) {
-  setValue('sections', sectionList().filter((_, i) => i !== at));
+  // Where each later profile starts moves up with it.
+  setValues(produce((v) => {
+    v.sections = sectionList().filter((_, i) => i !== at);
+    for (let i = at; i < LOFT_STARTS; i++) v[`at${i}`] = v[`at${i + 1}`] ?? null;
+  }));
+  followPickFields();
+  void applyPreview();
 }
 
 /** A sketch chosen in the list brings all of it, or takes it all out again if it's all in. A loft takes it as one profile. */
