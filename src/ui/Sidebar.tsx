@@ -601,14 +601,14 @@ function VariableRow(props: { name: string; value: number | string }) {
       <Show when={sharedByName(props.name)}>
         {(v) => <span class="variable-own" data-testid="variable-own" data-tip={`This Part Studio’s own ${props.name}, used here in place of the shared one, which is ${shortNumber(v().now)}`}><Icon name="note" size={14} /></span>}
       </Show>
-      <input class="variable-value" value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
-      <Show when={typeof props.value === 'string' && computed() !== undefined}><span class="variable-computed">{shortNumber(computed())}</span></Show>
       <Show
         when={sharedByName(props.name)}
         fallback={<button class="row-more" aria-label={`Share ${props.name}`} data-tip="Share with every Part Studio" disabled={midway()} onClick={() => changeShared({ share: [props.name] }).catch(fail)}><Icon name="share" size={14} /></button>}
       >
         <button class="row-more" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={() => useSharedFor(props.name).catch(fail)}><Icon name="share" size={14} /></button>
       </Show>
+      <input class="variable-value" value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
+      <Show when={typeof props.value === 'string' && computed() !== undefined}><span class="variable-computed">{shortNumber(computed())}</span></Show>
       <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={() => commit('parameter_remove', { name: props.name }).catch(fail)}><Icon name="minus" size={13} /></button>
     </div>
   );
