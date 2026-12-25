@@ -6,7 +6,7 @@ import { edgeSpots, faceSpots, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
-  partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance,
+  partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable,
 } from './store';
 import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
 import { standardOf } from '../standard/parts';
@@ -357,6 +357,8 @@ export function asmKey(key: string) {
 }
 
 export function asmHint() {
+  if (reading()) return 'The assembly can be changed once its parts have been read.';
+  if (unreadable()) return '';
   const extra = extraDraft();
   if (extra?.kind === 'standard') return extra.item.of ? 'Pick another size. What it’s mated to stays as it is.' : extra.item.place ? 'Press Enter to insert it, or click another hole.' : 'Click a hole, or the face around one. Its size is picked to fit.';
   if (extra?.picking) return extra.kind === 'pattern' ? 'Click a face or edge for the axis: the pattern runs along its connector’s Z.' : 'Click the face the copies go at, on the part they go on, such as the hole a screw is in.';

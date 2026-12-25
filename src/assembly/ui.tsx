@@ -11,8 +11,9 @@ import {
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
-  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInRelation, type RelationDraft,
+  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInRelation, reading, unreadable, type RelationDraft,
 } from './store';
+import { activeTab } from '../store/tabs';
 import { replicatePlaces } from './extras';
 import { StandardDialog } from '../standard/Dialog';
 import { openResize, openStandard } from '../standard/store';
@@ -756,11 +757,21 @@ export function AssemblyDialogs() {
 
 export function AssemblyEmpty() {
   return (
-    <Show when={!asm().instances.length && !insertOpen()}>
-      <div class="empty" data-testid="assembly-empty">
-        <p>This assembly is empty.</p>
-        <button class="link asm-empty-link" onClick={() => void openInsert()}>Insert a part from a Part Studio</button>
-      </div>
+    <Show
+      when={!reading()?.opening && !unreadable()}
+      fallback={
+        <div class="empty" data-testid="assembly-opening" role="status">
+          <p>{unreadable() ?? `Opening ${activeTab()?.name ?? 'the assembly'}…`}</p>
+          <Show when={reading()?.of}><p>Reading {reading()!.what}, {reading()!.done + 1} of {reading()!.of}</p></Show>
+        </div>
+      }
+    >
+      <Show when={!asm().instances.length && !insertOpen()}>
+        <div class="empty" data-testid="assembly-empty">
+          <p>This assembly is empty.</p>
+          <button class="link asm-empty-link" onClick={() => void openInsert()}>Insert a part from a Part Studio</button>
+        </div>
+      </Show>
     </Show>
   );
 }

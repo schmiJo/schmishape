@@ -33,6 +33,8 @@ let again = 0;
 let me = '';
 /** Calls run one at a time, in the order they came. */
 let tail: Promise<unknown> = Promise.resolve();
+/** Waits for the calls that have come to be answered, so that the page doesn't go away in the middle of one. */
+export const answered = () => tail;
 
 async function answer(call: { id: number; name: string; args: unknown }, to: string) {
   const deed: Deed = { id: call.id, tool: call.name, about: about(call.args), state: 'running' };

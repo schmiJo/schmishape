@@ -66,7 +66,9 @@ export function toggleTabManager() {
 
 /** What an Assembly tab does as it opens and closes. The assembly code fills these in, so this file doesn't depend on it. */
 export const assemblyHooks = {
-  enter: async (_tab: string) => {},
+  /** Gives false if it was given up for another tab before it was open. */
+  enter: async (_tab: string): Promise<boolean> => true,
+  giveUp: () => {},
   leave: () => {},
   copy: (_from: string, _to: string) => {},
   take: (_tab: string): string | null => null,
@@ -161,7 +163,7 @@ async function switchTo(id: string, opened?: string) {
   const left = activeTabId();
   if (tabById(left)?.kind === 'part-studio') lastStudio = left;
   const cam = view.renderer?.camera;
-  if (tabById(left)) memory.set(left, { doc: rememberDoc(), camera: cam && { target: [...cam.target], rot: [...cam.rot] as Quat, halfH: cam.halfH } });
+  if (tabById(left)) memory.set(left, { doc: rememberDoc(), camera: left === unopened ? memory.get(left)?.camera : cam && { target: [...cam.target], rot: [...cam.rot] as Quat, halfH: cam.halfH } });
   setActiveTabId(id);
   setOpenFolder(t.parent);
   setAutosaveKey(t.kind === 'part-studio' ? docKey(id) : null);
@@ -183,7 +185,7 @@ async function switchTo(id: string, opened?: string) {
       await showDoc({ text: null, rollback: null, undo: [], redo: [] }, key);
     }
   }
-  await hooksFor(t.kind)?.enter(id);
+  await enterTab(t);
   if (cam && t.kind !== 'drawing') {
     const saved = memory.get(id)?.camera;
     const m = mesh();
@@ -195,6 +197,17 @@ async function switchTo(id: string, opened?: string) {
   return true;
 }
 
+/** The tab asked for last, while it's on its way. */
+let asked: { id: string; done: Promise<boolean> } | null = null;
+/** An assembly that was left before its parts were read, so it was never open. */
+let unopened = '';
+async function enterTab(t: Tab) {
+  unopened = '';
+  if (t.kind === 'drawing') await drawingHooks.enter(t.id);
+  // With another tab asked for already, there's no point in reading its parts.
+  else if (t.kind === 'assembly' && ((asked && asked.id !== t.id) || !(await assemblyHooks.enter(t.id)))) unopened = t.id;
+}
+
 let queue: Promise<unknown> = Promise.resolve();
 /** Tab changes happen one at a time, however fast the clicks come. */
 function inTurn<T>(fn: () => Promise<T>): Promise<T> {
@@ -203,7 +216,27 @@ function inTurn<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-export const activateTab = (id: string) => inTurn(() => switchTo(id));
+export function activateTab(id: string): Promise<boolean> {
+  if (asked?.id === id) return asked.done;
+  const elsewhere = asked ? asked.id !== id : activeTabId() !== id;
+  const mine: NonNullable<typeof asked> = { id, done: inTurn(async () => {
+    try {
+      const ok = await switchTo(id), here = activeTab();
+      // It couldn't go there, and what it was to leave was given up for it.
+      if (here && here.id === unopened && here.id !== id && asked === mine) {
+        asked = null;
+        await enterTab(here);
+      }
+      return ok;
+    } finally {
+      if (asked === mine) asked = null;
+    }
+  }) };
+  asked = mine;
+  // An assembly that's still reading its parts isn't waited for.
+  if (elsewhere) assemblyHooks.giveUp();
+  return mine.done;
+}
 
 /** Makes a tab, in the folder on show. A folder waits for its name, and anything else opens. */
 export function createTab(kind: TabKind) {
@@ -412,5 +445,6 @@ export async function bootTabs() {
   setAutosaveKey(t.kind === 'part-studio' ? docKey(t.id) : null);
   setPlacesScope(t.id);
   await boot();
-  await hooksFor(t.kind)?.enter(t.id);
+  // In turn with the tabs that are clicked meanwhile.
+  await inTurn(async () => { if (activeTabId() === t.id) await enterTab(t); });
 }

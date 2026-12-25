@@ -1,6 +1,7 @@
 import { Engine, engine, engineTab, type MeshData } from '../engine/client';
 import { doc, documentText, engineUpToDate } from '../store/doc';
 import { partLabel } from '../features/words';
+import { findParts, keepParts } from './kept';
 import type { EdgeInfo, FaceInfo, HoleInfo, PartLook, PlaneInfo } from '../store/doc';
 import type { V3 } from '../viewport/math';
 
@@ -135,6 +136,11 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
       cache.set(tab, none);
       return none;
     }
+    const kept = await findParts(text);
+    if (kept) {
+      cache.set(tab, kept);
+      return kept;
+    }
     // The Part Studio's own engine has it built already, if it's been kept, or is the one in use and idle. Opening it
     // here would build it all again, which with a large import takes minutes.
     // Not while it's rolled back: the faces it lists follow its last rebuild, which this would change.
@@ -149,6 +155,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
         if (!opened.ok) throw new Error(opened.text);
       }
       found = await readStudio(from, text);
+      void keepParts(text, found);
     } catch (e) {
       found = { text, parts: [], error: (e as Error).message };
     }

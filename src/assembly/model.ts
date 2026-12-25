@@ -138,15 +138,16 @@ export interface AssemblyData {
 
 export const emptyAssembly = (): AssemblyData => ({ format: 'schmishape-assembly', version: 1, instances: [], mates: [], next: 1 });
 
-export function parseAssembly(text: string | null): AssemblyData {
-  if (!text) return emptyAssembly();
+function read(text: string): AssemblyData | null {
   try {
     const v = JSON.parse(text);
     if (v?.format === 'schmishape-assembly' && Array.isArray(v.instances) && Array.isArray(v.mates)) return v;
   } catch {
     /* It can't be read, so it's as if there were none. */
   }
-  return emptyAssembly();
+  return null;
 }
+export const readable = (text: string) => read(text) !== null;
+export const parseAssembly = (text: string | null): AssemblyData => (text && read(text)) || emptyAssembly();
 
 export const MATE_TYPES: MateType[] = ['fastened', 'revolute', 'slider', 'planar', 'cylindrical', 'pin-slot', 'ball', 'parallel', 'tangent', 'width'];
