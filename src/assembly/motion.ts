@@ -6,7 +6,7 @@ import { lerp3, quatSlerp, sub } from '../viewport/math';
 import { step, type Drive, type Motion } from './dynamics';
 import { followed, partsAt, type Joint, type Mechanism } from './mechanism';
 import type { Pose } from './solver';
-import { asm, changeable, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPoses, posesNow, showPoses } from './store';
+import { asm, changeable, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPlaces, positionPoses, posesNow, showPoses } from './store';
 import { urdfFiles, zip, type UrdfOptions } from './urdf';
 
 // Parts moving on their own: from one named position to another, and in the simulator. Either way they're only shown
@@ -104,7 +104,8 @@ function arrive() {
   if (!from) return;
   const pos = touring() ? undefined : asm().positions?.find((x) => x.id === id);
   setTouring(false);
-  keepPoses(from, pos ? positionPoses(pos) : posesNow());
+  const at = pos && positionPlaces(pos);
+  keepPoses(from, at ? at.poses : posesNow(), at?.turned);
 }
 
 /** Plays every named position in turn, over and over, until it's stopped. */
