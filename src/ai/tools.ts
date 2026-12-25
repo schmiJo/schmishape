@@ -3,7 +3,7 @@ import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } fr
 import { replicatePlaces } from '../assembly/extras';
 import { checkTravel, jointWay, positionWay, travel, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { loadStudio } from '../assembly/parts';
 import { wrongDimension, wrongSheet, wrongView } from '../drawing/form';
@@ -64,7 +64,10 @@ const KINDS = { 'part-studio': 'a Part Studio', assembly: 'an assembly', drawing
 /** The tools for one kind of tab are refused in the others, with a way to get there. */
 function needs(kind: 'part-studio' | 'assembly' | 'drawing') {
   const t = activeTab();
-  if (t?.kind === kind) return;
+  if (t?.kind === kind) {
+    if (kind === 'assembly' && unreadable()) throw new Refused(unreadable()!);
+    return;
+  }
   const others = tabs().filter((x) => x.kind === kind).map((x) => `${x.id} ${x.name}`);
   throw new Refused(`${t?.name ?? 'The open tab'} is ${KINDS[t?.kind ?? 'folder']}, and this needs ${KINDS[kind]}. ${others.length ? `Open one with tab_open: ${others.join(', ')}.` : 'Add one with tab_new.'}`);
 }
@@ -829,6 +832,9 @@ async function runApp(name: string, a: any): Promise<Answer> {
 /** These change nothing, so they work whatever the person is doing. */
 const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
 
+/** These don't wait for an assembly that's still reading its parts. */
+const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);
+
 interface Schema { type?: string | string[]; properties?: Record<string, Schema>; items?: Schema; $ref?: string; $defs?: Record<string, Schema> }
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
 
@@ -936,6 +942,7 @@ export async function runTool(name: string, args: any): Promise<Answer> {
   try {
     // The document is still there to save.
     if (stopped() !== null && name !== 'document_save') throw new Refused(`The app has stopped, and needs a reload: ask the person to press Reload in it. It said: ${stopped()}`);
+    if (!AT_ONCE.has(name)) await assemblyRead();
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;

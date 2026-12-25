@@ -5,7 +5,7 @@ import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, findSpot, shapeOf } from './connectors';
-import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
+import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
 import { mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
@@ -54,6 +54,12 @@ export interface MateDraft {
 }
 export const [mateDraft, setMateDraft] = createSignal<MateDraft | null>(null);
 
+/** What's being read before the open assembly can be shown or changed again: `opening` until it's there at all. */
+export const [reading, setReading] = createSignal<{ what: string; done: number; of: number; opening: boolean } | null>(null);
+/** Why the assembly in the open tab couldn't be opened. It's kept as it was. */
+export const [unreadable, setUnreadable] = createSignal<string | null>(null);
+
+/** The assembly that's open. While its parts are still being read it's none, so nothing can be kept in its place. */
 let here = '';
 let baked: Baked | null = null;
 let bakedIds: string[] = [];
@@ -402,6 +408,7 @@ export function showPoses(poses: ReadonlyMap<string, Pose>) {
 
 /** Keeps the parts at `to`, as one change from where they were at `from`. */
 export function keepPoses(from: ReadonlyMap<string, Pose>, to: ReadonlyMap<string, Pose>) {
+  if (!changeable()) return;
   for (const i of asm().instances) i.pose = from.get(i.id) ?? i.pose;
   change((data) => { for (const i of data.instances) i.pose = to.get(i.id) ?? i.pose; });
 }
@@ -505,8 +512,20 @@ function commit(before: string, sharing?: SharedOp[]) {
 
 const snapshot = () => JSON.stringify(asm());
 
+const WAIT = 'The assembly is still reading its parts.';
+/** Whether the assembly can be changed now, or it says why not. What would be changed meanwhile would be lost. */
+export function changeable(): boolean {
+  if (here && !reading()) return true;
+  toast(unreadable() ?? WAIT);
+  return false;
+}
+let onceRead: Promise<unknown> = Promise.resolve();
+/** Waits until the open assembly is there and its parts have been read. */
+export const assemblyRead = async () => { while (reading()) { await onceRead; await Promise.resolve(); } };
+
 /** A change to the assembly with its own undo step. */
 function change(edit: (data: AssemblyData) => void, light?: string[]) {
+  if (!changeable()) return;
   motionHooks.settle();
   const before = snapshot();
   const data: AssemblyData = JSON.parse(before);
@@ -529,54 +548,105 @@ function showSaved(text: string) {
 
 /** Goes a step back or forward. Shared variables go with the step that changed them, as in a Part Studio. */
 async function takeStep(from: UndoStep[], to: UndoStep[]) {
+  if (reading()) return void changeable();
   motionHooks.settle();
   if (!from.length || mateDraft() || extraDraft()) return;
   const step = from.pop()!, tab = here, now: UndoStep = { text: snapshot() };
   to.push(now);
   setAsmCanUndo(stack().undo.length > 0);
   setAsmCanRedo(stack().redo.length > 0);
-  if (step.shared) {
-    goingTo = step;
-    try {
-      now.shared = (await returnShared(step.shared)) ?? undefined;
-    } finally {
-      goingTo = null;
-    }
-    const data = parseAssembly(step.text);
-    await loadAll(data);
-    await freshenAll(data, tab);
-    if (tab !== here) return;
-    step.text = JSON.stringify(data);
+  const { shared } = step;
+  if (shared) {
+    await whileReading(false, async () => {
+      goingTo = step;
+      try {
+        now.shared = (await returnShared(shared)) ?? undefined;
+      } finally {
+        goingTo = null;
+      }
+      const data = parseAssembly(step.text);
+      await loadAll(data, false);
+      await freshenAll(data, tab);
+      step.text = JSON.stringify(data);
+    });
+    // Left meanwhile, it's as the step has it all the same, and its parts are put where they go when it's opened.
+    if (tab !== here) return storage.set(assemblyKey(tab), step.text);
   }
   showSaved(step.text);
 }
 export const asmUndo = () => takeStep(stack().undo, stack().redo);
 export const asmRedo = () => takeStep(stack().redo, stack().undo);
 
-async function loadAll(data: AssemblyData) {
-  const wanted = new Set(data.instances.map((i) => i.tab));
-  for (const tab of wanted) {
-    if (tabById(tab)) await loadStudio(tab, tabDocumentText(tab));
+let giveUp: (() => void) | null = null;
+
+/** Reads the parts of an assembly. False if it was given up, which nothing but opening one can be. */
+async function loadAll(data: AssemblyData, opening: boolean): Promise<boolean> {
+  const wanted = [...new Set(data.instances.map((i) => i.tab))].filter((t) => tabById(t));
+  let left = false;
+  const leaving = opening ? new Promise<void>((done) => { giveUp = () => { left = true; done(); }; }) : null;
+  for (const [n, tab] of wanted.entries()) {
+    setReading({ what: tabById(tab)?.name ?? '', done: n, of: wanted.length, opening });
+    const read = loadStudio(tab, tabDocumentText(tab));
+    await (leaving ? Promise.race([read, leaving]) : read);
+    if (left) return false;
+  }
+  return true;
+}
+
+/** Runs something that reads parts, with the assembly not to be changed until it's over. */
+async function whileReading<T>(opening: boolean, run: () => Promise<T>): Promise<T> {
+  let done = () => {};
+  onceRead = new Promise<void>((r) => { done = r; });
+  setReading({ what: '', done: 0, of: 0, opening });
+  try {
+    return await run();
+  } finally {
+    giveUp = null;
+    setReading(null);
+    done();
   }
 }
 
-/** Coming to an assembly reads any Part Studio that changed, so its instances and connectors follow. */
-async function enterAssembly(tab: string) {
-  here = tab;
-  const data = parseAssembly(storage.get(assemblyKey(tab)));
+/**
+ * Coming to an assembly reads any Part Studio that changed, so its instances and connectors follow. Until they're all
+ * read there's no assembly open. False if it was left before that.
+ */
+async function enterAssembly(tab: string): Promise<boolean> {
+  const text = storage.get(assemblyKey(tab)), data = parseAssembly(text);
+  here = '';
+  bakedIds = [];
+  setAsm(emptyAssembly());
+  setCopies([]);
+  setMateFailures(new Map());
+  setAsmFreedom(0);
+  setAsmCanUndo(false);
+  setAsmCanRedo(false);
   setSelectedInstances([]);
   setSelectedMate(null);
   setMateDraft(null);
   setInsertOpen(false);
-  await loadAll(data);
-  await freshenAll(data, tab);
-  resolve(data);
-  publish(data);
-  const s = stack();
-  setAsmCanUndo(s.undo.length > 0);
-  setAsmCanRedo(s.redo.length > 0);
-  rebake();
-  save();
+  setUnreadable(null);
+  try {
+    return await whileReading(true, async () => {
+      if (text && !readable(text)) throw new Error('It was saved by another version of the app, or its text is damaged.');
+      if (!(await loadAll(data, true))) return false;
+      await freshenAll(data, tab);
+      here = tab;
+      resolve(data);
+      publish(data);
+      const s = stack();
+      setAsmCanUndo(s.undo.length > 0);
+      setAsmCanRedo(s.redo.length > 0);
+      rebake();
+      save();
+      return true;
+    });
+  } catch (e) {
+    here = '';
+    setAsm(emptyAssembly());
+    setUnreadable(`This assembly couldn’t be opened, and is kept as it was. ${(e as Error).message}`);
+    return true;
+  }
 }
 
 function leaveAssembly() {
@@ -590,6 +660,7 @@ function leaveAssembly() {
   setInsertOpen(false);
   setHoverText('');
   setDoc('failed', null);
+  setUnreadable(null);
   here = '';
 }
 
@@ -598,8 +669,10 @@ async function followShared(undoing: SharedOp[]) {
   motionHooks.settle();
   const before = snapshot(), tab = here;
   const data: AssemblyData = JSON.parse(before);
-  await loadAll(data);
-  await freshenAll(data, tab);
+  await whileReading(false, async () => {
+    await loadAll(data, false);
+    await freshenAll(data, tab);
+  });
   if (tab !== here) return;
   resolve(data);
   publish(data);
@@ -607,9 +680,10 @@ async function followShared(undoing: SharedOp[]) {
   commit(before, undoing);
 }
 
-assemblyHooks.midway = () => (mateDraft() || extraDraft() ? 'Close the open dialog first.' : motionHooks.simulating() ? 'Close the simulator first.' : null);
+assemblyHooks.midway = () => (reading() ? WAIT : unreadable() ? unreadable() : mateDraft() || extraDraft() ? 'Close the open dialog first.' : motionHooks.simulating() ? 'Close the simulator first.' : null);
 assemblyHooks.follow = followShared;
 assemblyHooks.enter = enterAssembly;
+assemblyHooks.giveUp = () => giveUp?.();
 assemblyHooks.leave = leaveAssembly;
 assemblyHooks.copy = (from, to) => {
   const text = storage.get(assemblyKey(from));
@@ -627,6 +701,7 @@ assemblyHooks.put = (tab, text) => {
 // Insert
 
 export async function openInsert() {
+  if (!changeable()) return;
   if (mateDraft()) cancelMate();
   setInsertOpen(true);
   setInsertRows(null);
@@ -646,7 +721,8 @@ export async function openInsert() {
  * a little way off so you can see it. As in Onshape, nothing is fixed until you fix it.
  */
 export async function insertParts(tab: string, body: string | null) {
-  const studio = await loadStudio(tab, tabDocumentText(tab));
+  const into = here, studio = await loadStudio(tab, tabDocumentText(tab));
+  if (into !== here) return;
   const parts = studio.parts.filter((p) => body === null || p.body === body);
   if (!parts.length) return;
   const added: string[] = [];
@@ -724,12 +800,12 @@ function dragRelations(): SolverRelation[] {
 
 export function isDraggable(id: string) {
   const i = instanceById(id);
-  return !!i && !i.fixed && !!partOf(i) && !motionHooks.simulating();
+  return !!i && !i.fixed && !!partOf(i) && !motionHooks.simulating() && !reading();
 }
 
 /** One step of a drag. It moves whatever the mates allow, and it doesn't count as a change until the drag ends. */
 export function applyDrag(goal: DragGoal) {
-  if (motionHooks.simulating()) return false;
+  if (motionHooks.simulating() || reading()) return false;
   const data = asm();
   const turned = new Map<string, number>();
   const poses = dragTo(solverBodies(data), dragMates(), goal, undefined, dragRelations(), turned);
@@ -852,7 +928,7 @@ export function setJoints(to: Map<string, JointValue>): string | null {
 
 export const dragSnapshot = () => { if (!motionHooks.simulating()) motionHooks.settle(); return snapshot(); };
 export function finishDrag(before: string) {
-  if (before === snapshot()) return;
+  if (before === snapshot() || reading()) return;
   publish(asm());
   commit(before);
 }
@@ -867,6 +943,7 @@ function firstFreeMateName(data: AssemblyData, type: MateType) {
 }
 
 export function startMate(type: MateType) {
+  if (!changeable()) return;
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   setInsertOpen(false);
@@ -877,6 +954,7 @@ export function startMate(type: MateType) {
 }
 
 export function editMate(id: string) {
+  if (!changeable()) return;
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   const m = asm().mates.find((x) => x.id === id);
@@ -1139,6 +1217,7 @@ export function updateExtra(change: Record<string, unknown>, picking?: boolean) 
 }
 
 function openExtra(d: ExtraDraft) {
+  if (!changeable()) return;
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   if (extraDraft()) cancelExtra();
