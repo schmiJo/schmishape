@@ -151,13 +151,19 @@ export function boxGap(a: Pick<PartMesh, 'min' | 'max'>, b: Pick<PartMesh, 'min'
   return Math.sqrt(Math.max(boxesApart(ba, 0, bb, 0, there), boxesApart(bb, 0, ba, 0, back)));
 }
 
+/** A pair that could only bring the least this much closer isn't looked into: the least is said to be what it could be. */
+const CLOSE_ENOUGH = 0.98;
+/** How many pairs of leaves are looked into only to bring the most down, as two flat faces side by side have thousands alike. */
+const TRIES = 400;
 /**
  * The gap between two meshes, with `b` placed where it is from `a`, if it can be under `below`: past that the answer is
  * only that it's more. Nothing apart is 0 at least. It says nothing of one being inside the other, which `inside` does.
  */
 export function gapBetween(a: Tree, b: Tree, from: Pose, below = Infinity): Gap {
   const m = matrix(from);
-  let least = below, most = below;
+  let least = below, most = below, tries = TRIES;
+  /** The least that any pair left out could be. */
+  let left = Infinity;
   if (!a.count.length || !b.count.length) return { least, most };
   // The other's triangles where they are, each moved when it's first needed.
   const moved = new Float64Array(b.at.length), done = new Uint8Array(b.at.length / 9);
@@ -170,10 +176,14 @@ export function gapBetween(a: Tree, b: Tree, from: Pose, below = Infinity): Gap 
   const stack: number[] = [0, 0, Math.sqrt(boxesApart(a.box, 0, b.box, 0, m))];
   while (stack.length) {
     const apart = stack.pop()!, j = stack.pop()!, i = stack.pop()!;
-    if (apart >= most && apart - a.nodeUnder[i] - b.nodeUnder[j] >= least) continue;
-    if (least <= 0 && apart >= most) continue;
+    const bound = apart - a.nodeUnder[i] - b.nodeUnder[j];
+    if (!(least > 0 && (bound <= 0 || bound < least * CLOSE_ENOUGH)) && !(apart < most && tries > 0)) {
+      left = Math.min(left, bound);
+      continue;
+    }
     const leafA = a.count[i] > 0, leafB = b.count[j] > 0;
     if (leafA && leafB) {
+      tries--;
       for (let y = b.first[j]; y < b.first[j] + b.count[j]; y++) {
         place(y);
         for (let x = a.first[i]; x < a.first[i] + a.count[i]; x++) {
@@ -192,7 +202,7 @@ export function gapBetween(a: Tree, b: Tree, from: Pose, below = Infinity): Gap 
     if (next[0][2] < next[1][2]) next.reverse();
     for (const x of next) stack.push(...x);
   }
-  return { least, most };
+  return { least: Math.max(0, Math.min(least, left)), most };
 }
 
 /** Whether any piece of one part is inside the other, or it can't be told, with `b` placed where it is from `a`, and the two known not to touch. */

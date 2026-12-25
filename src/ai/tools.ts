@@ -195,7 +195,7 @@ async function assemblyChange(run: () => object | void | Promise<object | void>)
       const old = was.get(x.id);
       was.delete(x.id);
       if (!old) return [x];
-      const keys = [...new Set([...Object.keys(old), ...Object.keys(x)])].filter((k) => JSON.stringify(old[k]) !== JSON.stringify(x[k]));
+      const keys = [...new Set([...Object.keys(old), ...Object.keys(x)])].filter((k) => k !== 'problem' && k !== 'no_longer_fits' && JSON.stringify(old[k]) !== JSON.stringify(x[k]));
       return keys.length ? [{ id: x.id, name: x.name, ...Object.fromEntries(keys.map((k) => [k, x[k] ?? null])) }] : [];
     });
     if (out.length) changed[list] = out.slice(0, MANY);
