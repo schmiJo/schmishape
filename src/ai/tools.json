@@ -374,6 +374,53 @@
       }
     },
     {
+      "name": "checks_list",
+      "description": "The document's checks: what has been said has to hold, which the app looks at again after every change, in whichever tab. Each has its state: holds, broken, can't tell, which is never as good as holding and says why, or not checked since the last change. Gaps, collisions and travels are looked at only once it's been quiet for a moment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "now": { "type": "boolean", "description": "Look now at all that aren't checked yet, and wait for it, up to 45 seconds." },
+          "tab": { "type": "string", "description": "Only those that concern this tab, by its id or name." }
+        }
+      }
+    },
+    {
+      "name": "check_set",
+      "description": "Adds something that has to hold in the open tab, or changes one with check, and says whether it holds. Use it for what must stay true whatever changes later, such as the play between gears or a wall's thickness: every answer after a change says when one has broken. In a Part Studio the kinds are measure (between two faces or edges, or of one, as the Measure tool says it), size (the outer box), volume in mm³ and mass in grams. In an assembly they're gap (the smallest between some instances and others), collisions (no two parts in the same place) and mass. Numbers can be expressions of the variables. A gap is measured on the parts' display meshes, so on round faces it's known only to a few hundredths of a millimetre, and one too close to its limit says can't tell.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check": { "type": "string", "description": "The one to change, like t2.c1. What isn't given stays." },
+          "name": { "type": "string", "description": "What the person reads, such as Play between the gears." },
+          "kind": { "type": "string", "enum": ["measure", "size", "volume", "mass", "gap", "collisions"] },
+          "least": { "type": ["number", "string", "null"] },
+          "most": { "type": ["number", "string", "null"] },
+          "most_size": { "type": "array", "description": "For size: the most along X, Y and Z, with null for any, such as [100, 60, null]." },
+          "of": { "type": "array", "items": { "type": "object" }, "description": "For measure: one or two of {\"face\": key in faces_list} or {\"edge\": select in edges_list}." },
+          "what": { "type": "string", "description": "For measure: which measurement, as the Measure tool calls it, such as Distance, Diameter or Angle. The diameter of something round and otherwise the first if left out." },
+          "body": { "type": ["string", "null"], "description": "For size, volume and mass in a Part Studio: one part, by its body in bodies_list. All of them if left out." },
+          "between": { "type": "array", "description": "For gap: two lists of instances, such as [[\"i1\"], [\"i2\", \"i3\"]]. A pattern's copies count with what they're copies of." },
+          "except": { "type": "array", "description": "For collisions: pairs of instances that may be in the same place, such as a screw and what it's screwed into." },
+          "over": {
+            "type": ["object", "null"],
+            "description": "For gap and collisions: a travel to look at instead of where the parts are, as assembly_check takes it. null for where they are.",
+            "properties": {
+              "joint": { "type": "string" },
+              "along": { "type": "string", "enum": ["turn", "travel"] },
+              "from": { "type": ["number", "string"], "description": "Where it starts, or a named position without a joint. The joint's least limit if left out." },
+              "to": { "type": ["number", "string"] },
+              "steps": { "type": "integer", "minimum": 2, "maximum": 200, "description": "How many places on the way are looked at, 25 if left out. Between two of them nothing is known." }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "check_delete",
+      "description": "Takes a check away.",
+      "inputSchema": { "type": "object", "properties": { "check": { "type": "string", "description": "Like t2.c1." } }, "required": ["check"] }
+    },
+    {
       "name": "drawing_show",
       "description": "The open drawing: its sheet, views, dimensions and title block, with anything that couldn't be drawn. Each dimension has the value it measures now, and \"follows\": false where it isn't tied to the model, with why in notes, and what it \"says\" of a hole by itself. A view tied to the model has the place that is in now_at. Look at notes after the model changes, and once the drawing is done: they say all that's doubtful, as a section that lost a hole it was cut through, a text that says M4 at an M5 hole, texts or views over each other, and what's off the sheet. A number or a section that may be out of date has (check) beside it on the sheet. title_filled_in is what an empty title block says by itself. look gives a picture of it.",
       "inputSchema": { "type": "object", "properties": {} }

@@ -25,6 +25,9 @@ import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/
 import { documentFile } from '../store/versions';
 import { view } from '../viewport/instance';
 import { quatRotate, type V3 } from '../viewport/math';
+import { checkNow, checksFor, deleteCheck } from '../checks/store';
+import { findCheck, listChecks, newsOfChecks, setFrom } from '../checks/tool';
+import { checkDraft } from '../checks/ui';
 import { runBatch, wrongSteps } from './batch';
 import defs from './tools.json';
 import { madeFrom, whatIf } from './whatif';
@@ -49,6 +52,7 @@ function inTheWay(): string | null {
   if (s) return `The person is editing ${s.name}. They have to finish that sketch first.`;
   if (activeDef()) return `The person has the ${activeDef()!.title} dialog open. They have to close it first.`;
   if (simulating()) return 'The person has the simulator open. They have to close it first.';
+  if (checkDraft()) return 'The person has a check open in a dialog. They have to close it first.';
   if (mateDraft() || extraDraft()) return 'The person has a dialog open in the assembly. They have to close it first.';
   return null;
 }
@@ -719,8 +723,14 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'batch': {
       const why = wrongSteps(a, (tool) => [...defs.kernel.read, ...defs.kernel.change, ...defs.app.map((t) => t.name)].includes(tool));
       if (why) throw new Refused(`${why} Nothing was done.`);
-      return runBatch(a, runTool, undoOne);
+      return runBatch(a, runOne, undoOne);
     }
+    case 'checks_list': {
+      if (a.now) await checkNow(PATIENCE - 5000);
+      return say({ checks: listChecks(a.tab === undefined ? undefined : checksFor(findTab(a.tab).id)) });
+    }
+    case 'check_set': return say(await setFrom(a));
+    case 'check_delete': { const c = findCheck(a.check); await deleteCheck(c.tab.id, c.check.id); return say('Done.'); }
     case 'assembly_show': needs('assembly'); return say(showAssembly());
     case 'instance_add': {
       needs('assembly');
@@ -827,7 +837,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
 
 interface Schema { type?: string | string[]; properties?: Record<string, Schema>; items?: Schema; $ref?: string; $defs?: Record<string, Schema> }
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
@@ -932,6 +942,13 @@ function tight(text: string) {
 
 /** Runs one tool for an AI, the same way the UI would do it: each change shows at once and is one step to undo. */
 export async function runTool(name: string, args: any): Promise<Answer> {
+  const answer = await runOne(name, args);
+  const looks = defs.kernel.read.includes(name) || LOOKING.has(name);
+  const news = await newsOfChecks(!looks && !answer.isError, name === 'checks_list' || name === 'check_set').catch(() => null);
+  return news ? { ...answer, content: [...answer.content, { type: 'text', text: news }] } : answer;
+}
+
+async function runOne(name: string, args: any): Promise<Answer> {
   const a = args && typeof args === 'object' ? args : {};
   try {
     // The document is still there to save.

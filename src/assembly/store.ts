@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
-import { assemblies, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
+import { assemblies, eachLimit, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, findSpot, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
@@ -119,7 +119,7 @@ function typedOf(m: { type: MateType; typed?: Record<string, string> }): { typed
 
 /** Expressions that can't be worked out now, with why. */
 let untold = new Map<string, string>();
-const mayBeTyped = (text: string) => text.includes('"typed"');
+const mayBeTyped = (text: string) => text.includes('"typed"') || text.includes('"checks"');
 const typedIn = (data: AssemblyData) => [...data.mates, ...(data.relations ?? []), ...(data.positions ?? [])].filter((x) => x.typed);
 
 function putNumber(x: MateData | RelationData | PositionData, key: string, v: number) {
@@ -158,7 +158,7 @@ async function freshenAll(data: AssemblyData, tab: string) {
   for (const x of steps) x.step.text = JSON.stringify(x.data);
 }
 
-const usesName = (data: AssemblyData, name: string) => typedIn(data).some((x) => Object.values(x.typed!).some((e) => namesIn(e).includes(name)));
+const usesName = (data: AssemblyData, name: string) => limitNames(data.checks).has(name) || typedIn(data).some((x) => Object.values(x.typed!).some((e) => namesIn(e).includes(name)));
 const textOf = (tab: string) => (tab === here ? JSON.stringify(asm()) : storage.get(assemblyKey(tab)) ?? '');
 /** The step this assembly is on its way to, while the shared variables go there. What it uses then is what counts. */
 let goingTo: UndoStep | null = null;
@@ -168,6 +168,7 @@ assemblies.renamed = (from, to) => {
     if (!mayBeTyped(text)) return text;
     const data = parseAssembly(text);
     for (const x of typedIn(data)) for (const [key, e] of Object.entries(x.typed!)) x.typed![key] = renameIn(e, from, to);
+    for (const c of data.checks ?? []) eachLimit(c, (e) => renameIn(e, from, to));
     return JSON.stringify(data);
   };
   for (const s of [...stacks.values()].flatMap((x) => [...x.undo, ...x.redo]).concat(goingTo ?? [])) s.text = put(s.text);
@@ -516,6 +517,9 @@ function change(edit: (data: AssemblyData) => void, light?: string[]) {
   rebake();
   commit(before);
 }
+
+/** Keeps what has to hold in the open assembly, as one step to undo. */
+export const changeChecks = (list: AssemblyData['checks']) => change((data) => { if (list?.length) data.checks = list; else delete data.checks; });
 
 function showSaved(text: string) {
   const data = parseAssembly(text);
