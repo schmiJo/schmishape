@@ -903,7 +903,7 @@ function drive(data: AssemblyData, start: SolverMate[], relations: SolverRelatio
       }
       return Object.keys(hold).length ? { ...m, hold } : m;
     });
-    const r = solve(bodies, held, { relations });
+    const r = solve(bodies, held, { relations, quick: true });
     const bad = r.failed.find((f) => !passes(f.mate.split(':')[0]));
     if (bad) return bad.reason;
     bodies = bodies.map((b) => ({ ...b, pose: r.poses.get(b.id) ?? b.pose }));

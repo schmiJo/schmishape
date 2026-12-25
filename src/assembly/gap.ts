@@ -291,6 +291,9 @@ export function gapBetween(a: Tree, b: Tree, from: Pose, below = Infinity): Gap 
       for (let y = b.first[j]; y < b.first[j] + b.count[j]; y++) {
         place(y);
         for (let x = a.first[i]; x < a.first[i] + a.count[i]; x++) {
+          // Most are told to be too far by the boxes round the two alone.
+          const far = boxedApart(a.at, x * 9, moved, y * 9);
+          if (far >= most * most && far >= (least + a.under[x] + b.under[y]) ** 2) continue;
           const d = Math.sqrt(trianglesApart(a.at, x * 9, moved, y * 9));
           least = Math.min(least, Math.max(0, d - a.under[x] - b.under[y]));
           most = Math.min(most, d + a.over[x] + b.over[y]);
@@ -349,6 +352,16 @@ function through(t: Tree, p: V3, d: V3): number {
     }
   }
   return hits;
+}
+
+function boxedApart(a: Float64Array, i: number, b: Float64Array, j: number): number {
+  let sum = 0;
+  for (let k = 0; k < 3; k++) {
+    const a0 = a[i + k], a1 = a[i + 3 + k], a2 = a[i + 6 + k], b0 = b[j + k], b1 = b[j + 3 + k], b2 = b[j + 6 + k];
+    const d = Math.max(Math.min(a0, a1, a2) - Math.max(b0, b1, b2), Math.min(b0, b1, b2) - Math.max(a0, a1, a2), 0);
+    sum += d * d;
+  }
+  return sum;
 }
 
 /** How far apart two triangles are, squared: 0 if they cross, and otherwise between two edges, or a corner and the other's inside. */

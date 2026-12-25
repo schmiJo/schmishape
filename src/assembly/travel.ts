@@ -86,6 +86,8 @@ export const stopTravel = () => { stopping = true; };
 
 /** How many of the closest pairs are told. The gaps of others aren't worked out, only that they're wider. */
 const CLOSEST = 5;
+/** How many places a question to the kernel waits for others to go with it. The first place's don't, as most of what's only looked at once is there. */
+const HELD = 4;
 /** The widest gap, in mm, that a pair that turns in place is told with. */
 const IN_PLACE = 0.2;
 /** About how long one question to the kernel may take, in ms, as nothing else can be asked of it meanwhile. */
@@ -258,7 +260,7 @@ async function sweep(way: Way, only: Only): Promise<Sweep> {
     const gap = gapBetween(a, b, m.from, below);
     m.gap = gap;
     if (gap.least > 0 && ((gap.most - gap.least) / 2 < gap.least * 0.05 || gap.least >= limit)) return mayBeInside(a, b, m.from) ? 'ask' : gap;
-    const c = fineTreeOf(uses[i].mesh), d = fineTreeOf(uses[j].mesh), finer = gapBetween(c, d, m.from, Math.max(gap.most, 1e-3) * 1.01);
+    const c = fineTreeOf(uses[i].mesh), d = fineTreeOf(uses[j].mesh), finer = gapBetween(c, d, m.from, Math.min(Math.max(gap.most, 1e-3) * 1.01, below));
     m.gap = { least: Math.max(gap.least, Math.min(finer.least, gap.most)), most: Math.min(gap.most, finer.most) };
     return finer.least > 0 && !mayBeInside(c, d, m.from) ? m.gap : 'ask';
   };
@@ -306,7 +308,7 @@ async function sweep(way: Way, only: Only): Promise<Sweep> {
         await pause();
       }
       const all = !maybe.length;
-      while (queue.length && (queue.length >= size || (all && place === at.length - 1)) && !over()) {
+      while (queue.length && (queue.length >= size || (all && (place === at.length - 1 || place - queue[0].place >= HELD || !place))) && !over()) {
         const some = queue.slice(0, size);
         await askKernel(some);
         queue = queue.slice(some.length);

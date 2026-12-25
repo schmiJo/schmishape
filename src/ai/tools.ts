@@ -462,8 +462,10 @@ async function addStandard(a: any) {
 const PATIENCE = 50_000;
 /** The instances a name stands for: one by its id or name, or all of a part's. */
 function instancesCalled(ref: unknown): string[] {
-  const all = asm().instances.filter((x) => x.id === ref || instanceName(x) === ref || x.name === ref);
-  const out = all.length ? all : asm().instances.filter((x) => partOf(x)?.label === ref || copies().some((c) => c.id === ref && c.of.id === x.id));
+  // The checks themselves say a part's name with its number, or a copy's.
+  const copy = /^(.*) <copy (\d+)>$/.exec(String(ref)), of = copies().find((c, n) => c.id === ref || (copy && n + 1 === Number(copy[2]) && partOf(c.of)?.label === copy[1]))?.of.id;
+  const all = asm().instances.filter((x) => x.id === ref || x.id === of || instanceName(x) === ref || x.name === ref || `${partOf(x)?.label} <${x.number}>` === ref);
+  const out = all.length ? all : asm().instances.filter((x) => partOf(x)?.label === ref);
   return out.length ? out.map((x) => x.id) : [findInstance(ref).id];
 }
 /** Which pairs a check is asked to be of. */

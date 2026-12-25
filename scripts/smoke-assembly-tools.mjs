@@ -259,6 +259,28 @@ await page.waitForSelector('[data-testid=travel-check]');
 await typeIn('travel-places', '18');
 await click('[data-testid=travel-check]');
 await page.waitForSelector('[data-testid=travel-clashes]', { timeout: 60000 });
+{
+  // Stopped on the way by the person, it goes on from there and comes to the same.
+  const whole = await call('assembly_check', { joint: slide, steps: 200 });
+  const early = await page.evaluate((joint) => new Promise((done) => {
+    const answer = window.schmishape.runTool('assembly_check', { joint, steps: 200 });
+    const stop = setInterval(() => { const b = document.querySelector('[data-testid=travel-stop]'); if (b && Number(document.querySelector('.travel-run progress').value) > 0.05) { clearInterval(stop); b.click(); } }, 1);
+    void answer.then((r) => { clearInterval(stop); done(r.content[0].text); });
+  }), slide);
+  check('stopped early it says how far it got, and how to go on', /Only the first \d+ of 200/.test(early) && /go_on/.test(early), early.slice(0, 300));
+  check('the panel offers to go on too', !!(await page.$('[data-testid=travel-go-on]')));
+  const rest = await call('assembly_check', { go_on: true });
+  check('going on it finds the same as in one go', rest.ok && /All 200 places/.test(rest.json.result) && JSON.stringify(rest.json) === JSON.stringify(whole.json), `${rest.text.slice(0, 500)} ${whole.text.slice(0, 500)}`);
+  check('and then there’s nothing to go on with', !(await call('assembly_check', { go_on: true })).ok);
+  const names = (r) => [...r.json.run_into_each_other, ...r.json.closest_otherwise].map((x) => [x.a, x.b].join());
+  const post = [hit.a, hit.b], other = await call('assembly_check', { joint: slide, steps: 18, parts: [post[0]] });
+  check('only pairs with one part', other.ok && names(other).length > 0 && names(other).every((n) => n.includes(post[0])) && /Only the/.test(other.json.result), other.text.slice(0, 600));
+  const one = await call('assembly_check', { joint: slide, steps: 18, pairs: [post] });
+  check('or just the pair asked for', one.ok && names(one).join(';') === post.join() && /Only the pair asked for/.test(one.json.result), one.text.slice(0, 600));
+  check('a part that isn’t there is refused', !(await call('assembly_check', { joint: slide, pairs: [[post[0], 'Nobody']] })).ok);
+  await click('[data-testid=travel-check]');
+  await page.waitForFunction(() => !document.querySelector('.travel-run') && /18 places/.test(document.querySelector('[data-testid=travel-found]')?.innerText ?? ''), { timeout: 60000 });
+}
 const found = await page.$eval('[data-testid=travel-clashes]', (e) => e.innerText.replace(/\s+/g, ' '));
 check('a person finds the same in the panel', /Block/.test(found) && /1,?600 mm³/.test(found) && /at 5 mm/.test(found), found);
 await shot('travel');
