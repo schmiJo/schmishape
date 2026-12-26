@@ -350,7 +350,11 @@ await section('section', async () => {
   await t.fit();
   await press('.toolbar [data-command="view.section"]').catch(() => t.command('view.section'));
   if (!(await page.$('.section-bar'))) await t.command('view.section');
-  await page.$$eval('.section-bar button', (b) => b.find((x) => x.textContent === 'Top').click());
+  for (const [plane, middle] of [['Right', '30'], ['Front', '-20'], ['Top', '10']]) {
+    await page.$$eval('.section-bar button', (b, p) => b.find((x) => x.textContent === p).click(), plane);
+    const at = await page.$eval('[data-testid=section-offset]', (e) => e.value);
+    check(`${plane} cuts through the middle, so some of the model stays`, at === middle, at);
+  }
   await settle(300);
   await fill('[data-testid=section-offset]', '10');
   await page.keyboard.press('Enter');

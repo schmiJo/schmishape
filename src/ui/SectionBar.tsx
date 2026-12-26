@@ -1,9 +1,8 @@
 import { createEffect, createMemo, For, Show } from 'solid-js';
 import { fmtNum } from '../features/words';
 import { mesh, numberOr } from '../store/doc';
-import { clipPlane, section, SECTION_PLANES, setSection } from '../store/section';
+import { clipPlane, section, setSection, throughMiddle } from '../store/section';
 import { view } from '../viewport/instance';
-import type { V3 } from '../viewport/math';
 import { Icon } from './icons';
 
 const WORDS = { top: 'Top', front: 'Front', right: 'Right', face: 'Face' } as const;
@@ -34,7 +33,7 @@ export function SectionBar() {
     const s = section();
     if (s) setSection({ ...s, ...patch });
   };
-  const choose = (by: 'top' | 'front' | 'right') => set({ by, point: [0, 0, 0] as V3, normal: SECTION_PLANES[by], offset: 0, faceName: undefined });
+  const choose = (by: 'top' | 'front' | 'right') => set({ ...throughMiddle(by, mesh()), flip: !!section()?.flip, faceName: undefined });
   return (
     <Show when={section()}>
       {(s) => (

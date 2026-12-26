@@ -19,7 +19,7 @@ import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './draw
 import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
-import { section, SECTION_PLANES, setSection } from './store/section';
+import { section, setSection, throughMiddle } from './store/section';
 import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
 import { buttonHas } from './ui/focus';
@@ -66,9 +66,7 @@ async function toggleSection() {
       return;
     }
   }
-  const m = mesh();
-  const mid = m && m.indices.length ? (m.min[2] + m.max[2]) / 2 : 0;
-  setSection({ by: 'top', point: [0, 0, 0], normal: SECTION_PLANES.top, offset: Math.round(mid * 10) / 10, flip: false });
+  setSection(throughMiddle('top', mesh()));
 }
 
 export function fitView() {
