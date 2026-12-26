@@ -62,3 +62,10 @@ What still builds everything, and what a later change could take on:
    (in Node). Every other feature is still built again after a reload, a crash or Stop, and so is an import that adds to
    or cuts other parts.
 2. **`document_open` after `document_new` keeps nothing,** and a feature deleted more than 8 deletes ago is built again.
+
+## Open, 2026-12-26
+
+1. **Up to next ends on one face, extended.** A profile that meets two faces, as over a ridge, ends on the plane of the
+   nearer one and hangs in the air beside it, without an error. It should follow every face it meets. Where part of the
+   profile lies on the part it goes into, a new body also runs through that part.
+2. **A fillet's smooth chain stops at a kink of a third of a degree,** as where a hand-drawn line all but touches a circle.
