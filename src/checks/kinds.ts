@@ -377,7 +377,7 @@ export const KINDS: Record<CheckKind, Kind> = {
         const rank = { broken: 0, unsure: 1, holds: 2 };
         if (!v || rank[sure.state] < rank[v.state] || (sure.state === v.state && parseFloat(sure.now!) < parseFloat(v.now!))) v = sure;
       }
-      return { ...v!, note: `A thin spot less than ${num(Math.round(span * 100) / 100)} mm across could be missed.` };
+      return { ...v!, note: `Only walls whose sides are within 30° of parallel count, so not the tip of a tooth with steeper flanks. A thin spot less than ${num(Math.round(span * 100) / 100)} mm across could be missed.` };
     },
   },
   gap: { run: gapVerdict },

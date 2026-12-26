@@ -23,7 +23,7 @@ for o in m.iter(n + 'object'):
   objs[o.get('id')] = dict(name=o.get('name'), color=colors[int(o.get('pindex'))] if o.get('pindex') else None, v=v, volume=vol, closed=all(c == 1 and edges.get((b, a)) == 1 for (a, b), c in edges.items()))
 items = []
 for i in m.iter(n + 'item'):
-  o = objs[i.get('objectid')]; f = [float(x) for x in i.get('transform').split()]
+  o = objs[i.get('objectid')]; f = [float(x) for x in i.get('transform', '1 0 0 0 1 0 0 0 1 0 0 0').split()]
   p = [[sum(q[r] * f[r * 3 + k] for r in range(3)) + f[9 + k] for k in range(3)] for q in o['v']]
   items.append(dict(name=o['name'], lo=[min(q[k] for q in p) for k in range(3)], hi=[max(q[k] for q in p) for k in range(3)]))
 print(json.dumps(dict(unit=m.get('unit'), objects=[{k: x for k, x in o.items() if k != 'v'} for o in objs.values()], items=items)))

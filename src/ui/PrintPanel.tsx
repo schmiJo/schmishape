@@ -272,7 +272,7 @@ export function PrintPanel() {
 
                 <details class="print-rules">
                   <summary>What counts</summary>
-                  <p>A wall is measured straight through, between two surfaces that face away from each other to within 30°. So corners, edges and fillets don’t count as thin, but an outside edge sharper than 30° runs out to nothing. A thin spot under {fmtNum(s().found.walls.span)} mm across can be missed.</p>
+                  <p>A wall is measured straight through, between two surfaces that face away from each other to within 30°. So corners, edges and fillets don’t count as thin, but an outside edge sharper than 30° runs out to nothing. The narrow tip of something that tapers by more than 30°, as some gear teeth, isn’t counted. A thin spot under {fmtNum(s().found.walls.span)} mm across can be missed.</p>
                   <p>An overhang is what looks down and leans more than {fmtNum(set().overhang)}° from the vertical. A chamfer at just that is fine, and so is what’s held on both sides within {fmtNum(set().bridge)} mm, as a ceiling between two walls or the top of a small hole, and the first 0.3 mm over the bed.</p>
                 </details>
               </>
