@@ -36,6 +36,7 @@ import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
 import { Palette } from './Palette';
 import { UsesPanel } from './UsesPanel';
+import { Sections, SideEdge } from './sections';
 import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
 import { Settings, watchSettingsKeys } from './Settings';
 import { Shortcuts } from './Shortcuts';
@@ -89,16 +90,17 @@ export function App() {
       <div class="ui" classList={{ drawing: inDrawing() }}>
         <TopBar />
         <div class="left">
-          <div class="left-panel" style={panelOpen() ? undefined : { display: 'none' }}>
+          <div class="left-panel" classList={{ away: !panelOpen() }}>
             <Show when={tabManagerOpen()}><TabManager /></Show>
-            <aside class="sidebar">
+            <Sections kind={() => (inDrawing() ? 'drawing' : notStudio() ? 'assembly' : 'studio')}>
               <Show when={!notStudio()} fallback={<>{inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}<SharedVariables /></>}>
                 <Features />
                 <Parts />
                 <Variables />
               </Show>
               <Checks />
-            </aside>
+            </Sections>
+            <SideEdge />
             <button class="mini panel-toggle" aria-label="Hide the panel" data-tip="Hide the panel" onClick={() => setPanelOpen(false)} data-testid="panel-hide"><Icon name="panel" /></button>
           </div>
           <Show when={!panelOpen()}>

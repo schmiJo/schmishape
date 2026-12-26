@@ -140,6 +140,36 @@ kbd { font: inherit; font-size: 11px; color: var(--text-2); }
 .sidebar .features { flex: 0 1 auto; min-height: 120px; }
 .sidebar .features:has(.asm-list) { min-height: 56px; }
 .panel h2.subhead { margin-top: 4px; }
+/* The sections are moved by their headings, folded by a click on them, and can float over the view. */
+.sidebar > .panel { position: relative; }
+.sidebar > .panel:not(.first) { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--alloy-2); }
+.sidebar > .panel.first { margin-top: 0; padding-top: 0; border-top: 0; }
+.sidebar > .panel > h2:first-child { justify-content: flex-start; gap: 5px; padding-left: 8px; cursor: grab; user-select: none; touch-action: none; }
+.sidebar > .panel > h2:first-child:hover { color: var(--text); }
+.sidebar > .panel > h2:first-child > :is(.panel-tools, button):last-child { margin-left: auto; }
+.sidebar > .panel.first > h2:first-child { padding-right: 30px; }
+.sidebar > .panel > h2:first-child:not(.subhead)::before { content: ''; flex: none; width: 5px; height: 5px; margin: 0 3px 2px 2px; border: solid currentColor; border-width: 0 1.3px 1.3px 0; transform: rotate(45deg); opacity: .75; }
+.sidebar > .panel.folded > h2:first-child::before { margin: 0 4px 0 1px; transform: rotate(-45deg); }
+.sidebar > .panel.folded { flex: none; min-height: 0; height: auto; overflow: hidden; }
+.sidebar > .panel.folded > :not(h2:first-child) { display: none; }
+.sidebar > .panel.moving { opacity: .6; }
+.sidebar > .panel.drop-above::before, .sidebar > .panel.drop-below::after { content: ''; position: absolute; left: 6px; right: 6px; height: 2px; background: var(--icon-accent); border-radius: 1px; pointer-events: none; }
+.sidebar > .panel.drop-above::before { top: -1px; }
+.sidebar > .panel.drop-below::after { bottom: 0; }
+.sidebar { min-height: 30px; }
+.sidebar.drop-here { box-shadow: inset 0 0 0 2px var(--icon-accent); }
+.sidebar > .panel.floating {
+  position: fixed; z-index: 3; display: flex; flex-direction: column; min-height: 30px; max-height: calc(100vh - 16px); margin: 0; padding: 0 0 4px; overflow: auto; resize: both;
+  background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); pointer-events: auto;
+}
+.sidebar > .panel.floating > h2:first-child { position: sticky; top: 0; z-index: 1; margin: 0; background: var(--panel); }
+.sidebar > .panel.floating.folded { resize: none; padding: 0; }
+.sidebar > .panel.floating :is(.parts-list, .asm-list, .asm-mates, .check-list) { max-height: none; }
+.side-edge { position: absolute; top: 0; right: 0; bottom: 0; width: 5px; cursor: ew-resize; touch-action: none; }
+.side-edge:hover { background: var(--alloy-3); }
+/* With the panel put away, what floats stays. */
+.left-panel.away, .left-panel.away .sidebar { display: contents; }
+.left-panel.away > :not(.sidebar), .left-panel.away .sidebar > :not(.floating) { display: none; }
 .panel h2 { display: flex; align-items: center; justify-content: space-between; flex: none; height: 28px; padding: 0 6px 0 12px; font-size: 11px; font-weight: 600; color: var(--text-2); }
 .features { display: flex; flex-direction: column; min-height: 0; }
 .filter { padding: 0 8px 6px; flex: none; }
