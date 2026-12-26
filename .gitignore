@@ -6,3 +6,4 @@ src/engine/engine.wasm
 engine/.kernel
 release
 desktop/build.json
+desktop/kernel-tools.json

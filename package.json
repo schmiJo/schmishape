@@ -39,6 +39,7 @@
       "dist/**",
       "desktop/**",
       "!desktop/test-main.mjs",
+      "!desktop/kernel-tools.json",
       "package.json",
       "!node_modules/**"
     ],
@@ -52,8 +53,8 @@
         "to": "bridge/src/ai/tools.json"
       },
       {
-        "from": "src/engine/engine.wasm",
-        "to": "bridge/src/engine/engine.wasm"
+        "from": "desktop/kernel-tools.json",
+        "to": "bridge/src/engine/kernel-tools.json"
       }
     ],
     "electronLanguages": [

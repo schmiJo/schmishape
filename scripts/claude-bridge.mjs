@@ -8,7 +8,7 @@
 // Only pages served from this computer may connect, or from SCHMISHAPE_ORIGIN if the app is hosted somewhere else. If
 // another Claude Code already has a bridge running, this one passes its calls to that one.
 import { randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,12 +26,9 @@ const said = (text) => text.split(/(?<=\.) (?=[A-Z])/).filter((x) => !defs.kerne
 
 /** The kernel's own tools, from the engine the app runs, without those the app has its own way of doing. */
 async function kernelTools() {
-  const wasm = readFileSync(join(here, '../src/engine/engine.wasm'));
-  const { instance } = await WebAssembly.instantiate(wasm, { env: { sx_on_panic() {}, sx_progress() {} } });
-  const x = instance.exports;
-  x.sx_init();
-  const at = x.sx_tools() >>> 0;
-  const all = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, x.sx_out_len() >>> 0))).result.tools;
+  // Beside an installed app there's their list alone, as scripts/desktop-update.mjs writes it, and not a second engine.
+  const list = join(here, '../src/engine/kernel-tools.json');
+  const all = existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) : await (await import('./kernel-tools.mjs')).kernelToolList();
   return [...defs.kernel.read, ...defs.kernel.change].map((name) => all.find((t) => t.name === name)).filter(Boolean).map((t) => {
     const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)).map(([k, v]) => [k, defs.kernel.fields[t.name]?.[k] ? { ...v, description: defs.kernel.fields[t.name][k] } : v]));
     return { ...t, description: [said(t.description), defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };

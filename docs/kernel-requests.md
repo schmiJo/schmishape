@@ -28,6 +28,12 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
   nothing and which copies of a cut met nothing, views kept off boxes such as the parts list, holes' numbers in the order
   of their points, and very small gaps exactly (b6f9bc4, 2026-12-26).
 
+## Rounding edges, asked for on 2026-12-26
+
+Rounding is where the kernel is clearly behind OpenCASCADE: a 60 × 40 × 20 box with all 12 edges rounded by 3 takes 97 ms
+as wasm in Node against 12.5 ms, on the same busy computer. Wanted: 15 ms or less for the box and a clear gain on real
+housings, with the same checks, names and results.
+
 ## Large imports
 
 Items 1–7 here, written after the 110 MB Odysseus rover (273 solids, 2,218 parts) made the app unusable, are done in

@@ -1,18 +1,24 @@
 // Updates the installed desktop app without a password: puts the build in dist/ in ~/.local/share/schmishape, where the
 // app looks for one newer than its own at each start. Usage: node scripts/desktop-update.mjs, after a build.
-// With --stamp it only writes desktop/build.json, which says when a package was made.
+// With --stamp it only writes what a package needs: desktop/build.json, which says when it was made, and the list of the
+// kernel's tools, which goes beside the bridge so that it needn't have an engine of its own.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { SHELL } from '../desktop/shell.mjs';
+import { kernelToolList } from './kernel-tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const build = { built: Date.now(), shell: SHELL };
+const list = JSON.stringify(await kernelToolList());
 if (process.argv.includes('--stamp')) {
   writeFileSync(join(root, 'desktop/build.json'), JSON.stringify(build));
+  writeFileSync(join(root, 'desktop/kernel-tools.json'), list);
   process.exit();
 }
 if (!existsSync(join(root, 'dist/index.html'))) { console.error('There’s no build in dist/. Run pnpm desktop:update, which makes one.'); process.exit(1); }
+
+writeFileSync(join(root, 'desktop/kernel-tools.json'), list);
 
 const home = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'schmishape');
 const builds = join(home, 'builds');
