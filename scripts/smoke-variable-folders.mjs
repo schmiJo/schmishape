@@ -317,11 +317,15 @@ await activate(studio);
 console.log('What a dimension comes to');
 await t.edit(1);
 const labels = () => page.evaluate(() => window.schmishape.session().labels.filter((x) => x.text).map((x) => ({ text: x.text, worked: x.worked, w: x.w, x: x.x, y: x.y })));
+/** Waits until a dimension has this value beside it, as another engine works it out. Whether it does is for the check to say. */
+const comesTo = (text, worked) => page.waitForFunction((text, worked) => window.schmishape.session()?.labels.some((x) => x.text === text && x.worked === worked), { timeout: 20000 }, text, worked).catch(() => {});
+await comesTo('bore + wall', '= 15 mm');
 let ls = await labels();
 const sum = ls.find((x) => x.text === 'bore + wall'), number = ls.find((x) => x.text === '8');
 check('an expression has its value beside it', sum?.worked === '= 15 mm', JSON.stringify(ls));
 check('a plain number has nothing added', number?.worked === '', JSON.stringify(number));
 await run('changeShared', { set: { bore: 20 } });
+await comesTo('bore + wall', '= 25 mm');
 ls = await labels();
 check('it follows a variable, and the sketch with it', ls.find((x) => x.text === 'bore + wall')?.worked === '= 25 mm' && near(await page.evaluate(() => window.schmishape.session().data.entities[0].end[0]), 25, 1e-6), JSON.stringify(ls));
 await shot('dimension-value');
@@ -339,7 +343,7 @@ await page.keyboard.press('Escape');
 await page.evaluate(() => window.schmishape.session().openEditor(11));
 await page.keyboard.type('wall * 2');
 await page.keyboard.press('Enter');
-await settle(400);
+await comesTo('wall * 2', '= 10 mm');
 check('one that’s edited has its new value', (await labels()).find((x) => x.text === 'wall * 2')?.worked === '= 10 mm', JSON.stringify(await labels()));
 const dims = await page.evaluate(() => {
   const { dimLabelText, dimWorked } = window.schmishape.dimension, env = { z: 5.3 };

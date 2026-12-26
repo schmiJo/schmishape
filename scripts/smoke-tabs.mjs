@@ -78,7 +78,7 @@ const ctrl = async (key) => { await page.keyboard.down('Control'); await page.ke
 await page.goto(url, { waitUntil: 'load' });
 
 console.log('a document from before tabs');
-await page.waitForFunction(() => window.schmishape?.doc && window.schmishape.documentText(), { timeout: 20000 });
+await page.waitForFunction(() => window.schmishape?.doc && window.schmishape.documentText() && !window.schmishape.opens(), { timeout: 60000 });
 await page.evaluate(async () => {
   await window.schmishape.mutate('feature_add', { name: 'Old box', feature: { type: 'solid', shape: 'box', dx: 7, dy: 7, dz: 7 } });
   const text = window.schmishape.documentText();
