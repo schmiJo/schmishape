@@ -247,7 +247,7 @@ console.log('free drag');
   await wait(150);
   check('right drag rotates the view', dist(await cam(), backBefore) > 0.05);
   check('and leaves the part alone', dist((await state()).instances[1].p, before.p) < 1e-9);
-  await page.keyboard.press('0');
+  await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
   await wait(600);
   await page.keyboard.press('f');
   await wait(600);
@@ -325,7 +325,7 @@ console.log('the panel');
 }
 
 console.log('a mate');
-await page.keyboard.press('0');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
 await wait(500);
 await page.keyboard.press('f');
 await wait(600);

@@ -35,7 +35,7 @@ check('going to another tab keeps it too', s.features.length === 2 && near(s.vol
 await page.evaluate(() => document.activeElement?.blur());
 await press('Escape');
 await press('S', 'Shift');
-await press('g');
+await press('F', 'Shift');
 check('a feature’s tool ends the picking of a plane for a sketch', !(await page.$('.banner')) && !!(await dialog()), String(await dialog()));
 await press('Escape');
 
@@ -90,7 +90,7 @@ await settle(600);
 check('and are told so when they are', /already held/.test(await toast()) || !!(await page.$('[data-testid=size-clash]')), await toast());
 
 await openSketch(rect(1, 0, 0, 40, 30));
-await press('W', 'Shift');
+await page.evaluate(() => window.schmishape.session().setTool('text'));
 {
   const [x, y] = await at(5, 10);
   await page.mouse.move(x, y);
@@ -108,8 +108,16 @@ check('and into the sketch', (await page.evaluate(() => window.schmishape.sessio
 await page.evaluate(() => window.schmishape.finishSketch());
 await openSketch([{ id: 1, type: 'line', start: [0, 0], end: [40, 0] }, { id: 2, type: 'line', start: [0, 20], end: [40, 26] }, { id: 3, type: 'line', start: [60, 5], end: [66, 30] }]);
 const keyed = async (key, picks, ...held) => { await page.evaluate((k) => window.schmishape.session().selection[1](k), picks); await press(key, ...held); await settle(400); return page.evaluate(() => window.schmishape.session().data.constraints.map((c) => c.type).join()); };
-const said3 = [await keyed('b', ['1', '2']), await keyed('i', ['1.end', '2.end']), await keyed('I', ['3'], 'Shift')];
-check('B is Parallel, I Coincident and Shift I Vertical', said3.join(' ') === 'parallel parallel,coincident parallel,coincident,vertical', said3.join(' '));
+const said3 = [await keyed('b', ['1', '2']), await keyed('i', ['1.end', '2.end']), await keyed('v', ['3'])].map((x) => x.split(',').at(-1));
+check('B, I and V are Onshape’s Parallel, Coincident and Vertical', said3.slice(0, 3).join() === 'parallel,coincident,vertical', said3.join());
+// Each in a sketch of its own, so that none is refused for what another holds already.
+const each = [['h', [2]], ['t', [2, 4]], ['e', [1, 2]], ['O', [4, 5], 1], ['L', [1, 3], 1], ['M', ['6', '1'], 1], ['J', [2], 1]], kinds = [];
+for (const [k, picks, shift] of each) {
+  await page.evaluate(() => window.schmishape.finishSketch());
+  await openSketch([{ id: 1, type: 'line', start: [0, 0], end: [40, 0] }, { id: 2, type: 'line', start: [0, 20], end: [40, 26] }, { id: 3, type: 'line', start: [60, 5], end: [66, 30] }, circle(4, 20, 40, 6), circle(5, 50, 45, 4), { id: 6, type: 'point', at: [18, 8] }]);
+  kinds.push((await keyed(k, picks.map(String), ...(shift ? ['Shift'] : []))) || `none for ${k}: ${await toast()}`);
+}
+check('and so are the other constraints’ keys', kinds.join() === 'horizontal,tangent,equal,concentric,perpendicular,midpoint,fix', kinds.join());
 
 console.log('in words');
 await page.evaluate(() => window.schmishape.finishSketch());

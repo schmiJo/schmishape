@@ -11,13 +11,13 @@ import { PLANES, type Plane } from './sketch/geometry';
 import { showDocuments, showTabs } from './documents/level';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
-import { asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
+import { selectInstances, setHidden, showAll, showOnly, asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -149,8 +149,8 @@ export const COMMANDS: Command[] = [
   { id: 'sketch', title: 'Sketch', icon: 'sketch', keys: 'Shift S', group: 'Model', enabled: inPart, run: beginSketch },
   { id: 'plane', title: 'Plane', icon: 'plane', group: 'Model', enabled: inPart, run: () => startFeature('plane') },
   { id: 'extrude', title: 'Extrude', icon: 'extrude', keys: 'Shift E', group: 'Model', enabled: () => inPart() && (hasSketch() || hasSolid()), run: () => startFeature('extrude') },
-  { id: 'revolve', title: 'Revolve', icon: 'revolve', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('revolve') },
-  { id: 'fillet', title: 'Fillet', icon: 'fillet', keys: 'G', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('fillet') },
+  { id: 'revolve', title: 'Revolve', icon: 'revolve', keys: 'Shift W', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('revolve') },
+  { id: 'fillet', title: 'Fillet', icon: 'fillet', keys: 'Shift F', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('fillet') },
   { id: 'chamfer', title: 'Chamfer', icon: 'chamfer', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('chamfer') },
   { id: 'shell', title: 'Shell', icon: 'shell', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('shell') },
   { id: 'sweep', title: 'Sweep', icon: 'sweep', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('sweep') },
@@ -209,13 +209,13 @@ export const COMMANDS: Command[] = [
   { id: 'export.dxf', title: 'Export flat pattern as DXF', icon: 'download', group: 'File', enabled: () => inPart() && !!shownSheet()?.flat, run: exportFlatDxf },
   { id: 'example', title: 'Open the example bracket', icon: 'iso', group: 'File', enabled: notSketching, run: async () => { await openBlankStudio('Angle bracket'); await loadExample(); setView('iso'); } },
   { id: 'fit', title: 'Fit to window', icon: 'fit', keys: 'F', group: 'View', run: fitView },
-  { id: 'view.iso', title: 'Isometric view', icon: 'iso', keys: '0', group: 'View', run: () => setView('iso') },
-  { id: 'view.top', title: 'Top view', icon: 'plane', keys: '1', group: 'View', run: () => setView('top') },
-  { id: 'view.front', title: 'Front view', icon: 'plane', keys: '2', group: 'View', run: () => setView('front') },
-  { id: 'view.right', title: 'Right view', icon: 'plane', keys: '3', group: 'View', run: () => setView('right') },
-  { id: 'view.back', title: 'Back view', icon: 'plane', group: 'View', run: () => setView('back') },
-  { id: 'view.left', title: 'Left view', icon: 'plane', group: 'View', run: () => setView('left') },
-  { id: 'view.bottom', title: 'Bottom view', icon: 'plane', group: 'View', run: () => setView('bottom') },
+  { id: 'view.iso', title: 'Isometric view', icon: 'iso', keys: 'Shift 7', group: 'View', run: () => setView('iso') },
+  { id: 'view.top', title: 'Top view', icon: 'plane', keys: 'Shift 5', group: 'View', run: () => setView('top') },
+  { id: 'view.front', title: 'Front view', icon: 'plane', keys: 'Shift 1', group: 'View', run: () => setView('front') },
+  { id: 'view.right', title: 'Right view', icon: 'plane', keys: 'Shift 4', group: 'View', run: () => setView('right') },
+  { id: 'view.back', title: 'Back view', icon: 'plane', keys: 'Shift 2', group: 'View', run: () => setView('back') },
+  { id: 'view.left', title: 'Left view', icon: 'plane', keys: 'Shift 3', group: 'View', run: () => setView('left') },
+  { id: 'view.bottom', title: 'Bottom view', icon: 'plane', keys: 'Shift 6', group: 'View', run: () => setView('bottom') },
   { id: 'view.normal', title: 'Normal to sketch, plane or face', icon: 'plane', keys: 'N', group: 'View', run: viewNormal },
   ...([['shaded', 'Shaded'], ['no-edges', 'Shaded without edges'], ['hidden-edges', 'Shaded with hidden edges'], ['hidden-removed', 'Hidden edges removed'], ['translucent', 'Translucent'], ['wireframe', 'Hidden edges visible']] as [DisplayMode, string][]).map(
     ([m, title]): Command => ({ id: `display.${m}`, title, icon: 'iso', group: 'View', checked: () => displayMode() === m, run: () => setDisplayMode(m) }),
@@ -226,10 +226,10 @@ export const COMMANDS: Command[] = [
   { id: 'preview', title: 'Preview other values', icon: 'preview', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), checked: () => previewOpen(), run: () => (previewOpen() ? closePreview() : openPreview()) },
   { id: 'variants', title: 'Find variants', icon: 'variants', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), run: startFinding },
   { id: 'check.add', title: 'Add a check', icon: 'check', group: 'Inspect', enabled: canCheck, run: () => startCheck() },
-  { id: 'view.section', title: 'Section view', icon: 'section', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
+  { id: 'view.section', title: 'Section view', icon: 'section', keys: 'Shift X', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
-  { id: 'tab.manager', title: 'Tabs of this document', icon: 'tab-manager', keys: 'Shift T', group: 'View', run: () => showTabs() },
+  { id: 'tab.manager', title: 'Tabs of this document', icon: 'tab-manager', keys: 'Alt T', group: 'View', run: () => showTabs() },
   { id: 'asm.insert', title: 'Insert parts', icon: 'insert', keys: 'I', group: 'Assembly', enabled: inAsm, run: openInsert },
   { id: 'asm.standard', title: 'Insert standard part', icon: 'standard-part', group: 'Assembly', enabled: inAsm, run: openStandard },
   { id: 'asm.pattern.linear', title: 'Linear pattern of parts', icon: 'pattern-linear', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('linear') },
@@ -269,6 +269,51 @@ const runIfAllowed = (id: string) => {
   if (!c.enabled || c.enabled()) void c.run();
   else if (lastTime() && !notStudio() && ['Model', 'Edit'].includes(c.group)) sayOpening();
 };
+
+/** Shift 1 to 7 are the views, and Z zooms, in a sketch too. By the key's place, as Shift 7 is a / on some keyboards. */
+function viewKey(e: KeyboardEvent): boolean {
+  const c = view.renderer?.camera;
+  if (e.key.toLowerCase() === 'z' && c) {
+    c.zoomAt(e.shiftKey ? 1 / 1.25 : 1.25, c.width / 2, c.height / 2);
+    view.redraw();
+    return true;
+  }
+  const at = e.shiftKey ? /^Digit([1-7])$/.exec(e.code) : null;
+  if (!at) return false;
+  e.preventDefault();
+  setView(['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'][Number(at[1]) - 1]);
+  return true;
+}
+
+/** The arrows turn the view: by 15°, with Ctrl 5°, with Shift 90°. With both they move it. Not where a list has the keyboard. */
+function arrowKey(e: KeyboardEvent): boolean {
+  const to = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+  const c = view.renderer?.camera, t = e.target as HTMLElement | null;
+  if (!to || !c || e.altKey || e.defaultPrevented || inDrawing() || (t && t !== document.body && !t.closest?.('[data-testid=viewport]'))) return false;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.shiftKey) c.pan(to[0] * 40, to[1] * 40);
+  else {
+    const by = ((ctrl ? 5 : e.shiftKey ? 90 : 15) * Math.PI) / 180 / 0.0062;
+    c.orbit(to[0] * by, to[1] * by);
+  }
+  view.redraw();
+  return true;
+}
+
+/** Hides the parts selected, or with `rest` every other one. */
+function hidePicked(rest = false) {
+  if (inAssembly()) {
+    const ids = selectedInstances();
+    if (!ids.length) return toast('Select a part first.', 'info');
+    if (rest) showOnly(ids);
+    else for (const id of ids) setHidden(id, true);
+    return;
+  }
+  const picked = new Set(selection().faces), parts = mesh()?.parts ?? [];
+  const on = parts.flatMap((p, i) => (p.faces.some((f) => picked.has(f)) ? [i] : []));
+  if (!on.length) return toast('Select a part first, or a face of it.', 'info');
+  setHiddenParts(new Set(rest ? parts.map((_, i) => i).filter((i) => !on.includes(i)) : [...hiddenParts(), ...on]));
+}
 
 export function handleKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
@@ -326,6 +371,13 @@ export function handleKey(e: KeyboardEvent) {
     setShortcutsOpen(true);
     return;
   }
+  if (e.altKey && !ctrl && !e.shiftKey && (e.code === 'KeyT' || e.code === 'KeyC')) {
+    e.preventDefault();
+    if (e.code === 'KeyC') setPaletteOpen(true);
+    else runIfAllowed('tab.manager');
+    return;
+  }
+  if (arrowKey(e)) return e.preventDefault();
   const s = session();
   if (s) {
     if (ctrl && key === 'enter') {
@@ -345,23 +397,30 @@ export function handleKey(e: KeyboardEvent) {
       s.focusSize(0);
       return;
     }
-    if (e.shiftKey && key === 'e') {
-      void finishSketch().then(() => startFeature('extrude'));
+    if (e.shiftKey && (key === 'e' || key === 'w')) {
+      void finishSketch().then(() => startFeature(key === 'e' ? 'extrude' : 'revolve'));
       return;
     }
     if (e.shiftKey && key === 'h') {
       setSketchesHidden(!sketchesHidden());
       return;
     }
+    if (viewKey(e)) return;
+    // Onshape's keys. Shift C, Shift P, S and J are for what it has no key for.
     if (e.shiftKey) {
-      const shifted: Record<string, Parameters<typeof s.setTool>[0]> = { r: 'rect-center', c: 'circle-3pt', a: 'arc-center', t: 'arc-tangent', f: 'sketch-fillet', p: 'polygon', m: 'mirror', o: 'offset', x: 'extend', w: 'text' };
+      const shifted: Record<string, Parameters<typeof s.setTool>[0]> = { s: 'point', a: 'arc-tangent', f: 'sketch-fillet', c: 'circle-3pt', p: 'polygon' };
       if (shifted[key]) return s.setTool(shifted[key]);
+      const held: Record<string, string> = { o: 'concentric', m: 'midpoint', l: 'perpendicular', q: 'symmetric', j: 'fix' };
+      if (held[key]) return s.useConstraint(held[key]);
+      return;
     }
-    const tools: Record<string, Parameters<typeof s.setTool>[0]> = { v: 'select', l: 'line', r: 'rect', c: 'circle', a: 'arc', s: 'spline', p: 'point', t: 'trim', d: 'dimension', o: 'slot' };
+    const constraints: Record<string, string> = { i: 'coincident', b: 'parallel', h: 'horizontal', v: 'vertical', t: 'tangent', e: 'equal' };
+    if (constraints[key]) return s.useConstraint(constraints[key]);
+    const tools: Record<string, Parameters<typeof s.setTool>[0]> = { l: 'line', g: 'rect', r: 'rect-center', c: 'circle', a: 'arc', d: 'dimension', m: 'trim', x: 'extend', o: 'offset', s: 'spline' };
     if (tools[key]) return s.setTool(tools[key]);
     if (s.tool[0]() === 'polygon' && (e.key === '+' || e.key === '=' || e.key === '-')) return s.morePolygonSides(e.key === '-' ? -1 : 1);
     if (s.pattern[0]() && (e.key === '+' || e.key === '=' || e.key === '-')) return s.setPattern({ count: s.pattern[0]()!.count + (e.key === '-' ? -1 : 1) });
-    if (key === 'm') return toggleSnaps();
+    if (key === 'j') return toggleSnaps();
     if (key === 'enter') return s.enterKey();
     if (key === 'escape') {
       if (!s.escape()) void finishSketch();
@@ -374,11 +433,9 @@ export function handleKey(e: KeyboardEvent) {
     }
     if (key === 'q') return s.toggleConstruction();
     if (key === 'u') return s.useSelection();
-    if (key === 'h') return s.useConstraint('horizontal');
-    if (key === 'b' && !e.shiftKey) return s.useConstraint('parallel');
-    if (key === 'i') return s.useConstraint(e.shiftKey ? 'vertical' : 'coincident');
     if (key === 'f') return fitView();
     if (key === 'n') return looksAtSketch();
+    if (key === 'p') return togglePlanes();
     return;
   }
   if (key === 'escape' && previewOpen()) return void (searching() ? stopSearch() : applying() || closePreview());
@@ -394,10 +451,27 @@ export function handleKey(e: KeyboardEvent) {
   }
   if (key === 'enter' && activeDef()) {
     e.preventDefault();
-    void acceptDialog();
+    // With Shift, the same tool opens again for the next one.
+    const again = e.shiftKey ? activeDef()!.id : null;
+    void acceptDialog().then(() => { if (again && !activeDef()) startFeature(again); });
     return;
   }
   if (ctrl || e.altKey) return;
+  if (viewKey(e)) return;
+  if (key === ' ' && !activeDef() && !buttonHas(e.target)) {
+    e.preventDefault();
+    if (inAssembly()) selectInstances([]);
+    else clearSelection();
+    return;
+  }
+  if (!e.shiftKey && key === 'y') return hidePicked();
+  if (e.shiftKey && key === 'y') return inAssembly() ? showAll() : showAllParts();
+  if (e.shiftKey && key === 'i') return hidePicked(true);
+  if (e.shiftKey) {
+    const shifted: Record<string, string> = { s: 'sketch', e: 'extrude', w: 'revolve', f: 'fillet', x: 'view.section' };
+    if (shifted[key]) runIfAllowed(shifted[key]);
+    if (!['h', 'd'].includes(key)) return;
+  }
   if ((key === 'delete' || key === 'backspace') && !activeDef()) {
     const id = selectedFeature();
     // Whole parts, as picking them in the list selects them, go as in Onshape, with a Delete part feature. A face alone
@@ -422,12 +496,8 @@ export function handleKey(e: KeyboardEvent) {
     e.preventDefault();
     return runIfAllowed('documents');
   }
-  if (e.shiftKey && key === 't') {
-    e.preventDefault();
-    return runIfAllowed('tab.manager');
-  }
   if (inAssembly() && key === 'i') return runIfAllowed('asm.insert');
   if (inAssembly() && key === 'm') return runIfAllowed('asm.mate.fastened');
-  const single: Record<string, string> = { s: 'sketch', e: 'extrude', g: 'fillet', f: 'fit', n: 'view.normal', p: 'view.planes', '0': 'view.iso', '1': 'view.top', '2': 'view.front', '3': 'view.right' };
+  const single: Record<string, string> = { f: 'fit', n: 'view.normal', p: 'view.planes' };
   if (single[key]) runIfAllowed(single[key]);
 }

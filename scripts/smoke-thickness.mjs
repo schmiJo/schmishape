@@ -104,7 +104,7 @@ await page.evaluate(() => { const r = window.schmishape.view.renderer; r.camera.
 await settle(300);
 says = await at([35, 15, 5]);
 check('where a section cuts a part there’s no thickness to tell', says === null, says);
-await page.keyboard.press('0');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
 await settle(700);
 await shot('section');
 await t.command('view.section');
@@ -136,7 +136,7 @@ await does('batch', { steps: [
   { tool: 'instance_edit', args: { instance: 'i3', position: [0, 0, 30] } },
 ] });
 await page.evaluate(() => window.schmishape.assembly.selectInstances([]));
-await page.keyboard.press('1');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit5'); await page.keyboard.up('Shift');
 await settle(700);
 await t.fit();
 await measured();
@@ -150,7 +150,7 @@ says = [await at(go(1, THIN)), await at(go(1, THICK)), await at(go(2, PLATE))];
 check('under the pointer too', says.join() === '1.00 mm,10.0 mm,3.00 mm', says.join());
 await limit(5);
 check('its limit is only for looking', (await scale())[0] === 5 && (await page.evaluate(() => JSON.parse(window.schmishape.tabs.tabDocumentText('t1')).app?.print ?? null)) === null);
-await page.keyboard.press('0');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
 await settle(700);
 await t.fit();
 check('and once the view has turned it’s gone', (await text('thick-tip')) === null);

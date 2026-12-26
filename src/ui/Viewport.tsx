@@ -1545,9 +1545,9 @@ export function Viewport() {
       { label: 'Edit appearance…', run: () => { clearSelection(); setAppearanceFor(part.name); } },
       ...(part.sheet ? [] : [{ label: 'Material and mass…', run: () => { setSelection({ faces: [...part.faces], edges: [] }); setMassOpen(true); } }]),
       { label: 'Move or copy part', run: () => { setSelection({ faces: [...part.faces], edges: [] }); void startFeature('transform'); } },
-      { label: 'Hide part', run: () => setHiddenParts(new Set([...hiddenParts(), i])) },
-      { label: 'Hide other parts', disabled: m.parts.length < 2, run: () => setHiddenParts(new Set(m.parts.map((_, k) => k).filter((k) => k !== i))) },
-      ...(hiddenParts().size ? [{ label: 'Show all parts', run: () => showAllParts() }] : []),
+      { label: 'Hide part', keys: 'Y', run: () => setHiddenParts(new Set([...hiddenParts(), i])) },
+      { label: 'Hide other parts', keys: 'Shift I', disabled: m.parts.length < 2, run: () => setHiddenParts(new Set(m.parts.map((_, k) => k).filter((k) => k !== i))) },
+      ...(hiddenParts().size ? [{ label: 'Show all parts', keys: 'Shift Y', run: () => showAllParts() }] : []),
       { label: 'Delete part', danger: true, run: () => { clearSelection(); return deleteParts([part.name]); } },
       null,
     ];
@@ -1556,7 +1556,7 @@ export function Viewport() {
   const openContext = async (x: number, y: number, cx: number, cy: number) => {
     const m = mesh();
     const fit = { label: 'Fit to window', keys: 'F', run: fitView };
-    const iso = { label: 'Isometric view', keys: '0', run: () => setView('iso') };
+    const iso = { label: 'Isometric view', keys: 'Shift 7', run: () => setView('iso') };
     const s = session();
     if (s) {
       s.selectAt(x, y);
@@ -1701,7 +1701,7 @@ export function Viewport() {
         items: [
           ...madeByItems(edge?.name.split('|')[0]),
           ...(sheet ? [{ label: 'Flange', run: () => startFeature('flange') }] : []),
-          { label: 'Fillet', keys: 'G', run: () => startFeature('fillet') },
+          { label: 'Fillet', keys: 'Shift F', run: () => startFeature('fillet') },
           { label: 'Chamfer', run: () => startFeature('chamfer') },
           ...partItems(part),
           fit,
@@ -1718,11 +1718,11 @@ export function Viewport() {
           null,
           fit,
           iso,
-          { label: 'Top view', keys: '1', run: () => setView('top') },
-          { label: 'Front view', keys: '2', run: () => setView('front') },
-          { label: 'Right view', keys: '3', run: () => setView('right') },
+          { label: 'Top view', keys: 'Shift 5', run: () => setView('top') },
+          { label: 'Front view', keys: 'Shift 1', run: () => setView('front') },
+          { label: 'Right view', keys: 'Shift 4', run: () => setView('right') },
           null,
-          ...(hiddenParts().size ? [{ label: 'Show all parts', run: () => showAllParts() }] : []),
+          ...(hiddenParts().size ? [{ label: 'Show all parts', keys: 'Shift Y', run: () => showAllParts() }] : []),
           { label: 'Show or hide planes', keys: 'P', run: togglePlanes },
           { label: 'Show or hide sketches', keys: 'Shift H', run: () => setSketchesHidden(!sketchesHidden()) },
         ],

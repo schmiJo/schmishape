@@ -126,7 +126,7 @@ console.log('Changed meanwhile');
 const before = await kept();
 const tries = {
   'a value typed': async () => { await page.click('[data-variable=width] .variable-value', { clickCount: 3 }); await page.keyboard.type('90'); await page.keyboard.press('Enter'); },
-  'the key for an extrude': async () => { await S(() => document.activeElement?.blur()); await page.keyboard.press('e'); },
+  'the key for an extrude': async () => { await S(() => document.activeElement?.blur()); await page.keyboard.down('Shift'); await page.keyboard.press('e'); await page.keyboard.up('Shift'); },
   'Ctrl Z': async () => { await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control'); },
   'Delete, with a feature selected': async () => { await page.click('.feature-row'); await page.keyboard.press('Delete'); },
   'a double-click on a feature': () => page.$eval('.feature-row', (e) => e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))),

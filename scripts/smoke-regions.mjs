@@ -102,10 +102,10 @@ const onSketch = (x, y) => page.evaluate((x, y) => {
   return [p[0] + b.left, p[1] + b.top];
 }, x, y);
 const clickSketch = async (x, y) => { const [a, b] = await onSketch(x, y); await clickAt(a, b); };
-await page.keyboard.press('r');
+await page.keyboard.press('g');
 await clickSketch(-50, -20);
 await clickSketch(-10, 20);
-await page.keyboard.press('r');
+await page.keyboard.press('g');
 await clickSketch(10, -15);
 await clickSketch(40, 15);
 await page.keyboard.press('c');
@@ -173,7 +173,7 @@ check('another region, at another length', near((await state()).volume, RECT * 2
 await accept();
 await clickRow('Sketch 1');
 check('a region down inside a pocket can’t be clicked through its wall', (await regionAt(-30, 0)) === 'face');
-await page.keyboard.press('1');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit5'); await page.keyboard.up('Shift');
 await settle(500);
 check('looking straight down it can', (await regionAt(-30, 0)) === 'region');
 await clickWorld(-30, 0);
@@ -181,7 +181,7 @@ await cmd('extrude');
 await settle(500);
 await typeInto('length', '5');
 await accept();
-await page.keyboard.press('0');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
 await wait(500);
 s = await state();
 check('three lengths from one sketch', near(s.volume, RECT * 20 + RING * 10 + DISC * 5) && s.valid, `${s.volume}`);
@@ -242,7 +242,7 @@ await addSketch([...rect(-50, -20, 40, 40, 1), ...rect(10, -15, 30, 30, 5), ...r
 await settle(300);
 await page.mouse.move(700, 880);
 await page.keyboard.press('Escape');
-await page.keyboard.press('1');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit5'); await page.keyboard.up('Shift');
 await wait(500);
 await cmd('extrude');
 await settle(300);
@@ -343,7 +343,7 @@ await addSketch([...rect(-20, -20, 15, 15, 1), ...rect(5, 5, 15, 15, 5)], { orig
 await settle(300);
 await addSketch(rect(-5, -5, 10, 10, 1), { origin: [0, 0, 10], z: [0, 0, 1], x: [1, 0, 0] }, 'Inside');
 await settle(300);
-await page.keyboard.press('0');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
 await wait(500);
 check('a region lying on a face wins over the face', (await regionAt(12, 12, 20)) === 'region');
 check('a sketch inside the part stays behind it', (await regionAt(0, 0, 10)) === 'face');

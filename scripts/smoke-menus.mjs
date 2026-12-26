@@ -33,7 +33,7 @@ check('empty space has sketching, a plane and the views', has(menu, 'New sketch'
 await shot('empty');
 await choose('Top view');
 check('and a view from it turns the model', await page.evaluate(() => { const { camera } = window.schmishape.view.renderer; const a = camera.project([0, 0, 0]), b = camera.project([0, 0, 20]); return Math.hypot(a[0] - b[0], a[1] - b[1]) < 1; }));
-await page.keyboard.press('0'); await settle(600);
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift'); await settle(600);
 menu = await rightAt([20, 15, 20]);
 check('a face has the features that start from it, and its part', has(menu, 'New sketch', 'Extrude', 'Hole', 'Shell', 'Offset face', 'Delete face', 'Move or copy part', 'Hide part', 'Delete part'), menu.join(', '));
 check('the menu fits the window', await fits());

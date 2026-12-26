@@ -99,7 +99,7 @@ check('and light again', (await cornerOf('Green one')) > 220);
 console.log('Going to a tab');
 await page.click(await card('Green one'));
 check('one click goes there and closes the window', !(await inTabs()) && (await goneTo('Green one')));
-await press('T', 'Shift');
+await press('t', 'Alt');
 check('Shift T opens it too', await inTabs());
 await press('Escape');
 check('Esc closes it', !(await inTabs()) && (await active()) === 'Green one');

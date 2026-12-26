@@ -38,25 +38,25 @@ function ToolButton(props: { id: string; held?: () => boolean }) {
 type SketchTool = { tool: Tool; icon: string; label: string; key: string };
 const DRAW_TOOLS: SketchTool[] = [
   { tool: 'line', icon: 'line', label: 'Line', key: 'L' },
-  { tool: 'rect', icon: 'rect', label: 'Corner rectangle', key: 'R' },
-  { tool: 'rect-center', icon: 'rect-center', label: 'Center rectangle', key: 'Shift R' },
+  { tool: 'rect', icon: 'rect', label: 'Corner rectangle', key: 'G' },
+  { tool: 'rect-center', icon: 'rect-center', label: 'Center rectangle', key: 'R' },
   { tool: 'circle', icon: 'circle', label: 'Center circle', key: 'C' },
   { tool: 'circle-3pt', icon: 'circle-3pt', label: '3-point circle', key: 'Shift C' },
   { tool: 'arc', icon: 'arc', label: '3-point arc', key: 'A' },
-  { tool: 'arc-center', icon: 'arc-center', label: 'Center arc', key: 'Shift A' },
-  { tool: 'arc-tangent', icon: 'arc-tangent', label: 'Tangent arc', key: 'Shift T' },
-  { tool: 'slot', icon: 'slot', label: 'Straight slot', key: 'O' },
+  { tool: 'arc-center', icon: 'arc-center', label: 'Center arc', key: '' },
+  { tool: 'arc-tangent', icon: 'arc-tangent', label: 'Tangent arc', key: 'Shift A' },
+  { tool: 'slot', icon: 'slot', label: 'Straight slot', key: '' },
   { tool: 'polygon', icon: 'polygon', label: 'Inscribed polygon', key: 'Shift P' },
   { tool: 'spline', icon: 'spline', label: 'Spline', key: 'S' },
-  { tool: 'point', icon: 'point', label: 'Point', key: 'P' },
-  { tool: 'text', icon: 'text', label: 'Text', key: 'Shift W' },
+  { tool: 'point', icon: 'point', label: 'Point', key: 'Shift S' },
+  { tool: 'text', icon: 'text', label: 'Text', key: '' },
 ];
 const EDIT_TOOLS: SketchTool[] = [
-  { tool: 'trim', icon: 'trim', label: 'Trim', key: 'T' },
-  { tool: 'extend', icon: 'extend', label: 'Extend', key: 'Shift X' },
+  { tool: 'trim', icon: 'trim', label: 'Trim', key: 'M' },
+  { tool: 'extend', icon: 'extend', label: 'Extend', key: 'X' },
   { tool: 'sketch-fillet', icon: 'sketch-fillet', label: 'Round a corner', key: 'Shift F' },
-  { tool: 'offset', icon: 'sketch-offset', label: 'Offset', key: 'Shift O' },
-  { tool: 'mirror', icon: 'mirror', label: 'Mirror', key: 'Shift M' },
+  { tool: 'offset', icon: 'sketch-offset', label: 'Offset', key: 'O' },
+  { tool: 'mirror', icon: 'mirror', label: 'Mirror', key: '' },
   { tool: 'sketch-linear', icon: 'sketch-linear', label: 'Linear pattern', key: '' },
   { tool: 'sketch-circular', icon: 'sketch-circular', label: 'Circular pattern', key: '' },
 ];
@@ -64,15 +64,15 @@ const EDIT_TOOLS: SketchTool[] = [
 export const CONSTRAINTS: { type: string; icon: string; label: string; key?: string }[] = [
   { type: 'coincident', icon: 'coincident', label: 'Coincident', key: 'I' },
   { type: 'horizontal', icon: 'horizontal', label: 'Horizontal', key: 'H' },
-  { type: 'vertical', icon: 'vertical', label: 'Vertical', key: 'Shift I' },
+  { type: 'vertical', icon: 'vertical', label: 'Vertical', key: 'V' },
   { type: 'parallel', icon: 'parallel', label: 'Parallel', key: 'B' },
-  { type: 'perpendicular', icon: 'perpendicular', label: 'Perpendicular' },
-  { type: 'equal', icon: 'equal', label: 'Equal' },
-  { type: 'tangent', icon: 'tangent', label: 'Tangent' },
-  { type: 'concentric', icon: 'concentric', label: 'Concentric' },
-  { type: 'midpoint', icon: 'midpoint', label: 'Midpoint' },
-  { type: 'symmetric', icon: 'symmetric', label: 'Symmetric' },
-  { type: 'fix', icon: 'fix', label: 'Fix in place' },
+  { type: 'perpendicular', icon: 'perpendicular', label: 'Perpendicular', key: 'Shift L' },
+  { type: 'equal', icon: 'equal', label: 'Equal', key: 'E' },
+  { type: 'tangent', icon: 'tangent', label: 'Tangent', key: 'T' },
+  { type: 'concentric', icon: 'concentric', label: 'Concentric', key: 'Shift O' },
+  { type: 'midpoint', icon: 'midpoint', label: 'Midpoint', key: 'Shift M' },
+  { type: 'symmetric', icon: 'symmetric', label: 'Symmetric', key: 'Shift Q' },
+  { type: 'fix', icon: 'fix', label: 'Fix in place', key: 'Shift J' },
 ];
 
 function SketchStatus(props: { session: SketchSession }) {
@@ -96,7 +96,7 @@ function SketchTools(props: { session: SketchSession }) {
   return (
     <>
       <div class="tool-row">
-        <div class="tool-group" role="toolbar" aria-label="Select">{toolButton({ tool: 'select', icon: 'select', label: 'Select', key: 'V' })}</div>
+        <div class="tool-group" role="toolbar" aria-label="Select">{toolButton({ tool: 'select', icon: 'select', label: 'Select', key: 'Esc' })}</div>
         <div class="tool-group" role="toolbar" aria-label="Drawing tools"><For each={DRAW_TOOLS}>{toolButton}</For></div>
         <div class="tool-group" role="toolbar" aria-label="Editing tools">
           <For each={EDIT_TOOLS}>{toolButton}</For>

@@ -315,7 +315,7 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
   const said = (what: Promise<string | null>) => void what.then((p) => { if (p) toast(p, 'error'); });
   const owner = ownerOfHit(hit);
   const paste = canPaste() ? [{ label: 'Paste', keys: 'Ctrl V', run: () => said(pasteInstances()) }] : [];
-  const hiddenOnes = asm().instances.some((i) => i.hidden) ? [{ label: 'Show all parts', run: showAll }] : [];
+  const hiddenOnes = asm().instances.some((i) => i.hidden) ? [{ label: 'Show all parts', keys: 'Shift Y', run: showAll }] : [];
   if (!owner) {
     return [
       { label: 'Insert parts', keys: 'I', run: openInsert },
@@ -345,8 +345,8 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
     { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
     ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
     null,
-    { label: 'Hide', run: () => setHidden(i.id, true) },
-    { label: 'Hide other parts', disabled: several.length >= asm().instances.length, run: () => showOnly(several) },
+    { label: 'Hide', keys: 'Y', run: () => setHidden(i.id, true) },
+    { label: 'Hide other parts', keys: 'Shift I', disabled: several.length >= asm().instances.length, run: () => showOnly(several) },
     ...hiddenOnes,
     fit,
     null,

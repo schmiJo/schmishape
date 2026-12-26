@@ -144,7 +144,7 @@ check('and arrive, the whole turn back as well', near(now(a, 'Gear A').turn, 10)
 await t.fit();
 const drag = async (from, to) => { const [x, y] = await t.toScreen(...from), [u, v] = await t.toScreen(...to); await page.mouse.move(x, y); await wait(80); await page.mouse.down(); for (let i = 1; i <= 10; i++) { await page.mouse.move(x + ((u - x) * i) / 10, y + ((v - y) * i) / 10); await wait(40); } await page.mouse.up(); await settle(300); };
 await page.evaluate(() => { window.schmishape.assembly.selectInstances([]); });
-await page.keyboard.press('1'); await settle(600);
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit5'); await page.keyboard.up('Shift'); await settle(600);
 const tip = at(a, 'i4');
 await drag([tip[0] + 38, tip[1] + 2, tip[2] + 5], [tip[0] + 48, tip[1] + 2, tip[2] + 5]);
 a = await show();

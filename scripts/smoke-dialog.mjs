@@ -443,7 +443,7 @@ console.log('rows');
 await newPart();
 await addSketch([...rect(-30, -5, 10, 10, 1), ...rect(-5, -5, 10, 10, 5), ...rect(20, -5, 10, 10, 9)]);
 await settle(300);
-await page.keyboard.press('1');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit5'); await page.keyboard.up('Shift');
 await wait(450);
 await cmd('extrude');
 await settle(300);

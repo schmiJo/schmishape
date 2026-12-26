@@ -43,7 +43,7 @@ let s;
 console.log('the toolbar');
 await fresh();
 await add(box(60, 40, 20), 'Block');
-await page.keyboard.press('0');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
 await fit();
 await shot('toolbar');
 await page.$eval('[data-testid=more-tools]', (e) => e.click());

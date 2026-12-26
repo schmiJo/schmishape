@@ -146,11 +146,11 @@ check('and the other tab’s redo is still waiting', (await features()).join() =
 
 console.log('the view stays with its tab');
 const camera = () => page.evaluate(() => { const c = window.schmishape.view.renderer.camera; return { halfH: c.halfH, back: c.back() }; });
-await page.keyboard.press('1');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit5'); await page.keyboard.up('Shift');
 await settle(300);
 const secondView = await camera();
 await clickTab('Part Studio 1');
-await page.keyboard.press('2');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit1'); await page.keyboard.up('Shift');
 await settle(300);
 await clickTab('Part Studio 2');
 const backAgain = await camera();
@@ -165,7 +165,7 @@ check('its panel lists instances and mates, the document’s shared variables an
 check('the modelling tools give way to its own', !(await page.$('[data-command=sketch]')) && !!(await page.$('[data-command="asm.insert"]')));
 check('the planes are gone', (await page.evaluate(() => window.schmishape.view.renderer.planes.length)) === 0);
 await page.keyboard.press('Shift');
-await page.keyboard.press('s');
+await page.keyboard.down('Shift'); await page.keyboard.press('s'); await page.keyboard.up('Shift');
 await wait(100);
 check('and so is the key for a sketch', await page.evaluate(() => !window.schmishape.session()));
 await shot('t04-assembly');
@@ -283,7 +283,7 @@ check('switching cancels it', !(await page.$('[data-testid=dialog]')));
 await page.$eval('[data-testid=tab-insert]', (e) => e.click());
 await wait(80);
 await page.keyboard.press('Escape');
-await page.keyboard.press('0');
+await page.keyboard.down('Shift'); await page.keyboard.press('Digit7'); await page.keyboard.up('Shift');
 await wait(500);
 await page.$eval('[data-command=sketch]', (e) => e.click());
 await wait(80);
