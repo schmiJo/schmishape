@@ -107,6 +107,22 @@ fn serve(what: u32, a: i32, b: i32, bytes: Vec<u8>) {
             let [a, b, c, d, e, f, g] = parts;
             say(ANSWER, 0, &[&lengths, a, b, c, d, e, f, g]);
         }),
+        // Those for saved steps are told from the ones for imports by a number the latter don't use, so that they get through
+        // a desktop/kernels.mjs from before there were any, which only passes on what it knows.
+        3 if a == 1 => {
+            engine::sx_steps_drop();
+            say(ANSWER, 0, &[]);
+        }
+        8 if b == 1 => {
+            engine::sx_earlier_limit(a.max(0) as u32);
+            say(ANSWER, 0, &[]);
+        }
+        9 if a == 1 => give(engine::sx_steps_sources()),
+        10 if b == 1 => {
+            give(engine::sx_steps_take(a as u32));
+            engine::sx_out_free();
+        }
+        11 if a == 1 => ask(bytes, engine::sx_steps_offer),
         3 => {
             engine::sx_mesh_reset();
             say(ANSWER, 0, &[]);
@@ -153,6 +169,7 @@ fn main() {
         .spawn(|| {
             coreshape::progress::set_hook(|p| say(PROGRESS, 0, &[p.json().as_bytes()]));
             engine::sx_init();
+            engine::name_build(BUILD);
             let mut input = unsafe { File::from_raw_fd(0) };
             let mut head = [0u8; 24];
             while input.read_exact(&mut head).is_ok() {

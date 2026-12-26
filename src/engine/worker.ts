@@ -20,11 +20,19 @@ interface Exports {
   sx_saved_take(feature: number): number;
   sx_saved_offer(p: number, n: number): number;
   sx_out_free(): void;
+  sx_steps_build(p: number, n: number): void;
+  sx_steps_sources(): number;
+  sx_steps_take(feature: number): number;
+  sx_steps_offer(p: number, n: number): number;
+  sx_steps_drop(): void;
+  sx_earlier_limit(megabytes: number): void;
 }
 
 const dec = new TextDecoder();
 const enc = new TextEncoder();
 let compiled: WebAssembly.Module;
+/** Which build of the engine this is, which saved steps go by. */
+let build = '';
 let x: Exports;
 let panic = '';
 
@@ -39,10 +47,14 @@ function start() {
       sx_progress(p: number, n: number) {
         self.postMessage({ progress: text(p, n) });
       },
+      sx_now: () => performance.now(),
     },
   });
   x = instance.exports as unknown as Exports;
   x.sx_init();
+  const name = enc.encode(build), p = at(x.sx_alloc(name.length));
+  new Uint8Array(x.memory.buffer, p, name.length).set(name);
+  x.sx_steps_build(p, name.length);
 }
 
 // Wasm hands back addresses as signed 32-bit numbers, so past 2 GB of memory, as a large STEP import takes, they
@@ -59,6 +71,14 @@ function hand(bytes: Uint8Array, fn: (p: number, n: number) => number): string {
   new Uint8Array(x.memory.buffer, p, bytes.length).set(bytes);
   const r = fn(p, bytes.length);
   return text(r, x.sx_out_len());
+}
+
+/** What the kernel gives as a JSON text's length, the text and then bytes. */
+function withBytes(from: number) {
+  const p = at(from), all = at(x.sx_out_len()), n = new DataView(x.memory.buffer, p, 4).getUint32(0, true);
+  const out = { info: text(p + 4, n), bytes: new Uint8Array(x.memory.buffer, p + 4 + n, all - 4 - n).slice() };
+  x.sx_out_free();
+  return out;
 }
 
 function mesh(upto: number, draft: boolean) {
@@ -85,6 +105,7 @@ self.onmessage = (e: MessageEvent) => {
   if (e.data?.module) {
     try {
       compiled = e.data.module;
+      build = e.data.build;
       start();
       self.postMessage({ ready: true });
     } catch (err) {
@@ -126,16 +147,26 @@ self.onmessage = (e: MessageEvent) => {
       case 'saved-sources':
         self.postMessage({ id, ok: true, result: text(x.sx_saved_sources(), x.sx_out_len()) });
         break;
-      case 'saved-take': {
-        const p = at(x.sx_saved_take(feature));
-        const all = at(x.sx_out_len());
-        const n = new DataView(x.memory.buffer, p, 4).getUint32(0, true);
-        const info = text(p + 4, n);
-        const taken = new Uint8Array(x.memory.buffer, p + 4 + n, all - 4 - n).slice();
-        x.sx_out_free();
-        (self as unknown as Worker).postMessage({ id, ok: true, result: { info, bytes: taken } }, [taken.buffer] as Transferable[]);
+      case 'saved-take':
+      case 'step-take': {
+        const taken = withBytes(op === 'step-take' ? x.sx_steps_take(feature) : x.sx_saved_take(feature));
+        (self as unknown as Worker).postMessage({ id, ok: true, result: taken }, [taken.bytes.buffer] as Transferable[]);
         break;
       }
+      case 'step-sources':
+        self.postMessage({ id, ok: true, result: text(x.sx_steps_sources(), x.sx_out_len()) });
+        break;
+      case 'step-offer':
+        self.postMessage({ id, ok: true, result: hand(bytes, x.sx_steps_offer) });
+        break;
+      case 'step-drop':
+        x.sx_steps_drop();
+        self.postMessage({ id, ok: true, result: null });
+        break;
+      case 'earlier-limit':
+        x.sx_earlier_limit(feature);
+        self.postMessage({ id, ok: true, result: null });
+        break;
       case 'saved-offer':
         self.postMessage({ id, ok: true, result: hand(bytes, x.sx_saved_offer) });
         break;

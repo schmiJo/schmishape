@@ -80,7 +80,7 @@ export async function wasmKernel() {
   let x;
   const read = (p, n) => words(new Uint8Array(x.memory.buffer, p >>> 0, n >>> 0));
   const module = await WebAssembly.compile(readFileSync(ENGINE));
-  x = new WebAssembly.Instance(module, { env: { sx_on_panic(p, n) { k.crash = read(p, n); }, sx_progress(p, n) { k.progress.push(JSON.parse(read(p, n))); } } }).exports;
+  x = new WebAssembly.Instance(module, { env: { sx_on_panic(p, n) { k.crash = read(p, n); }, sx_progress(p, n) { k.progress.push(JSON.parse(read(p, n))); }, sx_now: () => performance.now() } }).exports;
   x.sx_init();
   const hand = (f, bytes) => { const p = x.sx_alloc(bytes.length) >>> 0; new Uint8Array(x.memory.buffer, p, bytes.length).set(bytes); return f(p, bytes.length); };
   const out = (p) => new Uint8Array(x.memory.buffer, p >>> 0, x.sx_out_len() >>> 0).slice();
