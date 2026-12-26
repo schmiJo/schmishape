@@ -42,6 +42,7 @@ await press('Escape');
 console.log('in a sketch');
 const ents = () => page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.session().data.entities)));
 const openSketch = async (entities) => {
+  await page.evaluate(() => (window.schmishape.session() ? window.schmishape.finishSketch() : null));
   await t.fresh();
   await t.mutate('feature_add', { name: 'Sketch 1', feature: sketch(entities) });
   await settle(300);
@@ -105,6 +106,7 @@ await settle(400);
 check('and into the sketch', (await page.evaluate(() => window.schmishape.session().data.texts[0].text)) === 'ABCD');
 
 console.log('in words');
+await page.evaluate(() => window.schmishape.finishSketch());
 const odd = /\bf\d+\b|entity \d|[{}]|\d\.\d{5}/;
 await t.fresh();
 const gap = [[[0, 0], [40, 0]], [[40, 0], [40, 30]], [[40, 30], [0, 30]], [[0, 30], [0, 2]]].map(([p, q], i) => ({ id: i + 1, type: 'line', start: p, end: q }));

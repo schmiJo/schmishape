@@ -277,7 +277,8 @@ export function applyPreview() {
 }
 
 export function setValue(key: string, value: unknown) {
-  byHand = true;
+  // A box that's only left says its value again.
+  if (JSON.stringify(values[key]) !== JSON.stringify(value)) byHand = true;
   if (key === 'flip') aimed = true;
   // Put in whole: the store would merge an object into the one there, and a line picked after another would be both.
   setValues(produce((v) => { v[key] = value; }));
@@ -287,7 +288,7 @@ export function setValue(key: string, value: unknown) {
 
 /** Changes one thing inside a value, such as one step of a sweep's path, so what shows it stays put while it's typed in. */
 export function setValueAt(key: string, index: number, field: string, value: unknown) {
-  byHand = true;
+  if (JSON.stringify(values[key]?.[index]?.[field]) !== JSON.stringify(value)) byHand = true;
   (setValues as any)(key, index, field, value);
   void applyPreview();
 }
