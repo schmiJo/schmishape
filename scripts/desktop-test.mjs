@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --rest | --kernel]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --kernel]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--kernel') ? 'kernel' : null;
+const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--kernel') ? 'kernel' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,6 +77,41 @@ const box = (page, size) => page.evaluate((s) => window.schmishape.mutate('featu
 const keys = async (page, k, shift) => { await page.keyboard.down('Control'); if (shift) await page.keyboard.down('Shift'); await page.keyboard.press(k); if (shift) await page.keyboard.up('Shift'); await page.keyboard.up('Control'); await wait(1200); };
 const pass = async (...files) => { const c = spawn(bin, [...args, ...flags, ...files], { env, stdio: 'ignore' }); await new Promise((r) => c.once('exit', r)); await wait(3000); };
 
+const made = (name) => join(dir, 'documents/schmishape', `${name}.schmishape`);
+const holdsOf = (path) => { try { const e = JSON.parse(readFileSync(path, 'utf8')).entries; return Object.entries(e).filter(([k]) => k.startsWith('schmishape.document.')).reduce((n, [, v]) => n + (JSON.parse(v).features?.length ?? 0), 0); } catch { return -1; } };
+
+/** What another program writes into the file of the open document. */
+async function outsideChanges() {
+  const a = await start(), opened = a.page;
+  console.log('changes from outside');
+  await opened.evaluate(() => { const t = document.querySelector('input.title'); t.value = 'Bracket left'; t.dispatchEvent(new Event('change', { bubbles: true })); });
+  await box(opened, 7); await box(opened, 4);
+  check('the document is in its file by itself', await until(() => holdsOf(made('Bracket left')) === 2, 15_000), `${holdsOf(made('Bracket left'))} features`);
+  // Another program, such as Claude Code, writes into the file of an open document.
+  const outside = (change) => { const d = JSON.parse(readFileSync(made('Bracket left'), 'utf8')); change(d); writeFileSync(made('Bracket left'), JSON.stringify(d)); };
+  const studio = (d) => Object.keys(d.entries).find((k) => k.startsWith('schmishape.document.'));
+  await wait(2500);
+  await opened.evaluate(() => { window.stillHere = true; window.schmishape.view.renderer.camera.halfH = 33; });
+  outside((d) => { const k = studio(d), t = JSON.parse(d.entries[k]); t.features.pop(); d.entries[k] = JSON.stringify(t); });
+  const t0 = Date.now();
+  check('a change from outside shows by itself', await until(async () => (await state(opened)).n === 1, 15_000), `${Date.now() - t0} ms, ${JSON.stringify(await state(opened))}`);
+  check('without the page opening anew or the view moving', await opened.evaluate(() => window.stillHere === true && window.schmishape.view.renderer.camera.halfH === 33));
+  await opened.bringToFront(); await opened.keyboard.down('Control'); await opened.keyboard.press('z'); await opened.keyboard.up('Control');
+  check('and can be undone, which goes into the file', await until(async () => (await state(opened)).n === 2 && holdsOf(made('Bracket left')) === 2, 15_000), `${holdsOf(made('Bracket left'))}`);
+  await wait(2500);
+  outside((d) => { const t = JSON.parse(d.entries['schmishape.tabs']); t.tabs.find((x) => x.kind === 'part-studio').name = 'Renamed outside'; d.entries['schmishape.tabs'] = JSON.stringify(t); });
+  check('so does a tab renamed outside', await until(() => state(opened).then((x) => x.tabs.includes('Renamed outside'), () => false), 20_000));
+  await up(opened); await wait(1500);
+  check('with the view as it was', await opened.evaluate(() => Math.abs(window.schmishape.view.renderer.camera.halfH - 33) < 0.01), String(await opened.evaluate(() => window.schmishape.view.renderer.camera.halfH)));
+  // Both at once: neither is lost.
+  await wait(2500);
+  outside((d) => { const k = studio(d), t = JSON.parse(d.entries[k]); t.features.pop(); d.entries[k] = JSON.stringify(t); });
+  await box(opened, 3);
+  check('changed on both sides, the file’s is shown', await until(() => state(opened).then((x) => x.n === 1, () => false), 15_000), JSON.stringify(await state(opened)));
+  check('and what was here is in Versions', await until(() => opened.evaluate(() => new Promise((r) => { const q = indexedDB.open('schmishape-versions'); q.onsuccess = () => { const g = q.result.transaction('versions').objectStore('versions').getAll(); g.onsuccess = () => { q.result.close(); r(g.result.some((v) => /changed from outside/.test(v.name) && Object.entries(v.entries).some(([k, t]) => k.startsWith('schmishape.document.') && JSON.parse(t).features?.length === 3))); }; }; })), 5000));
+  await a.stop();
+}
+
 /** Many windows at once, with the questions they ask. */
 async function manyWindows() {
   let a = await start();
@@ -106,8 +141,6 @@ async function manyWindows() {
   check('settings are the same in all of them', (await one.evaluate(() => document.documentElement.dataset.theme)) === 'light');
   await close(await another(a, () => pass()));
   check('an empty one closes without a question', asked() === 0 && (await windows(a)).length === 3, `${asked()} asked, ${(await windows(a)).length} open`);
-  const made = (name) => join(dir, 'documents/schmishape', `${name}.schmishape`);
-  const holdsOf = (path) => { try { const e = JSON.parse(readFileSync(path, 'utf8')).entries; return Object.entries(e).filter(([k]) => k.startsWith('schmishape.document.')).reduce((n, [, v]) => n + (JSON.parse(v).features?.length ?? 0), 0); } catch { return -1; } };
   const names = () => readdirSync(join(dir, 'documents/schmishape')).sort();
   check('each was saved by itself, into a file of its own', await until(() => existsSync(join(dir, 'documents/schmishape')) && names().length === 3, 15_000), JSON.stringify(existsSync(join(dir, 'documents/schmishape')) && names()));
   await two.evaluate(() => { const t = document.querySelector('input.title'); t.value = 'Bracket / left'; t.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -118,28 +151,6 @@ async function manyWindows() {
   const opened = await another(a, () => pass(made('Bracket left')));
   check('that file opens in a window, with what was in it', (await state(opened)).n === 2);
 
-  // Another program, such as Claude Code, writes into the file of an open document.
-  const outside = (change) => { const d = JSON.parse(readFileSync(made('Bracket left'), 'utf8')); change(d); writeFileSync(made('Bracket left'), JSON.stringify(d)); };
-  const studio = (d) => Object.keys(d.entries).find((k) => k.startsWith('schmishape.document.'));
-  await wait(2500);
-  await opened.evaluate(() => { window.stillHere = true; window.schmishape.view.renderer.camera.halfH = 33; });
-  outside((d) => { const k = studio(d), t = JSON.parse(d.entries[k]); t.features.pop(); d.entries[k] = JSON.stringify(t); });
-  const t0 = Date.now();
-  check('a change from outside shows by itself', await until(async () => (await state(opened)).n === 1, 15_000), `${Date.now() - t0} ms, ${JSON.stringify(await state(opened))}`);
-  check('without the page opening anew or the view moving', await opened.evaluate(() => window.stillHere === true && window.schmishape.view.renderer.camera.halfH === 33));
-  await opened.bringToFront(); await opened.keyboard.down('Control'); await opened.keyboard.press('z'); await opened.keyboard.up('Control');
-  check('and can be undone, which goes into the file', await until(async () => (await state(opened)).n === 2 && holdsOf(made('Bracket left')) === 2, 15_000), `${holdsOf(made('Bracket left'))}`);
-  await wait(2500);
-  outside((d) => { const t = JSON.parse(d.entries['schmishape.tabs']); t.tabs.find((x) => x.kind === 'part-studio').name = 'Renamed outside'; d.entries['schmishape.tabs'] = JSON.stringify(t); });
-  check('so does a tab renamed outside', await until(() => state(opened).then((x) => x.tabs.includes('Renamed outside'), () => false), 20_000));
-  await up(opened); await wait(1500);
-  check('with the view as it was', await opened.evaluate(() => Math.abs(window.schmishape.view.renderer.camera.halfH - 33) < 0.01), String(await opened.evaluate(() => window.schmishape.view.renderer.camera.halfH)));
-  // Both at once: neither is lost.
-  await wait(2500);
-  outside((d) => { const k = studio(d), t = JSON.parse(d.entries[k]); t.features.pop(); d.entries[k] = JSON.stringify(t); });
-  await box(opened, 3);
-  check('changed on both sides, the file’s is shown', await until(() => state(opened).then((x) => x.n === 1, () => false), 15_000), JSON.stringify(await state(opened)));
-  check('and what was here is in Versions', await until(() => opened.evaluate(() => new Promise((r) => { const q = indexedDB.open('schmishape-versions'); q.onsuccess = () => { const g = q.result.transaction('versions').objectStore('versions').getAll(); g.onsuccess = () => { q.result.close(); r(g.result.some((v) => /changed from outside/.test(v.name) && Object.entries(v.entries).some(([k, t]) => k.startsWith('schmishape.document.') && JSON.parse(t).features?.length === 3))); }; }; })), 5000));
   await close(opened);
   check('and closes without a question', asked() === 0 && (await windows(a)).length === 2, `${asked()} asked`);
   // Only when it can't be saved is there something to ask.
@@ -578,6 +589,7 @@ async function theKernel() {
 
 try {
   if ((!only || only === 'windows') && !packaged) await manyWindows();
+  if ((!only || only === 'outside') && !packaged) await outsideChanges();
   if (!only || only === 'rest') await theRest();
   if (!only || only === 'kernel') await theKernel();
 } catch (e) {

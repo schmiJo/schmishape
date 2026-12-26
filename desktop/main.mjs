@@ -288,7 +288,7 @@ const stampOf = (path) => stat(path).then((s) => `${s.mtimeMs}-${s.size}`, () =>
 const PLACE = () => join(app.getPath('documents'), 'schmishape');
 /** A path in there for a document of this name, that no file has yet and no window. */
 async function freePath(name, folder = PLACE(), own = null) {
-  const plain = String(name).replace(/[\u0000-\u001f/\\:*?"<>|]+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 80) || 'Untitled document';
+  const plain = String(name).replace(/[\u0000-\u001f/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 80) || 'Untitled document';
   for (let i = 1; ; i++) {
     const path = join(folder, `${plain}${i > 1 ? ` ${i}` : ''}.schmishape`);
     if (path === own || (!holds(path) && (await stampOf(path)) === null)) return path;
