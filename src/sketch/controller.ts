@@ -213,7 +213,8 @@ export async function setSketchShown(id: number, shown: boolean) {
   await mutate('app_set', Object.keys(app).length ? { app } : {});
 }
 
-export function visibleSketches(alsoShow: (number | null | undefined)[] = []) {
+/** With `eyeWins`, a sketch hidden by its eye stays hidden while it's only selected, for what's under it to be clicked. */
+export function visibleSketches(alsoShow: (number | null | undefined)[] = [], eyeWins = false) {
   if (sketchesHidden()) return [];
   const last = doc.rollback ?? doc.features.length - 1;
   const used = usedSketches();
@@ -222,7 +223,7 @@ export function visibleSketches(alsoShow: (number | null | undefined)[] = []) {
   const chosen = selectedFeature();
   const also = new Set(alsoShow.filter((x): x is number => typeof x === 'number'));
   const shown = (id: number) => (used.has(id) ? on.has(id) : !off.has(id));
-  return doc.features.filter((f, i) => f.type === 'constrained_sketch' && !isHidden(f) && !f.suppressed && i <= last && (shown(f.id) || f.id === chosen || also.has(f.id)));
+  return doc.features.filter((f, i) => f.type === 'constrained_sketch' && !isHidden(f) && !f.suppressed && i <= last && (shown(f.id) || (f.id === chosen && !(eyeWins && off.has(f.id))) || also.has(f.id)));
 }
 
 export { PLANES };

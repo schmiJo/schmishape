@@ -111,7 +111,12 @@ export const dialogMissing = () => activeDef()?.missing?.(values) ?? null;
 const [dialogFeatureId, setDialogFeatureId] = createSignal<number | null>(null);
 export const dialogFeature = dialogFeatureId;
 /** Only what comes before this feature can be used by it. */
-export const pickLimit = () => (featureId !== null ? doc.features.findIndex((f) => f.id === featureId) : position);
+export const pickLimit = () => {
+  // With nothing picked its preview is taken out again, and it goes back in where it was.
+  const id = dialogFeature();
+  const at = id !== null ? doc.features.findIndex((f) => f.id === id) : -1;
+  return at >= 0 ? at : position;
+};
 
 /** Switches between the finished model and the model as it stood at this feature, with the preview in either. */
 export async function toggleFinal() {

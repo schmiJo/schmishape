@@ -5,7 +5,7 @@ import { activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, ca
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
-import { cancelSketch, editSketch, finishSketch, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
+import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawSketch } from '../sketch/overlay';
@@ -486,9 +486,11 @@ export function Viewport() {
   const [shownRegions, setShownRegions] = createSignal<ShownRegion[]>([]);
   /** The point or sketch line a box taking points or lines would pick, under the pointer. */
   const [hoverRef, setHoverRef] = createSignal<{ point?: V3; line?: [V3, V3]; lines?: [V3, V3][] } | null>(null);
+  /** A sketch an extrude has nothing of yet, hidden by its eye to get at the face it lies on. */
+  const unpicked = (id: unknown) => regionsTakeFaces() && typeof id === 'number' && hiddenSketchIds().includes(id) && !regionPicksShown().some((p) => p.sketch === id);
   // A used sketch stays on show while it's chosen in a dialog, or one of its regions, points or lines is, or while one of
   // its regions is selected.
-  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch]);
+  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [unpicked(values.sketch) ? null : values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch]);
   let renderer!: Renderer;
   let labels: { name: string; plane: Plane; half: number; anyCorner?: boolean }[] = [];
   let marks: Marks | null = null;
@@ -889,7 +891,7 @@ export function Viewport() {
       const list: ShownRegion[] = [];
       const positions: number[] = [];
       const ids: number[] = [];
-      for (const f of visibleSketches(alsoShown())) {
+      for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
         if (f.id === editing || doc.features.findIndex((x) => x.id === f.id) >= limit) continue;
         const plane = sketchPlane(f);
         for (const region of sketchRegions().get(f.id) ?? []) {
@@ -923,7 +925,7 @@ export function Viewport() {
       sketchesHidden();
       const seg: number[] = [];
       const editing = session()?.featureId;
-      for (const f of visibleSketches(alsoShown())) {
+      for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
         if (f.id === editing) continue;
         const plane = sketchPlane(f);
         const helpers = sketchLinksOf(f.id).helpers;
@@ -1072,7 +1074,7 @@ export function Viewport() {
   /** The sketches on show before the feature in the dialog, whose points and lines it can use. */
   const sketchesToPick = () => {
     const limit = pickLimit();
-    return visibleSketches(alsoShown()).filter((f) => doc.features.findIndex((x) => x.id === f.id) < limit);
+    return visibleSketches(alsoShown(), regionsTakeFaces()).filter((f) => doc.features.findIndex((x) => x.id === f.id) < limit);
   };
   const screenGap = (x: number, y: number, at: V3) => {
     const [sx, sy] = renderer.camera.project(at);
