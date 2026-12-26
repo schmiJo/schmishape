@@ -859,7 +859,7 @@ const files = async () => page.evaluate(async () => { const o = {}; for (const f
 await tool('drawing_edit', { language: 'de' });
 const inAll = await files();
 check('the SVG has them', texts(inAll.svg).includes('BENENNUNG') && texts(inAll.svg).includes('Stahl') && texts(inAll.svg).some((x) => /Paßstift/.test(x)) && (inAll.svg.slice(inAll.svg.lastIndexOf('<g fill="none"')).match(/<circle/g) ?? []).length === 4, texts(inAll.svg).slice(-24).join('|'));
-check('the DXF has them', /\nBENENNUNG\n/.test(inAll.dxf) && (inAll.dxf.match(/^CIRCLE\n8\nTHIN$/gm) ?? []).length === 2 && inAll.dxf.trimEnd().endsWith('EOF') && /^SOLID$/m.test(inAll.dxf));
+check('the DXF has them', /\nBENENNUNG\n/.test(inAll.dxf) && inAll.dxf.split('\nCIRCLE\n').filter((c) => c.split('\n0\n')[0].endsWith(`\n40\n${pinBalloon.radius}`)).length === 2 && inAll.dxf.trimEnd().endsWith('EOF') && /^SOLID$/m.test(inAll.dxf));
 const xref = Number(/startxref\s+(\d+)/.exec(inAll.pdf)?.[1]), length = Number(/\/Length (\d+)/.exec(inAll.pdf)?.[1]);
 check('the PDF has them, and its table of places is right', inAll.pdf.includes('(BENENNUNG) Tj') && inAll.pdf.slice(xref, xref + 4) === 'xref' && inAll.pdf.slice(inAll.pdf.indexOf('stream\n') + 7 + length).trimStart().startsWith('endstream'), `${xref} ${length}`);
 check('and it has a PNG', inAll.png > 10000, String(inAll.png));

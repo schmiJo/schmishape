@@ -435,7 +435,7 @@ export function tidyError(text: string) {
 }
 
 /** A note of the kernel's, but for open curves, which it words like something gone wrong: a rib or a path is made of them. */
-export const tidyNote = (n: string) => n.replace(/: all or part of entities ([\d, ]+) enclose nothing and were left out$/, (_, ids: string) => `: ${ids.includes(',') ? 'entities' : 'entity'} ${ids} ${ids.includes(',') ? 'have' : 'has'} an open end, so no area. That's right for a rib, a thin wall or a path to sweep along, and an extrude of closed areas goes without`);
+export const tidyNote = (n: string) => n.replace(/: the curves of entities ([\d, ]+), or parts of them, close no outline, so they add no material\. The outlines that do close were used$/, (_, ids: string) => `: ${ids.includes(',') ? 'entities' : 'entity'} ${ids} ${ids.includes(',') ? 'have' : 'has'} an open end, so no area. That's right for a rib, a thin wall or a path to sweep along, and an extrude of closed areas goes without`);
 
 /**
  * Runs a tool that changes the document, then brings the UI up to date. `called` sees the kernel's answer before that:
