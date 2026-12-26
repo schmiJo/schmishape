@@ -94,6 +94,19 @@ export function toggleSnaps() {
 }
 
 export const [hiddenParts, setHiddenParts] = createSignal<Set<number>>(new Set());
+/** Hidden parts, by the kernel's names, that the model hasn't got just now, such as while a preview joins them to others. */
+let away = new Set<string>();
+/** Keeps the parts that are hidden hidden, and the rest shown, as a new model numbers them. */
+export function carryHidden(was: string[], now: string[]) {
+  const names = new Set([...away, ...[...hiddenParts()].map((i) => was[i])]);
+  away = new Set([...names].filter((n) => n && !now.includes(n)));
+  const next = now.flatMap((n, i) => (names.has(n) ? [i] : []));
+  if (next.length !== hiddenParts().size || next.some((i) => !hiddenParts().has(i))) setHiddenParts(new Set(next));
+}
+export function showAllParts() {
+  away = new Set();
+  setHiddenParts(new Set<number>());
+}
 export function togglePart(i: number) {
   const next = new Set(hiddenParts());
   if (next.has(i)) next.delete(i);

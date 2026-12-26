@@ -7,6 +7,7 @@ import { isPartEdge, isPartRef, partIndex } from './parts';
 const INK = '#15181B';
 const LOOSE = '#2E6BB0';
 const MARKER = '#D97E00';
+const OXIDE = '#B5321A';
 const MARKER_SOFT = '#F0A63C';
 /** Geometry linked to a part: it's fixed, so never loose, and this says where it came from. */
 const LINKED = '#7A4E9E';
@@ -226,9 +227,10 @@ function drawDimension(ctx: CanvasRenderingContext2D, s: SketchSession, c: Con) 
   if (!layout) return;
   const key = `c${c.id}`;
   const on = s.selection[0]().includes(key) || s.hover === key;
-  drawLayout(ctx, s, layout, on ? MARKER : 'rgba(31,36,40,0.62)');
+  const clashes = !!s.clash[0]()?.rows.some((r) => r.id === c.id);
+  drawLayout(ctx, s, layout, on ? MARKER : clashes ? OXIDE : 'rgba(31,36,40,0.62)');
   // While its box is open, the box is the label.
-  if (s.editing[0]()?.id !== c.id) drawLabel(ctx, s, layout.label, dimLabelText(c), on ? MARKER : INK, key);
+  if (s.editing[0]()?.id !== c.id) drawLabel(ctx, s, layout.label, dimLabelText(c), on ? MARKER : clashes ? OXIDE : c.reference ? 'rgba(31,36,40,0.62)' : INK, key);
 }
 
 function readout(ctx: CanvasRenderingContext2D, x: number, y: number, text: string) {

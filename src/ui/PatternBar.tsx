@@ -1,6 +1,7 @@
 import { Show } from 'solid-js';
 import { fmtNum } from '../features/words';
 import { session } from '../sketch/controller';
+import { numberOr } from '../store/doc';
 import { Icon } from './icons';
 
 /** A number field that takes what's typed when it's left or Enter is pressed. */
@@ -16,14 +17,14 @@ function Field(props: { label: string; unit?: string; value: number; set: (v: nu
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Enter') {
-            const v = Number(e.currentTarget.value.replace(/,/g, ''));
+            const v = Number(numberOr(e.currentTarget.value.replace(/,/g, '')));
             if (Number.isFinite(v)) props.set(v);
             session()?.commitPattern();
           }
           if (e.key === 'Escape') e.currentTarget.blur();
         }}
         onChange={(e) => {
-          const v = Number(e.currentTarget.value.replace(/,/g, ''));
+          const v = Number(numberOr(e.currentTarget.value.replace(/,/g, '')));
           if (Number.isFinite(v)) props.set(v);
           else e.currentTarget.value = fmtNum(props.value);
         }}

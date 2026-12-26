@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js';
 import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
 import { engine } from '../engine/client';
-import { doc, isHidden, numberOr, serial, sketchRegions } from '../store/doc';
+import { doc, isHidden, numberOr, serial, sketchRegions, tidyError } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
 import { isSheetMetalFeature, sheetParts } from '../store/sheetmetal';
 import { canonical, edgesPicked } from './refs';
@@ -571,7 +571,7 @@ const PLANE_DEF: FeatureDef = {
       case 'tangent': Object.assign(out, { face: v.face }, v.tangentBy === 'point' ? { point: v.point } : { degrees: num(v.degrees) }); break;
     }
     if (v.flip) out.flip = true;
-    const size = Number(v.size);
+    const size = Number(num(str(v.size)));
     const app = { ...v.otherApp, ...(v.sizeOn && size > 0 ? { size } : {}) };
     if (Object.keys(app).length) out.app = app;
     return out;
@@ -1277,9 +1277,24 @@ function readSize(text: string | { metric: unknown }): Values {
 interface HolePoint { sketch?: number; point?: string; plane?: unknown; at?: unknown[] }
 const holeOn = (p: HolePoint) => JSON.stringify(p.plane ?? p.sketch);
 /** Every point entity of a sketch, construction ones too, as a hole with no points listed takes them. */
-function sketchPointsOf(sketch: number | null): HolePoint[] {
+function sketchPointsOf(sketch: number | null, drawnOnly = false): HolePoint[] {
   const f = sketch === null ? null : doc.features.find((x) => x.id === sketch);
-  return (f?.sketch?.entities ?? []).filter((e: any) => e.type === 'point').map((e: any) => ({ sketch: sketch!, point: String(e.id) }));
+  return (f?.sketch?.entities ?? []).filter((e: any) => e.type === 'point' && !(drawnOnly && e.construction)).map((e: any) => ({ sketch: sketch!, point: String(e.id) }));
+}
+
+/** The points drawn as points in a sketch that's picked for a hole: not the middle of a rectangle drawn from its centre. */
+export const pointsForHoles = (sketch: number) => sketchPointsOf(sketch, true);
+
+/** What a kernel's error about a feature says to a person, with the dialog's names for things: its points and its buttons. */
+export function failureWords(error: string, f?: any, at?: HolePoint[]): string {
+  const flip = `Flip direction, beside ${f?.type === 'hole' ? 'Termination' : 'End type'}, goes the other way.`;
+  return tidyError(error)
+    .replace(/: "opposite" goes the other way\.?/, `. ${flip}`)
+    .replace(/^Hole (\d+) at \(/i, (_, n) => {
+      // The kernel counts points it was given from 0, and calls those of a whole sketch by their ids.
+      const row = f?.type !== 'hole' ? -1 : Array.isArray(f.points) ? Number(n) : (at ?? sketchPointsOf(f.sketch ?? null)).findIndex((p) => p.point === n);
+      return row >= 0 ? `The hole at point ${row + 1}, (` : 'The hole at (';
+    });
 }
 
 const HOLE_DEFAULTS = {
@@ -1312,7 +1327,7 @@ const HOLE_DEF: FeatureDef = {
     { key: 'style', label: 'Style', kind: 'select', options: [{ value: 'simple', label: 'Simple' }, { value: 'counterbore', label: 'Counterbore' }, { value: 'countersink', label: 'Countersink' }, { value: 'spot_face', label: 'Spot face' }, { value: 'counterdrill', label: 'Counterdrill' }] },
     { key: 'on', label: 'Holes at', kind: 'segment', options: [{ value: 'sketch', label: 'Sketch points' }, { value: 'face', label: 'Round face' }] },
     { key: 'places', label: 'Places on a round face', kind: 'places', when: onFace, hint: 'Along its axis and round it. Each hole goes in square to the face.' },
-    { key: 'at', label: 'Sketch points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Click points of one sketch: points, circle centres or line ends. A hole goes in at each, against the sketch’s normal.' },
+    { key: 'at', label: 'Sketch points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Click points of one sketch: points, circle centres or line ends, or the sketch in the list for all its points. A hole goes in at each, against the sketch’s normal.' },
     { key: 'standard', label: 'Standard', kind: 'segment', options: [{ value: 'metric', label: 'Metric' }, { value: 'inch', label: 'Inch' }, { value: 'pipe', label: 'Pipe' }, { value: 'custom', label: 'Custom' }] },
     { key: 'sizeBy', label: 'Size by', kind: 'segment', when: (v) => v.standard === 'metric' && (sizeByExpression() || byExpression(v)), options: [{ value: 'table', label: 'Table' }, { value: 'expression', label: 'Expression' }] },
     { ...dim('sizeExpr', 'Metric size'), when: byExpression, hint: 'The number after the M, such as a variable that’s 6 for M6. It has to come to a size in the table.' },
@@ -1352,8 +1367,7 @@ const HOLE_DEF: FeatureDef = {
   ],
   defaults: () => {
     askSize();
-    const sketch = lastSketchId();
-    return { ...HOLE_DEFAULTS, sketch, at: sketchPointsOf(sketch) };
+    return { ...HOLE_DEFAULTS };
   },
   missing: (v) => {
     const stop = endJson(v) === null ? `Click ${v.end === 'up_to_vertex' ? 'near the end of an edge' : v.end === 'up_to_part' ? 'a part' : 'a face or a plane'} to stop at` : null;
@@ -1540,7 +1554,7 @@ export const DEFS: FeatureDef[] = ([
       else if (v.keepOpposite && v.flip && !v.symmetric && !v.secondOn) Object.assign(out, { start: offset, length: num(v.length), opposite: true });
       else Object.assign(out, extent(v));
       Object.assign(out, thinJson(v));
-      const dialog = { length: v.length, flip: !!v.flip, symmetric: !!v.symmetric, offsetOn: !!v.offsetOn, offset: v.offset, secondOn: !!v.secondOn, second: v.second };
+      const dialog = { length: str(num(v.length)), flip: !!v.flip, symmetric: !!v.symmetric, offsetOn: !!v.offsetOn, offset: str(num(v.offset)), secondOn: !!v.secondOn, second: str(num(v.second)) };
       out.app = { ...v.otherApp, dialog };
       return out;
     },

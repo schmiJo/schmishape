@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { returnShared, setDoc, setMesh, storage } from '../store/doc';
+import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, eachLimit, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
@@ -775,10 +775,24 @@ export const setFixed = (id: string, fixed: boolean) => change((data) => {
   const i = data.instances.find((x) => x.id === id);
   if (i) i.fixed = fixed;
 });
-export const setHidden = (id: string, hidden: boolean) => change((data) => {
-  const i = data.instances.find((x) => x.id === id);
-  if (i) i.hidden = hidden;
-});
+export function setHidden(id: string, hidden: boolean) {
+  const hide = (data: AssemblyData) => {
+    const i = data.instances.find((x) => x.id === id);
+    if (i) i.hidden = hidden;
+  };
+  const mate = mateDraft(), extra = extraDraft();
+  if (!mate && !extra) return change(hide);
+  if (!changeable()) return;
+  // A dialog builds on the assembly as it was before it, so it has to be hidden or shown there too, or the next click in
+  // the dialog would bring it back. It's part of the dialog's step then, and stays with Cancel.
+  const inText = (text: string) => { const data: AssemblyData = JSON.parse(text); hide(data); return JSON.stringify(data); };
+  if (mate) setMateDraft({ ...mate, before: inText(mate.before) });
+  if (extra) setExtraDraft({ ...extra, before: inText(extra.before) });
+  const data: AssemblyData = JSON.parse(snapshot());
+  hide(data);
+  publish(data);
+  rebake();
+}
 /** Several changes to an instance as one step: what's given changes, and what's mated to it follows if it can. */
 export const editInstance = (id: string, to: { name?: string; fixed?: boolean; hidden?: boolean; position?: [number, number, number] }) => change((data) => {
   const i = data.instances.find((x) => x.id === id);
@@ -1090,7 +1104,7 @@ export const whenTyped = (then: () => void) => void typing.then(then);
 /** Takes what was typed in one of the mate dialog's boxes, a number or an expression, or nothing. False if it can't be. */
 export function typeInMate(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), id = mateDraft()?.id;
+    const e = String(numberOr(text)), id = mateDraft()?.id;
     const v = e === '' ? null : Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const draft = mateDraft();
     if (!draft || draft.id !== id) return false;
@@ -1588,7 +1602,7 @@ export const positionPlaces = (p: PositionData): Places => { const { poses, turn
 /** Sets one of a position's joints in its dialog, to a number or an expression. False if it can't be. */
 export function typeInPosition(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const e = String(numberOr(text)), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const d = extraDraft();
     if (d?.kind !== 'position' || e === '') return false;
     if (typeof v !== 'number') {
@@ -1661,7 +1675,7 @@ export function typeInPattern(key: 'count' | 'spacing' | 'degrees', text: string
 /** Takes what was typed for one of a relation's numbers in its dialog. False if it can't be. */
 export function typeInRelation(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const e = String(numberOr(text)), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const d = extraDraft();
     if (d?.kind !== 'relation' || e === '') return false;
     if (typeof v !== 'number' || !(v > 0)) {

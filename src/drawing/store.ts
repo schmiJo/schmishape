@@ -735,10 +735,11 @@ export async function drawingFile(format: DrawingFormat, dpi = 200): Promise<str
 
 /** Writes the drawing as a file to save. PNG at 200 dots per inch. */
 export async function exportDrawing(format: DrawingFormat) {
+  // Another tab may be open by the time it's made.
+  const name = `${(tabById(activeTabId())?.name ?? 'drawing').replace(/[^\w\- ]+/g, '').trim() || 'drawing'}.${format}`;
   try {
     const data = await drawingFile(format);
     const bytes = format === 'pdf' || format === 'png' ? base64Bytes(data) : data;
-    const name = `${(tabById(activeTabId())?.name ?? 'drawing').replace(/[^\w\- ]+/g, '').trim() || 'drawing'}.${format}`;
     await saveBlob(new Blob([bytes], { type: FORMATS[format][0] }), name, FORMATS[format][1], `.${format}`);
   } catch (e) {
     toast(`The drawing couldn't be exported. ${(e as Error).message}`, 'error');

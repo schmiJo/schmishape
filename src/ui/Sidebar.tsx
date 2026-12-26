@@ -1,12 +1,13 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
-import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, partPicked, pickFeature, pickKind, pickLimit, pickPart, pickRef, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions } from '../features/dialog';
+import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, partPicked, pickFeature, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
+import { failureWords } from '../features/defs';
 import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
 import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, setPartLook, setRollback, setSuppressed, type ToolError } from '../store/doc';
-import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, toast, toggleGeometry, togglePart } from '../store/ui';
+import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { openPreview } from '../preview/store';
 import { ContextMenu, type MenuItem } from './ContextMenu';
@@ -21,7 +22,7 @@ const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  * counted) and anything the kernel noted, such as a blind hole that went right through.
  */
 function rowTip(id: number, step: { state: string; error?: string; notes?: string[]; idle?: string } | undefined): string | undefined {
-  if (step?.state === 'failed') return step.error;
+  if (step?.state === 'failed') return failureWords(step.error ?? '', doc.features.find((f) => f.id === id));
   const lines: string[] = step?.idle ? [step.idle] : [];
   const counts = new Map<string, number>();
   for (const h of holes().get(id) ?? []) counts.set(h.callout, (counts.get(h.callout) ?? 0) + 1);
@@ -298,6 +299,7 @@ export function Features() {
                     if (justDragged) return;
                     // With a dialog waiting for regions, a sketch in the list brings all of its regions.
                     if (takesRegions() && isSketchFeature(item.f) && item.index < pickLimit()) return pickWholeSketch(item.f.id);
+                    if (takesSketchPoints() && isSketchFeature(item.f) && item.index < pickLimit()) return pickSketchPoints(item.f.id);
                     // A mirror or pattern waiting for features takes them from the list, as in Onshape.
                     if (pickKind() === 'features') return pickFeature(item.f.id);
                     // So does a box waiting for a plane, from the planes before the feature.
@@ -323,10 +325,11 @@ export function Features() {
                     // The two clicks of this have already chosen the sketch for the waiting dialog.
                     if (pickKind() === 'features' && featurePickable(item.f.id)) return;
                     if (pickTakesPlanes() && isPlaneFeature(item.f)) return;
-                    if (!(takesRegions() && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
+                    if (!((takesRegions() || takesSketchPoints()) && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') { e.stopPropagation(); void open(item.f); }
+                    // With a dialog open, it does what a click would.
+                    if (e.key === 'Enter') { e.stopPropagation(); if (activeDef()) e.currentTarget.click(); else void open(item.f); }
                     if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
                       e.preventDefault();
                       const b = e.currentTarget.getBoundingClientRect();
@@ -458,7 +461,7 @@ export function Parts() {
               ] : []),
               { label: hidden() ? 'Show part' : 'Hide part', run: () => togglePart(item.i) },
               { label: 'Hide other parts', disabled: parts().length < 2, run: () => setHiddenParts(new Set(parts().map((_, i) => i).filter((i) => i !== item.i))) },
-              { label: 'Show all parts', disabled: hiddenParts().size === 0, run: () => setHiddenParts(new Set()) },
+              { label: 'Show all parts', disabled: hiddenParts().size === 0, run: showAllParts },
               { label: 'Delete part', disabled: busy(), run: () => void startFeature('delete-bodies') },
             ],
           });
@@ -591,7 +594,7 @@ function SharedRow(props: { v: Shared }) {
   );
 }
 
-/** Two boxes for a new variable: Enter goes from its name to its value, and then adds it. */
+/** Two boxes for a new variable: Enter goes from its name to its value, then adds it and is ready for the next. With nothing typed, Enter closes them, as Esc does. */
 function NewVariable(props: { what: string; add: (name: string, value: number | string) => Promise<unknown>; close: () => void }) {
   let nameEl!: HTMLInputElement;
   let valueEl!: HTMLInputElement;
@@ -603,11 +606,20 @@ function NewVariable(props: { what: string; add: (name: string, value: number | 
   const add = () => {
     const name = nameEl.value.trim();
     const value = numberOr(valueEl.value);
-    if (name && value !== '') props.add(name, value).then(props.close).catch(fail);
+    if (!name || value === '') return (name ? valueEl : nameEl).focus();
+    const typed = valueEl.value;
+    props.add(name, value).then(() => {
+      // Unless the next was begun while this one was added.
+      if (nameEl.value.trim() !== name || valueEl.value !== typed) return;
+      nameEl.value = valueEl.value = '';
+      nameEl.focus();
+      row.scrollIntoView({ block: 'nearest' });
+    }).catch(fail);
   };
+  let row!: HTMLDivElement;
   return (
-    <div class="variable-row adding">
-      <input ref={(el) => { nameEl = el; queueMicrotask(() => el.focus()); }} placeholder="width" aria-label={`New ${props.what} name`} onKeyDown={key(() => valueEl.focus())} />
+    <div class="variable-row adding" ref={row}>
+      <input ref={(el) => { nameEl = el; queueMicrotask(() => el.focus()); }} placeholder="width" aria-label={`New ${props.what} name`} onKeyDown={key(() => (nameEl.value.trim() ? valueEl.focus() : props.close()))} />
       <input ref={valueEl} placeholder="40" aria-label={`New ${props.what} value`} onKeyDown={key(add)} />
     </div>
   );

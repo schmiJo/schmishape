@@ -1,25 +1,26 @@
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { fitView, setView } from '../commands';
 import { covered } from './layout';
 import { activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
-import { cancelSketch, editSketch, finishSketch, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
+import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawSketch } from '../sketch/overlay';
+import { SizeClash, SizeFields } from './SizeFields';
 import { measureLine } from './Measure';
 import { printMarks } from '../print/check';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
 import type { MeshData } from '../engine/client';
-import { doc, edgeList, faceList, flushAutosave, mesh, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { doc, edgeList, faceList, flushAutosave, mesh, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
-import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
 import { setFrame, view } from '../viewport/instance';
@@ -488,9 +489,11 @@ export function Viewport() {
   const [shownRegions, setShownRegions] = createSignal<ShownRegion[]>([]);
   /** The point or sketch line a box taking points or lines would pick, under the pointer. */
   const [hoverRef, setHoverRef] = createSignal<{ point?: V3; line?: [V3, V3]; lines?: [V3, V3][] } | null>(null);
+  /** A sketch an extrude has nothing of yet, hidden by its eye to get at the face it lies on. */
+  const unpicked = (id: unknown) => regionsTakeFaces() && typeof id === 'number' && hiddenSketchIds().includes(id) && !regionPicksShown().some((p) => p.sketch === id);
   // A used sketch stays on show while it's chosen in a dialog, or one of its regions, points or lines is, or while one of
   // its regions is selected.
-  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch]);
+  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [unpicked(values.sketch) ? null : values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch]);
   let renderer!: Renderer;
   let labels: { name: string; plane: Plane; half: number; anyCorner?: boolean }[] = [];
   let marks: Marks | null = null;
@@ -518,6 +521,7 @@ export function Viewport() {
   let hadSolid = false;
   let planeSize = 50;
   let partCount = 0;
+  let partNames: string[] = [];
 
   onMount(() => {
     try {
@@ -561,6 +565,7 @@ export function Viewport() {
         if (s) {
           ctx.setTransform(d, 0, 0, d, 0, 0);
           drawSketch(ctx, s);
+          s.placeSizes();
         } else if (origin) drawOrigin(ctx, renderer, selectedGeometry() === 'origin');
         if (marks && !s) drawMarks(ctx, renderer, marks);
         if (arrow && !s) drawArrow(ctx, renderer, { ...arrow, hot: arrowHot });
@@ -602,6 +607,12 @@ export function Viewport() {
     createEffect(() => {
       const m = mesh();
       if (m !== lastMesh) {
+        // Selected parts go by their place, hidden ones by their names, so a preview that adds or joins parts leaves them be.
+        if (m) {
+          const names = m.parts.map((p) => p.name);
+          untrack(() => carryHidden(partNames, names));
+          partNames = names;
+        } else if (!doc.features.length) untrack(showAllParts);
         lastMesh = m;
         renderer.setMesh(m);
         const has = !!m && m.indices.length > 0;
@@ -609,10 +620,8 @@ export function Viewport() {
         if (has && !hadSolid && !takesRegions()) fitView();
         // Rolling back to before the first solid hasn't lost it: coming forward again mustn't move the view.
         hadSolid = has || (hadSolid && doc.rollback !== null);
-        // Part numbers go by position, so a change in how many there are makes old choices meaningless.
         if ((m?.parts.length ?? 0) !== partCount) {
           partCount = m?.parts.length ?? 0;
-          setHiddenParts(new Set<number>());
           setSelectedPart(null);
         }
       }
@@ -758,8 +767,8 @@ export function Viewport() {
       turn = null;
       const def = activeDef();
       if (def?.id === 'extrude' && (values.end ?? 'blind') === 'blind' && !values.secondOn) {
-        const depth = Number(String(values.length ?? '').trim());
-        const offset = values.offsetOn ? Number(String(values.offset ?? '').trim()) : 0;
+        const depth = Number(numberOr(String(values.length ?? '')));
+        const offset = values.offsetOn ? Number(numberOr(String(values.offset ?? ''))) : 0;
         let from: V3 | null = null;
         let normal: V3 | null = null;
         const picks = regionPicksShown();
@@ -788,7 +797,7 @@ export function Viewport() {
       }
       // A revolve's arc, from the middle of what it turns, round its axis.
       if (def?.id === 'revolve') {
-        const degrees = Number(String(values.degrees ?? '').trim());
+        const degrees = Number(numberOr(String(values.degrees ?? '')));
         const picks = regionPicksShown();
         const sketchId = picks[0]?.sketch ?? (typeof values.sketch === 'number' ? values.sketch : null);
         const f = sketchId !== null ? doc.features.find((x) => x.id === sketchId) : null;
@@ -809,7 +818,7 @@ export function Viewport() {
       }
       // An offset plane's distance, from the plane it's offset from.
       if (def?.id === 'plane' && values.planeType === 'offset') {
-        const distance = Number(String(values.distance ?? '').trim());
+        const distance = Number(numberOr(String(values.distance ?? '')));
         const id = dialogFeature();
         const p = id !== null ? doc.planes.find((x) => x.id === id) : null;
         if (p?.origin && p.normal && Number.isFinite(distance)) {
@@ -819,7 +828,7 @@ export function Viewport() {
       }
       // A thicken's thickness, out of the first face.
       if (def?.id === 'thicken' && (values.faces ?? []).length) {
-        const t = Number(String(values.thickness ?? '').trim());
+        const t = Number(numberOr(String(values.thickness ?? '')));
         const face = pickBase()?.faces.find((x) => x.name === values.faces[0] || x.key === values.faces[0]);
         if (face && Number.isFinite(t)) arrow = { from: face.center, dir: normalize(face.normal), depth: t, symmetric: false, hot: false, key: 'thickness', signed: true };
       }
@@ -894,7 +903,7 @@ export function Viewport() {
       const list: ShownRegion[] = [];
       const positions: number[] = [];
       const ids: number[] = [];
-      for (const f of visibleSketches(alsoShown())) {
+      for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
         if (f.id === editing || doc.features.findIndex((x) => x.id === f.id) >= limit) continue;
         const plane = sketchPlane(f);
         for (const region of sketchRegions().get(f.id) ?? []) {
@@ -928,7 +937,7 @@ export function Viewport() {
       sketchesHidden();
       const seg: number[] = [];
       const editing = session()?.featureId;
-      for (const f of visibleSketches(alsoShown())) {
+      for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
         if (f.id === editing) continue;
         const plane = sketchPlane(f);
         const helpers = sketchLinksOf(f.id).helpers;
@@ -1077,7 +1086,7 @@ export function Viewport() {
   /** The sketches on show before the feature in the dialog, whose points and lines it can use. */
   const sketchesToPick = () => {
     const limit = pickLimit();
-    return visibleSketches(alsoShown()).filter((f) => doc.features.findIndex((x) => x.id === f.id) < limit);
+    return visibleSketches(alsoShown(), regionsTakeFaces()).filter((f) => doc.features.findIndex((x) => x.id === f.id) < limit);
   };
   const screenGap = (x: number, y: number, at: V3) => {
     const [sx, sy] = renderer.camera.project(at);
@@ -1705,6 +1714,8 @@ export function Viewport() {
           />
         )}
       </Show>
+      <SizeFields />
+      <SizeClash />
       <Show when={session()?.textEditing[0]()}>
         {(ed) => {
           // Read once: Enter closes the box, and its blur comes after, when there's no longer one to read.

@@ -19,6 +19,7 @@ const safeName = () => [doc.title === UNTITLED ? '' : doc.title, activeTab()?.na
 /** What the engine writes as base64 inside a JSON answer. */
 export const base64Bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
+/** Saves a file where the person says, or as a download, and says so once it's done. Null if there's no telling where it went, or it was called off. */
 export async function saveBlob(blob: Blob, name: string, description: string, ext: string) {
   const picker = savePicker();
   if (picker) {
@@ -27,6 +28,7 @@ export async function saveBlob(blob: Blob, name: string, description: string, ex
       const w = await h.createWritable();
       await w.write(blob);
       await w.close();
+      toast(`Saved ${h.name}`);
       return h;
     } catch (e) {
       if ((e as Error).name === 'AbortError') return null;
@@ -38,6 +40,7 @@ export async function saveBlob(blob: Blob, name: string, description: string, ex
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast(`Saved ${name} to your downloads`);
   return null;
 }
 
@@ -81,10 +84,7 @@ export async function saveDocument() {
     }
   }
   const h = await saveBlob(new Blob([text], { type: 'application/json' }), `${safeName()}.coreshape`, 'CoreShape document', '.coreshape');
-  if (h) {
-    handles.set(tab, h);
-    toast(`Saved ${h.name}`);
-  }
+  if (h) handles.set(tab, h);
 }
 
 const docName = () => (doc.title === UNTITLED ? 'document' : doc.title).replace(/[^\w\- ]+/g, '').trim() || 'document';
@@ -102,9 +102,7 @@ export async function saveWholeDocument(version?: { id: string; name: string }, 
     }
     const name = `${docName()}${version ? ` - ${version.name.replace(/[^\w\- ]+/g, '').trim()}` : ''}.schmishape`;
     const h = await saveBlob(new Blob([text], { type: 'application/json' }), name, 'schmishape document', '.schmishape');
-    if (desktop && !h) return;
-    if (desktop && !version) await desktop.setDocument(h.id);
-    toast(`Saved ${h?.name ?? name}`);
+    if (desktop && h && !version) await desktop.setDocument(h.id);
   } catch (e) {
     toast(`The document couldn't be saved. ${(e as Error).message}`, 'error');
   }

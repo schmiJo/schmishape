@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { loadStudio } from '../assembly/parts';
+import { numberOr } from '../store/doc';
 import { tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
 import { ContextMenu, type MenuItem } from '../ui/ContextMenu';
@@ -577,7 +578,11 @@ export function DrawingSheet() {
 
 /** The forms for the views that need more than a name, breaks and dimensions. They sit with the app's other dialogs. */
 export function DrawingForms() {
-  const escape = (e: KeyboardEvent) => { if (e.key === 'Escape' && drawingForm()) setDrawingForm(null); };
+  const escape = (e: KeyboardEvent) => {
+    if (!drawingForm()) return;
+    if (e.key === 'Escape') setDrawingForm(null);
+    if (e.key === 'Enter' && !(e.target as HTMLElement).closest?.('button, a, select')) document.querySelector<HTMLElement>('.dock .dialog-action.ok')?.click();
+  };
   onMount(() => window.addEventListener('keydown', escape));
   onCleanup(() => window.removeEventListener('keydown', escape));
   // What's waiting for a click is the form's that asked.
@@ -613,7 +618,7 @@ function SectionForm() {
     if (b && !typed) setOffset(String(Number(((b.min[k] + b.max[k]) / 2).toFixed(3))));
   });
   const add = async () => {
-    const v = Number(offset());
+    const v = Number(numberOr(offset()));
     if (!Number.isFinite(v)) return;
     const a = AXES[axis()];
     const point: V3 = [0, 0, 0];
@@ -716,7 +721,7 @@ function ViewField(props: { label: string; views: DrawingView[]; value: number; 
 }
 
 /** A number typed in, or null. An empty field is no number, which Number() would make 0. */
-const typedNumber = (s: string) => (s.trim() && Number.isFinite(Number(s)) ? Number(s) : null);
+const typedNumber = (s: string) => { const v = numberOr(s); return typeof v === 'number' ? v : null; };
 const typedPoint = (s: string) => {
   const n = s.split(/[\s,;]+/).filter(Boolean).map(Number);
   return n.length === 3 && n.every(Number.isFinite) ? (n as V3) : null;

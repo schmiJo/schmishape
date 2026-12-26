@@ -1,14 +1,15 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, tidyError, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
-import { defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { failureWords, pointsForHoles, defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
 import { canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
+import { midUnit, unitProblem, type UnitKind } from '../store/units';
 
 export const [activeDef, setActiveDef] = createSignal<FeatureDef | null>(null);
 export const [values, setValues] = createStore<Values>({});
@@ -107,12 +108,38 @@ export function regionPicksShown(): RegionPick[] {
   return (values.regions ?? []) as RegionPick[];
 }
 /** What the feature still needs before it can be added, if anything. */
-export const dialogMissing = () => activeDef()?.missing?.(values) ?? null;
+export const dialogMissing = () => fieldProblem()?.why ?? activeDef()?.missing?.(values) ?? null;
+/** What was typed into one of the dialog's fields that can't be used, such as an angle for a length. The rest stays as it was. */
+export const [fieldProblem, setFieldProblem] = createSignal<{ key: string; why: string } | null>(null);
+let held: { timer: number; put: () => void } | null = null;
+/**
+ * Takes what's being typed into a field: into the feature at once, unless it has a unit that doesn't fit, or may be about
+ * to have one. The m of 100 mm is a hundred metres, so it waits a moment for the next one.
+ */
+export function typeField(key: string, text: string, takes: UnitKind | undefined, put: () => void) {
+  if (held) clearTimeout(held.timer);
+  held = null;
+  const take = () => {
+    held = null;
+    const why = unitProblem(text, takes);
+    setFieldProblem(why ? { key, why } : null);
+    if (!why) put();
+  };
+  if (midUnit(text)) held = { timer: window.setTimeout(take, 700), put: take };
+  else take();
+}
+/** Takes in what a field was still waiting for more of. */
+export const takeTyped = () => { if (held) { clearTimeout(held.timer); held.put(); } };
 /** The feature the dialog is making or changing, once its preview has put it in the history. */
 const [dialogFeatureId, setDialogFeatureId] = createSignal<number | null>(null);
 export const dialogFeature = dialogFeatureId;
 /** Only what comes before this feature can be used by it. */
-export const pickLimit = () => (featureId !== null ? doc.features.findIndex((f) => f.id === featureId) : position);
+export const pickLimit = () => {
+  // With nothing picked its preview is taken out again, and it goes back in where it was.
+  const id = dialogFeature();
+  const at = id !== null ? doc.features.findIndex((f) => f.id === id) : -1;
+  return at >= 0 ? at : position;
+};
 
 /** Switches between the finished model and the model as it stood at this feature, with the preview in either. */
 export async function toggleFinal() {
@@ -209,7 +236,7 @@ async function applyOnce() {
     }
   }
   const step = doc.steps.find((s) => s.id === featureId);
-  setDialogError(step?.state === 'failed' ? tidyError(step.error ?? 'This feature failed.') : null);
+  setDialogError(step?.state === 'failed' ? failureWords(step.error ?? 'This feature failed.', json, values.at) : null);
   await findMerged(json);
 }
 
@@ -251,6 +278,9 @@ export function setValueAt(key: string, index: number, field: string, value: unk
 }
 
 function close() {
+  if (held) clearTimeout(held.timer);
+  held = null;
+  setFieldProblem(null);
   setActiveDef(null);
   setActivePick(null);
   setEditingId(null);
@@ -389,6 +419,17 @@ export function refPicked(ref: unknown) {
  * it had, or lets it go if it's clicked again. A list adds it, or drops it if it's in, and stops at as many as it takes.
  * Says whether it went in.
  */
+/** Whether the box taking clicks is a hole's points, which a sketch in the list gives all of its own to. */
+export const takesSketchPoints = () => activeField()?.kind === 'points' && !!activeField()?.sketchOnly;
+/** Takes every point drawn as one in a sketch, in place of another sketch's. With all of them in already, it takes them out. */
+export function pickSketchPoints(sketch: number) {
+  const all = pointsForHoles(sketch), list = (values.at ?? []) as typeof all;
+  if (!all.length) return toast('No points are drawn in that sketch. Click the ends or centres of its curves in the view.');
+  const allIn = all.every((p) => list.some((x) => canonical(x) === canonical(p)));
+  const kept = list.filter((x) => x.sketch === sketch);
+  setValue('at', allIn ? kept.filter((x) => !all.some((p) => canonical(p) === canonical(x))) : [...kept, ...all.filter((p) => !kept.some((x) => canonical(x) === canonical(p)))]);
+}
+
 export function pickRef(ref: unknown): boolean {
   const field = activeField();
   if (!field || ref === null || ref === undefined) return false;
@@ -709,6 +750,7 @@ export function addPicks(found: { faces: number[]; edges: number[] }) {
 }
 
 export async function acceptDialog() {
+  takeTyped();
   const def = activeDef();
   if (!def || dialogMissing()) return;
   await applyPreview();
@@ -768,6 +810,7 @@ export async function startFeature(defId: string) {
   await openDialog(defId, null, regionField(def) ? regionsFromSelection() : undefined);
   const sketchField = def.fields.find((f) => f.kind === 'sketch');
   if (sketchField && chosenSketch !== null && activeDef()) setValue(sketchField.key, chosenSketch);
+  if (defId === 'hole' && chosenSketch !== null && activeDef()) pickSketchPoints(chosenSketch);
   const base = pickBase();
   const field = activeField();
   if (!field || !activeDef()) return;

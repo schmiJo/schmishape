@@ -22,6 +22,7 @@ import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/
 import { section, SECTION_PLANES, setSection } from './store/section';
 import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
+import { buttonHas } from './ui/focus';
 import { export3mf, printOpen, setPrintOpen, solidParts } from './print/check';
 import { applying, closePreview, openPreview, previewOpen } from './preview/store';
 import { shared } from './store/variables';
@@ -276,6 +277,13 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (typing(e.target)) return;
+  // Not the whole page as text, as a browser would. In a sketch it's everything drawn.
+  if (ctrl && key === 'a') {
+    e.preventDefault();
+    session()?.selectAll();
+    return;
+  }
+  if (key === 'enter' && !ctrl && buttonHas(e.target)) return;
   if (ctrl && key === 'z') {
     e.preventDefault();
     runIfAllowed(e.shiftKey ? 'redo' : 'undo');
@@ -300,6 +308,13 @@ export function handleKey(e: KeyboardEvent) {
     if (ctrl && key === 'c' && s.copySelection()) return e.preventDefault();
     if (ctrl && key === 'v' && s.pasteClipboard()) return e.preventDefault();
     if (ctrl || e.altKey) return;
+    // A number goes to the size of what was just drawn, or of what's being drawn.
+    if (/^[\d.(]$/.test(e.key) && s.beginSize(e.key)) return e.preventDefault();
+    if (key === 'tab' && !e.shiftKey && s.sizing[0]() && !buttonHas(e.target)) {
+      e.preventDefault();
+      s.focusSize(0);
+      return;
+    }
     if (e.shiftKey && key === 'e') {
       void finishSketch().then(() => startFeature('extrude'));
       return;
@@ -347,6 +362,7 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (key === 'enter' && activeDef()) {
+    e.preventDefault();
     void acceptDialog();
     return;
   }

@@ -6,7 +6,7 @@ import { dropEngine, useEngine } from '../engine/client';
 import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
 import { boot, doc, documentText, flushAutosave, mesh, rememberDoc, serial, setAutosaveKey, showDoc, storage, type DocMemory } from './doc';
-import { clearSelection, mode, setHiddenParts, setMode, toast } from './ui';
+import { clearSelection, mode, setMode, showAllParts, toast } from './ui';
 import { adopted, sharedByName, studios, undoStacks, upToDate, type SharedOp } from './variables';
 
 /**
@@ -170,7 +170,7 @@ async function switchTo(id: string, opened?: string) {
   setPlacesScope(id);
   save();
   clearSelection();
-  setHiddenParts(new Set<number>());
+  showAllParts();
   // Each Part Studio works in an engine of its own while it's one of the last few open. Others share one.
   const key = engineKeyOf(t);
   if (opened !== undefined) await showDoc({ text: opened, rollback: null, undo: [], redo: [] }, key);
