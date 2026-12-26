@@ -21,7 +21,7 @@ const called = (s: string) => s.replace(NAME, '');
 export function noticeOf(lost: string[], behind: Stranded[], hit: Clashes['found']): string {
   return [
     ...(lost.length ? [lost.length === 1 ? `${lost[0]} lost its place on a part, so it doesn’t hold.` : `${count(lost.length, 'mate', 'mates')} lost their place on a part, so they don’t hold.`] : []),
-    ...(hit.length ? [`${called(hit[0].a)} now runs into ${called(hit[0].b)}${hit.length > 1 ? `, and so ${hit.length === 2 ? 'does 1 more pair' : `do ${hit.length - 1} more pairs`}` : ''}.`] : []),
+    ...(hit.length ? [`${called(hit[0].a)} now runs ${hit[0].was ? 'further ' : ''}into ${called(hit[0].b)}${hit.length > 1 ? `, and so ${hit.length === 2 ? 'does 1 more pair' : `do ${hit.length - 1} more pairs`}` : ''}.`] : []),
     ...(behind.length ? [behind.length === 1 ? `${called(behind[0].instance)} no longer fits. ${behind[0].why}` : `${called(behind[0].instance)} and ${count(behind.length - 1, 'other standard part', 'other standard parts')} no longer fit.`] : []),
   ].join(' ');
 }

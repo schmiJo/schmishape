@@ -95,7 +95,13 @@ console.log('a value that holds');
 await type('stroke', '20');
 s = await done();
 const told = (await run('what_if', { values: { stroke: 20 } })).json;
-check('it says what what_if says', JSON.stringify(s.result) === JSON.stringify(told), JSON.stringify(s.result).slice(0, 400));
+// what_if also looks for parts that would run into each other. The preview leaves that out, as it follows a slider, and says so.
+const hits = told.assemblies[0].would_run_into_each_other;
+check('what_if finds the pin further inside the plate', hits?.length === 1 && hits[0].volume > hits[0].was && /^1 pair of parts would run into each other\. /.test(told.result), JSON.stringify([told.result, hits]));
+const both = [s.result, told].map(({ not_looked_at, result, assemblies, ...r }) => ({ r: JSON.stringify({ ...r, assemblies: assemblies.map(({ would_run_into_each_other: _, ...a }) => a) }), not: not_looked_at ?? [] }));
+check('the preview says what what_if says', both[0].r === both[1].r, `${both[0].r}\n  and what_if: ${both[1].r}`);
+const [only, others] = [both[0].not.filter((x) => !both[1].not.includes(x)), both[1].not.filter((x) => !both[0].not.includes(x))];
+check('but for the collisions, which it says it didn’t look at', only.length === 1 && /^whether parts of Assembly 1/.test(only[0]) && /same place/.test(only[0]) && others.length === 1 && /^pairs of parts of Assembly 1 that are in the same place already/.test(others[0]), JSON.stringify([only, others]));
 let m = await marks();
 check('the view shows it, with labels', s.drawn && m.some((x) => x.title === 'Plate' && /X 32 → 40/.test(x.text)), JSON.stringify(m));
 check('and what keeps its own size is amber', m.some((x) => x.tone === 'mind' && x.title === 'Screw hole' && /M4 stays/.test(x.text)), JSON.stringify(m));

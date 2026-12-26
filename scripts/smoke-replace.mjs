@@ -105,8 +105,8 @@ await page.waitForSelector('.menu [data-item]');
 check('the list’s menu has it', (await items()).includes('Replace with…'), (await items()).join());
 await page.keyboard.press('Escape');
 await t.fit();
-// The pins hang down out of the plate.
-const spot = await t.toScreen(15, 20, -17);
+// The one that stands free.
+const spot = await t.toScreen(15, 100, 5);
 await page.mouse.move(...spot);
 await t.wait(200);
 await page.mouse.click(...spot, { button: 'right' });
