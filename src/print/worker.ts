@@ -4,17 +4,17 @@ import type { V3 } from '../viewport/math';
 import { layPart, waysToLay, type Lay, type LaySettings, type Overhang, type Way } from './lay';
 import { ray, solidOf, type PartShape, type Solid } from './solid';
 import { threeMf, turnedUp, type Place } from './threemf';
-import { findWalls, isClosed, type Wall, type Walls } from './walls';
+import { findWalls, isClosed, type Tip, type Wall, type Walls } from './walls';
 
 /** From where a place can be seen, if from anywhere: the way toward whoever looks. */
 export type Seen = { look: V3 | null };
-export interface Checked { walls: Omit<Walls, 'places'> & { places: (Wall & Seen)[] }; lay: Omit<Lay, 'overhangs'> & { overhangs: (Overhang & Seen)[] }; ways: Way[]; ms: number }
+export interface Checked { walls: Omit<Walls, 'places' | 'tips'> & { places: (Wall & Seen)[]; tips: (Tip & Seen)[] }; lay: Omit<Lay, 'overhangs'> & { overhangs: (Overhang & Seen)[] }; ways: Way[]; ms: number }
 export interface CheckAsk { do: 'check'; key: string; shape?: PartShape; wall: number; lay: LaySettings; up: V3 }
 export interface MfAsk { do: '3mf'; parts: { name: string; color?: string; shape: PartShape; at?: Place[]; up?: V3 }[] }
 
 /** Only how thin a part gets, for a check that it stays over `wall`. */
 export interface WallAsk { do: 'wall'; key: string; shape?: PartShape; wall: number }
-export interface Thinnest { least: number; most: number; span: number; closed: boolean; at: Wall | null }
+export interface Thinnest { least: number; most: number; span: number; closed: boolean; at: Wall | null; tips: Tip[] }
 
 let held: { key: string; shape: PartShape; solid: Solid; walls: Map<string, Checked['walls']>; ways: Map<string, Way[]> } | null = null;
 
@@ -37,15 +37,19 @@ function hold(a: CheckAsk | WallAsk) {
   return held;
 }
 function thinnest(a: WallAsk): Thinnest {
-  const { solid } = hold(a), { least, most, span, places } = findWalls(solid, a.wall);
-  return { least, most, span, closed: isClosed(solid), at: places[0] ?? null };
+  const { solid } = hold(a), { least, most, span, places, tips } = findWalls(solid, a.wall);
+  return { least, most, span, closed: isClosed(solid), at: places[0] ?? null, tips };
 }
 function check(a: CheckAsk): Checked {
   const t = performance.now(), held = hold(a);
   const { solid: s, shape } = held, wall = String(a.wall), how = JSON.stringify(a.lay);
   if (!held.walls.has(wall)) {
     const w = findWalls(s, a.wall);
-    held.walls.set(wall, { ...w, places: w.places.map((x, i) => {
+    const out = (x: Tip) => { const g = x.from.map((v, k) => v - x.to[k]) as V3, l = Math.hypot(...g); return l > 1e-6 ? g.map((v) => v / l) as V3 : null; };
+    held.walls.set(wall, { ...w, tips: w.tips.map((x, i) => {
+      const d = out(x);
+      return { ...x, look: i < 200 && d ? seenFrom(s, [{ p: x.from, n: d }, { p: x.to, n: [-d[0], -d[1], -d[2]] }]) : null };
+    }), places: w.places.map((x, i) => {
       const d = [0, 1, 2].map((k) => x.from[k] - x.to[k]) as V3, l = Math.hypot(...d);
       // A long list is only gone through by its beginning.
       return { ...x, look: i < 200 && l > 0 ? seenFrom(s, [{ p: x.from, n: [d[0] / l, d[1] / l, d[2] / l] }, { p: x.to, n: [-d[0] / l, -d[1] / l, -d[2] / l] }]) : null };

@@ -1,7 +1,7 @@
 // Print check: thin walls and overhangs of a part in the panel and in the view, its settings with undo and reload, laying it
 // on a face, the same in an assembly and for Claude, and 3MF files read back.
 // Usage: node scripts/smoke-print-check.mjs <url> <screenshot folder>
-import { box, open } from './harness.mjs';
+import { box, open, sketch } from './harness.mjs';
 import { read3mf } from './read-3mf.mjs';
 
 const t = await open('print-check');
@@ -159,12 +159,43 @@ r = await does('check_set', { kind: 'wall', name: 'Pin', least: 3, body: pin });
 check('a round pin of just the least can\'t be told', /tell/.test(r.json?.state ?? '') && /too rough/.test(r.json.why), r.text);
 r = await does('check_set', { check: r.json?.check, least: 2.9 });
 check('and of clearly more holds', r.json?.state === 'holds', r.text);
+// A tooth with flanks of 20°, 3 high and 0.8 wide at its end, 6 long.
+const foot = 0.4 + 3 * Math.tan(Math.PI / 9), at = [[120 - foot, 0], [120 + foot, 0], [120.4, 3], [119.6, 3]];
+const outline = JSON.parse(await t.mutate('feature_add', { feature: sketch(at.map((p, i) => ({ id: i + 1, type: 'line', start: p, end: at[(i + 1) % 4] }))), name: 'Outline' }).then(() => page.evaluate(() => JSON.stringify(window.schmishape.doc.features.at(-1).id))));
+await t.mutate('feature_add', { feature: { type: 'extrude', sketch: outline, length: 6, mode: 'new_body' }, name: 'Tooth' });
+await t.settle(300);
+const tooth = await page.evaluate(() => window.schmishape.mesh().parts.at(-1).name);
+r = await does('print_check', { body: tooth, wall: 1.2, up: 'y' });
+check('a tooth is a narrow tip and no thin wall', r.ok && r.json.narrow_tips?.count === 1 && Math.abs(r.json.narrow_tips.narrowest[0].mm - 0.8) < 2e-3 && !r.json.thin_walls && /1 narrow tip, down to 0.8 mm/.test(r.json.result), r.text);
+r = await does('check_set', { kind: 'wall', name: 'Tooth', least: 1.2, body: tooth });
+check('for which a check of the walls can\'t tell, and says why', /tell/.test(r.json?.state ?? '') && /tip only 0.8 mm wide at/.test(r.json.why), r.text);
+r = await does('check_set', { check: r.json?.check, tips_matter: false });
+check('unless tips don\'t matter', r.json?.state === 'holds' && /Narrow tips.*left out/.test(r.json.note), r.text);
+await does('check_delete', { check: r.json?.check });
+await does('print_check', { body: tooth, wall: 1.2, keep: true });
+await t.command('print');
+await page.waitForSelector('[data-testid=print-part]');
+await type('print-part', tooth);
+check('the panel says so', /Narrow tips: 1 place, down to 0.80 mm/.test(await text('print-tips') ?? '') && (await text('print-walls-fine')) !== null, await text('print-tips'));
+await page.$eval('[data-testid=print-tips] button', (e) => e.click());
+await t.settle(700);
+check('and shows it, marked', (await amber()) > 500, `${await amber()} px`);
+await t.shot('tip');
+await page.$eval('[aria-label="Close print check"]', (e) => e.click());
+await t.fit();
 await page.click('[data-testid=check-add]');
 await page.select('[data-testid=check-kind]', 'wall');
-check('the dialog asks only for the least', !!(await page.$('[data-testid=check-least]')) && !(await page.$('[data-testid=check-most]')));
+check('the dialog asks only for the least, and whether tips matter', !(await page.$eval('[data-testid=check-tips]', (e) => e.checked)) && !!(await page.$('[data-testid=check-least]')) && !(await page.$('[data-testid=check-most]')));
 await t.shot('check');
-await page.keyboard.press('Escape');
-await page.evaluate(() => window.schmishape.mutate('feature_delete', { id: window.schmishape.doc.features.at(-1).id }));
+await page.$eval('[data-testid=check-least]', (e) => { e.focus(); e.value = '1'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.click('[data-testid=check-tips]');
+await page.click('[data-testid=check-ok]');
+await t.settle(300);
+r = await page.evaluate(() => JSON.stringify(window.schmishape.doc.app?.checks));
+check('and ticking it is kept with the check', /"kind":"wall"[^}]*"tips":"any"/.test(r) || /"tips":"any"[^}]*"kind":"wall"/.test(r), r);
+await page.click('[aria-label=Undo]');
+await t.settle(300);
+for (let i = 0; i < 3; i++) await page.evaluate(() => window.schmishape.mutate('feature_delete', { id: window.schmishape.doc.features.at(-1).id }));
 await t.settle(300);
 
 console.log('In an assembly');

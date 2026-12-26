@@ -12,7 +12,7 @@ import type { MeshData } from '../engine/client';
 import type { V3 } from '../viewport/math';
 import type { PartShape } from './solid';
 import type { CheckAsk, Checked, MfAsk, Thinnest, WallAsk } from './worker';
-import { isUnder, type Wall } from './walls';
+import { isUnder, type Tip, type Wall } from './walls';
 
 /**
  * What a Part Studio's print checks go by. It's kept in the document's own app data, under `print`, with only what isn't
@@ -152,6 +152,9 @@ export function alike<W extends Wall>(places: W[]): W[][] {
 }
 /** The walls under what's allowed, and the thinnest one there is, whether or not it's under. */
 export const tooThin = <W extends Wall>(r: { places: W[] }, limit: number) => r.places.filter((w) => isUnder(w, limit));
+
+/** The tips narrower than what's allowed. */
+export const tooNarrow = <T extends Tip>(r: { tips: T[] }, limit: number) => r.tips.filter((x) => isUnder({ thickness: x.width, offBy: x.offBy }, limit));
 
 export const [printOpen, setPrintOpen] = createSignal(false);
 /** The part the panel is about: the kernel's name for it, or an instance. */

@@ -380,10 +380,17 @@ export const KINDS: Record<CheckKind, Kind> = {
         else if (one.why) one.why = one.why.replace(/^It’s [^,]*/, `${who} is ${one.now}${at}`);
         // A ray through a gap in the mesh could miss a thinner one.
         const sure: Verdict = !t.closed && one.state === 'holds' ? { ...one, state: 'unsure', why: `${p.label} isn’t drawn closed, so a thinner wall could be missed.` } : one;
+        // A tip isn't a wall, but it's as hard to print, so it's never passed over in silence.
+        const tip = sure.state === 'holds' && c.tips !== 'any' ? t.tips.filter((x) => x.width - x.offBy < least - HAIR) : [];
+        if (tip.length) {
+          const x = tip[0], more = tip.length > 1 ? `, the narrowest of ${tip.length}` : '';
+          sure.state = 'unsure';
+          sure.why = `The walls hold, but ${parts.length > 1 ? `${p.label} has` : 'there’s'} a tip only ${num(x.width)} mm wide at ${x.from.map((v) => num(Math.round(v * 10) / 10)).join(', ')}${more}. Say that tips don’t matter if that’s fine.`;
+        }
         const rank = { broken: 0, unsure: 1, holds: 2 };
         if (!v || rank[sure.state] < rank[v.state] || (sure.state === v.state && parseFloat(sure.now!) < parseFloat(v.now!))) v = sure;
       }
-      return { ...v!, note: `Only walls whose sides are within 30° of parallel count, so not the tip of a tooth with steeper flanks. A thin spot less than ${num(Math.round(span * 100) / 100)} mm across could be missed.` };
+      return { ...v!, note: `${c.tips === 'any' ? 'Narrow tips, as of teeth, are left out. ' : ''}A thin spot less than ${num(Math.round(span * 100) / 100)} mm across could be missed.` };
     },
   },
   gap: { run: gapVerdict },
