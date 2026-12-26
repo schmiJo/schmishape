@@ -1,13 +1,13 @@
 // The engine from Node, both ways it runs: in WebAssembly as in a browser, and as the desktop app's program. Both answer
 // `send(op, { message, a, b, bytes, threads })` with bytes, and `processor()` tells how many seconds of a core it has used.
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { ftruncateSync, openSync, readFileSync, readSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 export const PROGRAM = join(root, 'desktop/kernel/schmishape-kernel');
 export const ENGINE = join(root, 'src/engine/engine.wasm');
-export const OPS = { threads: 0, call: 1, mesh: 2, 'mesh-reset': 3, drawing: 4, assembly: 5, env: 6, tools: 7, 'saved-version': 8, 'saved-sources': 9, 'saved-take': 10, 'saved-offer': 11, stl: 12, crash: 13 };
+export const OPS = { call: 1, mesh: 2, 'mesh-reset': 3, drawing: 4, assembly: 5, env: 6, tools: 7, 'saved-version': 8, 'saved-sources': 9, 'saved-take': 10, 'saved-offer': 11, stl: 12, crash: 13 };
 const enc = new TextEncoder(), dec = new TextDecoder();
 export const words = (b) => dec.decode(b);
 
@@ -26,10 +26,16 @@ const meshes = (k) => async (upto = -1, draft = false, more = {}) => {
   return { positions, normals, faceIds, indices, segments, segmentIds, info: words(info) };
 };
 
-export function nativeKernel({ program = PROGRAM, threads = 1, env = {} } = {}) {
-  const child = spawn(program, [], { stdio: 'pipe', env, cwd: '/' });
+let made = 0;
+export function nativeKernel({ program = PROGRAM, threads = 1, env = {}, filed = true } = {}) {
+  const path = `/dev/shm/schmishape-test-${process.pid}-${made++}`, file = filed ? openSync(path, 'wx+', 0o600) : 'ignore';
+  if (filed) unlinkSync(path);
+  const child = spawn(program, [], { stdio: ['pipe', 'pipe', 'pipe', 'pipe', file], env, cwd: '/' });
+  const aside = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); child.stdio[3].write(b); };
+  child.stdio[3].on('error', () => {});
+  aside(threads);
   const waiting = [];
-  const k = { child, progress: [], said: '', crash: null, last: 0 };
+  const k = { child, progress: [], said: '', crash: null, last: 0, filed: 0 };
   child.stderr.setEncoding('utf8').on('data', (d) => { k.said += d; });
   child.stdin.on('error', () => {});
   let pieces = [], held = 0, need = 16;
@@ -37,9 +43,10 @@ export function nativeKernel({ program = PROGRAM, threads = 1, env = {} } = {}) 
     pieces.push(d);
     held += d.length;
     while (held >= need) {
-      const all = pieces.length > 1 ? Buffer.concat(pieces) : pieces[0], len = Number(all.readBigUInt64LE(8));
+      const all = pieces.length > 1 ? Buffer.concat(pieces) : pieces[0], whole = Number(all.readBigUInt64LE(8)), inFile = all.readUInt32LE(0) === 5, len = inFile ? 0 : whole;
       if (held < 16 + len) { pieces = [all]; need = 16 + len; return; }
-      const kind = all.readUInt32LE(0), n = all.readUInt32LE(4), body = Uint8Array.prototype.slice.call(all, 16, 16 + len);
+      const kind = all.readUInt32LE(0), n = all.readUInt32LE(4), body = inFile ? new Uint8Array(whole) : Uint8Array.prototype.slice.call(all, 16, 16 + len);
+      if (inFile) { for (let at = 0; at < whole;) at += readSync(file, body, at, whole - at, at); ftruncateSync(file); k.filed++; aside(0); }
       pieces = [all.subarray(16 + len)];
       held -= 16 + len;
       need = 16;
@@ -52,18 +59,19 @@ export function nativeKernel({ program = PROGRAM, threads = 1, env = {} } = {}) 
   let hello;
   k.ready = new Promise((done) => { hello = done; });
   k.ended = new Promise((done) => child.on('close', (code, signal) => { done(signal ?? code); for (const w of waiting.splice(0)) w.fail(new Error(k.crash ?? `ended (${signal ?? code}) ${k.said}`)); hello(null); }));
-  k.send = (op, { message, a = 0, b = 0, bytes = message === undefined ? null : enc.encode(message), threads: t = threads } = {}) => new Promise((done, fail) => {
+  k.send = (op, { message, a = 0, b = 0, bytes = message === undefined ? null : enc.encode(message) } = {}) => new Promise((done, fail) => {
     const head = Buffer.alloc(24);
-    head.writeUInt32LE(OPS[op], 0); head.writeInt32LE(a, 4); head.writeInt32LE(b, 8); head.writeUInt32LE(t, 12); head.writeBigUInt64LE(BigInt(bytes?.length ?? 0), 16);
+    head.writeUInt32LE(OPS[op], 0); head.writeInt32LE(a, 4); head.writeInt32LE(b, 8); head.writeBigUInt64LE(BigInt(bytes?.length ?? 0), 16);
     child.stdin.write(head);
     if (bytes?.length) child.stdin.write(bytes);
-    if (op === 'threads') done(); else waiting.push({ done, fail });
+    waiting.push({ done, fail });
   });
+  k.threads = aside;
   k.call = tools(k);
   k.mesh = meshes(k);
   // The fields after the name, which can have spaces in it. There are 100 ticks a second.
   k.processor = () => { const f = readFileSync(`/proc/${child.pid}/stat`, 'utf8').replace(/^.*\) /, '').split(' '); return (Number(f[11]) + Number(f[12])) / 100; };
-  k.end = () => { child.stdin.end(); return k.ended; };
+  k.end = () => { child.stdin.end(); child.stdio[3].end(); return k.ended; };
   return k;
 }
 
@@ -91,7 +99,8 @@ export async function wasmKernel() {
         case 'stl': return out(x.sx_stl());
         case 'mesh-reset': x.sx_mesh_reset(); return new Uint8Array();
         case 'mesh': {
-          const t = new Uint32Array(x.memory.buffer, x.sx_mesh(a, b) >>> 0, 14).slice();
+          // Called first, as it can grow the memory, which cuts off what was taken of it before.
+          const table = x.sx_mesh(a, b) >>> 0, t = new Uint32Array(x.memory.buffer, table, 14).slice();
           const parts = Array.from({ length: 7 }, (_, i) => new Uint8Array(x.memory.buffer, t[i * 2], t[i * 2 + 1] * (i < 6 ? 4 : 1)));
           const same = words(parts[6]).startsWith('{"ok":true,"same"');
           if (same) for (let i = 0; i < 6; i++) parts[i] = new Uint8Array();

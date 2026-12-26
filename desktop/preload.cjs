@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 const bridge = process.argv.find((a) => a.startsWith('--claude-bridge='))?.slice('--claude-bridge='.length) ?? '';
 const number = Number(process.argv.find((a) => a.startsWith('--window-number='))?.slice('--window-number='.length) ?? 0);
 
+ipcRenderer.on('kernel', (e, key) => window.postMessage({ schmishapeKernel: key }, location.origin, e.ports));
+
 contextBridge.exposeInMainWorld('schmishapeDesktop', {
   bridge,
   /** Which of the app's windows this is, whether it starts empty, and whether others were open when it did. */
@@ -24,6 +26,8 @@ contextBridge.exposeInMainWorld('schmishapeDesktop', {
   removeFolder: (id) => ipcRenderer.invoke('remove-folder', id),
   showInFolder: (id) => ipcRenderer.invoke('show-in-folder', id),
   opened: (id) => ipcRenderer.invoke('opened', id),
+  /** A port to a kernel that runs as a program. Ports can't be handed over here, so it comes as a message to the window. */
+  kernel: (key) => ipcRenderer.invoke('kernel', String(key)),
   /** Calls back with each file opened with the app, from now on and from before. */
   onOpen: (f) => {
     ipcRenderer.on('open', (_e, file) => f(file));

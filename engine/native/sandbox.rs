@@ -1,6 +1,6 @@
 //! What the program gives up before it hears from anyone. The kernel's tools can read and write files by path, and a page
 //! that was tricked, or a file that finds a mistake in the kernel, would have the person's own files with them. So the
-//! system is told to refuse this process everything but memory, threads, the clock and the pipes it has.
+//! system is told to refuse this process everything but memory, threads, the clock and what it was started with: its pipes and a nameless file in memory.
 
 /// What a process may use of the computer's memory, so that a runaway model doesn't take all of it.
 const SHARE: f64 = 0.75;
@@ -62,10 +62,10 @@ pub fn close_the_door() -> Result<(), String> {
     const CLONE3: u32 = 435;
     const TGKILL: u32 = 234;
     const CLONE_THREAD: u32 = 0x1_0000;
-    /// read, write, close, mmap, mprotect, munmap, brk, rt_sigaction, rt_sigprocmask, rt_sigreturn, writev, sched_yield, mremap,
+    /// read, write, close, mmap, mprotect, munmap, brk, rt_sigaction, rt_sigprocmask, rt_sigreturn, pwrite64, writev, sched_yield, mremap,
     /// madvise, nanosleep, getpid, exit, gettid, futex, sched_getaffinity, clock_gettime, clock_nanosleep, exit_group,
     /// set_robust_list, sigaltstack, getrandom, rseq
-    const ALLOWED: [u32; 27] = [0, 1, 3, 9, 10, 11, 12, 13, 14, 15, 20, 24, 25, 28, 35, 39, 60, 186, 202, 204, 228, 230, 231, 273, 131, 318, 334];
+    const ALLOWED: [u32; 28] = [0, 1, 3, 9, 10, 11, 12, 13, 14, 15, 18, 20, 24, 25, 28, 35, 39, 60, 186, 202, 204, 228, 230, 231, 273, 131, 318, 334];
 
     let mut steps = vec![
         Step(LOAD, 0, 0, MACHINE),

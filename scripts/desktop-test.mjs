@@ -1,16 +1,17 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --rest]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --rest | --kernel]
 import puppeteer from 'puppeteer-core';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : null;
+const only = process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--kernel') ? 'kernel' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,6 +24,9 @@ const [bin, args] = packaged ? [packaged, []] : [createRequire(import.meta.url)(
 const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer') };
 delete env.ELECTRON_RUN_AS_NODE;
 const problems = [];
+
+/** Waits for something to be so, however busy the computer is. */
+const until = async (is, most = 180_000) => { for (const t = Date.now(); Date.now() - t < most;) { if (await is()) return true; await wait(50); } return false; };
 
 async function start(...files) {
   const child = spawn(bin, [...args, ...flags, '--remote-debugging-port=0', ...files], { env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -44,7 +48,7 @@ async function start(...files) {
   return { child, page, browser, stop: async () => { const gone = new Promise((r) => child.once('exit', r)); const open = (await browser.pages()).filter((x) => x.url().startsWith('app://')); if (!packaged && open.length === 1) await open[0].evaluate(() => console.log('close this window')).catch(() => {}); else for (const p of open) await p.close().catch(() => {}); await Promise.race([gone, wait(8000).then(() => child.kill())]); await browser.disconnect().catch(() => {}); } };
 }
 /** Up once it has opened what was there: what's modelled before that would be replaced by it. */
-const up = async (page) => { await page.waitForFunction(() => window.schmishape && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length), { timeout: 40000 }); await wait(1500); };
+const up = async (page) => { await page.waitForFunction(() => window.schmishape && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length || ['assembly', 'drawing'].includes(window.schmishape.tabs.activeTab()?.kind)), { timeout: 120000 }); await wait(1500); };
 const windows = async (a) => (await a.browser.pages()).filter((p) => p.url().startsWith('app://'));
 /** The window that comes up when something is done. */
 const another = async (a, make) => {
@@ -303,9 +307,201 @@ async function theRest() {
   }
 }
 
+/** The processes that came from one, by their number, with what each is. */
+function family(from) {
+  const all = new Map();
+  for (const p of readdirSync('/proc').filter((n) => /^\d+$/.test(n))) {
+    try {
+      const [, name, rest] = /^\d+ \((.*)\) (.*)$/s.exec(readFileSync(`/proc/${p}/stat`, 'utf8'));
+      all.set(Number(p), { name, state: rest.split(' ')[0], from: Number(rest.split(' ')[1]) });
+    } catch { /* It ended meanwhile. */ }
+  }
+  const comes = (p) => p === from || (all.has(p) && comes(all.get(p).from));
+  return [...all].filter(([p]) => p !== from && comes(p)).map(([p, x]) => ({ p, ...x }));
+}
+const kernelsOf = (a) => family(a.child.pid).filter((x) => x.name.startsWith('schmishape-kern') && x.state !== 'Z').map((x) => x.p);
+const alive = (p) => { try { return !/^State:\s*Z/m.test(readFileSync(`/proc/${p}/status`, 'utf8')); } catch { return false; } };
+const used = (p) => { try { const f = readFileSync(`/proc/${p}/stat`, 'utf8').replace(/^.*\) /s, '').split(' '); return (Number(f[11]) + Number(f[12])) / 100; } catch { return 0; } };
+
+/** The native kernel: that it's what runs, that stops and crashes end only one, and that none is left over. */
+async function theKernel() {
+  const mine = [];
+  const kernels = (a) => { const k = kernelsOf(a); for (const p of k) if (!mine.includes(p)) mine.push(p); return k; };
+  const runs = (page) => page.evaluate(() => window.schmishape.engine.native);
+  const settled = (page) => page.waitForFunction(() => !window.schmishape.busy() && !document.querySelector('.spinner'), { timeout: 300000 });
+  const said = async (page) => { await keys(page, ','); const t = await page.$eval('[data-testid=setting-kernel]', (e) => e.textContent); await page.keyboard.press('Escape'); await wait(200); return t; };
+  /** Starts something that takes a good while, and waits until the kernel is at it. */
+  const long = async (a, page = a.page, n = 3000) => {
+    const before = new Map(kernels(a).map((p) => [p, used(p)]));
+    await page.evaluate((n) => {
+      const holes = Array.from({ length: n }, (_, i) => ({ outer: { type: 'circle', cx: 10 + (i % 60) * 20, cy: 10 + Math.floor(i / 60) * 20, r: 4 } }));
+      window.long = window.schmishape.engine.call('document_open', { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 5, parameters: [], features: [
+        { type: 'sketch', regions: [{ outer: { type: 'rect', w: 1200, h: 1000 } }] }, { type: 'extrude', sketch: 1, length: 10 }, { type: 'sketch', regions: holes }, { type: 'extrude', sketch: 3, length: 12, start: -1, mode: 'remove' },
+      ].map((f, i) => ({ id: i + 1, name: `F${i + 1}`, ...f })) }) }).then(() => window.schmishape.engine.mesh(null)).then(() => 'done', (e) => e.message);
+    }, n);
+    let at;
+    await until(() => (at = kernels(a).find((p) => used(p) - (before.get(p) ?? 0) > 0.3)));
+    return at;
+  };
+  const back = async (page, volume) => { await settled(page); return until(async () => near((await state(page)).volume, volume), 60000); };
+
+  console.log('the native kernel');
+  rmSync(join(dir, 'profile'), { recursive: true, force: true });
+  let a = await start();
+  check('is what the app runs', await runs(a.page) && kernels(a).length >= 1, `${kernels(a).length} running`);
+  check('which the settings say', (await said(a.page)) === 'Native kernel', await said(a.page));
+  await box(a.page, 10);
+  check('it builds', near((await state(a.page)).volume, 1000));
+  check('it can’t be told which program to run', await a.page.evaluate(async () => {
+    const port = await new Promise((done) => { const h = (e) => { if (e.data?.schmishapeKernel === '/bin/true') { removeEventListener('message', h); done(e.ports[0]); } }; addEventListener('message', h); window.schmishapeDesktop.kernel('/bin/true'); });
+    const first = await new Promise((done) => { port.onmessage = (e) => done(e.data); port.postMessage({ build: 'another', path: '/bin/true', programs: ['/bin/true'] }); });
+    return /another version/.test(first.unavailable ?? '');
+  }));
+
+  let at = await long(a);
+  await a.page.evaluate(() => window.schmishape.stopEngine());
+  check('a stop in the middle of a rebuild ends it at once', (await a.page.evaluate(() => window.long)) === 'Stopped' && await until(() => !alive(at), 5000));
+  check('and the model is back, in a new one', await back(a.page, 1000) && await runs(a.page) && !kernels(a).includes(at));
+  at = await long(a);
+  process.kill(at, 'SIGABRT');
+  check('one that crashes says so', /ended by itself \(SIGABRT\)/.test(await a.page.evaluate(() => window.long)), await a.page.evaluate(() => window.long));
+  check('and the model is back', await back(a.page, 1000) && await runs(a.page));
+  const [idle] = kernels(a);
+  process.kill(idle, 'SIGKILL');
+  check('one that ends with nothing to do is replaced too', await until(() => !alive(idle) && kernels(a).length > 0) && await back(a.page, 1000));
+  await box(a.page, 12);
+  check('and what’s done next works', near((await state(a.page)).volume, 1728) || near((await state(a.page)).volume, 2728), String((await state(a.page)).volume));
+  const whole = (await state(a.page)).volume;
+  const host = family(a.child.pid).find((x) => { try { return /node\.mojom\.NodeService/.test(readFileSync(`/proc/${x.p}/cmdline`, 'utf8')); } catch { return false; } });
+  const had = kernels(a);
+  process.kill(host.p, 'SIGKILL');
+  check('when what runs them ends, they end, and new ones come', await until(() => had.every((p) => !alive(p))) && await until(() => kernels(a).length > 0) && await back(a.page, whole) && await runs(a.page));
+
+  console.log('its cores');
+  /** The most threads any kernel had at once while it worked, but for the one that only listens. */
+  const most = async (n) => {
+    await keys(a.page, ',');
+    await a.page.select('[data-testid=setting-cores]', n);
+    await a.page.keyboard.press('Escape');
+    // Another number of holes each time, or what's built already is taken again.
+    const at = await long(a, a.page, 900 + 60 * Number(n));
+    let seen = 0, on = true;
+    const done = a.page.evaluate(() => window.long).finally(() => { on = false; });
+    while (on) { try { seen = Math.max(seen, readdirSync(`/proc/${at}/task`).length - 1); } catch { /* It ended. */ } await wait(1); }
+    await done;
+    return seen;
+  };
+  const one = await most('1'), four = await most('4');
+  check('are as many as the settings say', one === 1 && four > 1 && four <= 4, `${one} and ${four}`);
+  await a.page.evaluate(() => localStorage.removeItem('schmishape.cores'));
+  await a.page.evaluate(() => window.schmishape.stopEngine());
+  await back(a.page, whole);
+  await until(() => kernels(a).length > 0);
+
+  console.log('windows');
+  const first = kernels(a);
+  if (!packaged) writeFileSync(env.SCHMISHAPE_TEST_ANSWER, 'Close without saving');
+  const two = await another(a, () => pass());
+  const second = kernels(a).filter((p) => !first.includes(p));
+  await box(two, 7);
+  check('each has kernels of its own', second.length > 0 && near((await state(two)).volume, 343) && near((await state(a.page)).volume, whole), `${first.length} and ${second.length}`);
+  const during = await long(a, two);
+  if (packaged) await two.close(); else await close(two);
+  check('closing one in the middle of something ends its own only', await until(() => !alive(during) && second.every((p) => !alive(p))) && first.every(alive));
+  await a.page.reload();
+  await up(a.page);
+  check('loading the page again leaves none behind', await until(() => first.every((p) => !alive(p))) && near((await state(a.page)).volume, whole));
+  at = await long(a);
+  const all = kernels(a);
+  a.child.kill('SIGKILL');
+  check('when the app is killed they all end', await until(() => all.every((p) => !alive(p))), `${all.length}`);
+  await a.browser.disconnect().catch(() => {});
+
+  if (!packaged) {
+    console.log('without a native kernel');
+    const fake = (name, text) => { const p = join(dir, name); writeFileSync(p, text); chmodSync(p, 0o755); return p; };
+    const hello = 'printf "\\001\\000\\000\\000\\000\\000\\000\\000\\005\\000\\000\\000\\000\\000\\000\\000other"';
+    for (const [what, program, words] of [
+      ['one that isn’t there', join(dir, 'nothing'), 'it isn’t in this package'],
+      ['one that’s from another version', fake('other', `#!/bin/sh\n${hello}\nexec /bin/cat >/dev/null\n`), 'it’s from another version than the app'],
+      ['one that doesn’t start', fake('broken', 'not a program'), 'it doesn’t start on this computer'],
+      ['one that ends at once', fake('ends', '#!/bin/sh\nexit 1\n'), 'it doesn’t start on this computer'],
+    ]) {
+      env.SCHMISHAPE_KERNEL = program;
+      a = await start();
+      const had = (await state(a.page)).volume;
+      await box(a.page, 9);
+      const is = !(await runs(a.page)) && near((await state(a.page)).volume, had + 729), text = await said(a.page), n = (await state(a.page)).toasts.length;
+      check(`with ${what} the model is built in WebAssembly, and the settings say why`, is && text.endsWith(words) && n === 0, text);
+      await a.stop();
+    }
+    delete env.SCHMISHAPE_KERNEL;
+
+    console.log('a document from one to the other');
+    // Or others, as a list with colons between them. They're only copied.
+    for (const file of (process.env.SCHMISHAPE_TEST_DOCUMENTS ?? join(root, 'examples/robot-arm.schmishape')).split(':')) {
+      const at = join(dir, `both-${basename(file)}`), saw = [];
+      writeFileSync(at, readFileSync(file));
+      for (const native of [true, false, true]) {
+        if (native) delete env.SCHMISHAPE_KERNEL; else env.SCHMISHAPE_KERNEL = '/nothing';
+        a = await start(at);
+        const p = (await windows(a)).at(-1);
+        // It loads the page again to open it.
+        const there = () => until(() => p.evaluate(() => window.schmishape?.tabs.tabs().length > 1).catch(() => false));
+        await there(); await wait(2000); await there();
+        for (const id of await p.evaluate(() => window.schmishape.tabs.tabs().filter((t) => t.kind).map((t) => t.id))) {
+          await p.evaluate((id) => window.schmishape.tabs.activateTab(id), id);
+          await settled(p);
+          await wait(500);
+          await p.waitForFunction(() => !window.schmishape.assembly.reading() && !window.schmishape.drawing.drawingBusy(), { timeout: 300000 });
+          await wait(500);
+          await settled(p);
+        }
+        saw.push({ native, was: await runs(p), changed: await p.evaluate(() => window.schmishape.unsaved()), entries: await p.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((k) => /^schmishape\.(document|assembly|drawing|variables)/.test(k)).map((k) => [k, localStorage.getItem(k)]))) });
+        await keys(p, 's', true);
+        await a.stop();
+      }
+      const differ = Object.keys(saw[0].entries).filter((k) => saw.some((x) => x.entries[k] !== saw[0].entries[k]));
+      check(`${basename(file)} isn’t counted as changed, native, in WebAssembly, and native again, with every tab looked at`, saw.every((x) => !x.changed && x.was === x.native), `${saw.map((x) => `${x.was ? 'native' : 'WebAssembly'}: ${x.changed ? 'changed' : 'not'}`).join(', ')}${differ.length ? `; texts that differ: ${differ}` : ', the same texts'}`);
+      if (differ.length && process.env.SCHMISHAPE_TEST_SHOTS) writeFileSync(join(process.env.SCHMISHAPE_TEST_SHOTS, `${basename(file)}.json`), JSON.stringify(saw));
+    }
+    delete env.SCHMISHAPE_KERNEL;
+  } else {
+    console.log('updates');
+    await new Promise((r) => spawn(process.execPath, [join(root, 'scripts/desktop-update.mjs')], { env, stdio: 'ignore' }).once('exit', r));
+    const later = realpathSync(join(dir, 'data/schmishape/current')), program = join(later, 'kernel/schmishape-kernel');
+    const from = (p) => { try { return realpathSync(`/proc/${p}/exe`); } catch { return ''; } };
+    a = await start();
+    check('the package’s own is used as long as it fits', await runs(a.page) && kernels(a).length > 0 && kernels(a).every((p) => !from(p).startsWith(join(dir, 'data'))));
+    await a.stop();
+    // As after a change of the kernel: the page and the program that came with it are of another build.
+    const was = readFileSync(program), js = readdirSync(join(later, 'dist/assets')).map((f) => join(later, 'dist/assets', f)).filter((f) => f.endsWith('.js'));
+    const old = spawnSync(program, ['--build'], { encoding: 'utf8' }).stdout.trim(), other = old.replace(/^./, (c) => (c === '0' ? '1' : '0'));
+    for (const f of js) { const t = readFileSync(f, 'utf8'); if (t.includes(old)) writeFileSync(f, t.replaceAll(old, other)); }
+    const changed = Buffer.from(was), spot = changed.indexOf(old);
+    changed.write(other, spot);
+    const put = (bytes, mode = 0o755) => { rmSync(program, { force: true }); writeFileSync(program, bytes); chmodSync(program, mode); };
+    const made = join(later, 'build.json'), told = JSON.parse(readFileSync(made, 'utf8'));
+    put(changed);
+    a = await start();
+    check('one that’s not as the update left it isn’t', !(await runs(a.page)) && (await said(a.page)).endsWith('it’s from another version than the app'));
+    await a.stop();
+    writeFileSync(made, JSON.stringify({ ...told, kernel: createHash('sha256').update(changed).digest('hex') }));
+    a = await start();
+    check('the update’s is when the kernel has changed', await runs(a.page) && kernels(a).every((p) => from(p) === program));
+    await a.stop();
+    put(changed, 0o775);
+    a = await start();
+    check('but not if others could write it', !(await runs(a.page)));
+    await a.stop();
+  }
+  check('nothing is left running', await until(() => mine.every((p) => !alive(p)), 20000), `${mine.length} were started`);
+}
+
 try {
-  if (only !== 'rest' && !packaged) await manyWindows();
-  if (only !== 'windows') await theRest();
+  if ((!only || only === 'windows') && !packaged) await manyWindows();
+  if (!only || only === 'rest') await theRest();
+  if (!only || only === 'kernel') await theKernel();
 } catch (e) {
   check('it ran to the end', false, e.message);
 }

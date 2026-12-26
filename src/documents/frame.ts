@@ -1,4 +1,5 @@
 import { kernelModule, type MeshData } from '../engine/client';
+import { nativePort } from '../engine/place';
 import type { V3 } from '../viewport/math';
 
 /** A part in a tab: how often it's there, and its size in its own Part Studio's directions. */
@@ -8,7 +9,7 @@ export type Shown =
   | { kind: 'model'; mesh: MeshData; colors: [number, V3][]; parts: ShownPart[]; notes: string[]; /** How large all of it is, `about` if a part is turned so that only its mesh tells. */ size: V3 | null; about: boolean }
   | { kind: 'sheet'; svg: string; width: number; height: number; scale: string };
 
-export interface Start { entries: Record<string, string>; blobs: Record<string, string>; kernel: WebAssembly.Module }
+export interface Start { entries: Record<string, string>; blobs: Record<string, string>; /** Null when it runs in a program of the desktop app. */ kernel: WebAssembly.Module | null }
 export interface Ask { id: number; tab: string }
 export type Answer = { id: number; said: string } | { id: number; shown: Shown } | { id: number; error: string };
 
@@ -42,7 +43,7 @@ export class Apart {
     };
     const failed = (e: Error) => this.end(e);
     frame.addEventListener('load', () => {
-      kernelModule().then((kernel) => { if (!this.gone) frame.contentWindow!.postMessage({ entries, blobs, kernel } satisfies Start, location.origin, [channel.port2]); }).catch(failed);
+      (nativePort() ? Promise.resolve(null) : kernelModule()).then((kernel) => { if (!this.gone) frame.contentWindow!.postMessage({ entries, blobs, kernel } satisfies Start, location.origin, [channel.port2]); }).catch(failed);
     }, { once: true });
     frame.src = new URL('apart.html', document.baseURI).href;
     document.body.append(frame);

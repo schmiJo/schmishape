@@ -36,7 +36,7 @@ async function build([which, threads], file) {
   }
   await k.end();
 }
-if (side) { await build(side.split(':'), args[0]); process.exit(); }
+if (side) { await build(side.split(':'), args[0]); await new Promise((done) => process.stdout.write('', done)); process.exit(); }
 
 const run = (which, file) => new Promise((done, fail) => {
   const c = spawn(process.execPath, ['--max-old-space-size=8000', fileURLToPath(import.meta.url), '--side', which, file], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -45,6 +45,7 @@ const run = (which, file) => new Promise((done, fail) => {
   c.on('close', (code) => (code === 0 ? done(said.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))) : fail(new Error(`${which} ended with ${code}`))));
 });
 
+const clean = (v) => (typeof v === 'string' ? json(v.slice(Math.max(0, v.search(/[[{]/)))) : v);
 const json = (t) => { try { return JSON.parse(t); } catch { return t; } };
 /** Every place two answers differ in: numbers by how much, in proportion, and anything else as it is. */
 function differences(a, b, at = '', out = { numbers: 0, most: 0, where: '', other: [] }) {
@@ -53,6 +54,26 @@ function differences(a, b, at = '', out = { numbers: 0, most: 0, where: '', othe
   } else if (a && b && typeof a === 'object' && typeof b === 'object') {
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) differences(a[key], b[key], `${at}/${key}`, out);
   } else if (a !== b) out.other.push(`${at}: ${JSON.stringify(a)?.slice(0, 120)} and ${JSON.stringify(b)?.slice(0, 120)}`);
+  return out;
+}
+/**
+ * Faces or edges, put beside each other by their names, as the lists can be in another order. An edge's pieces share a
+ * name, and each goes with the nearest. Gives the names only one side has, and how far apart in mm the same ones are.
+ */
+function named(a, b) {
+  const list = (v) => (Array.isArray(v) ? v : v?.faces ?? v?.edges ?? []), name = (x) => (x.key ?? `${x.name} ${JSON.stringify(x.select && { ...x.select, between: [...(x.select.between ?? [])].sort() })}`);
+  const spot = (x) => [x.center, x.midpoint, x.start, x.end].filter(Array.isArray).flat(), [p, q] = [list(a), list(b)], left = new Map();
+  for (const y of q) left.set(name(y), [...(left.get(name(y)) ?? []), y]);
+  const out = { gone: [], order: p.length === q.length && p.every((x, i) => name(x) === name(q[i])), off: 0, where: '', size: 0 };
+  for (const x of p) {
+    const there = left.get(name(x)) ?? [], far = (y) => Math.max(0, ...spot(x).map((v, i) => Math.abs(v - spot(y)[i])));
+    if (!there.length) { out.gone.push(name(x)); continue; }
+    const y = there.reduce((m, z) => (far(z) < far(m) ? z : m));
+    there.splice(there.indexOf(y), 1);
+    if (far(y) > out.off) { out.off = far(y); out.where = `${name(x)} at ${JSON.stringify(spot(x))} and ${JSON.stringify(spot(y))}`; }
+    for (const k of ['area', 'length']) if (typeof x[k] === 'number') out.size = Math.max(out.size, Math.abs(x[k] - y[k]) / Math.max(1, x[k]));
+  }
+  for (const [n, rest] of left) rest.forEach(() => out.gone.push(n));
   return out;
 }
 const s = (n) => `${n.toFixed(2)} s`, load = () => loadavg()[0].toFixed(0);
@@ -66,13 +87,18 @@ for (const file of args) {
   all.forEach((r, i) => console.log(`  ${sides[i].padEnd(9)} ${s(sum(r, 'cpu')).padStart(9)} of processor, ${s(sum(r, 'ms') / 1000).padStart(9)} by the clock`));
   all.slice(1).forEach((r, i) => r.forEach((x, j) => {
     const w = all[0][j], said = [];
-    for (const what of ['failed', 'opened', 'mesh', 'bodies_list', 'faces_list', 'edges_list', 'features_list', 'document_show']) {
-      const clean = (v) => (typeof v === 'string' ? json(v.slice(Math.max(0, v.search(/[[{]/)))) : v);
+    for (const what of ['failed', 'opened', 'mesh', 'bodies_list', 'features_list', 'document_show']) {
       const d = differences(clean(w[what]), clean(x[what]));
       if (d.other.length) { bad++; said.push(`${what}: ${d.other.length} differ, such as ${d.other[0]}`); }
       if (d.numbers) said.push(`${what}: ${d.numbers} numbers differ, by ${d.most.toExponential(1)} at most, ${d.where}`);
     }
-    console.log(`  ${x.name}, ${sides[i + 1]}: ${said.length ? '' : 'the same to the last digit'}  [${s(w.cpu)} and ${s(x.cpu)} of processor]`);
+    for (const what of ['faces', 'edges']) {
+      const n = named(clean(w[`${what}_list`]), clean(x[`${what}_list`]));
+      if (n.gone.length) { bad++; said.push(`${what}: ${n.gone.length} names only one side has, such as ${n.gone[0]}`); }
+      if (!n.order) said.push(`${what}: the same names, listed in another order`);
+      if (n.off > 1e-6 || n.size > 1e-9) said.push(`${what}: up to ${n.off.toExponential(1)} mm apart, and ${n.size.toExponential(1)} in size: ${n.where.slice(0, 200)}`);
+    }
+    console.log(`  ${x.name}, ${sides[i + 1]}: ${said.length ? '' : 'the same, places to a millionth of a mm'}  [${s(w.cpu)} and ${s(x.cpu)} of processor]`);
     for (const t of said) console.log(`      ${t}`);
   }));
 }

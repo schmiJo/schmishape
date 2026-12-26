@@ -19,6 +19,8 @@ interface Desktop {
   setDocument: (id: string) => Promise<void>;
   /** Light, dark or as the computer is, for the window. A package from before this hasn't got it. */
   theme?: (theme: 'auto' | 'light' | 'dark') => Promise<void>;
+  /** Has a port to a native kernel sent to the page, as a message with this key. A package from before 2026-12-26 hasn't got it. */
+  kernel?: (key: string) => Promise<void>;
   onOpen: (f: (file: Given) => void) => Promise<void>;
   // The list of documents. A package from before 2026-12-26 hasn't got these.
   /** The documents used with the app, and those in the folders added to it, which can be read by their ids. */

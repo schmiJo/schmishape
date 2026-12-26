@@ -2,7 +2,10 @@ import type { PlacedView } from '../drawing/place';
 import type { V3 } from '../viewport/math';
 import { blobHashes, blobsFor, wholeHashes } from './blobs';
 import { dropBuilt, findBuilt, keepBuilt } from './built';
+import { coresToTell, onCores } from './cores';
 import wasmUrl from './engine.wasm?url';
+import { NativeKernel, type Kernel } from './native';
+import { ENGINE_BUILD, giveUpNative, nativePort, type Reply } from './place';
 
 /** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. The frame of src/documents/apart.ts is given the page's. */
 let compiled: Promise<WebAssembly.Module> | null = (globalThis as any).schmishapeKernel ?? null;
@@ -81,7 +84,7 @@ const trying = new Set<string>();
 let keepingFailed = false;
 
 export class Engine {
-  private worker!: Worker;
+  private worker!: Kernel;
   private next = 1;
   private pending = new Map<number, Pending>();
   ready!: Promise<void>;
@@ -110,37 +113,60 @@ export class Engine {
     this.toKeep = false;
     this.savedVersion = null;
     clearTimeout(this.keepTimer);
-    const worker = (this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }));
-    kernelModule().then(
-      (module) => worker.postMessage({ module }),
-      (e) => worker.postMessage({ moduleFailed: String(e) }),
-    );
-    this.ready = new Promise((resolve, reject) => {
-      this.worker.onmessage = (e) => {
-        const m = e.data;
-        if (m.ready) return resolve();
-        if (m.failed) return reject(new Error(m.failed));
-        if (m.progress) {
-          try {
-            this.onProgress?.(JSON.parse(m.progress));
-          } catch {
-            // A progress message is only for show.
-          }
-          return;
-        }
-        const p = this.pending.get(m.id);
-        if (!p) return;
-        this.pending.delete(m.id);
-        if (this.pending.size === 0) this.onBusyChange?.(false);
-        if (m.ok) p.resolve(m.result);
-        else {
-          this.onCrash?.(m.crash);
-          p.reject(new EngineCrash(m.crash));
-        }
-      };
-      this.worker.onerror = (e) => reject(new Error(e.message));
-    });
+    this.ready = new Promise((resolve, reject) => this.begin(resolve, reject));
   }
+
+  /** Starts a kernel: the desktop app's own, or the one in WebAssembly where there's none. */
+  private begin(resolve: () => void, reject: (e: Error) => void) {
+    const ask = nativePort();
+    let up = false;
+    this.native = !!ask;
+    const worker: Kernel = (this.worker = ask ? new NativeKernel(ask, ENGINE_BUILD, coresToTell()) : (new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }) as Kernel));
+    const without = (why: string) => {
+      if (this.worker !== worker || this.gone) return;
+      giveUpNative(why);
+      worker.terminate();
+      this.begin(resolve, reject);
+    };
+    if (!ask) {
+      kernelModule().then(
+        (module) => worker.postMessage({ module }),
+        (e) => worker.postMessage({ moduleFailed: String(e) }),
+      );
+    }
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if ('ready' in m) {
+        up = true;
+        return resolve();
+      }
+      if ('failed' in m) return reject(new Error(m.failed));
+      if ('unavailable' in m) return without(m.unavailable);
+      if ('lost' in m) return up ? this.restart(m.lost) : without(m.lost);
+      if ('progress' in m) {
+        try {
+          this.onProgress?.(JSON.parse(m.progress));
+        } catch {
+          // A progress message is only for show.
+        }
+        return;
+      }
+      const p = this.pending.get(m.id);
+      if (!p) return;
+      this.pending.delete(m.id);
+      if (this.pending.size === 0) this.onBusyChange?.(false);
+      if (m.ok) p.resolve(m.result);
+      else {
+        this.onCrash?.(m.crash);
+        p.reject(new EngineCrash(m.crash));
+      }
+    };
+    worker.onerror = (e) => reject(new Error(e.message));
+  }
+
+  /** Whether the kernel is a program of the desktop app. */
+  native = false;
+  private gone = false;
 
   private send<T>(op: string, extra: object = {}, transfer: Transferable[] = []): Promise<T> {
     return this.ready.then(
@@ -149,7 +175,7 @@ export class Engine {
           const id = this.next++;
           if (this.pending.size === 0) this.onBusyChange?.(true);
           this.pending.set(id, { resolve, reject });
-          this.worker.postMessage({ id, op, ...extra }, transfer);
+          this.worker.postMessage({ id, op, cores: coresToTell(), ...extra }, transfer);
         }),
     );
   }
@@ -311,6 +337,7 @@ export class Engine {
   /** Ends the instance for good, as an engine no tab needs any more. */
   dispose() {
     clearTimeout(this.keepTimer);
+    this.gone = true;
     this.worker.terminate();
     const stopped = [...this.pending.values()];
     this.pending.clear();
@@ -319,13 +346,22 @@ export class Engine {
 
   /** Stops whatever is running by replacing the worker. The caller has to restore the document. */
   stop() {
+    this.restart('Stopped');
+  }
+
+  private restart(why: string) {
     this.worker.terminate();
     const stopped = [...this.pending.values()];
     this.pending.clear();
     this.onBusyChange?.(false);
     this.spawn();
-    this.onCrash?.('Stopped');
-    for (const p of stopped) p.reject(new EngineCrash('Stopped'));
+    this.onCrash?.(why);
+    for (const p of stopped) p.reject(new EngineCrash(why));
+  }
+
+  /** Says how many cores may be used now, for what's running already. */
+  tellCores() {
+    if (this.native) this.worker.postMessage({ op: 'cores', cores: coresToTell() });
   }
 }
 
@@ -338,6 +374,8 @@ const BIG_OPEN = 20e6;
  * and drawings share one of their own, so visiting them doesn't empty a Part Studio's.
  */
 export let engine = new Engine();
+// It counts for all native kernels, so telling one is enough. Each hears it with the next thing it's asked, too.
+onCores(() => engine.tellCores());
 let engineKey: string | null = null;
 /** Engines by tab, the one used longest ago first, with what each one's document was as it was left. */
 const pool = new Map<string, { engine: Engine; text: string | null }>();

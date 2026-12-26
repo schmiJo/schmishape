@@ -1,7 +1,7 @@
 # schmishape
 
 A parametric CAD app that runs in the browser, built on the [CoreShape](../core_shape) kernel. The
-kernel runs locally as WebAssembly, so modelling needs no server and works offline.
+kernel runs locally as WebAssembly, or natively in the desktop app, so modelling needs no server and works offline.
 
 ```sh
 pnpm install
@@ -39,6 +39,32 @@ after a restart too. "Save the whole document as another file" in the menu asks 
 `pnpm desktop:update` puts a new build in `~/.local/share/schmishape`, where the installed app looks for one newer than its
 own each time it starts. It says so when the window's own code (`desktop/`) has changed, which only the package can bring;
 `desktop/shell.mjs` has the number to raise then. `schmishape --packaged` starts what the package holds.
+
+### Its kernel
+
+In the app the kernel is a program of its own (`engine/native/`), built from the same code as the browser's: quicker, with
+as many cores as the settings give it, and not held to 4 GB. `node scripts/build-engine.mjs --native` builds it into
+`desktop/kernel/`, and the `desktop` commands above do that too. It needs Linux on x86-64 with glibc 2.35 or newer, as
+Ubuntu 22.04 has.
+
+- **One for each engine.** Each engine in a page has a program to itself, so a crash or a stop ends only that. They're run by
+  a process beside the app's own (`desktop/kernels.mjs`), so that large meshes hold up no window, and a page reaches it by a
+  message port. A program ends when its input does, which is when the page, the window or the app ends, however that happens.
+- **What it may do.** The page can only ask for a kernel, not say which program that is. Before a program reads anything, it
+  has the system refuse it files, network and other programs for good (seccomp), as the kernel's own tools can read and
+  write files by path. It may use three quarters of the memory, and is the first to go when the computer runs out.
+- **Cores.** Settings, Processor, is for all kernels in all windows together: those at work share them out. Automatic is half
+  of what the computer has. They run at a little lower priority than other programs.
+- **Which one runs.** A program has the SHA-256 of the `engine.wasm` it was built along with, and is only used by a page
+  with that same one. If there's none that fits, or it doesn't start, the app uses WebAssembly, and the settings say so and why.
+- **Updates.** `pnpm desktop:update` brings the program along with the page. The package's own, in a folder only the
+  administrator can write, is used whenever it fits. The update's is only used if it, and every folder it's in, belongs to you
+  or the administrator and can't be written by others, and it's as the update left it. Whoever can write there as you can
+  also start any program as you, so it's no way in that wasn't there: `claude-bridge.mjs` is run from the same folder.
+- **The same results?** The two have different sines and roundings, so numbers can differ in the last digits, and faces and
+  edges can be listed in another order. `node scripts/kernel-compare.mjs [--cores 1,6] <files>` builds documents both ways
+  and tells every difference and how long each took. Imports kept built are for one kind only, and never mixed.
+- **Tests.** `node scripts/test-kernel.mjs` tests the program alone, and `node scripts/desktop-test.mjs --kernel` in the app.
 
 It keeps its own documents, apart from the browser's. To bring one over, save the whole document to a file in the
 browser and open that in the app. Claude Code connects to it as it does to the browser.
@@ -184,7 +210,7 @@ switch is on. `SCHMISHAPE_PORT` changes the bridge's port, and `schmishape.claud
 ```
 Sidebar, sketcher, viewport ─┐
 Claude Code, by the bridge  ─┼─► CoreShape's MCP tool layer ─► kernel
-(next) built-in AI panel    ─┘   compiled to WebAssembly, in a Web Worker
+(next) built-in AI panel    ─┘   in WebAssembly in a Web Worker, or natively in the desktop app
 ```
 
 The UI models only through the same tools an AI uses, so anything you can do, an AI can do too, and its
@@ -193,7 +219,7 @@ work lands in the same history. `window.schmishape.engine.call(tool, args)` is t
 | Path | Contents |
 |---|---|
 | `engine/` | The Rust glue: the tool layer, plus what a screen needs and a tool shouldn't return as JSON, which is display meshes, with each body's faces and edges, STL bytes and parameter values. It meshes the kernel's own rebuild, so nothing is built twice |
-| `src/engine/` | The worker and its client, one engine per recent Part Studio, each started from the kernel compiled once. Restores the document if the kernel crashes or is stopped. `bench.ts` has a few more engines for trying other values, and gives each Part Studio the one that had it last, so that only what changed is rebuilt |
+| `src/engine/` | The worker and its client (`native.ts` speaks to the desktop app's kernel instead, and `place.ts` says which it is), one engine per recent Part Studio, each started from the kernel compiled once. Restores the document if the kernel crashes or is stopped. `bench.ts` has a few more engines for trying other values, and gives each Part Studio the one that had it last, so that only what changed is rebuilt |
 | `src/store/doc.ts` | The document as the UI sees it: every change, undo, rollback and autosave |
 | `src/store/variables.ts` | Shared variables. The kernel only knows a document's own parameters, so each Part Studio's has a copy of the shared ones it uses, and only those: a parameter with the value as a number, named under `shared` in its `app` data. `doc.ts` puts a copy in before a change that uses it and takes it out when nothing does. A changed variable changes the texts of the Part Studios that use it at once, and their models are built when they're next needed, in the engine kept for them if there is one |
 | `src/store/folders.ts` | Folders of variables, as plain data: names and folders in the order they show. The kernel's own order isn't touched. A Part Studio's are under `variable_folders` in its `app` data, the shared ones in a key of their own, and neither is there without folders. `varfolders.ts` changes them |
@@ -211,7 +237,7 @@ work lands in the same history. `window.schmishape.engine.call(tool, args)` is t
 | `src/sketch/` | The sketch session, its tools and snapping, the overlay that draws it, and each sketch's regions |
 | `src/viewport/` | Camera and the hand-written WebGL2 renderer, with GPU picking |
 | `src/ui/DialogFrame.tsx` | The movable, resizable window around every dialog |
-| `desktop/` | The desktop app: its window, and the files the page may read and write. `src/desktop.ts` is the page's side |
+| `desktop/` | The desktop app: its windows, the files the page may read and write, and `kernels.mjs`, which runs the native kernels. `src/desktop.ts` is the page's side |
 | `src/ui/` | The interface. `src/commands.ts` is the list behind the toolbar, palette and shortcuts. `theme.ts` says whether it's light or dark, and tells what paints on a canvas |
 
 ## Design
