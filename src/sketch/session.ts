@@ -669,6 +669,10 @@ export class SketchSession {
       return hit;
     }
 
+    // An edge of a part, as its corners: what's drawn there stays on it, wherever the part goes.
+    const side = corner && isPartEdge(corner) ? this.onPartEdge(corner, raw) : null;
+    if (side && away(side) < EDGE_HIT + 2) return { p: side, edge: corner! };
+
     const step = this.step();
     const round = (v: number) => Math.round(v / step) * step;
     if (from) {
@@ -727,6 +731,20 @@ export class SketchSession {
       if (Math.abs(raw[1] - o.p[1]) < dy) { dy = Math.abs(raw[1] - o.p[1]); snap.p[1] = o.p[1]; snap.alignY = o.ref; }
     }
     return snap;
+  }
+
+  /** The point on a part's edge closest to one in the sketch, seen square to the sketch. None on an edge that only goes into it. */
+  private onPartEdge(ref: string, to: V2): V2 | null {
+    const pts = (this.part?.edges[partIndex(ref)]?.pts ?? []).map((p) => toLocal(this.plane, p));
+    let best: V2 | null = null;
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]], u: V2 = [b[0] - a[0], b[1] - a[1]], n = u[0] * u[0] + u[1] * u[1];
+      if (n < 1e-12) continue;
+      const t = Math.max(0, Math.min(1, ((to[0] - a[0]) * u[0] + (to[1] - a[1]) * u[1]) / n));
+      const p: V2 = [a[0] + u[0] * t, a[1] + u[1] * t];
+      if (!best || dist2(p, to) < dist2(best, to)) best = p;
+    }
+    return best;
   }
 
   /** Lines and arcs that end at a point. */
@@ -929,7 +947,9 @@ export class SketchSession {
       const e = edge ? this.entity(Number(edge)) : undefined;
       if ((e?.type !== 'circle' && e?.type !== 'arc') || out.some((c) => c.b === edge)) continue;
       const slant = Math.abs(u[0] * (p[0] - e.center![0]) + u[1] * (p[1] - e.center![1])) / e.radius!;
-      if (slant < Math.sin((3 * Math.PI) / 180)) out.push({ type: 'tangent', a: `${line.id}`, b: edge });
+      // Either next to no angle, or a gap no wider than the lines are drawn.
+      const gap = e.radius! * (1 - Math.sqrt(Math.max(0, 1 - slant * slant)));
+      if (slant < Math.sin((3 * Math.PI) / 180) || gap < this.camera.worldPerPixel * 1.5) out.push({ type: 'tangent', a: `${line.id}`, b: edge });
     }
     return out;
   }

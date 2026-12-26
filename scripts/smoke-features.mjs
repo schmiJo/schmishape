@@ -451,6 +451,29 @@ console.log('A part’s corners and edges while sketching');
   const edge = await hoverAt(20, 0, 10);
   check('hovering an edge of the block finds it', /^pe\d+$/.test(edge ?? ''), `${edge}`);
   check('a corner hidden behind the block can’t be picked', !/^p/.test((await hoverAt(0, 30, 0)) ?? ''), `${await hoverAt(0, 30, 0)}`);
+  // Drawing: a line from near one of the block's edges to near another starts and ends on them.
+  await page.keyboard.press('l');
+  const beside = async (x, y, dx, dy) => { const [a, b] = await toScreen(x, y, 10); await page.mouse.move(a + dx - 1, b + dy); await page.mouse.move(a + dx, b + dy); await wait(150); return { at: [a + dx, b + dy], snap: await page.evaluate(() => { const n = window.schmishape.session().snap; return n && JSON.parse(JSON.stringify(n)); }) }; };
+  const off = [];
+  for (const d of [0, 3, 5, 7]) off.push((await beside(13, 0, 0, -d)).snap?.edge ?? '-');
+  check('a line’s start is drawn to a part’s edge from 5 px away', off.slice(0, 3).every((k) => /^pe/.test(k)), off.join());
+  const low = await beside(13, 0, 0, -4);
+  await shot('sketch-part-edge-snap');
+  await page.mouse.click(...low.at);
+  await wait(300);
+  const high = await beside(22, 30, 0, 4);
+  check('and its end to another', /^pe/.test(high.snap?.edge ?? '') && high.snap.edge !== low.snap.edge, JSON.stringify(high.snap));
+  await page.mouse.click(...high.at);
+  await settle(500);
+  await page.keyboard.press('Escape');
+  await settle(200);
+  {
+    const d = await page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.session().data)));
+    const l = d.entities.find((e) => e.type === 'line'), on = (end) => d.constraints.some((c) => c.type === 'coincident' && [c.a, c.b].includes(`${l.id}.${end}`) && d.entities.some((e) => e.type === 'projected' && e.from?.edge && [c.a, c.b].includes(`${e.id}`)));
+    check('both ends are coincident with the edges, which follow the part', !!l && on('start') && on('end'), JSON.stringify(d.constraints));
+  }
+  await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
+  await settle(400);
   await page.keyboard.press('l');
   await clickWorld(10, 10, 10);
   await clickWorld(30, 10, 10);
@@ -464,7 +487,7 @@ console.log('A part’s corners and edges while sketching');
   check('a line’s end and the corner can be selected together', sel.length === 2 && sel.some((k) => /^pv/.test(k)), JSON.stringify(sel));
   check('which turns Coincident on', await page.$eval('[data-constraint=coincident]', (e) => !e.disabled));
   await shot('sketch-part-selected');
-  await page.$eval('[data-constraint=coincident]', (e) => e.click());
+  await page.keyboard.press('i');
   await settle(500);
   let sk = await page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.session().data)));
   const linkedPoint = sk.entities.find((e) => e.type === 'projected' && e.from?.vertex);

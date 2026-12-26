@@ -62,9 +62,9 @@ const EDIT_TOOLS: SketchTool[] = [
 ];
 
 export const CONSTRAINTS: { type: string; icon: string; label: string; key?: string }[] = [
-  { type: 'coincident', icon: 'coincident', label: 'Coincident' },
+  { type: 'coincident', icon: 'coincident', label: 'Coincident', key: 'I' },
   { type: 'horizontal', icon: 'horizontal', label: 'Horizontal', key: 'H' },
-  { type: 'vertical', icon: 'vertical', label: 'Vertical', key: 'I' },
+  { type: 'vertical', icon: 'vertical', label: 'Vertical', key: 'Shift I' },
   { type: 'parallel', icon: 'parallel', label: 'Parallel' },
   { type: 'perpendicular', icon: 'perpendicular', label: 'Perpendicular' },
   { type: 'equal', icon: 'equal', label: 'Equal' },

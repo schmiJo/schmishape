@@ -76,7 +76,7 @@ function strokeEntity(ctx: CanvasRenderingContext2D, s: SketchSession, e: Ent, f
   const key = String(e.id);
   const pts = polyline(e);
   if (!pts.length) return;
-  const on = selected.has(key), over = s.hover === key || s.offsetHover.includes(e.id);
+  const on = selected.has(key), over = s.hover === key || s.snap?.edge === key || s.offsetHover.includes(e.id);
   const shown = drawn(e);
   ctx.strokeStyle = on ? MARKER : over ? MARKER_SOFT : isProjected(e) ? LINKED : entityFree(e, free) ? LOOSE : INK;
   ctx.lineWidth = on || over ? 1.75 : 1.25;
@@ -601,7 +601,7 @@ function drawTrim(ctx: CanvasRenderingContext2D, s: SketchSession) {
 function drawPartPicks(ctx: CanvasRenderingContext2D, s: SketchSession, selected: Set<string>) {
   const g = s.part;
   if (!g) return;
-  const keys = new Set([...selected, ...(s.hover ? [s.hover] : [])].filter(isPartRef));
+  const keys = new Set([...selected, ...[s.hover, s.snap?.edge, s.snap?.ref].filter((k): k is string => !!k)].filter(isPartRef));
   for (const key of keys) {
     const color = selected.has(key) ? MARKER : MARKER_SOFT;
     if (isPartEdge(key)) {

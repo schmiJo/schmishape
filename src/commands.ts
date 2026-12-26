@@ -375,7 +375,7 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'q') return s.toggleConstruction();
     if (key === 'u') return s.useSelection();
     if (key === 'h') return s.useConstraint('horizontal');
-    if (key === 'i') return s.useConstraint('vertical');
+    if (key === 'i') return s.useConstraint(e.shiftKey ? 'vertical' : 'coincident');
     if (key === 'f') return fitView();
     if (key === 'n') return looksAtSketch();
     return;
