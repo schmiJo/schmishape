@@ -251,8 +251,9 @@ async function theRest() {
     symlinkSync(join(outside, 'secret.schmishape'), join(library, 'swapped.schmishape'));
     check('nor read or opened once a link out of the folder is in its place', !(await can('read', idOf('swapped.schmishape'))) && !(await can('opened', idOf('swapped.schmishape'))) && !(await can('setDocument', idOf('swapped.schmishape'))));
     await a.page.waitForFunction(() => [...document.querySelectorAll('.document')].every((x) => x.querySelector('img, .document-why')), { timeout: 120000 });
-    const said = await a.page.$eval('[data-document="swapped.schmishape"] .document-why', (e) => e.textContent);
-    check('which its card says, in words', said === 'It can’t be read. That file isn’t in the list of documents any more.', said);
+    // Several are read at once, so its picture may have been made while it was still a file of the folder's own.
+    const said = await a.page.$eval('[data-document="swapped.schmishape"]', (e) => (e.querySelector('img') ? 'pictured before' : e.querySelector('.document-why').textContent));
+    check('which its card says, in words, unless it had its picture before', said === 'pictured before' || said === 'It can’t be read. That file isn’t in the list of documents any more.', said);
     check('they get their pictures here too', (await a.page.$$eval('.document', (e) => e.filter((x) => x.querySelector('img')).length)) >= 4);
     await a.page.click('[data-document="top.schmishape"]');
     await a.page.waitForFunction(() => window.schmishape.documents.preview()?.shown, { timeout: 60000 });
