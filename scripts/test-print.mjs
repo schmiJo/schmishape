@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 const { solidOf } = await import('../src/print/solid.ts');
-const { findWalls, isUnder, thinnestWall } = await import('../src/print/walls.ts');
+const { findWalls, isClosed, isUnder, thinnestWall } = await import('../src/print/walls.ts');
 const { layPart, waysToLay } = await import('../src/print/lay.ts');
 const { threeMf, turnedUp } = await import('../src/print/threemf.ts');
 
@@ -145,6 +145,7 @@ const shell = (w, h, z, r, ri, t, f) => { const o = rounded(w, h, r), i = rounde
   check('the rib is closed, so it’s a fair test', open(solidOf(rib)) === 0 && m.indices.length > 0, String(open(solidOf(rib))));
   const w = thinnestWall(turned(rib)), some = findWalls(solidOf(rib), 1.2);
   check('and each thickness has how far off it can be', some.places.every((x) => Number.isFinite(x.offBy)), some.places.map(said).join(' | '));
+  check('and what the thinnest lies between has it, on a closed mesh', some.least <= 0.8 + 1e-6 && some.most >= 0.8 - 1e-6 && isClosed(solidOf(rib)) && !isClosed(solidOf(rib, new Set([rib.faceIds[0]]))), `${some.least} to ${some.most}`);
   check('a rib on a plate is as thick as it is, whatever its fillets', is(w, 0.8), said(w));
   const lowest = some.thin.reduce((l, v, i) => (i % 3 === 1 ? Math.min(l, v) : l), Infinity);
   check('and only the rib is under 1.2, down to its fillets', some.places.length === 1 || some.places.filter((x) => isUnder(x, 1.2)).every((x) => x.from[1] > 4.8), `${some.places.map(said).join(' | ')}, lowest ${lowest.toFixed(2)}`);

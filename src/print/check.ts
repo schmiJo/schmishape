@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { placedParts } from '../assembly/placed';
 import { asm, instanceById, partOf } from '../assembly/store';
+import type { PartMesh } from '../assembly/parts';
 import type { Pose } from '../assembly/solver';
 import { saveBlob } from '../files';
 import { partLabel } from '../features/words';
@@ -10,7 +11,7 @@ import { toast } from '../store/ui';
 import type { MeshData } from '../engine/client';
 import type { V3 } from '../viewport/math';
 import type { PartShape } from './solid';
-import type { CheckAsk, Checked, MfAsk } from './worker';
+import type { CheckAsk, Checked, MfAsk, Thinnest, WallAsk } from './worker';
 import { isUnder, type Wall } from './walls';
 
 /**
@@ -109,12 +110,12 @@ export function upFor(t: Pick<Target, 'faces' | 'body' | 'shape'>, said: string 
 
 let worker: Worker | null = null, next = 1, sent = '';
 const waiting = new Map<number, { done: (r: any) => void; failed: (e: Error) => void }>();
-function ask<T>(what: CheckAsk | MfAsk): Promise<T> {
+function ask<T>(what: CheckAsk | WallAsk | MfAsk): Promise<T> {
   if (!worker) {
     worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     sent = '';
     worker.onmessage = ({ data }) => { const w = waiting.get(data.id); waiting.delete(data.id); if (data.error) { sent = ''; w?.failed(new Error(data.error)); } else w?.done(data.result); };
-    worker.onerror = (e) => { worker?.terminate(); worker = null; for (const w of waiting.values()) w.failed(new Error(e.message || 'it stopped')); waiting.clear(); };
+    worker.onerror = (e) => { worker?.terminate(); worker = null; sent = ''; for (const w of waiting.values()) w.failed(new Error(e.message || 'it stopped')); waiting.clear(); };
   }
   return new Promise((done, failed) => { const id = next++; waiting.set(id, { done, failed }); worker!.postMessage({ id, ask: what }); });
 }
@@ -125,6 +126,18 @@ export function checkPart(t: Target, set: PrintSettings, up: V3): Promise<Checke
   const run = ask<Checked>({ do: 'check', key: t.key, shape, wall: set.wall, lay: { overhang: set.overhang, bridge: set.bridge, bed: [...set.bed] as V3 }, up });
   sent = t.key;
   return run;
+}
+
+const known = new WeakMap<PartMesh, { wall: number; found: Promise<Thinnest> }>();
+/** How thin a part gets, for a check. It's worked out once for each mesh and limit. */
+export function thinnestOf(part: PartMesh, wall: number): Promise<Thinnest> {
+  const was = known.get(part);
+  if (was?.wall === wall) return was.found;
+  const { key, shape } = cutOut(part, part.body), found = ask<Thinnest>({ do: 'wall', key, shape: sent === key ? undefined : shape, wall });
+  sent = key;
+  known.set(part, { wall, found });
+  found.catch(() => known.delete(part));
+  return found;
 }
 
 /** Walls alike in thickness are one line of the list, as the teeth of a gear: the first is shown first, and then the rest. */

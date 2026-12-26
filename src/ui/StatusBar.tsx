@@ -8,6 +8,7 @@ import { asmHint } from '../assembly/interaction';
 import { inAssembly, inDrawing } from '../store/tabs';
 import { activeDef, pickKind, regionsTakeFaces } from '../features/dialog';
 import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
+import { ChecksWord } from '../checks/ui';
 import { Icon } from './icons';
 
 const n = (v: number, digits = 2) => v.toLocaleString('en', { maximumFractionDigits: digits });
@@ -99,6 +100,7 @@ export function Readout() {
       </Show>
       <span class="status-left">{hoverText() || hint()}</span>
       <span class="status-right">
+        <ChecksWord />
         <Show when={doc.solid}>
           <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
             <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³

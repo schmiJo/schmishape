@@ -1,4 +1,5 @@
 import { wholeText } from '../engine/blobs';
+import type { HoleInfo } from '../store/doc';
 import { tabById, tabDocumentText } from '../store/tabs';
 import { quatRotate, type V3 } from '../viewport/math';
 import { derivedCopies } from './extras';
@@ -11,7 +12,7 @@ import { knownStudio, loadStudio, type PartMesh } from './parts';
  */
 export interface Placed {
   docs: string[];
-  parts: { doc: number; body: string; name: string; color?: string; tab: string; mesh: PartMesh }[];
+  parts: { doc: number; body: string; name: string; color?: string; tab: string; mesh: PartMesh; /** What its Part Studio's holes are, if not as it's now. */ holes?: HoleInfo[] }[];
   uses: { part: number; name: string; instance: string; /** The instance's, or a copy's own. */ id: string; at: { origin: V3; x: V3; y: V3; z: V3 } }[];
 }
 

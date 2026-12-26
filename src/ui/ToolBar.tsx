@@ -147,7 +147,7 @@ const PART_GROUPS: ToolGroup[] = [
   { label: 'Inspect', ids: ['view.section', 'mass', 'print'] },
 ];
 /** Tools that show something stay pressed in while it's on show. */
-const HELD: Record<string, () => boolean> = { 'flat-pattern': flatOpen, 'view.section': () => !!section(), mass: massOpen, print: printOpen };
+const HELD: Record<string, () => boolean> = { 'flat-pattern': flatOpen, 'view.section': () => !!section(), mass: massOpen, print: () => printOpen() };
 
 /**
  * A row of tool groups. Groups that don't fit go, from the end, into a menu at the end of the row,
@@ -247,7 +247,7 @@ export function ToolBar() {
       <div class="toolbar" classList={{ sketching: !!session() }} data-testid="toolbar">
         <Show when={session()} keyed fallback={inDrawing() ? <DrawingTools /> : inAssembly() ? (
           <div class="tools" role="toolbar" aria-label="Assembly tools">
-            <div class="tool-group"><ToolButton id="asm.insert" /></div>
+            <div class="tool-group"><ToolButton id="asm.insert" /><ToolButton id="asm.standard" /></div>
             <div class="tool-group"><For each={MATE_TYPES}>{(t) => <ToolButton id={`asm.mate.${t}`} />}</For><ToolButton id="asm.relation" /><ToolButton id="asm.group" /></div>
             <div class="tool-group"><ToolButton id="asm.pattern.linear" /><ToolButton id="asm.pattern.circular" /><ToolButton id="asm.replicate" /></div>
             <div class="tool-group"><ToolButton id="asm.explode" /><ToolButton id="asm.position" /></div>

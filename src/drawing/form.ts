@@ -110,6 +110,23 @@ export function wrongDimension(d: unknown, views: unknown[]): string | null {
   return null;
 }
 
+const spot = (x: unknown) => Array.isArray(x) && x.length === 2 && x.every(number);
+/** What's wrong with a balloon, starting with the field it's in, or nothing. */
+export function wrongBalloon(b: unknown, views: unknown[]): string | null {
+  if (!thing(b)) return ' has to be a balloon, like {"view": 1, "instance": "i3"}';
+  const extra = others(b, ['id', 'view', 'instance', 'at'], 'a balloon');
+  if (extra) return extra;
+  if (!whole(b.id)) return `.id is ${said(b.id)}, and has to be a whole number, or left out for a new balloon`;
+  if (!views.some((v) => thing(v) && v.id === b.view)) return `.view is ${said(b.view)}, and has to be the id of one of the views, ${views.filter(thing).map((v) => v.id).join(', ')}`;
+  if (typeof b.instance !== 'string' || !b.instance) return `.instance is ${said(b.instance)}, and has to be the id of one of the assembly's, like "i3"`;
+  return b.at === undefined || spot(b.at) ? null : `.at is ${said(b.at)}, and has to be [x, y], in millimetres on the sheet from the middle of its view`;
+}
+/** What's wrong with where the parts list is, or nothing. */
+export function wrongList(x: unknown): string | null {
+  if (!thing(x)) return ` is ${said(x)}, and has to be true, false, or {"at": [x, y]}`;
+  return others(x, ['at'], 'a parts list') ?? (x.at === undefined || spot(x.at) ? null : `.at is ${said(x.at)}, and has to be [x, y], its top left corner in millimetres from the sheet's bottom left`);
+}
+
 /** What's wrong with the rest of an edit: its sheet and title block. */
 export function wrongSheet(a: Record<string, unknown>): string | null {
   if (a.sheet !== undefined && typeof a.sheet !== 'string') return `sheet is ${said(a.sheet)}, and has to be a size, like "A3"`;

@@ -613,6 +613,7 @@ console.log('a part changes in its Part Studio');
   const before = await state();
   const fA = before.mates[0];
   await clickTab('Part Studio 2');
+  await page.waitForFunction(() => window.schmishape.doc.features.some((x) => x.name === 'Arm'), { timeout: 30000 });
   await page.evaluate(async () => {
     const f = window.schmishape.doc.features.find((x) => x.name === 'Arm');
     await window.schmishape.mutate('feature_edit', { id: f.id, feature: { type: 'solid', shape: 'box', dx: 80, dy: 10, dz: 5, at: { origin: [0, 60, 0] } } });
@@ -633,6 +634,7 @@ console.log('a part changes in its Part Studio');
   await shot('a16-part-changed');
 
   await clickTab('Part Studio 2');
+  await page.waitForFunction(() => window.schmishape.doc.features.some((x) => x.name === 'Arm'), { timeout: 30000 });
   await page.evaluate(async () => {
     const f = window.schmishape.doc.features.find((x) => x.name === 'Arm');
     const before = window.schmishape.documentText();

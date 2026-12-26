@@ -145,6 +145,28 @@ f = read3mf(Uint8Array.from(Buffer.from(r.file?.base64 ?? '', 'base64')));
 check('it can save one part turned', f.read?.objects.length === 1 && near(f.read.items[0].hi[2], 21, 1e-5), f.why ?? '');
 check('but not turn an STL', !(await does('export_file', { path: 'a.stl', up: 'x' })).ok);
 
+console.log('A check that walls stay thick enough');
+r = await does('check_set', { kind: 'wall', least: 1, body: 'f1' });
+check('a wall of just the least holds, and it says what could be missed', r.ok && r.json.state === 'holds' && r.json.now === '1 mm' && /could be missed/.test(r.json.note), r.text);
+const id = r.json?.check;
+r = await does('check_set', { check: id, least: 1.2 });
+check('one that\'s too thin breaks it, with where', r.json?.state === 'broken' && /thinnest wall is 1 mm, at .*at least 1.2 mm/.test(r.json.why), r.text);
+check('it needs a least, and no most', !(await does('check_set', { kind: 'wall' })).ok && !(await does('check_set', { kind: 'wall', least: 1, most: 3 })).ok);
+await t.mutate('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 1.5, height: 20, at: { origin: [80, 0, 0] }, mode: 'new_body' }, name: 'Pin' });
+await t.settle(300);
+const pin = await page.evaluate(() => window.schmishape.mesh().parts.at(-1).name);
+r = await does('check_set', { kind: 'wall', name: 'Pin', least: 3, body: pin });
+check('a round pin of just the least can\'t be told', /tell/.test(r.json?.state ?? '') && /too rough/.test(r.json.why), r.text);
+r = await does('check_set', { check: r.json?.check, least: 2.9 });
+check('and of clearly more holds', r.json?.state === 'holds', r.text);
+await page.click('[data-testid=check-add]');
+await page.select('[data-testid=check-kind]', 'wall');
+check('the dialog asks only for the least', !!(await page.$('[data-testid=check-least]')) && !(await page.$('[data-testid=check-most]')));
+await t.shot('check');
+await page.keyboard.press('Escape');
+await page.evaluate(() => window.schmishape.mutate('feature_delete', { id: window.schmishape.doc.features.at(-1).id }));
+await t.settle(300);
+
 console.log('In an assembly');
 await page.evaluate(() => {
   const inst = (id, body, p, q, number) => ({ id, tab: 't1', body, number, name: null, pose: { p, q }, fixed: true, hidden: false });

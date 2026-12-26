@@ -6,12 +6,14 @@ import { fmtNum } from './words';
  * What Onshape shows in the corner for whatever is selected: a length, an area or a radius for one thing, and the
  * distance or angle between two, where there's one to give.
  */
-export interface MeasureRow { label: string; value: string }
+/** `now` is the number itself, in mm, mm² or degrees by `unit`. */
+export interface MeasureRow { label: string; value: string; now: number; unit: string }
 /** What's measured, and the line a distance runs along, to draw in the view. */
 export interface Measured { rows: MeasureRow[]; line: [V3, V3] | null }
 
-const mm = (v: number) => `${fmtNum(v)} mm`;
-const deg = (radians: number) => `${fmtNum((radians * 180) / Math.PI)}°`;
+const mm = (v: number) => ({ value: `${fmtNum(v)} mm`, now: v, unit: ' mm' });
+const mm2 = (v: number) => ({ value: `${fmtNum(v)} mm²`, now: v, unit: ' mm²' });
+const deg = (radians: number) => ({ value: `${fmtNum((radians * 180) / Math.PI)}°`, now: (radians * 180) / Math.PI, unit: '°' });
 const same = (a: V3, b: V3) => length(sub(a, b)) < 1e-6 * Math.max(1, length(a));
 const parallel = (a: V3, b: V3) => Math.abs(Math.abs(dot(normalize(a), normalize(b))) - 1) < 1e-7;
 
@@ -71,17 +73,17 @@ export function measure(faces: FaceInfo[], edges: EdgeInfo[]): Measured {
   let line: [V3, V3] | null = null;
   if (faces.length === 1 && !edges.length) {
     const f = faces[0];
-    rows.push({ label: 'Area', value: `${fmtNum(f.area)} mm²` });
-    if (f.radius) rows.push({ label: 'Diameter', value: mm(2 * f.radius) }, { label: 'Radius', value: mm(f.radius) });
+    rows.push({ label: 'Area', ...mm2(f.area) });
+    if (f.radius) rows.push({ label: 'Diameter', ...mm(2 * f.radius) }, { label: 'Radius', ...mm(f.radius) });
     return { rows, line };
   }
   if (edges.length === 1 && !faces.length) {
     const e = edges[0];
     if (e.curve === 'circle' && e.radius) {
-      if (same(e.start, e.end)) rows.push({ label: 'Diameter', value: mm(2 * e.radius) });
-      rows.push({ label: 'Radius', value: mm(e.radius) });
-      rows.push({ label: same(e.start, e.end) ? 'Circumference' : 'Arc length', value: mm(e.length) });
-    } else rows.push({ label: 'Length', value: mm(e.length) });
+      if (same(e.start, e.end)) rows.push({ label: 'Diameter', ...mm(2 * e.radius) });
+      rows.push({ label: 'Radius', ...mm(e.radius) });
+      rows.push({ label: same(e.start, e.end) ? 'Circumference' : 'Arc length', ...mm(e.length) });
+    } else rows.push({ label: 'Length', ...mm(e.length) });
     return { rows, line };
   }
   const things = [...faces.map((face) => ({ face })), ...edges.map((edge) => ({ edge }))] as { face?: FaceInfo; edge?: EdgeInfo }[];
@@ -93,23 +95,23 @@ export function measure(faces: FaceInfo[], edges: EdgeInfo[]): Measured {
     if (flat(a) && flat(b)) {
       const n = a.face!.normal;
       if (parallel(n, b.face!.normal)) {
-        rows.push({ label: 'Distance', value: mm(Math.abs(dot(sub(b.face!.center, a.face!.center), normalize(n)))) });
+        rows.push({ label: 'Distance', ...mm(Math.abs(dot(sub(b.face!.center, a.face!.center), normalize(n)))) });
         line = [a.face!.center, onPlane(a.face!.center, b.face!.center, n)];
       }
-      else rows.push({ label: 'Angle', value: deg(Math.acos(Math.min(1, Math.abs(dot(normalize(n), normalize(b.face!.normal)))))) });
+      else rows.push({ label: 'Angle', ...deg(Math.acos(Math.min(1, Math.abs(dot(normalize(n), normalize(b.face!.normal)))))) });
     } else if (straight(a) && straight(b)) {
       const da = lineDir(a.edge!), db = lineDir(b.edge!);
       if (parallel(da, db)) {
-        rows.push({ label: 'Distance', value: mm(toLine(b.edge!.start, a.edge!.start, da)) });
+        rows.push({ label: 'Distance', ...mm(toLine(b.edge!.start, a.edge!.start, da)) });
         line = closest(mid(a.edge!), da, mid(b.edge!), db);
         line = [mid(a.edge!), line[1]];
       } else {
-        rows.push({ label: 'Angle', value: deg(Math.acos(Math.min(1, Math.abs(dot(da, db))))) });
+        rows.push({ label: 'Angle', ...deg(Math.acos(Math.min(1, Math.abs(dot(da, db))))) });
         // Lines that don't meet are still some way apart, as Onshape gives it.
         const n = normalize(cross(da, db));
         const gap = Math.abs(dot(sub(b.edge!.start, a.edge!.start), n));
         if (gap > 1e-6) {
-          rows.push({ label: 'Distance', value: mm(gap) });
+          rows.push({ label: 'Distance', ...mm(gap) });
           line = closest(a.edge!.start, da, b.edge!.start, db);
         }
       }
@@ -118,37 +120,37 @@ export function measure(faces: FaceInfo[], edges: EdgeInfo[]): Measured {
       const n = normalize(p.face!.normal);
       const d = lineDir(l.edge!);
       if (Math.abs(dot(n, d)) < 1e-7) {
-        rows.push({ label: 'Distance', value: mm(Math.abs(dot(sub(l.edge!.start, p.face!.center), n))) });
+        rows.push({ label: 'Distance', ...mm(Math.abs(dot(sub(l.edge!.start, p.face!.center), n))) });
         line = [mid(l.edge!), onPlane(mid(l.edge!), p.face!.center, n)];
       }
-      else rows.push({ label: 'Angle', value: deg(Math.asin(Math.min(1, Math.abs(dot(n, d))))) });
+      else rows.push({ label: 'Angle', ...deg(Math.asin(Math.min(1, Math.abs(dot(n, d))))) });
     } else {
       const axA = axisOf(a), axB = axisOf(b);
       if (axA && axB) {
         // Two holes or pins: how far apart their centres are.
         if (parallel(axA.dir, axB.dir)) {
-          rows.push({ label: 'Center distance', value: mm(toLine(axB.at, axA.at, axA.dir)) });
+          rows.push({ label: 'Center distance', ...mm(toLine(axB.at, axA.at, axA.dir)) });
           line = [axA.at, closest(axA.at, axA.dir, axB.at, axB.dir)[1]];
         }
-        else rows.push({ label: 'Angle between axes', value: deg(Math.acos(Math.min(1, Math.abs(dot(normalize(axA.dir), normalize(axB.dir)))))) });
+        else rows.push({ label: 'Angle between axes', ...deg(Math.acos(Math.min(1, Math.abs(dot(normalize(axA.dir), normalize(axB.dir)))))) });
       } else if ((axA && flat(b)) || (axB && flat(a))) {
         const [ax, p] = axA ? [axA, b] : [axB!, a];
         const n = normalize(p.face!.normal);
-        if (Math.abs(dot(n, normalize(ax.dir))) < 1e-7) rows.push({ label: 'Distance from axis', value: mm(Math.abs(dot(sub(ax.at, p.face!.center), n))) });
-        else if (parallel(n, ax.dir) && (a.edge || b.edge)) rows.push({ label: 'Distance from center', value: mm(Math.abs(dot(sub(ax.at, p.face!.center), n))) });
+        if (Math.abs(dot(n, normalize(ax.dir))) < 1e-7) rows.push({ label: 'Distance from axis', ...mm(Math.abs(dot(sub(ax.at, p.face!.center), n))) });
+        else if (parallel(n, ax.dir) && (a.edge || b.edge)) rows.push({ label: 'Distance from center', ...mm(Math.abs(dot(sub(ax.at, p.face!.center), n))) });
         if (rows.length) line = [ax.at, onPlane(ax.at, p.face!.center, n)];
       } else if ((axA && straight(b)) || (axB && straight(a))) {
         const [ax, l] = axA ? [axA, b] : [axB!, a];
         const d = lineDir(l.edge!);
         if (parallel(d, ax.dir)) {
-          rows.push({ label: 'Distance from axis', value: mm(toLine(ax.at, l.edge!.start, d)) });
+          rows.push({ label: 'Distance from axis', ...mm(toLine(ax.at, l.edge!.start, d)) });
           line = [ax.at, closest(ax.at, ax.dir, l.edge!.start, d)[1]];
         }
       }
     }
   }
-  if (faces.length > 1) rows.push({ label: faces.length === things.length ? 'Total area' : 'Area', value: `${fmtNum(faces.reduce((t, f) => t + f.area, 0))} mm²` });
-  if (edges.length > 1) rows.push({ label: edges.length === things.length ? 'Total length' : 'Length', value: mm(edges.reduce((t, e) => t + e.length, 0)) });
+  if (faces.length > 1) rows.push({ label: faces.length === things.length ? 'Total area' : 'Area', ...mm2(faces.reduce((t, f) => t + f.area, 0)) });
+  if (edges.length > 1) rows.push({ label: edges.length === things.length ? 'Total length' : 'Length', ...mm(edges.reduce((t, e) => t + e.length, 0)) });
   // A line of no length has nothing to show.
   if (line && length(sub(line[0], line[1])) < 1e-9) line = null;
   return { rows, line };

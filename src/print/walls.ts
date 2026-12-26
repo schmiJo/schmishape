@@ -32,6 +32,9 @@ export interface Walls {
   thin: Float32Array;
   /** A thin place narrower than this on both its sides can be missed, in mm. */
   span: number;
+  /** What the thinnest is between for sure, but for such a place, over all that was found. */
+  least: number;
+  most: number;
 }
 
 const FACING = Math.cos((30 * Math.PI) / 180);
@@ -58,6 +61,17 @@ const minus = (a: V3): V3 => [-a[0], -a[1], -a[2]];
 const unit = (a: V3): V3 | null => { const l = Math.hypot(...a); return l > 1e-6 ? [a[0] / l, a[1] / l, a[2] / l] : null; };
 
 interface Found { t: number; p: V3; d: V3; tri: number; hit: number; sampled: boolean }
+
+/** Whether every edge has a triangle on either side. A ray through a gap in a mesh would miss a wall. */
+export function isClosed(s: Solid): boolean {
+  const n = s.places.length / 3, sides = new Map<number, number>();
+  for (let i = 0; i < s.corners.length; i++) {
+    const a = s.corners[i], b = s.corners[i % 3 === 2 ? i - 2 : i + 1], k = Math.min(a, b) * n + Math.max(a, b), sum = (sides.get(k) ?? 0) + (a < b ? 1 : -1);
+    if (sum) sides.set(k, sum);
+    else sides.delete(k);
+  }
+  return s.count > 0 && !sides.size;
+}
 
 export function findWalls(s: Solid, under = 0): Walls {
   const span = spanFor(s, Math.max(0.4, Math.min(under ? under * 0.7 : Infinity, s.size / 80)), PLACES);
@@ -140,14 +154,17 @@ export function findWalls(s: Solid, under = 0): Walls {
 
   const order = [...best].sort((a, b) => Number(b[1].sampled) - Number(a[1].sampled) || a[1].t - b[1].t);
   const places: Wall[] = [...sharp.values()].filter((w) => w.long > 0.05).map(({ long: _, ...w }) => w);
+  let lowest = places.length ? 0 : Infinity;
   for (const [i, [k, f]] of order.entries()) {
     // Found from an edge, it can be the end of a wall that's there already.
     if (!f.sampled && places.some((w) => !w.runsOut && Math.abs(w.thickness - f.t) <= w.offBy + s.off[f.hit] + 2e-3 && w.faces.some((x) => x === s.face[f.tri] || x === s.face[f.hit]))) continue;
     const g = f.sampled && i < CLOSELY ? closer(s, f, span, through) : f;
+    // One not looked into closely can be thinner between two rays, by as much as its sides may lean.
+    lowest = Math.min(lowest, g.t - s.off[g.tri] - s.off[g.hit] - s.rounding - (f.sampled && i >= CLOSELY ? span * 0.6 : 0));
     places.push({ thickness: g.t, offBy: s.off[g.tri] + s.off[g.hit] + s.rounding, from: g.p, to: along(g.p, g.d, g.t), faces: [s.face[g.tri], s.face[g.hit]], runsOut: false, area: area.get(k) ?? 0 });
   }
   places.sort((a, b) => a.thickness - b.thickness);
-  return { places: places.filter((w, i) => i < FEW || isUnder(w, under)), thin: Float32Array.from(thin), span };
+  return { places: places.filter((w, i) => i < FEW || isUnder(w, under)), thin: Float32Array.from(thin), span, least: Math.max(0, lowest), most: places.reduce((m, w) => Math.min(m, w.thickness + w.offBy), Infinity) };
 }
 
 /** Goes about on the face from a place found, to where the wall is thinnest nearby. */

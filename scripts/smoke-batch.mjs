@@ -226,7 +226,7 @@ const on = async (plane) => {
 const down = [await on({ on_plane: 'F:start' }), await on({ on_face: 'F:start' }), await on({ on_face: 'F:start', z: [0, 0, -1] })];
 check('on_plane points out of the part, on_face to the side of its z, as the guide says', down.join(' ') === '0,0,-1 0,0,1 0,0,-1', down.join(' '));
 const guide = (await run('format_guide')).text;
-check('the guide a newcomer reads has that, and that a hole’s size is a name', /on_plane": "f4:start"\}` takes the face's own outward normal/.test(guide) && /with no expression inside it/.test(guide) && guide.length < 36000, `${guide.length} characters`);
+check('the guide a newcomer reads has that, and that a hole’s size is a name', /on_plane": "f4:start"\}` takes the face's own outward normal/.test(guide) && /"M\{d\}"` is refused/.test(guide) && guide.length < 36000, `${guide.length} characters`);
 
 console.log('a hole’s size by an expression');
 // This kernel may not take one yet. Here it's made to seem so: the size goes in as a name and comes back as the expression.
