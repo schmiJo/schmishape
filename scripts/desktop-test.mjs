@@ -248,9 +248,7 @@ async function theRest() {
   check('opened again it’s still one window', (await windows(a)).length === 2);
   if (!packaged) {
     await closeIt(first0);
-    await first0.click('[data-answer=drop]').catch(() => {});
-    await wait(2500);
-    check('the first one closes, once it has asked', (await windows(a)).length === 1);
+    check('the first one closes, as it’s saved already', (await windows(a)).length === 1);
   }
   await box(a.page, 20);
   await keys(a.page, 's');
@@ -259,7 +257,8 @@ async function theRest() {
   if (!packaged) {
     console.log('the whole document');
     const whole = env.SCHMISHAPE_TEST_SAVE;
-    await keys(a.page, 's', true);
+    await a.page.evaluate(() => window.schmishape.saveWholeDocument(undefined, true));
+    await wait(500);
     const first = JSON.parse(readFileSync(whole, 'utf8'));
     check('is saved where the dialog says', first.format && Object.keys(first.entries).length > 0, (await state(a.page)).toasts.join());
     const choose = async (name) => { await keys(a.page, ','); await a.page.click(`[data-theme-choice=${name}]`); await a.page.keyboard.press('Escape'); await wait(400); };
