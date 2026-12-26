@@ -19,6 +19,8 @@ import { workedOut } from '../store/worked';
 import { SizeClash, SizeFields } from './SizeFields';
 import { measureLine } from './Measure';
 import { printMarks } from '../print/check';
+import { pointAt, pointerIn, thickness, viewDrawn } from '../print/colors';
+import { ThicknessTip } from './ThicknessBar';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
@@ -559,6 +561,7 @@ export function Viewport() {
     let wasSketching = false;
     renderer.afterRender = () => {
       setFrame((n) => n + 1);
+      viewDrawn();
       const s = session();
       const origin = !geometryHidden().has('origin');
       if (wasSketching && !s) overlay.width = Math.round(renderer.camera.width * renderer.dpr);
@@ -857,6 +860,7 @@ export function Viewport() {
     });
 
     createEffect(() => renderer.setMarks(printMarks()));
+    createEffect(() => renderer.setThickness(thickness()));
 
     createEffect(() => {
       renderer.displayMode = displayMode();
@@ -1768,6 +1772,7 @@ export function Viewport() {
         return;
       }
       if (!drag.moved) return;
+      pointAt(null);
       // Left selects, so its drag draws a box. Right drag rotates. Middle drag pans, and so does Ctrl with right.
       if (drag.button === 0) {
         // What's drawn in a preview isn't there to be picked.
@@ -1797,6 +1802,8 @@ export function Viewport() {
     setCursor(hot || turning ? 'grab' : '');
     noteAsmShift(e.shiftKey);
     shiftHeld = e.shiftKey;
+    pointerIn(true);
+    pointAt([x, y]);
     const fresh = hoverQueued === null;
     hoverQueued = [x, y];
     if (fresh) requestAnimationFrame(updateHover);
@@ -1855,6 +1862,7 @@ export function Viewport() {
   };
 
   const onLeave = () => {
+    pointerIn(false);
     hoverQueued = null;
     hoverToken++;
     setHoverHit(null);
@@ -1880,6 +1888,7 @@ export function Viewport() {
       <canvas ref={glCanvas} class="layer" />
       <canvas ref={overlay} class="layer overlay" />
       <Show when={!glProblem()}><ViewCube onEnter={onLeave} /></Show>
+      <ThicknessTip />
       <Show when={editing()}>
         {(ed) => (
           <div class="dim-edit" style={{ left: `${ed().x}px`, top: `${ed().y}px` }}>

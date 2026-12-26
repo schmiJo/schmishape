@@ -597,6 +597,24 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .section-offset:focus-within { background: var(--panel); border-color: var(--accent); }
 .section-offset input { flex: 1; width: 0; height: 100%; padding: 0 4px; text-align: right; background: none; border: 0; outline: none; }
 
+/* Wall thickness, as colors on the parts */
+.thick-scale { flex: 0 1 260px; width: 260px; min-width: 150px; margin: 0 8px; }
+.thick-colors { position: relative; height: 10px; border-radius: 2px; }
+.thick-here { position: absolute; top: -3px; bottom: -3px; width: 4px; margin-left: -2px; background: var(--text); border: 1px solid var(--panel); border-radius: 2px; }
+.thick-ticks { position: relative; height: 13px; font-size: 10.5px; line-height: 13px; color: var(--text-2); }
+.thick-ticks span { position: absolute; transform: translateX(-50%); }
+.thick-ticks .limit { font-weight: 600; color: var(--text); }
+.thick-none, .thick-state { color: var(--text-2); }
+.thick-none i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; background: light-dark(#b4babe, #6b7277); }
+.thick-limit { width: 106px; }
+.thick-word { padding-left: 7px; color: var(--text-2); }
+.thick-tip { position: absolute; z-index: 3; margin: 16px 0 0 14px; padding: 2px 7px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--radius); box-shadow: var(--panel-shadow); }
+.thick-tip i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; }
+.thick-tip.left { transform: translateX(calc(-100% - 22px)); }
+.thick-tip.thin { font-weight: 600; }
+.print-colors { margin-left: auto; }
+.print-colors.on { background: var(--selected); }
+
 /* Mass properties, in the dock */
 .mass-panel { width: 100%; overflow-y: auto; }
 .mass-body { padding: 8px 12px 12px; }

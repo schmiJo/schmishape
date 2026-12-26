@@ -15,7 +15,7 @@ import { sceneOf, type Item, type Scene } from './scene';
 import { brokenChecks, checks } from '../checks/store';
 import { checkDraft } from '../checks/ui';
 import { nextValue, snap, spanOf, type Span, type State } from './range';
-import { breaksOf, judge, openChecks, type Broken, type Judged } from './words';
+import { breaksOf, judge, openChecks, unseenOf, type Broken, type Judged } from './words';
 
 /**
  * Trying other values of variables before they're set. Everything is worked out on copies by `whatIf`, the same that
@@ -355,8 +355,8 @@ const lineOf = (r: Row) => `${r.name} ${restOf(r, changed())}`;
  * break but something couldn't be told.
  */
 export interface Mark extends Judged { bad: boolean; open: boolean; point: Point }
-/** Those marks, and what's broken in the document whatever this variable is. */
-function marksOf(r: Row): { points: Mark[]; already: Broken[] } {
+/** Those marks, what's broken in the document whatever this variable is, and what nobody looked at. */
+function marksOf(r: Row): { points: Mark[]; already: Broken[]; unseen: string[] } {
   knownCount();
   const line = restOf(r, changed()), base = line === keyOf({});
   const list = [...known.values()].filter((p) => restOf(r, p.values) === line).flatMap((p) => { const at = numberFor(r, p.values[r.name] ?? r.value); return at === null ? [] : [{ at, point: p, result: p.result, error: p.error }]; });
@@ -364,7 +364,7 @@ function marksOf(r: Row): { points: Mark[]; already: Broken[] } {
   const { all, already } = judge(r.now, base ? checks() : null, list);
   const own: Point = { key: keyOf({}), values: {}, result: null, breaks: [], open, scene: null };
   const points = all.map((j): Mark => ({ ...j, bad: j.state === 'breaks', open: j.state === 'unsure', point: list.find((x) => x.at === j.at)?.point ?? own }));
-  return { points: points.filter((p, i) => !i || p.at - points[i - 1].at > r.step / 1000), already };
+  return { points: points.filter((p, i) => !i || p.at - points[i - 1].at > r.step / 1000), already, unseen: [...new Set(list.flatMap((p) => unseenOf(p.result)))] };
 }
 export const pointsOf = (r: Row): Mark[] => marksOf(r).points;
 /** Why a range that isn't done isn't being worked on: one value takes long, someone stopped it, or its time is up. */
@@ -383,10 +383,10 @@ function nextToCheck(): { row: Row; values: Record<string, Value> } | null {
   return null;
 }
 /** How a row's range stands: what's been worked out, between which values it works, and whether more is coming or has to be asked for. */
-export interface Range { points: Mark[]; span: Span<Mark> | null; left: number; waits: Waits; already: Broken[] }
+export interface Range { points: Mark[]; span: Span<Mark> | null; left: number; waits: Waits; already: Broken[]; unseen: string[] }
 export function rangeOf(r: Row): Range {
-  const { points, already } = marksOf(r), { left } = nextValue(points, r);
-  return { points, already, span: spanOf(points, r.now), left, waits: left ? waitsFor(r) : null };
+  const { points, already, unseen } = marksOf(r), { left } = nextValue(points, r);
+  return { points, already, unseen, span: spanOf(points, r.now), left, waits: left ? waitsFor(r) : null };
 }
 /** How long the rest of a range is thought to take, in ms, or no less than that if one value was given up before it was done. */
 export const timeLeft = (left: number) => ({ ms: Math.max(usualTime(), gaveUp ? SLOW : 0) * left, least: gaveUp && usualTime() < SLOW });

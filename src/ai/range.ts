@@ -78,7 +78,7 @@ export async function rangeFor(a: any, tab: Tab | undefined): Promise<object> {
   const unsure = s ? all.filter((x) => x.state === 'unsure' && x.at >= s.low.at && x.at <= s.high.at) : [];
   const not = [...new Set([...tried.values()].flatMap((t) => unseenOf(t.result)))];
   return {
-    result: !s ? `${name} breaks something at every value tried.` : `${!s.sure ? `Nothing was seen to break with ${name} from ${say(s.low.at)} to ${say(s.high.at)}, but not everything can be told` : `${name} works at every value tried from ${say(s.sure.low.at)} to ${say(s.sure.high.at)}`}${limits.length ? `; ${limits.join(', and ')}` : ''}. Nothing has been changed.`,
+    result: !s ? `${name} breaks something at every value tried.` : `${!s.sure ? `Nothing was seen to break with ${name} from ${say(s.low.at)} to ${say(s.high.at)}, but not everything can be told` : `${name} works at every value tried from ${say(s.sure.low.at)} to ${say(s.sure.high.at)}`}${limits.length ? `; ${limits.join(', and ')}` : ''}${not.length ? ', as far as is looked at: see not_looked_at' : ''}. Nothing has been changed.`,
     now,
     ...(typeof value === 'string' ? { typed_now: value } : {}),
     ...(s ? { below: endOf(s, 'low', r), above: endOf(s, 'high', r) } : { breaks: things(all.at(-1)!.broken) }),

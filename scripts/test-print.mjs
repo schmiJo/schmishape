@@ -12,6 +12,7 @@ registerHooks({
 });
 const { solidOf } = await import('../src/print/solid.ts');
 const { findWalls, isClosed, isUnder, thinnestWall } = await import('../src/print/walls.ts');
+const { probe, thicknessOf } = await import('../src/print/thickness.ts');
 const { layPart, waysToLay } = await import('../src/print/lay.ts');
 const { threeMf, turnedUp } = await import('../src/print/threemf.ts');
 
@@ -21,6 +22,7 @@ const check = (name, ok, detail = '') => {
   if (ok) { passed++; console.log(`  ok   ${name}${detail ? `  (${detail})` : ''}`); }
   else { failures.push(name); console.log(`  FAIL ${name}  ${detail}`); }
 };
+const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const said = (w) => (w ? `${w.thickness.toFixed(4)} ± ${w.offBy.toFixed(4)}${w.runsOut ? ', runs out' : ''}` : 'none');
 /** Whether a wall is what it should be to within what it says itself, and that's little. */
 const is = (w, truth, within = 0.012) => !!w && Math.abs(w.thickness - truth) <= w.offBy + 1e-3 && w.offBy <= within;
@@ -312,6 +314,66 @@ console.log('3MF');
   }).flat();
   const w = findWalls(solidOf(mesh(many)), 0.8);
   check('with a hundred walls the least any can be is told, not 0', w.least > 0.99 && w.least <= 1 && Math.abs(w.most - 1) < 0.01, `${w.least} to ${w.most}`);
+}
+
+console.log('Thickness all over');
+{
+  /** The thickness nearest to a point, from the triangles facing that way. */
+  const at = (f, p, n) => { let best = NaN, least = Infinity; for (let i = 0; i < f.faces.length; i++) { const c = [0, 1, 2].map((k) => (f.positions[i * 9 + k] + f.positions[i * 9 + 3 + k] + f.positions[i * 9 + 6 + k]) / 3), d = Math.hypot(...sub(c, p)); if (d < least && [0, 1, 2].reduce((s, k) => s + f.normals[i * 9 + k] * n[k], 0) > 100) { least = d; best = (f.mm[i * 3] + f.mm[i * 3 + 1] + f.mm[i * 3 + 2]) / 3; } } return best; };
+  const areaOfAll = (f) => { let a = 0; for (let i = 0; i < f.faces.length; i++) { const q = [0, 1, 2].map((k) => [...f.positions.slice(i * 9 + k * 3, i * 9 + k * 3 + 3)]); a += Math.hypot(...cross(sub(q[1], q[0]), sub(q[2], q[0]))) / 2; } return a; };
+  let f = thicknessOf(solidOf(turned(box(30, 20, 8), undefined, 0, [0, 0, 0])));
+  check('a box is as thick as each side is far from the other', near(at(f, [15, 10, 8], [0, 0, 1]), 8) && near(at(f, [0, 10, 4], [-1, 0, 0]), 30) && near(at(f, [15, 0, 4], [0, -1, 0]), 20) && near(f.least, 8) && near(f.most, 30), `${f.least} to ${f.most}`);
+  check('and all its surface is there', near(areaOfAll(f), 2 * (600 + 240 + 160), 0.01), String(areaOfAll(f)));
+  // A step: 3 mm thick up to x 20, and 10 from there on.
+  f = thicknessOf(solidOf(prism(straight([0, 0], [50, 0], [50, 10], [20, 10], [20, 3], [0, 3]), 0, 15)));
+  let off = 0, blurred = 0;
+  for (let i = 0; i < f.faces.length; i++) if (f.normals[i * 9 + 1] === -127) for (let k = 0; k < 3; k++) { const x = f.positions[i * 9 + k * 3], mm = f.mm[i * 3 + k]; if (Math.abs(x - 20) > f.span / 4 && !near(mm, x < 20 ? 3 : 10)) off = Math.max(off, Math.abs(x - 20)); if (mm > 3.01 && mm < 9.99) blurred++; }
+  check('a step in thickness is sharp, to a quarter of the span', off === 0 && blurred === 0, `off by ${off} mm, ${blurred} between, span ${f.span}`);
+  // 2 mm at one end and 10 at the other, over 40.
+  f = thicknessOf(solidOf(prism(straight([0, 0], [40, 0], [40, 10], [0, 2]), 0, 15)));
+  const wedge = [5, 20, 35].map((x) => at(f, [x, 0, 7], [0, -1, 0]));
+  check('a wedge gets thicker steadily', wedge.every((v, i) => Math.abs(v - (2 + [5, 20, 35][i] * 0.2)) < 0.12), wedge.map((v) => v.toFixed(2)).join(', '));
+  const steep = thicknessOf(solidOf(prism(straight([0, 0], [40, 0], [0, 40]), 0, 15)));
+  check('an edge of 45° has no wall across it, which isn’t said to be thin', at(steep, [30, 0, 7], [0, -1, 0]) === -1 && near(at(steep, [10, 10, 15], [0, 0, 1]), 15));
+  const o = circle(20, 60), i = circle(18.5, 60, 0, 0, 2), tube = mesh([...sides(o, 0, 30), ...sides(i, 0, 30, true), ring(o, i, 0, false), ring(o, i, 30, true)]), s = solidOf(tube);
+  f = thicknessOf(s);
+  const shell = []; for (let k = 0; k < f.faces.length; k++) if (f.faces[k] < 2) shell.push(...f.mm.slice(k * 3, k * 3 + 3));
+  check('a tube is as thick as its wall all round', shell.length > 1000 && shell.every((v) => Math.abs(v - 1.5) < 0.012), `${shell.length / 3} triangles, ${shell.reduce((a, b) => Math.min(a, b)).toFixed(4)} to ${shell.reduce((a, b) => Math.max(a, b)).toFixed(4)}`);
+  const look = probe(s, [100, 0.3, 14], [-1, 0, 0]);
+  check('under the pointer it’s exact, with how far off it can be', Math.abs(look.mm - 1.5) <= look.offBy + 1e-3 && look.offBy < 0.012 && Math.abs(look.at[0] - 20) < 0.01, JSON.stringify(look));
+  check('and nothing beside the part', probe(s, [100, 25, 14], [-1, 0, 0]) === null);
+  check('nine tenths of a tube’s walls are thin, whatever its ends are', near(f.mostly, 1.5, 0.01) && f.most > 25, `${f.mostly} of ${f.most}`);
+}
+{
+  // A ball of 200,000 triangles, as large as a part gets.
+  const n = 317, p = (a, b) => { const u = (2 * Math.PI * (a % n)) / n, v = (Math.PI * b) / n, d = [Math.sin(v) * Math.cos(u), Math.sin(v) * Math.sin(u), Math.cos(v)]; return { p: d.map((x) => x * 40), n: d }; };
+  const tris = []; for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { const q = [p(a, b), p(a, b + 1), p(a + 1, b + 1), p(a + 1, b)]; if (b < n - 1) tris.push([q[0], q[1], q[2]]); if (b > 0) tris.push([q[0], q[2], q[3]]); }
+  const from = performance.now(), s = solidOf(mesh([tris])), made = performance.now(), f = thicknessOf(s), done = performance.now();
+  let lo = Infinity, hi = 0; for (const v of f.mm) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  check('a ball of 200,000 triangles is measured in seconds', Math.abs(lo - 80) < 0.05 && Math.abs(hi - 80) < 0.05 && done - from < 60_000, `${s.count} triangles, ${lo.toFixed(3)} to ${hi.toFixed(3)} mm, made ready in ${Math.round(made - from)} ms, measured in ${Math.round(done - made)} ms`);
+}
+
+console.log('Its colors');
+{
+  const { placeOf, ticksOf, TONES, toneOf, topOf } = await import('../src/print/scale.ts');
+  // As those with no red, green or blue cones see them (Machado and others, 2009), and how far apart two colors look, in CIELAB.
+  const EYES = { all: [1, 0, 0, 0, 1, 0, 0, 0, 1], 'no red': [0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998], 'no green': [0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881], 'no blue': [1.255528, -0.076749, -0.178779, -0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.3039] };
+  const lab = (c, m) => {
+    const l = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)), e = [0, 1, 2].map((i) => Math.min(1, Math.max(0, m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2])));
+    const f = [(0.4124 * e[0] + 0.3576 * e[1] + 0.1805 * e[2]) / 0.9505, 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2], (0.0193 * e[0] + 0.1192 * e[1] + 0.9505 * e[2]) / 1.089].map((t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116));
+    return [116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])];
+  };
+  const GREY = { light: [0.77, 0.8, 0.82], dark: [0.42, 0.447, 0.467] };
+  for (const [theme, t] of Object.entries(TONES)) for (const [eye, m] of Object.entries(EYES)) {
+    const thin = [0, 0.3, 0.6, 0.9, 1.19].map((v) => toneOf(t, v, 1.2, 10)), fine = [1.2, 2, 4, 7, 10].map((v) => toneOf(t, v, 1.2, 10));
+    let least = Infinity, grey = Infinity;
+    for (const a of thin) for (const b of fine) least = Math.min(least, Math.hypot(...sub(lab(a, m), lab(b, m))));
+    for (const a of [...thin, ...fine]) grey = Math.min(grey, Math.hypot(...sub(lab(a, m), lab(GREY[theme], m))));
+    check(`${theme}, ${eye}: too thin and fine look unlike each other, and unlike no wall`, least > 25 && grey > 12, `at least ${least.toFixed(0)} and ${grey.toFixed(0)} apart`);
+  }
+  check('the scale goes on to a round number most walls are under', topOf(1.2, 8.3) === 10 && topOf(1.2, 0) === 4 && topOf(0.4, 21) === 4, [topOf(1.2, 8.3), topOf(1.2, 0), topOf(0.4, 21)].join());
+  const ticks = ticksOf(1.2, 10);
+  check('its numbers have room, and it has a hard step at the limit', ticks[0] === 0 && ticks.includes(1.2) && ticks.at(-1) === 10 && ticks.length >= 4 && ticks.every((v, i) => !i || placeOf(v, 1.2, 10) - placeOf(ticks[i - 1], 1.2, 10) > 0.1) && Math.abs(placeOf(1.1999, 1.2, 10) - placeOf(1.2, 1.2, 10)) < 1e-3, ticks.join(', '));
 }
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

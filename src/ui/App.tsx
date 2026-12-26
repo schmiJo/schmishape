@@ -18,6 +18,7 @@ import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
 import { SectionBar } from './SectionBar';
 import { PatternBar } from './PatternBar';
+import { ThicknessBar } from './ThicknessBar';
 import { PreviewMarks, PreviewPanel } from '../preview/ui';
 import { ImportCard } from './ImportCard';
 import { MassPanel, massOpen } from './MassPanel';
@@ -110,6 +111,7 @@ export function App() {
         </div>
         <div class="over-top">
           <SectionBar />
+          <ThicknessBar />
           <PatternBar />
         </div>
         <div class="over-tools">

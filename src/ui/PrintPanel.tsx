@@ -3,6 +3,7 @@ import { asm, instanceById, instanceName, partOf, selectedInstances, shownExplod
 import { activeDef } from '../features/dialog';
 import { faceWord, fmtNum, partLabel } from '../features/words';
 import { alike, AXES, AXIS_NAMES, checkPart, export3mf, placedAt, printPart, setPrintMarks, setPrintOpen, setPrintPart, setPrintSettings, solidParts, targetOf, tooNarrow, tooThin, upFor, wrongSettings, type PrintSettings, type Target } from '../print/check';
+import { setThickOpen, thickOpen, thickShown } from '../print/colors';
 import type { Checked } from '../print/worker';
 import { doc, faceList, mesh, partLooks, type ToolError } from '../store/doc';
 import { inAssembly } from '../store/tabs';
@@ -198,7 +199,10 @@ export function PrintPanel() {
                 </Show>
                 <Show when={s().up.lost}><p class="report-warn" role="status" data-testid="print-lost">The face it was laid on is gone, so Z is up for now.</p></Show>
 
-                <h3><span class="print-key" />Walls</h3>
+                <h3>
+                  <Show when={!thickShown()}><span class="print-key" /></Show>Walls
+                  <button class="mini print-colors" classList={{ on: thickOpen() }} aria-pressed={thickOpen()} aria-label="Color the parts by wall thickness" data-tip="Color the parts by wall thickness" data-testid="print-colors" onClick={() => setThickOpen(!thickOpen())}><Icon name="thickness" /></button>
+                </h3>
                 <Show
                   when={thin().length}
                   fallback={
@@ -231,7 +235,8 @@ export function PrintPanel() {
                   </p>
                 </Show>
 
-                <h3><span class="print-key over" />Overhangs</h3>
+                <h3><Show when={!thickShown()}><span class="print-key over" /></Show>Overhangs</h3>
+                <Show when={thickShown() && lay().overhangs.length}><p class="report-note">They’re marked in the view again once the thickness colors are off.</p></Show>
                 <Show when={lay().overhangs.length} fallback={<p class="report-note" data-testid="print-no-overhang">Nothing needs support.</p>}>
                   <table class="report-table" data-testid="print-overhangs">
                     <thead><tr><th scope="col">Over {fmtNum(set().overhang)}° from the vertical</th><th scope="col">Area</th></tr></thead>

@@ -72,6 +72,7 @@ export const [unreadable, setUnreadable] = createSignal<string | null>(null);
 /** The assembly that's open. While its parts are still being read it's none, so nothing can be kept in its place. */
 let here = '';
 let baked: Baked | null = null;
+let bakedItems: { part: PartMesh; pose: InstanceData['pose'] }[] = [];
 let bakedIds: string[] = [];
 const stacks = new Map<string, { undo: UndoStep[]; redo: UndoStep[] }>();
 undoStacks.push(() => [...stacks.values()]);
@@ -563,9 +564,13 @@ export function rebake() {
     bakedIds.push(c.id);
   }
   baked = bakeParts(items);
+  bakedItems = items;
   setMesh(baked.mesh);
   lightSelection();
 }
+
+/** What a mesh was made of, if it's an assembly's: its parts in order, each where it stands, with the number of its first face. */
+export const madeOf = (m: unknown) => (baked && baked.mesh === m ? bakedItems.map((x, i) => ({ ...x, first: baked!.faceBase[i] })) : null);
 
 /** What a picked face or edge belongs to. */
 export function ownerOfHit(hit: { kind: string; id: number } | null) {

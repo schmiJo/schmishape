@@ -57,6 +57,7 @@ function Ends(props: { row: Row; range: Range }) {
       <Show when={doubt()}>{(p) => <span class="open" data-tip={p().unsure.join('\n')}>Not everything can be told at {say(p().at)}.</span>}</Show>
       <Show when={g().already.length}><span data-tip={g().already.map((b) => `${b.name}: ${b.why}`).join('\n')}>{g().already.length === 1 ? g().already[0].name : `${g().already.length} things`} {g().already.length === 1 ? 'is' : 'are'} broken whatever it is, and not counted.</span></Show>
       <Show when={g().points.length > 1}><span>Only the {g().points.length} marked values were worked out, and nothing is proven between them.</span></Show>
+      <Show when={g().unseen.length}><span data-tip={g().unseen.map((x) => sentence(x)).join('\n')}>Not everything is looked at{g().unseen.some((x) => /in the same place/.test(x)) ? ', such as parts that run into each other' : ''}.</span></Show>
     </div>
   );
 }
