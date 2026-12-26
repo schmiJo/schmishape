@@ -55,3 +55,37 @@ export const MATERIALS: { name: string; density: number }[] = [
   { name: 'Nylon', density: 1.14 },
   { name: 'Wood (oak)', density: 0.75 },
 ];
+
+/**
+ * A mass or a density given to a part instead of a material, as for a bought motor that's drawn as a block. In grams, g/cm³
+ * and the part's own millimetres. A mass stays as it is when the part's shape changes, so `volume` has how large the part
+ * was when it was given, which tells that it has changed since. What has a center of its own is still spread about it as
+ * the shape is.
+ */
+export interface OwnMass { grams?: number; density?: number; center?: [number, number, number]; volume?: number }
+export interface Weighed { material?: string; mass?: OwnMass }
+
+/** In g/cm³, of its own or its material's. Null for a part with a mass of its own, which its volume says nothing of, or with none of them. */
+export const densityOf = (p: Weighed): number | null => (p.mass?.grams !== undefined ? null : p.mass?.density ?? MATERIALS.find((m) => m.name === p.material)?.density ?? null);
+/** What a part weighs, in grams, given its volume in mm³. Null if nothing says. */
+export const gramsOf = (p: Weighed, volume: number): number | null => p.mass?.grams ?? (densityOf(p) === null ? null : volume * densityOf(p)! * 1e-3);
+export const hasMass = (p: Weighed | undefined) => !!p && gramsOf(p, 1) !== null;
+/** Whether a part has another volume than when its mass was typed, both by the kernel. */
+export const outgrown = (p: Weighed, volume: number) => p.mass?.grams !== undefined && p.mass.volume !== undefined && Math.abs(volume - p.mass.volume) > 1e-4 * Math.max(volume, p.mass.volume);
+
+/** What was typed for a mass, in grams: `390`, `390 g` or `0.39 kg`. Null if it's not one. */
+export function gramsIn(text: string): number | null {
+  const m = /^\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*(g|kg)?\s*$/i.exec(text), v = m ? Number(m[1].replace(',', '.')) * (m[2]?.toLowerCase() === 'kg' ? 1000 : 1) : NaN;
+  return v > 0 && v <= 1e9 ? v : null;
+}
+/** What's wrong with a mass of a part's own, as it comes from outside, or null. */
+export function ownMassProblem(o: OwnMass): string | null {
+  const real = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  if ((o.grams !== undefined) === (o.density !== undefined)) return 'A part has a mass or a density of its own, one of the two.';
+  if (o.grams !== undefined && !(real(o.grams) && o.grams > 0 && o.grams <= 1e9)) return 'A mass is a number of grams above 0.';
+  if (o.density !== undefined && !(real(o.density) && o.density > 0 && o.density <= 100)) return 'A density is in g/cm³, above 0 and at most 100.';
+  if (o.center !== undefined && !(Array.isArray(o.center) && o.center.length === 3 && o.center.every(real))) return 'A center of mass is [x, y, z] in mm, in the part’s own coordinates.';
+  return null;
+}
+/** The masses in a document's app data that can be gone by, as a file may hold anything. */
+export const readOwnMass = (o: unknown): OwnMass | undefined => (o && typeof o === 'object' && !ownMassProblem(o as OwnMass) ? (o as OwnMass) : undefined);

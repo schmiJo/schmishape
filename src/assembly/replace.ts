@@ -93,6 +93,10 @@ function putIn(data: AssemblyData, ids: string[], tab: string, now: PartMesh, wa
     i.tab = tab;
     i.body = now.body;
     i.number = 0;
+    // The new one's size is what was picked.
+    delete i.typed;
+    delete i.wants;
+    delete i.picked;
   }
   for (const i of data.instances) if (i.number === 0) {
     const used = new Set(data.instances.filter((x) => x.tab === tab && x.body === now.body).map((x) => x.number));

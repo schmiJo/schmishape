@@ -81,7 +81,7 @@ export function RobotPanel() {
         <NumberField label="Speed limit" unit="rad/s" value={speed()} testid="robot-speed" set={(v) => setSpeed(Math.max(0, v))} />
         <Show when={m().notes.length}><For each={m().notes}>{(n) => <p class="report-note">{n}</p>}</For></Show>
         <button class="btn primary" data-testid="robot-save" disabled={!m().links.length} onClick={() => void saveRobot({ name: name().trim() || 'Robot', paths: paths(), effort: effort(), speed: speed() })}>Export</button>
-        <p class="report-note">Slides take the two limits as N and m/s. Masses come from each part’s material.</p>
+        <p class="report-note">Slides take the two limits as N and m/s. Masses come from each part’s material, or the mass typed for it.</p>
       </div>
     </section>
   );

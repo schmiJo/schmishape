@@ -62,6 +62,8 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
   const mended = [...was.failed].filter(([id]) => !now.failed.has(id) && !now.blocked).map(([id, f]) => `f${id} ${f.name}`);
   const still = [...now.failed].filter(([id]) => was.failed.has(id)).map(([id, f]) => `f${id} ${f.name}`);
   const notes = now.notes.filter((n) => !was.notes.includes(n)).map(tidyNote);
+  // One that was typed doesn't go by the volume.
+  const typed = (body: string) => { const g = now.studio.parts.find((p) => p.kernel === body)?.mass?.grams; return g === undefined ? {} : { mass_stays_as_typed: `${g} g` }; };
   const changes: object[] = [], unchanged: string[] = [];
   // A failure leaves the parts as they were before it, which says nothing about how they'd be.
   const whole = !now.failed.size && !was.failed.size;
@@ -70,7 +72,7 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
       const a = was.bodies.get(body);
       if (!a) changes.push({ part: label(now, body), body, new: true, volume: r3(b.volume), size: b.size.map(r3) });
       else if (same(a.volume, b.volume) && a.size.every((x, i) => same(x, b.size[i]))) unchanged.push(label(now, body));
-      else changes.push({ part: label(now, body), body, volume: [r3(a.volume), r3(b.volume)], size: [a.size.map(r3), b.size.map(r3)] });
+      else changes.push({ part: label(now, body), body, volume: [r3(a.volume), r3(b.volume)], size: [a.size.map(r3), b.size.map(r3)], ...(same(a.volume, b.volume) ? {} : typed(body)) });
     }
     for (const body of was.bodies.keys()) if (!now.bodies.has(body)) changes.push({ part: label(was, body), body, gone: true });
   }
@@ -110,6 +112,7 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
   withPlaces(before, after);
   carried.set(t.id, JSON.stringify(after));
   const b = await suppose(after, from(now), next);
+  for (const [parts, x] of [[was, a], [now, b]] as const) for (const [id, s] of x.brought) parts.set(id, s);
   watch?.assemblies.set(t.id, after);
   const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
   const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
@@ -152,7 +155,7 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
   }
   const kept = (after.positions ?? []).filter((p) => !Object.keys(p.typed ?? {}).length);
   if (kept.length) stays.push(`${t.name}, saved positions: ${kept.map((p) => p.name).join(', ')}`);
-  const sides = [{ data: before, studios: was, names: a.names }, { data: after, studios: now, names: b.names }] as const;
+  const sides = [{ data: before, studios: was, names: a.names, untold: a.untold }, { data: after, studios: now, names: b.names, untold: b.untold }] as const;
   const { clash, said, also } = await consequences(...sides, { clash: 'would_run_into_each_other', behind: 'standard_parts_left_behind' }, { tabs: told, name: (id) => tabById(id)?.name ?? '' }, look && { kernel: look.kernel, over: () => performance.now() > look.until });
   not.push(!clash ? `whether parts of ${t.name} would be in the same place, ${kept.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`
     : `pairs of parts of ${t.name} that are in the same place already, ${after.positions?.length ? 'whether its saved positions would still fit, ' : ''}and its exploded views`);

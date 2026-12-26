@@ -47,6 +47,10 @@ export interface InstanceData {
   pose: Pose;
   fixed: boolean;
   hidden: boolean;
+  /** For a standard part whose size goes by the shared variables: the expressions, by `thread`, `length`, `bore`, `outside` or `width`, what they came to last, and the size that was picked. See src/standard/sized.ts. */
+  typed?: Record<string, string>;
+  wants?: Record<string, number>;
+  picked?: { size: string; length?: number };
 }
 
 export interface MateData {
@@ -161,6 +165,9 @@ export interface SubData {
   at: Pose;
 }
 
+/** What the joints' loads are worked out for: which way gravity pulls, if not along -Z, a weight on a part or at a mate, and the most each joint's motor gives, in N m or N, by `m4.turn`. */
+export interface LoadsData { down?: 'x' | 'y' | 'z' | '-x' | '-y' | '-z' | [number, number, number]; payload?: { grams: number; at: { instance: string } | { mate: string } }; motors?: Record<string, number> }
+
 export interface AssemblyData {
   format: 'schmishape-assembly';
   version: 1;
@@ -176,6 +183,7 @@ export interface AssemblyData {
   positions?: PositionData[];
   /** What has to hold, as src/checks/model.ts has it. */
   checks?: CheckData[];
+  loads?: LoadsData;
 }
 
 export const emptyAssembly = (): AssemblyData => ({ format: 'schmishape-assembly', version: 1, instances: [], mates: [], next: 1 });

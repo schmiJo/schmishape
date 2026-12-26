@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { assemblyOf } from '../assembly/source';
 import { asm, partOf } from '../assembly/store';
 import { checks } from '../checks/store';
+import { hasMass } from '../features/mass';
 import { partLabel } from '../features/words';
 import { documentSigned, openPreview, previewOpen, rows, search, searching, workOutToo } from '../preview/store';
 import { num } from '../preview/words';
@@ -32,7 +33,7 @@ const LISTED = 12;
 /** The unit a check's own words have after its number, such as mm or °. */
 const unitOf = (now?: string) => /[\d.]+(?: ± [\d.]+)?(\D*)$/.exec(now ?? '')?.[1] ?? '';
 
-/** What there is to choose from in the open tab. Mass only where every part has a material. */
+/** What there is to choose from in the open tab. Mass only where every part has a material or a mass of its own. */
 export function choices(): Choice[] {
   const t = activeTab(), out: Choice[] = [];
   if (!t || t.kind === 'drawing' || t.kind === 'folder') return out;
@@ -40,12 +41,12 @@ export function choices(): Choice[] {
     for (const [what, word, unit] of TERMS) if (what !== 'mass' || known) out.push({ key: `${what}:${tab.id}:${body ?? ''}`, group, label: `${word} of ${of}`, goal: { what, tab: tab.id, ...(body ? { body } : {}) }, unit });
   };
   const parts = (mesh()?.parts ?? []).filter((p) => !p.sheet), looks = partLooks();
-  add(t.name, t, t.name, inAssembly() ? asm().instances.length > 0 && asm().instances.every((i) => partOf(i)?.material) : parts.length > 0 && parts.every((p) => looks[p.name]?.material));
+  add(t.name, t, t.name, inAssembly() ? asm().instances.length > 0 && asm().instances.every((i) => hasMass(partOf(i))) : parts.length > 0 && parts.every((p) => hasMass(looks[p.name])));
   for (const along of [0, 1, 2] as const) out.push({ key: `size:${t.id}:${along}`, group: t.name, label: `Size of ${t.name} along ${'XYZ'[along]}`, goal: { what: 'size', tab: t.id, along }, unit: ' mm' });
   if (inAssembly()) for (const id of [...new Set(assemblyOf(t.id).instances.map((i) => i.tab))].slice(0, LISTED)) {
     const from = tabById(id), of = asm().instances.filter((i) => i.tab === id);
-    if (from) add('Its Part Studios', from, from.name, of.every((i) => partOf(i)?.material));
-  } else if (parts.length > 1) for (const p of parts.slice(0, LISTED)) add('Its parts', t, partLabel(mesh()!.parts, p.name, looks), !!looks[p.name]?.material, p.name);
+    if (from) add('Its Part Studios', from, from.name, of.every((i) => hasMass(partOf(i))));
+  } else if (parts.length > 1) for (const p of parts.slice(0, LISTED)) add('Its parts', t, partLabel(mesh()!.parts, p.name, looks), hasMass(looks[p.name]), p.name);
   for (const c of checks()) if (c.check.kind !== 'size' && c.check.kind !== 'collisions' && !c.check.over) out.push({ key: `check:${c.key}`, group: 'What a check measures', label: c.check.name, goal: { what: 'check', check: c.key }, unit: unitOf(c.verdict?.now) });
   return out;
 }

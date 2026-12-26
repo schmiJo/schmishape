@@ -7,12 +7,15 @@ import { defForFeature, type FieldDef } from '../features/defs';
 import { bareExpression, dimName } from '../sketch/dimension';
 import { conHidden, readLinks } from '../sketch/links';
 import { edition, storage } from './doc';
+import { standardOf } from '../standard/parts';
+import { SIZE_WORDS, type SizeKey } from '../standard/sized';
+import { shortName } from '../standard/tables';
 import { activeTabId, tabById, tabDocumentText, tabs } from './tabs';
 import { copiesIn, eachExpression, eachLimit, namesIn, shared, type Value } from './variables';
 import type { Scope } from './varfolders';
 import { valueOf, workedOut, type Env } from './worked';
 
-export type UseKind = 'feature' | 'dimension' | 'variable' | 'check' | 'mate' | 'relation' | 'pattern' | 'position' | 'configuration';
+export type UseKind = 'feature' | 'dimension' | 'variable' | 'check' | 'mate' | 'relation' | 'pattern' | 'position' | 'standard' | 'configuration';
 /** One expression: where it is, what of that it is, and what it says. `tab` is null for a shared variable's value. */
 export interface Site {
   key: string; tab: string | null; kind: UseKind; where: string; what: string; expression: string; unit: string;
@@ -92,6 +95,10 @@ function assemblySites(tab: string): Site[] {
     }
   };
   const joint = (k: string) => (k === 'turn' ? '°' : 'mm');
+  // Those of one size that go by the same are told once, as are a bearing's two rings.
+  const alike = new Map<string, typeof d.instances>();
+  for (const i of d.instances) if (i.typed) { const key = `${i.tab} ${JSON.stringify(i.typed)}`; alike.set(key, [...(alike.get(key) ?? []), i]); }
+  for (const list of alike.values()) { const [i] = list, spec = standardOf(i.tab); if (spec) add({ id: i.id, name: i.name ?? shortName(spec), typed: i.typed }, 'standard', list.map((x) => x.id), (k) => [SIZE_WORDS[k as SizeKey] ?? words(k), 'mm']); }
   const ends = new Map(d.mates.map((m) => [m.id, [m.a, m.b]]));
   for (const m of d.mates) add(m, 'mate', [m.a, m.b], (k) => {
     const [a, b, end] = k.split('.');

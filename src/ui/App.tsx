@@ -7,6 +7,8 @@ import { AssemblyDialogs, AssemblyEmpty } from '../assembly/ui';
 import { report } from '../assembly/report';
 import { robotOpen, simulating } from '../assembly/motion';
 import { ReportPanel } from '../assembly/Report';
+import { loadsOpen } from '../assembly/holding';
+import { LoadsPanel } from '../assembly/LoadsPanel';
 import { RobotPanel, SimulatorPanel } from '../assembly/Simulator';
 import { booted, doc, setAsideAutosave, setAutosaveKey } from '../store/doc';
 import { bootTabs, inAssembly, inDrawing, notStudio, tabManagerOpen } from '../store/tabs';
@@ -147,6 +149,7 @@ export function App() {
             <Show when={booted() && printOpen() && !inDrawing() && !glProblem() && mode() !== 'sketch'}><PrintPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && report()}><ReportPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && simulating()}><SimulatorPanel /></Show>
+            <Show when={booted() && inAssembly() && !glProblem() && loadsOpen()}><LoadsPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && robotOpen()}><RobotPanel /></Show>
             <UsesPanel />
             <Show when={versionsOpen() && mode() !== 'sketch'}><VersionsPanel /></Show>

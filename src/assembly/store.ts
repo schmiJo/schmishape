@@ -7,13 +7,14 @@ import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, lostWords, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData, type SubData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces, replicateSpot } from './extras';
-import { knownStudio, loadStudio, type PartMesh } from './parts';
+import { knownStudio, loadStudio, type PartMesh, type StudioParts } from './parts';
 import { loopTies, mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
 import { drive, driveJoints } from './drive';
 import { fmtNum } from '../features/words';
 import { add, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub } from '../viewport/math';
 import { dragTo, freedom, IDENTITY, jointValue, loopedWith, MATE_LIMITS, MATE_OFFSETS, mateFrames, mateTypeName, poseFrom, poseOnto, secondFrame, snapFirst, snapPose, snapSecond, solve, type DragGoal, type JointRef, type Limits, type MateType, type Offset, type Pose, type Range, type SolverBody, type SolverMate, type SolverRelation, type SolveResult, turnedBy, unwound } from './solver';
 import { isTrial, standardOf } from '../standard/parts';
+import { nextSize, sizeTrouble } from '../standard/sized';
 import { shortName } from '../standard/tables';
 import type { StandardItem } from '../standard/store';
 import { heavyText } from '../engine/client';
@@ -113,7 +114,7 @@ export function ownName(i: InstanceData) {
   return `${tab && studioCount() > 1 ? `${tab.name}: ` : ''}${label} <${i.number}>`;
 }
 
-/** Why an instance can't be shown, if it can't. */
+/** Why an instance can't be shown, or hasn't the size it should have. */
 export function instanceProblem(i: InstanceData): string | null {
   if (isTrial(i.tab)) return null;
   const tab = tabById(i.tab);
@@ -121,7 +122,7 @@ export function instanceProblem(i: InstanceData): string | null {
   const studio = knownStudio(i.tab);
   if (studio?.error) return `${tab.name} couldn’t be read. ${studio.error}`;
   if (!partOf(i)) return `This part is gone from ${tab.name}.`;
-  return null;
+  return sizeTrouble(i, untold)?.why ?? null;
 }
 
 const bodyFor = (i: InstanceData, part: PartMesh): SolverBody => ({ id: i.id, pose: i.pose, fixed: i.fixed, center: part.center, size: part.size });
@@ -156,9 +157,10 @@ function typedOf(m: { type: MateType; typed?: Record<string, string> }): { typed
 /** Expressions that can't be worked out now, with why. */
 let untold = new Map<string, string>();
 const mayBeTyped = (text: string) => text.includes('"typed"') || text.includes('"checks"');
-const typedIn = (data: AssemblyData) => [...data.mates, ...(data.relations ?? []), ...(data.positions ?? []), ...(data.patterns ?? [])].filter((x) => x.typed);
+const typedIn = (data: AssemblyData) => [...data.instances, ...data.mates, ...(data.relations ?? []), ...(data.positions ?? []), ...(data.patterns ?? [])].filter((x) => x.typed);
 
-function putNumber(x: MateData | RelationData | PositionData | PatternData, key: string, v: number) {
+function putNumber(x: InstanceData | MateData | RelationData | PositionData | PatternData, key: string, v: number) {
+  if ('pose' in x) { (x.wants ??= {})[key] = v; return; }
   const [a, b, c] = key.split('.');
   if ('count' in x) {
     // 360 / 7.2 is a hair off a whole number.
@@ -197,6 +199,8 @@ async function freshenAll(data: AssemblyData, tab: string) {
   const steps = [...(s?.undo ?? []), ...(s?.redo ?? [])].filter((x) => mayBeTyped(x.text)).map((step) => ({ step, data: parseAssembly(step.text) }));
   await freshen([data, ...steps.map((x) => x.data)]);
   for (const x of steps) x.step.text = JSON.stringify(x.data);
+  // A step has its standard parts as they were, which are given the sizes they're to have when it's gone to.
+  await standardHooks.follow(data, true);
 }
 
 const usesName = (data: AssemblyData, name: string) => limitNames(data.checks).has(name) || typedIn(data).some((x) => Object.values(x.typed!).some((e) => namesIn(e).includes(name)));
@@ -471,12 +475,14 @@ function resolve(data: AssemblyData, light?: string[], was?: { data: AssemblyDat
 export async function suppose(data: AssemblyData, parts: (i: InstanceData) => PartMesh | undefined, variables: Shared[]) {
   const why = new Map<string, string>();
   await freshen([data], variables, why);
+  // Standard parts that go by a variable have other sizes then, whose parts aren't among those given.
+  const brought = await standardHooks.follow(data, false);
   const kept = [...shapes], told = untold;
-  supposed = parts;
+  supposed = (i) => parts(i) ?? brought.get(i.tab)?.parts.find((p) => p.body === i.body);
   supposedSubs = data.subs;
   untold = why;
   try {
-    return { ...settle(data), patterns: new Map((data.patterns ?? []).flatMap((p) => { const wrong = p.suppressed ? null : patternProblem(p); return wrong ? [[p.id, wrong] as const] : []; })), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
+    return { ...settle(data), untold: why, brought, patterns: new Map((data.patterns ?? []).flatMap((p) => { const wrong = p.suppressed ? null : patternProblem(p); return wrong ? [[p.id, wrong] as const] : []; })), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
   } finally {
     supposed = null;
     untold = told;
@@ -681,6 +687,11 @@ async function takeStep(from: UndoStep[], to: UndoStep[]) {
     });
     // Left meanwhile, it's as the step has it all the same, and its parts are put where they go when it's opened.
     if (tab !== here) return storage.set(assemblyKey(tab), step.text);
+  } else if (step.text.includes('"wants"')) {
+    // A variable was changed from another tab since.
+    const data = bringUp(parseAssembly(step.text), sourceOf, tabName);
+    if (data.instances.some(nextSize)) await whileReading(false, async () => { await standardHooks.follow(data, true); step.text = JSON.stringify(data); });
+    if (tab !== here) return storage.set(assemblyKey(tab), step.text);
   }
   showSaved(step.text);
 }
@@ -786,7 +797,7 @@ function leaveAssembly() {
 export const changeHooks = { followed: (_was: Side, _now: Side) => {} };
 /** An assembly with the parts it's made of as they are now, to be held against another. They're never changed, only replaced. */
 export const sideOf = (data: AssemblyData): Side => ({
-  data: JSON.parse(JSON.stringify(data)), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])),
+  data: JSON.parse(JSON.stringify(data)), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), untold: new Map(untold),
   studios: new Map([...new Set(data.instances.map((i) => i.tab))].flatMap((t) => { const s = tabById(t) && knownStudio(t); return s ? [[t, s] as const] : []; })),
 });
 /** How the last assemblies were left, as their parts may be changed before they're opened again. */
@@ -1426,6 +1437,7 @@ export async function numberFor(e: string): Promise<number | { why: string }> {
 /** What's being worked out for a box in a dialog, which OK waits for. */
 let typing: Promise<unknown> = Promise.resolve();
 export const whenTyped = (then: () => void) => void typing.then(then);
+export const typingIn = (work: () => Promise<boolean>): Promise<boolean> => { const run = work(); typing = run.catch(() => {}); return run; };
 
 /** Takes what was typed in one of the mate dialog's boxes, a number or an expression, or nothing. False if it can't be. */
 export function typeInMate(key: string, text: string): Promise<boolean> {
@@ -1567,7 +1579,9 @@ export type RelationDraft = Omit<RelationData, 'first' | 'second'> & { first: st
 export const [extraDraft, setExtraDraft] = createSignal<ExtraDraft | null>(null);
 
 /** What inserting a standard part does to an assembly, which its own code fills in: puts it there, says what's missing, and keeps it. */
-export const standardHooks = { place: (_data: AssemblyData, _item: StandardItem) => {}, missing: (_item: StandardItem): string | null => null, keep: (_data: AssemblyData, _item: StandardItem) => {} };
+export const standardHooks = { place: (_data: AssemblyData, _item: StandardItem) => {}, missing: (_item: StandardItem): string | null => null, keep: (_data: AssemblyData, _item: StandardItem) => {},
+  /** Gives those that go by a variable the size it asks for now, with `keep` out of a tab of their own. Answers with the Part Studios it took them from. */
+  follow: async (_data: AssemblyData, _keep: boolean): Promise<Map<string, StudioParts>> => new Map() };
 
 function nextName(list: { name: string }[], base: string) {
   const names = new Set(list.map((x) => x.name));

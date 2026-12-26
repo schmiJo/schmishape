@@ -70,8 +70,9 @@ async function kept(tab: string): Promise<{ side: Side; failures: ReadonlyMap<st
     if (heavyText(text) && knownStudio(id)?.text !== text) return `as the large import in ${tabName(id)} takes minutes to build`;
     studios.set(id, await loadStudio(id, text));
   }
-  const { failures, names } = await suppose(data, partIn({ studios }), shared());
-  return { side: { data, studios, names }, failures };
+  const { failures, names, untold, brought } = await suppose(data, partIn({ studios }), shared());
+  for (const [id, s] of brought) studios.set(id, s);
+  return { side: { data, studios, names, untold }, failures };
 }
 
 /** How long a tool looks for parts that run into each other, in ms, all assemblies together. */

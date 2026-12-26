@@ -30,6 +30,7 @@ import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssem
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
 import { lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
 import { setFrame, view } from '../viewport/instance';
@@ -1542,6 +1543,7 @@ export function Viewport() {
       null,
       ...(sheet ? [{ label: 'Show flat pattern', run: () => { setFlatBody(part.name); setFlatOpen(true); } }] : []),
       { label: 'Edit appearance…', run: () => { clearSelection(); setAppearanceFor(part.name); } },
+      ...(part.sheet ? [] : [{ label: 'Material and mass…', run: () => { setSelection({ faces: [...part.faces], edges: [] }); setMassOpen(true); } }]),
       { label: 'Move or copy part', run: () => { setSelection({ faces: [...part.faces], edges: [] }); void startFeature('transform'); } },
       { label: 'Hide part', run: () => setHiddenParts(new Set([...hiddenParts(), i])) },
       { label: 'Hide other parts', disabled: m.parts.length < 2, run: () => setHiddenParts(new Set(m.parts.map((_, k) => k).filter((k) => k !== i))) },

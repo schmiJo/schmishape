@@ -10,7 +10,7 @@ import { apply, MATE_LIMITS, poseFrom, type Pose } from '../assembly/solver';
 import { asm, everything, mateFailures, partOf, suppose } from '../assembly/store';
 import type { Engine } from '../engine/client';
 import { jointWay, positionWay, sweep, type Way } from '../assembly/travel';
-import { MATERIALS } from '../features/mass';
+import { densityOf, gramsOf, hasMass } from '../features/mass';
 import { thinnestOf } from '../print/check';
 import { measure } from '../features/measure';
 import { edgesPicked } from '../features/refs';
@@ -139,8 +139,6 @@ export function reach(parts: PartMesh[]): { least: number[]; most: number[] } {
   return { least: [0, 1, 2].map((i) => inner[1][i] - inner[0][i]), most: [0, 1, 2].map((i) => outer[1][i] - outer[0][i]) };
 }
 
-const density = (p: PartMesh) => MATERIALS.find((m) => m.name === p.material)?.density;
-
 // Assemblies
 
 /** An assembly with its parts where its mates put them, hidden ones too, as a promise is about all of it. */
@@ -161,7 +159,8 @@ async function stand(w: World, tab: string): Promise<Stand> {
   }
   for (const i of data.instances) i.hidden = false;
   const partOf = (i: InstanceData) => studios.get(i.tab)?.parts.find((p) => p.body === i.body);
-  const { failures, patterns, gone, names } = await suppose(data, partOf, w.shared);
+  const { failures, patterns, gone, names, brought } = await suppose(data, partOf, w.shared);
+  for (const [id, s] of brought) studios.set(id, s);
   for (const [id, s] of studios) if (s.failed || s.error) wrong ??= `${tabById(id)?.name} isn’t built to the end. ${tidyError(s.failed ?? s.error ?? '')}`;
   for (const [id, why] of failures) wrong ??= `${everything(data).find((m) => m.id === id)?.name ?? id} can’t hold, so the parts may not be where they should. ${why}`;
   return { data, partOf, names, holesOf: (id) => studios.get(id)?.holes, wrong, gone, failures: new Map([...failures, ...patterns]) };
@@ -395,11 +394,11 @@ export const KINDS: Record<CheckKind, Kind> = {
   mass: {
     async run(w, tab, c, limit) {
       const least = limit(c.least), most = limit(c.most), { parts, roughly, wrong } = await weighed(w, tab, c);
-      const off = roughly * Math.max(0, ...parts.map((p) => density(p.mesh) ?? 0)) * 1e-3;
+      const off = roughly * Math.max(0, ...parts.map((p) => densityOf(p.mesh) ?? 0)) * 1e-3;
       if (!parts.length) throw new Unsure('There are no parts yet.');
-      const grams = parts.reduce((t, p) => t + p.volume * (density(p.mesh) ?? 0) * 1e-3, 0), bare = parts.find((p) => density(p.mesh) === undefined);
+      const grams = parts.reduce((t, p) => t + (gramsOf(p.mesh, p.volume) ?? 0), 0), bare = parts.find((p) => !hasMass(p.mesh));
       const v = say({ least: grams - off, most: grams + off }, ' g', least, most, 1e-6 * Math.max(1, grams));
-      // Parts with no material only add to it.
+      // Parts with no material and no mass of their own only add to it.
       if (bare && !(v.state === 'broken' && most !== null && grams - off > most)) throw new Unsure(`${bare.mesh.label} has no material, so what it weighs isn’t known.`);
       return unless(wrong, v);
     },

@@ -17,6 +17,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { exportFlatDxf } from '../files';
 import { Icon, iconForFeature } from './icons';
+import { setMassOpen } from './MassPanel';
 
 const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -456,6 +457,7 @@ export function Parts() {
                 // Selected, its faces would be tinted orange, and the color being tried wouldn't show as it is.
                 run: () => { clearSelection(); setSelectedPart(null); setAppearanceFor(item.p.name); },
               },
+              ...(item.p.sheet ? [] : [{ label: 'Material and mass…', run: () => { selectPart(item.i); setMassOpen(true); } }]),
               null,
               ...(sheetMetal() ? [
                 { label: 'Show flat pattern', run: () => { setFlatBody(item.p.name); setFlatOpen(true); } },

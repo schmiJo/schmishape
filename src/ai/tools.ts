@@ -2,7 +2,7 @@ import { acrossOf, betweenFrame, connectorAt, faceSpots, pointedAt, type Spot } 
 import { assemblyOf } from '../assembly/source';
 import { isInner, partsUnder, topOf } from '../assembly/sub';
 import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assembly/store';
-import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
+import type { ConnectorRef, JointValue, LoadsData, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
@@ -17,15 +17,17 @@ import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingEr
 import { engine, Engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
+import { askLoads, downWords, findLoads, LEFT_OUT, loadsAsked, motorIn, NONE, payloadName } from '../assembly/holding';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
-import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, seatOf, type Place } from '../standard/store';
+import { standardOf } from '../standard/parts';
+import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, workOutSize, seatOf, type Place } from '../standard/store';
 import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
-import { MATERIALS } from '../features/mass';
+import { MATERIALS, ownMassProblem, readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
+import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
@@ -190,6 +192,7 @@ function showAssembly() {
       z: r3(quatRotate(i.pose.q, [0, 0, 1])),
       ...(i.fixed ? { fixed: true } : {}),
       ...(i.hidden ? { hidden: true } : {}),
+      ...(i.typed ? { size: standardOf(i.tab)?.size, size_by: i.typed } : {}),
       ...(instanceProblem(i) ? { problem: instanceProblem(i) } : {}),
     })),
     mates: asm().mates.map((m) => ({
@@ -213,6 +216,7 @@ function showAssembly() {
     ways_to_move: asmFreedom(),
     ...(asm().patterns?.length || asm().replicates?.length ? { patterns: showPatterns() } : {}),
     ...(asm().positions?.length ? { positions: asm().positions!.map(showPosition) } : {}),
+    ...(asm().loads ? { joint_loads: { ...asm().loads, note: 'What assembly_loads goes by.' } } : {}),
     ...(asm().explodes?.length ? { exploded_views: asm().explodes!.map((x) => ({ id: x.id, name: x.name, steps: x.steps })) } : {}),
   };
 }
@@ -512,23 +516,33 @@ async function addStandard(a: any) {
   if (!place && (a.every_like_hole || a.other_side)) throw new Refused('That needs the hole it goes in: an instance and a face.');
   const hole = place && fitFor(place, kind), fits = hole?.fits;
   const spec: StandardSpec = { kind, size: size ?? (fits && sizesOf(kind).includes(fits.size) ? fits.size : '') };
+  // What its size goes by picks it, so all that's needed is one of its kind to start from.
+  if (a.size_by && !spec.size) spec.size = kind === 'bearing' ? '608' : 'M5';
   if (!spec.size) throw new Refused(place ? `No size can be told from that hole${hole?.words ? `, ${hole.words}` : ''}. Give one: ${sizesOf(kind).join(', ')}.` : `Give a size: ${sizesOf(kind).join(', ')}.`);
   if (!sizesOf(kind).includes(spec.size)) throw new Refused(specProblem(spec)!);
-  let why: string | undefined, where = place;
-  if (a.length !== undefined) spec.length = Number(a.length);
-  else if (isScrew(kind)) {
+  let why: string | undefined, where = place, sizing: { by: Record<string, string>; wants: object } | undefined;
+  const long = () => {
     const found = place && lengthAt(place, spec);
     if (!found) throw new Refused(`${place ? 'How long it should be can\'t be told from what\'s along the hole. ' : ''}Give a length: ${lengthsOf(kind, spec.size).join(', ')}.`);
-    spec.length = found.length;
     why = found.words;
-  }
-  const clear = place && !specProblem(spec) && typeof seatOf({ spec, place }) !== 'string' ? await sideFor(a, spec, place) : null;
-  if (clear?.place) { where = clear.place; spec.length = clear.length ?? spec.length; if (clear.words) why = clear.words; }
+    return found.length;
+  };
+  if (a.length !== undefined) spec.length = Number(a.length);
+  if (a.size_by !== undefined) {
+    if (!a.size_by || typeof a.size_by !== 'object') throw new Refused('size_by is like {"bore": "shaft_d"} or {"thread": "screw_d", "length": "plate + 8"}.');
+    if (a.length !== undefined && a.size_by.length !== undefined) throw new Refused('Its length is given twice.');
+    const found = await workOutSize(spec, a.size_by, a.length === undefined ? (size) => { spec.size = size; return long(); } : undefined);
+    if (typeof found === 'string') throw new Refused(found);
+    Object.assign(spec, found.spec);
+    sizing = { by: found.by, wants: found.wants };
+  } else if (a.length === undefined && isScrew(kind)) spec.length = long();
+  const clear = place && !specProblem(spec) && typeof seatOf({ spec, place }) !== 'string' ? await sideFor(sizing?.by.length ? { ...a, length: spec.length } : a, spec, place) : null;
+  if (clear?.place) { where = clear.place; if (!sizing?.by.length) spec.length = clear.length ?? spec.length; if (clear.words) why = clear.words; }
   const like = where ? placesLike({ spec, place: where }) : 0;
-  const made = await insertStandard(spec, where, !!a.every_like_hole);
+  const made = await insertStandard(spec, where, !!a.every_like_hole, sizing);
   if (typeof made === 'string') throw new Refused(made);
   return {
-    added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec),
+    added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec), ...(sizing ? { size_by: sizing.by } : {}),
     ...(hole?.words ? { hole: hole.words } : {}), ...(why ? { length_picked: why } : {}), ...(like && !made.replicate ? { like_holes: like } : {}), ...(made.note ? { note: made.note } : {}),
     ...clear?.said,
   };
@@ -640,6 +654,59 @@ function massWords() {
   return { total_grams: grams === null ? null : r3([grams])[0], ...(without.length ? { without_a_mass: without.map((r) => ({ name: r.name, part_studio: r.studio, quantity: r.count, why: r.volume ? 'It has no material.' : 'It is a surface, which has no volume.' })), total_leaves_out: `${without.reduce((t, r) => t + r.count, 0)} parts` } : {}) };
 }
 
+/** What the joints hold against gravity, for what's kept with the assembly or what's asked instead. */
+async function jointLoads(a: any) {
+  const to: LoadsData = { ...loadsAsked() };
+  if (a.down !== undefined) {
+    if (!(['x', 'y', 'z', '-x', '-y', '-z'].includes(a.down) || (Array.isArray(a.down) && a.down.length === 3 && a.down.every(Number.isFinite) && Math.hypot(...a.down) > 1e-9))) throw new Refused('down is -z, x, -x, y, -y or z, or a direction like [0, 0.5, -1].');
+    to.down = a.down;
+  }
+  if (a.payload === null) delete to.payload;
+  else if (a.payload !== undefined) {
+    const { grams, at } = a.payload;
+    if (!(typeof grams === 'number' && grams > 0 && Number.isFinite(grams))) throw new Refused('A payload is {"grams": 500, "at": a mate or an instance}.');
+    const m = asm().mates.find((x) => x.id === at) ?? asm().mates.find((x) => x.name === at);
+    to.payload = { grams, at: m ? { mate: m.id } : { instance: findInstance(at).id } };
+  }
+  if (a.motors === null) delete to.motors;
+  else if (a.motors !== undefined) {
+    if (typeof a.motors !== 'object' || Array.isArray(a.motors)) throw new Refused('Give motors as mates and what each gives, like {"Shoulder": 2, "Lift": 50} in N m and N, or "20 kg cm".');
+    const motors = { ...to.motors };
+    for (const [ref, v] of Object.entries(a.motors)) {
+      // One of a cylindrical mate's two ways is said after it, as in m4.turn.
+      const [, name, way] = /^(.*?)(?:[. ](turn|travel))?$/s.exec(ref)!, m = asm().mates.find((x) => x.id === ref || x.name === ref) ?? findMate(name), takes: readonly string[] = MATE_LIMITS[m.type] ?? [], k = takes.length === 1 ? takes[0] : way;
+      if (!k || !takes.includes(k)) throw new Refused(takes.length ? `${m.name} turns and travels, so say which, as in "${m.id}.turn".` : `${m.name} is a ${m.type} mate, which has no motor.`);
+      if (v === null) { delete motors[`${m.id}.${k}`]; continue; }
+      const gives = motorIn(String(v), k === 'turn');
+      if (gives === null) throw new Refused(`${ref}: what a motor gives is a number of ${k === 'turn' ? 'N m, or like "20 kg cm"' : 'N'}, above 0.`);
+      motors[`${m.id}.${k}`] = gives;
+    }
+    to.motors = motors;
+  }
+  if (a.keep) askLoads(to);
+  const found = (await findLoads(to, a.worst !== false))!, three = (v: number) => (Math.abs(v) < NONE ? 0 : Number(v.toPrecision(4)));
+  if (!found.joints.length) throw new Refused('Nothing turns or slides here. Mate a part with a revolute, slider or cylindrical mate first.');
+  const over = (key: string, v: number) => to.motors?.[key] !== undefined && Math.abs(v) > to.motors[key] * (1 + 1e-9);
+  return {
+    gravity: `9.81 m/s² ${downWords(to.down)}`,
+    ...(to.payload ? { payload: `${to.payload.grams} g at ${payloadName(to.payload)}` } : {}),
+    joints: found.joints.map((j) => {
+      const motor = to.motors?.[j.key], past = [...(j.now !== null && over(j.key, j.now) ? ['now'] : []), ...j.places.filter((p) => over(j.key, p.load)).map((p) => p.name), ...(j.worst && over(j.key, j.worst.load) ? ['worst'] : [])];
+      return {
+        joint: j.name, mate: j.key, unit: j.turns ? 'N m' : 'N',
+        ...(j.now === null ? { not_told: j.why } : { now: three(j.now) }),
+        ...(j.places.length ? { positions: Object.fromEntries(j.places.map((p) => [p.name, three(p.load)])) } : {}),
+        ...(j.worst ? { worst: three(j.worst.load), worst_at: j.worst.joints.length ? Object.fromEntries(j.worst.joints.map((x) => [x.name, `${r3([x.value])[0]} ${x.turns ? 'deg' : 'mm'}`])) : j.worst.sure ? 'everywhere' : 'nowhere more than nothing, as far as tried', worst_is: j.worst.sure ? 'certain' : `the most found in ${j.worst.tried} places, not proven` } : {}),
+        ...(j.with.length ? { same_motor_as: j.with } : {}),
+        ...(j.copies ? { copies: `${j.copies} more, each with a motor of its own. This is the one with the most.` } : {}),
+        ...(motor !== undefined ? { motor_gives: motor, ...(past.length ? { too_weak: past } : {}) } : {}),
+      };
+    }),
+    left_out: LEFT_OUT,
+    ...(found.notes.length ? { notes: found.notes } : {}),
+  };
+}
+
 /** An exploded view, by its id or name. */
 function findExplode(ref: unknown) {
   const x = asm().explodes?.find((e) => e.id === ref || e.name === ref);
@@ -661,7 +728,7 @@ const showDrawing = async () => {
   });
   const loose = [...(r?.dims ?? [])].filter(([, s]) => s.why && !s.wrong && !s.off).map(([id, s]) => `dimension ${id}: ${s.why}`);
   const e = r?.extras, balloons = d.drawing.balloons?.map((b) => { const x = e?.balloons.get(b.id); return { ...b, ...(x ? { item: x.item, part: x.name } : {}) }; });
-  return { of: d.source, ...d.drawing, views, dimensions, ...(balloons ? { balloons, not_numbered: await notNumbered(d) } : {}), ...(e?.rows.length ? { parts_list_says: e.rows.map((x, i) => ({ item: i + 1, count: x.count, name: x.name, material: x.material, grams_each: x.mass === null ? null : r3([x.mass])[0] })) } : {}), next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), ...(r?.flat.length ? { flat_corners: r.flat.slice(0, 60).map(r3) } : {}), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
+  return { of: d.source, ...d.drawing, views, dimensions, ...(balloons ? { balloons, not_numbered: await notNumbered(d) } : {}), ...(e?.rows.length ? { parts_list_says: e.rows.map((x, i) => ({ item: i + 1, count: x.count, name: x.name, material: x.material, grams_each: x.mass === null ? null : r3([x.mass])[0], ...(x.own === 'mass' ? { mass_was_typed: true } : {}) })) } : {}), next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), ...(r?.flat.length ? { flat_corners: r.flat.slice(0, 60).map(r3) } : {}), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
 };
 
 /** Every instance and copy in an assembly, by its id. */
@@ -1079,9 +1146,29 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (!parts.some((p) => p.name === a.body)) throw new Refused(`There's no body ${a.body}. They are ${parts.map((p) => `${p.name} ${partLabel(parts, p.name, partLooks())}`).join(', ') || 'none yet'}.`);
       if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Refused('A color is like #4f7cac.');
       if (a.material && !MATERIALS.some((m) => m.name === a.material)) throw new Refused(`The materials are ${MATERIALS.map((m) => m.name).join(', ')}.`);
-      const { name, color, material } = a;
-      await setPartLook(a.body, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(material !== undefined ? { material } : {}) });
-      return say('Done.');
+      const { name, color, material, grams, density, center } = a, masses = [grams, density, center].some((v) => v !== undefined);
+      if (material && (grams || density)) throw new Refused('A part has a material, or a mass or density of its own in place of one. Give one of them.');
+      if (masses && parts.find((p) => p.name === a.body)!.sheet) throw new Refused('It’s a surface, which has no mass.');
+      let mass: OwnMass | undefined = readOwnMass(partLooks()[a.body]?.mass);
+      if (masses) {
+        const { grams: g, density: d, center: c } = mass ?? {};
+        // One takes the other's place, and null takes it away.
+        const to: OwnMass = { ...(grams || (grams === undefined && !density && g) ? { grams: grams || g } : {}), ...(density || (density === undefined && !grams && d) ? { density: density || d } : {}), ...(center || (center === undefined && c) ? { center: center || c } : {}) };
+        if (to.grams === undefined && to.density === undefined) {
+          if (center) throw new Refused('A center of mass goes with a mass or a density of the part’s own. Give grams or density too.');
+          mass = undefined;
+        } else {
+          const wrong = ownMassProblem(to);
+          if (wrong) throw new Refused(wrong);
+          mass = await massNow(a.body, to);
+        }
+      }
+      await setPartLook(a.body, {
+        ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(material !== undefined ? { material } : {}),
+        ...(masses ? { mass, ...(mass ? { material: '' } : {}) } : material ? { mass: undefined } : {}),
+      });
+      if (!mass || !masses) return say('Done.');
+      return say({ result: 'Done.', ...(mass.grams !== undefined ? { grams: mass.grams, note: 'Typed, so it stays when the part’s shape changes. assembly_check says when the volume isn’t what it was.' } : { density: mass.density }), ...(mass.center ? { center: mass.center } : {}) });
     }
     case 'shared_variables': {
       if (a.folders && (typeof a.folders !== 'object' || Array.isArray(a.folders) || !Object.values(a.folders).every((v) => typeof v === 'string'))) throw new Refused('Give folders as names and folders, like {"bore_d": "Motor / Gears", "wall": ""}.');
@@ -1176,18 +1263,19 @@ async function runApp(name: string, a: any): Promise<Answer> {
       needs('assembly');
       const { name, fixed, hidden, position, locked } = a, whole = findSub(a.instance);
       if (whole) {
-        if ([position, a.size, a.length].some((x) => x !== undefined)) throw new Refused('A subassembly is placed by a mate on one of its parts, and its parts have their sizes in its own assembly.');
+        if ([position, a.size, a.length, a.size_by].some((x) => x !== undefined)) throw new Refused('A subassembly is placed by a mate on one of its parts, and its parts have their sizes in its own assembly.');
         if (locked !== undefined && subProblem(whole)) throw new Refused(subProblem(whole)!);
         return assemblyChange(() => editSub(whole.id, { name, fixed, hidden, locked }));
       }
       if (locked !== undefined) throw new Refused('Only a subassembly can be locked.');
       const i = findInstance(a.instance);
-      if (isInner(i.id) && [name, a.size, a.length].some((x) => x !== undefined)) throw new Refused(`${instanceName(i)} belongs to a subassembly. Open its assembly to change its name or size.`);
-      if (a.size !== undefined || a.length !== undefined || a.all_of_this_size !== undefined) {
-        if (a.size === undefined && a.length === undefined) throw new Refused('Give the size or length it should have.');
+      if (isInner(i.id) && [name, a.size, a.length, a.size_by].some((x) => x !== undefined)) throw new Refused(`${instanceName(i)} belongs to a subassembly. Open its assembly to change its name or size.`);
+      if (a.size !== undefined || a.length !== undefined || a.size_by !== undefined || a.all_of_this_size !== undefined) {
+        if (a.size === undefined && a.length === undefined && a.size_by === undefined) throw new Refused('Give the size or length it should have, or size_by.');
+        if (a.size_by !== undefined && (typeof a.size_by !== 'object' || Array.isArray(a.size_by))) throw new Refused('size_by is like {"bore": "shaft_d"}, or null to have the size stay.');
         if ([name, fixed, hidden, position].some((x) => x !== undefined)) throw new Refused('Change its size in a call of its own, without the rest.');
         return assemblyChange(async () => {
-          const changed = await resizeStandard(i.id, { size: a.size === undefined ? undefined : String(a.size), length: a.length }, !!a.all_of_this_size);
+          const changed = await resizeStandard(i.id, { size: a.size === undefined ? undefined : String(a.size), length: a.length, ...(a.size_by === undefined ? {} : { by: a.size_by }) }, !!a.all_of_this_size);
           if (typeof changed === 'string') throw new Refused(changed);
           return { resized: changed };
         });
@@ -1299,10 +1387,11 @@ async function runApp(name: string, a: any): Promise<Answer> {
         in_the_same_place: clashes()!.list.filter((c) => c.volume !== null).map((c) => ({ a: c.a, b: c.b, mm3: r3([c.volume!])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}) })),
         ...(clashes()!.threaded.length ? { in_their_threads_not_counted: clashes()!.threaded.map((c) => ({ a: c.a, b: c.b })) } : {}),
         ...(unchecked().length ? { could_not_be_checked: unchecked().map((c) => ({ a: c.a, b: c.b, why: c.why })) } : {}),
-        parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
+        parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0], ...(p.own ? { [p.own === 'mass' ? 'mass_was_typed' : 'density_of_its_own']: true } : {}), ...(p.outgrown ? { note: 'It has another volume than when its mass was typed.' } : {}) })),
         ...massWords(),
       });
     }
+    case 'assembly_loads': needs('assembly'); return say(await jointLoads(a));
     case 'print_check': {
       if (activeTab()?.kind !== 'assembly') needs('part-studio');
       const found = await printCheck(a);
@@ -1321,7 +1410,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);
@@ -1478,7 +1567,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share && !Object.keys(a.folders ?? {}).length;
-    if (!reads && !lists && (!LOOKING.has(name) || (name === 'print_check' && a.keep))) {
+    if (!reads && !lists && (!LOOKING.has(name) || ((name === 'print_check' || name === 'assembly_loads') && a.keep))) {
       const busy = inTheWay();
       if (busy) throw new Refused(busy);
     }

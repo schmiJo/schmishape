@@ -7,6 +7,7 @@ import { placedUses, type Use } from '../checks/place';
 import { isInner, topOf } from './sub';
 import { bearingFor, chainsOf, mouthOf, suggest, type Chain } from '../standard/site';
 import { standardOf } from '../standard/parts';
+import { sizeTrouble, sizeWords } from '../standard/sized';
 import { isScrew, sizesOf, TABLES, THREADS, type StandardSpec } from '../standard/tables';
 import type { Engine } from '../engine/client';
 import { dot, quatRotate, scale, sub, type V3 } from '../viewport/math';
@@ -16,7 +17,7 @@ import { dot, quatRotate, scale, sub, type V3 } from '../viewport/math';
  * made for a hole or shaft that has another size now, and parts that have come to run into each other. Two assemblies are
  * held against each other, as it was and as it is or would be, each with the parts it was worked out on.
  */
-export interface Side { data: AssemblyData; studios: ReadonlyMap<string, StudioParts>; names: ReadonlyMap<string, string> }
+export interface Side { data: AssemblyData; studios: ReadonlyMap<string, StudioParts>; names: ReadonlyMap<string, string>; /** Expressions that can't be worked out, with why. */ untold?: ReadonlyMap<string, string> }
 export const partIn = (s: Pick<Side, 'studios'>) => (i: InstanceData): PartMesh | undefined => s.studios.get(i.tab)?.parts.find((p) => p.body === i.body);
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
@@ -46,7 +47,7 @@ export function placesMoved(was: Side, now: Side): PlaceMoved[] {
 /** The instance something said names, by the id it starts with. */
 export const idOf = (said: string) => said.split(' ')[0];
 
-export interface Stranded { instance: string; part: string; why: string; remedy: string }
+export interface Stranded { instance: string; part: string; why: string; remedy: string; /** Its size goes by a variable, and there's none like that. */ no_size?: true }
 /** A round face of a part where it stands in the assembly. */
 interface Round { hollow: boolean; from: V3; to: V3; axis: V3; r: number; face: string; chain: Chain }
 const roundsOf = (part: PartMesh, pose: Pose): Round[] => chainsOf(part).flatMap((c) => c.segments.filter((s) => s.surface === 'cylinder').map((s) => ({
@@ -65,7 +66,8 @@ const mm = (v: number) => String(r3(v));
 
 /**
  * The standard parts whose hole or shaft has another size than it had, so that they don't fit it as they did. A standard
- * part has its size from a table and never follows a variable, so somebody has to pick another.
+ * part has its size from a table, so unless that goes by a variable somebody has to pick another. One that does go by
+ * a variable is told too when nothing is made in the size it asks for.
  */
 export function stranded(was: Side, now: Side): Stranded[] {
   const partWas = partIn(was), partNow = partIn(now), out = new Map<string, Stranded & { wants: { D?: number; d?: number }; spec: StandardSpec }>();
@@ -73,11 +75,20 @@ export function stranded(was: Side, now: Side): Stranded[] {
     const next = now.data.instances.find((x) => x.id === i.id), a = partWas(i), b = next && partNow(next);
     return a && b && a !== b && !standardOf(i.tab) ? [{ i, a, b, rounds: roundsOf(a, i.pose) }] : [];
   });
-  if (!changed.length) return [];
+  const place = (i: InstanceData) => `${i.tab} ${i.pose.p.map((v) => v.toFixed(3))} ${i.id.split('/').slice(0, -1).join('/')}`;
+  const without: Stranded[] = [], both = new Set<string>();
+  for (const i of now.data.instances) {
+    const none = sizeTrouble(i, now.untold), old = none && was.data.instances.find((x) => x.id === i.id);
+    // A bearing's two rings are told as one, and what was so before isn't news.
+    if (!none || both.has(place(i)) || (old && sizeTrouble(old, was.untold)?.why === none.why)) continue;
+    both.add(place(i));
+    without.push({ instance: named(now, i.id), part: standardOf(i.tab)!.size, why: none.why, remedy: `${none.nearest.length ? `instance_edit with size_by null and size ${none.nearest.map((s) => s.split('×').join(' and length ')).join(', or ')}` : 'instance_edit with another size_by'}, or change the variable`, no_size: true });
+  }
+  if (!changed.length) return without;
   for (const i of was.data.instances) {
     const spec = standardOf(i.tab), part = partWas(i), still = now.data.instances.find((x) => x.id === i.id);
-    if (!spec || !part || still?.tab !== i.tab) continue;
-    const thread = spec.kind === 'bearing' ? null : THREADS[spec.size].d, ringed = !!thread && !isScrew(spec.kind), key = `${i.tab} ${i.pose.p.map((v) => v.toFixed(3))} ${i.id.split('/').slice(0, -1).join('/')}`;
+    if (!spec || !part || still?.tab !== i.tab || sizeTrouble(still, now.untold)) continue;
+    const thread = spec.kind === 'bearing' ? null : THREADS[spec.size].d, ringed = !!thread && !isScrew(spec.kind), key = place(i);
     for (const own of roundsOf(part, i.pose)) for (const c of changed) for (const seat of c.rounds) {
       if ((own.hollow === seat.hollow) !== ringed) continue;
       // A bearing sits in or on something of its own size. A screw's shank, or the hole of a nut or washer, is by a hole that's for its thread.
@@ -107,7 +118,20 @@ export function stranded(was: Side, now: Side): Stranded[] {
       });
     }
   }
-  return [...out.values()].map(({ wants: _, spec: __, ...x }) => x);
+  return [...without, ...[...out.values()].map(({ wants: _, spec: __, ...x }) => x)];
+}
+
+export interface Resized { instance: string; size: [string, string] }
+/** The standard parts that have followed a variable to another size, a bearing's two rings as one. */
+export function resized(was: Side, now: Side): Resized[] {
+  const out = new Map<string, Resized>();
+  for (const i of now.data.instances) {
+    const old = was.data.instances.find((x) => x.id === i.id), a = old && standardOf(old.tab), b = standardOf(i.tab);
+    if (!i.typed || !a || !b || old.tab === i.tab || sizeWords(a) === sizeWords(b)) continue;
+    const key = `${i.tab} ${i.pose.p.map((v) => v.toFixed(3))} ${i.id.split('/').slice(0, -1).join('/')}`;
+    if (!out.has(key)) out.set(key, { instance: named(was, i.id), size: [sizeWords(a), sizeWords(b)] });
+  }
+  return [...out.values()];
 }
 
 /** The box a part takes up where it stands. */
@@ -189,7 +213,7 @@ export async function consequences(was: Side, now: Side, words: { clash: string;
   const places = placesMoved(was, now).filter((x) => !(isInner(idOf(x.what)) && within(idOf(x.what))));
   return {
     clash, behind,
-    said: { ...some(clash?.found ?? [], words.clash), ...some(behind, words.behind), ...some(places, 'connectors_moved') },
+    said: { ...some(clash?.found ?? [], words.clash), ...some(behind, words.behind), ...some(resized(was, now).filter((x) => !within(idOf(x.instance))), 'standard_parts_resized'), ...some(places, 'connectors_moved') },
     also: tabs.size ? { inside_its_subassemblies: `told with ${[...tabs].map(told.name).join(', ')}` } : {},
   };
 }
