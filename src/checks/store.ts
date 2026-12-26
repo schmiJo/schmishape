@@ -50,7 +50,8 @@ const rows = createRoot(() => createMemo<Row[]>(() => {
   edition();
   if (!booted()) return [];
   activeTabId();
-  const list = tabs().filter((t) => t.kind === 'part-studio' || t.kind === 'assembly');
+  // This runs outside what's on screen, so a tab that isn't one is left for the page to stop on and say.
+  const list = tabs().filter((t) => t?.kind === 'part-studio' || t?.kind === 'assembly');
   for (const id of read.keys()) if (!list.some((t) => t.id === id)) read.delete(id);
   const vars = JSON.stringify(shared().map((v) => [v.name, v.value, v.now]));
   return list.flatMap((tab) => {

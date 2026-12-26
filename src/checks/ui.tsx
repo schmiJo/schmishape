@@ -99,11 +99,11 @@ function needs(c: CheckData) {
 export function Checks() {
   const [menu, setMenu] = createSignal<{ x: number; y: number; row: Shown } | null>(null);
   const list = () => checksFor(activeTabId());
-  const tip = (c: Shown) => [c.running ? 'Being checked' : STATE_WORDS[c.state], c.why ?? '', c.verdict?.note ?? '', c.check.over && c.state === 'holds' ? `Checked at ${c.check.over.places} places on the way.` : ''].filter(Boolean).join('\n');
+  const tip = (c: Shown) => [`${c.check.name}${c.verdict?.now ? `: ${c.verdict.now}` : ''}`, c.running ? 'Being checked' : STATE_WORDS[c.state], c.why ?? '', c.verdict?.note ?? '', c.check.over && c.state === 'holds' ? `Checked at ${c.check.over.places} places on the way.` : ''].filter(Boolean).join('\n');
   return (
     <section class="panel checks" aria-label="Checks" data-testid="checks">
       <h2>
-        <span>Checks{list().length ? ` (${list().length})` : ''}</span>
+        <span>Checks ({list().length})</span>
         <Show when={!inDrawing()}>
           <span class="panel-tools"><button class="mini" aria-label="Add a check" data-tip="Add a check: what has to hold, watched after every change" data-testid="check-add" disabled={!canCheck()} onClick={() => startCheck()}><Icon name="plus" /></button></span>
         </Show>
