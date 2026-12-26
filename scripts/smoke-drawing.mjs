@@ -210,7 +210,9 @@ check('and undo brings them back', (await data()).drawing.dimensions.length === 
 
 console.log('it follows the model');
 await clickTab('Part Studio 1');
-check('the Part Studio comes back as it was', await page.evaluate(() => window.schmishape.doc.features.length) === 3);
+// Another tab's model is opened again, which takes longer on a busy computer.
+await page.waitForFunction(() => window.schmishape.doc.features.length === 3, { timeout: 15000 }).catch(() => {});
+check('the Part Studio comes back as it was', await page.evaluate(() => window.schmishape.doc.features.length) === 3, `${await page.evaluate(() => window.schmishape.doc.features.length)} features`);
 const plate = await page.evaluate(() => window.schmishape.doc.features[0].id);
 await page.evaluate(async (id) => {
   await window.schmishape.mutate('feature_edit', { id, feature: { type: 'solid', shape: 'box', dx: 80, dy: 40, dz: 10 } });

@@ -74,7 +74,8 @@ const rect = (id, x, y, w, h) => [
   { id: id + 2, type: 'line', start: [x + w, y + h], end: [x, y + h] }, { id: id + 3, type: 'line', start: [x, y + h], end: [x, y] },
 ];
 const circle = (id, cx, cy, r) => ({ id, type: 'circle', center: [cx, cy], radius: r });
-const fresh = async () => { await mutate('document_new', {}); await settle(300); };
+// Esc leaves a sketch open, so one still drawn in is finished first.
+const fresh = async () => { await page.evaluate(() => window.schmishape.session() && window.schmishape.finishSketch()); await mutate('document_new', {}); await settle(300); };
 
 await page.goto(url, { waitUntil: 'networkidle0' });
 await page.evaluate(() => localStorage.clear());
