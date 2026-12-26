@@ -221,7 +221,7 @@ export function asmHover(hit: { kind: string; id: number } | null, x: number, y:
     return;
   }
   hole = null;
-  if (mateDraft() || extraDraft()?.picking) {
+  if ((mateDraft() && !mateDraft()!.inner) || extraDraft()?.picking) {
     if (!shiftHeld || !spots) {
       spots = owner ? { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) } : null;
     }
@@ -247,7 +247,7 @@ export function asmHover(hit: { kind: string; id: number } | null, x: number, y:
 export function asmClick(hit: { kind: string; id: number } | null, x: number, y: number, shift: boolean) {
   const owner = ownerOfHit(hit);
   if (mateDraft()) {
-    if (!owner) return;
+    if (!owner || mateDraft()!.inner) return;
     if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
     const s = closest(x, y);
     if (!s) return;
@@ -393,6 +393,7 @@ export function asmHint() {
   if (extra) return 'Click parts to add them to the copies or take them out.';
   const draft = mateDraft();
   if (draft) {
+    if (draft.inner) return 'Type how far this joint goes here, then press Enter.';
     if (draft.type === 'width' && draft.half) return 'Click the face across from it: the other side of the slot or tab. Click the same face again to use just that one.';
     if (draft.type === 'width' && !draft.first) return 'Click two parallel faces of the part that moves, one each side of it, to put its connector midway between them.';
     if (draft.type === 'width' && !draft.second) return 'Click two parallel faces of the other part, such as a slot’s sides.';

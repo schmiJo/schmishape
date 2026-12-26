@@ -11,7 +11,7 @@ import { isInner, isUnder, topOf } from './sub';
 import { sourceOf } from './source';
 import {
   editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
-  acceptMate, asm, asmFreedom, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
+  acceptMate, asm, asmFreedom, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, limitedHere, theirLimits, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
@@ -84,6 +84,7 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
     return !s ? null : subProblem(s) ?? (failed ? `${failed.name}: ${mateFailures().get(failed.id)}` : part ?? null);
   };
   const open = () => unfolded().has(props.id);
+  const joints = () => asm().mates.filter((m) => isUnder(m.id, props.id) && limitedHere(m));
   const menu = (x: number, y: number) => {
     const s = sub();
     if (!s) return;
@@ -138,7 +139,7 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
               <Icon name={hidden() ? 'eye-off' : 'eye'} />
             </button>
           </div>
-          <Show when={open()}><div class="sub-parts"><For each={parts().map((i) => i.id)}>{(id) => <InstanceRow id={id} openMenu={props.openMenu} />}</For></div></Show>
+          <Show when={open()}><div class="sub-parts"><For each={parts().map((i) => i.id)}>{(id) => <InstanceRow id={id} openMenu={props.openMenu} />}</For><For each={joints()}>{(m) => <InnerJoint mate={m} sub={subName(s())} openMenu={props.openMenu} />}</For></div></Show>
         </>
       )}
     </Show>
@@ -221,6 +222,47 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
         </div>
       )}
     </Show>
+  );
+}
+
+/** How far a joint goes, such as "-20 to 120°", or nothing without a limit. */
+const reach = (m: MateData) => (MATE_LIMITS[m.type] ?? []).flatMap((k) => { const r = m.limits?.[k]; return r?.some((v) => v !== null) ? [`${r.map((v) => (v === null ? '…' : fmtNum(v))).join(' to ')}${k === 'turn' ? '°' : ' mm'}`] : []; }).join(', ');
+
+/** A subassembly's joint, under its parts. How far it goes can be set for this use of it. */
+function InnerJoint(props: { mate: MateData; sub: string; openMenu: (m: Menu) => void }) {
+  const failure = () => mateFailures().get(props.mate.id);
+  const coupling = () => extraDraft()?.kind === 'relation';
+  const edit = () => { if (!mateDraft() && !extraDraft()) editMate(props.mate.id); };
+  const menu = (x: number, y: number) => {
+    if (extraDraft()) return;
+    selectInstances([]);
+    setSelectedMate(props.mate.id);
+    props.openMenu({ x, y, items: [{ label: 'Set limits here', keys: 'Enter', run: edit }] });
+  };
+  return (
+    <div
+      class="asm-row"
+      classList={{ selected: selectedMate() === props.mate.id, failed: !!failure() }}
+      data-mate={props.mate.id}
+      tabIndex={0}
+      data-tip={failure() ?? (props.mate.ownLimits ? 'Its limits are set here' : reach(props.mate) ? 'Its limits are the subassembly’s' : 'No limits')}
+      onClick={() => { if (coupling()) return pickRelationMate(props.mate.id); selectInstances([]); setSelectedMate(props.mate.id); }}
+      onDblClick={edit}
+      onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.stopPropagation(); edit(); }
+        if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+          e.preventDefault();
+          const b = e.currentTarget.getBoundingClientRect();
+          menu(b.left + 24, b.bottom);
+        }
+      }}
+    >
+      <Icon name={mateIcon(props.mate.type)} />
+      <span class="feature-name" data-tip={props.mate.name}>{props.mate.name.startsWith(`${props.sub}: `) ? props.mate.name.slice(props.sub.length + 2) : props.mate.name}</span>
+      <Show when={reach(props.mate)}>{(r) => <span class="asm-reach" classList={{ own: props.mate.ownLimits }}>{r()}</span>}</Show>
+      <Show when={failure()}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
+    </div>
   );
 }
 
@@ -536,6 +578,20 @@ function ConnectorWell(props: { label: string; which: 'first' | 'second' }) {
   );
 }
 
+/** What can be changed of a subassembly's mate here: how far it goes. */
+function InnerLimits() {
+  const d = () => mateDraft()!;
+  return (
+    <>
+      <For each={MATE_LIMITS[d().type]}>{(k) => <LimitField which={k} />}</For>
+      <p class="field-hint limits-whose" data-testid="limits-whose">
+        {d().inner!.own ? 'These limits count for this use of it only. ' : 'These are the subassembly’s limits. Others typed here count for this use of it only.'}
+        <Show when={d().inner!.own}><button class="link" data-testid="limits-theirs" onClick={() => void theirLimits().then((why) => { if (why) toast(why, 'error'); })}>Use the subassembly’s</button></Show>
+      </p>
+    </>
+  );
+}
+
 function MateDialog() {
   const d = () => mateDraft()!;
   const ready = () => !!d().first && !!d().second;
@@ -561,6 +617,7 @@ function MateDialog() {
         </>
       }
     >
+      <Show when={!d().inner} fallback={<InnerLimits />}>
         <div class="mate-types" role="radiogroup" aria-label="Mate type">
           <For each={MATE_TYPES}>
             {(t) => (
@@ -590,6 +647,7 @@ function MateDialog() {
         <Show when={MATE_LIMITS[d().type]}>
           {(keys) => <For each={keys()}>{(k) => <LimitField which={k} />}</For>}
         </Show>
+      </Show>
         <Show when={d().error}><p class="dialog-error" role="alert" data-testid="mate-error">{d().error}</p></Show>
     </DialogFrame>
   );
