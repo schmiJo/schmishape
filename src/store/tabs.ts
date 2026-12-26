@@ -3,6 +3,7 @@ import { cancelDialog } from '../features/dialog';
 import { finishSketch, session } from '../sketch/controller';
 import { copyPlaces, dropPlaces, keepPlacesOf, readPlaces, restorePlaces, setPlacesScope } from '../sketch/dimension';
 import { dropEngine, useEngine } from '../engine/client';
+import { forgetSteps } from '../engine/steps';
 import { isTrial, standardText, trialSpec } from '../standard/document';
 import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
@@ -384,6 +385,7 @@ export function deleteTab(id: string, forGood = false) {
     const hooked = hooksFor(t.kind)?.take(id) ?? null;
     memory.delete(id);
     dropEngine(id);
+    if (kept.doc.text) void forgetSteps(kept.doc.text, tabs().filter((x) => x.kind === 'part-studio' && x.id !== id).flatMap((x) => tabDocumentText(x.id) ?? []), forGood);
     storage.remove(docKey(id));
     dropPlaces(id);
     setTabs(tabs().filter((x) => x.id !== id));

@@ -21,7 +21,7 @@ const check = (name, ok, detail = '') => {
 
 let x, panic = '';
 const read = (p, n) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, p >>> 0, n >>> 0));
-x = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('../src/engine/engine.wasm', import.meta.url))), { env: { sx_on_panic(p, n) { panic = read(p, n); }, sx_progress() {} } }).exports;
+x = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('../src/engine/engine.wasm', import.meta.url))), { env: { sx_on_panic(p, n) { panic = read(p, n); }, sx_progress() {}, sx_now: () => performance.now() } }).exports;
 x.sx_init();
 const send = (message, to) => {
   const b = new TextEncoder().encode(JSON.stringify(message)), p = x.sx_alloc(b.length) >>> 0;

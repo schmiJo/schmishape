@@ -1,11 +1,12 @@
 import type { PlacedView } from '../drawing/place';
 import type { V3 } from '../viewport/math';
-import { blobHashes, blobsFor, wholeHashes } from './blobs';
+import { BIG_TEXT, blobHashes, blobsFor, wholeHashes } from './blobs';
 import { dropBuilt, findBuilt, keepBuilt } from './built';
 import { coresToTell, onCores } from './cores';
 import wasmUrl from './engine.wasm?url';
 import { NativeKernel, type Kernel } from './native';
 import { ENGINE_BUILD, giveUpNative, nativePort, type Reply } from './place';
+import { dropSteps, findList, keepList, keepStep, knownSteps, neverStep, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
 
 /** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. The frame of src/documents/apart.ts is given the page's. */
 let compiled: Promise<WebAssembly.Module> | null = (globalThis as any).schmishapeKernel ?? null;
@@ -82,6 +83,21 @@ const KEEP_AFTER = 1500;
 const trying = new Set<string>();
 /** Taking an import out crashed the kernel, which loses what was built. It isn't tried again on this visit. */
 let keepingFailed = false;
+/** The same of a slow step, or there's no room to keep them. */
+let stepsFailed = false;
+/** The program and the browser's engine each have their own steps, which don't fit the other. */
+const buildName = (native: boolean) => `${ENGINE_BUILD.slice(0, 20)}${native ? 'n' : 'w'}`;
+const BUILDS = [buildName(true), buildName(false)];
+
+/** When the person last did something, as nothing of an engine's own accord should be in their way. */
+let touched = -Infinity, held = false;
+for (const e of ['pointerdown', 'keydown', 'wheel', 'pointerup', 'pointercancel', 'blur']) window.addEventListener(e, () => { touched = performance.now(); held = e === 'pointerdown' || (held && (e === 'keydown' || e === 'wheel')); }, { capture: true, passive: true });
+/** For this long after that it isn't quiet yet. */
+const HANDS_OFF = 1000;
+const personBusy = () => held || performance.now() - touched < HANDS_OFF;
+
+/** How many megabytes an engine may take for what its slow steps were before: the one worked in, and one kept aside. */
+const EARLIER_HERE = 600, EARLIER_ASIDE = 50;
 
 export class Engine {
   private worker!: Kernel;
@@ -104,6 +120,21 @@ export class Engine {
   private toKeep = false;
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
   private savedVersion: Promise<number> | null = null;
+  /** Whether it keeps what slow steps built for the next visit. One that only tries values out doesn't. */
+  keepsSteps = false;
+  private stepsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What the document last opened here is known by, and which document it's a state of, if any of its steps are kept. */
+  private prints: string[] | null = null;
+  private line: string | null = null;
+  /** Steps handed in. One that's built all the same couldn't be read. */
+  private handedIn = new Set<string>();
+  /** The steps last kept, to tell when there's nothing new. */
+  private keptSteps = '';
+  private earlier: number | null = null;
+  /** Goes up with everything asked of it, but for what it does of its own accord. */
+  private turn = 0;
+  /** What it's asked of its own accord, which shows nowhere as being busy. */
+  private aside = new Set<number>();
   /** The document being opened had its imports handed in, so it takes seconds where building them takes minutes. */
   quickOpen = false;
 
@@ -113,7 +144,18 @@ export class Engine {
     this.toKeep = false;
     this.savedVersion = null;
     clearTimeout(this.keepTimer);
+    clearTimeout(this.stepsTimer);
+    this.aside.clear();
     this.ready = new Promise((resolve, reject) => this.begin(resolve, reject));
+    this.emptied();
+  }
+
+  /** The kernel is a new one, with no document. */
+  private emptied() {
+    this.prints = this.line = null;
+    this.handedIn.clear();
+    this.keptSteps = '';
+    if (this.earlier !== null) this.keepEarlier(this.earlier);
   }
 
   /** Starts a kernel: the desktop app's own, or the one in WebAssembly where there's none. */
@@ -130,7 +172,7 @@ export class Engine {
     };
     if (!ask) {
       kernelModule().then(
-        (module) => worker.postMessage({ module }),
+        (module) => worker.postMessage({ module, build: ENGINE_BUILD }),
         (e) => worker.postMessage({ moduleFailed: String(e) }),
       );
     }
@@ -154,9 +196,10 @@ export class Engine {
       const p = this.pending.get(m.id);
       if (!p) return;
       this.pending.delete(m.id);
-      if (this.pending.size === 0) this.onBusyChange?.(false);
+      if (!this.aside.delete(m.id) && !this.busy) this.onBusyChange?.(false);
       if (m.ok) p.resolve(m.result);
       else {
+        this.emptied();
         this.onCrash?.(m.crash);
         p.reject(new EngineCrash(m.crash));
       }
@@ -168,12 +211,15 @@ export class Engine {
   native = false;
   private gone = false;
 
-  private send<T>(op: string, extra: object = {}, transfer: Transferable[] = []): Promise<T> {
+  /** `aside` is for what it does of its own accord. */
+  private send<T>(op: string, extra: object = {}, transfer: Transferable[] = [], aside = false): Promise<T> {
+    if (!aside) this.turn++;
     return this.ready.then(
       () =>
         new Promise<T>((resolve, reject) => {
           const id = this.next++;
-          if (this.pending.size === 0) this.onBusyChange?.(true);
+          if (aside) this.aside.add(id);
+          else if (!this.busy) this.onBusyChange?.(true);
           this.pending.set(id, { resolve, reject });
           this.worker.postMessage({ id, op, cores: coresToTell(), ...extra }, transfer);
         }),
@@ -192,6 +238,7 @@ export class Engine {
     }
     const opened = name === 'document_open' && typeof a.text === 'string' ? [...blobHashes(a.text), ...(await wholeHashes(a.text, WORTH_KEEPING))] : null;
     const offered = opened ? await this.offer(opened.filter((h) => !this.holds.has(h))) : [];
+    const steps = opened ? await this.offerSteps(a.text as string) : null;
     let raw: string;
     this.quickOpen = offered.length > 0;
     try {
@@ -199,12 +246,24 @@ export class Engine {
       offered.forEach((k) => trying.delete(k));
     } catch (e) {
       if (e instanceof EngineCrash && e.message === 'Stopped') offered.forEach((k) => trying.delete(k));
-      else void dropBuilt(offered);
+      else {
+        void dropBuilt(offered);
+        if (steps) void dropSteps(steps.offered);
+      }
       throw e;
     } finally {
       this.quickOpen = false;
     }
     const parsed = JSON.parse(raw);
+    if (steps?.offered.length) {
+      steps.offered.forEach((k) => this.handedIn.add(k));
+      // What wasn't taken fits nothing in it. When it couldn't be opened they're gone already.
+      if (!parsed.isError) this.send('step-drop', {}, [], true).catch(() => {});
+    }
+    if (steps && !parsed.isError) {
+      this.prints = steps.prints;
+      this.line = steps.line;
+    }
     if (!parsed.isError) {
       const f = (args as { feature?: { type?: string; text?: unknown } }).feature;
       if (opened) {
@@ -238,6 +297,98 @@ export class Engine {
       }
     }
     return taken;
+  }
+
+  /**
+   * Hands in the slow steps kept of this document, for the open that follows. Not if a state of it is open here: the
+   * kernel has what's the same of that. Gives what it's known by, and the keys of those handed in.
+   */
+  private async offerSteps(text: string): Promise<{ prints: string[] | null; line: string | null; offered: string[] }> {
+    const prints = printsOf(text)?.prints ?? null, offered: string[] = [];
+    if (!prints) return { prints, line: null, offered };
+    if (this.prints) {
+      const had = new Set(this.prints), same = prints.filter((p) => had.has(p)).length;
+      if (same >= stepSettings.alike * Math.max(had.size, prints.length)) return { prints, line: this.line, offered };
+    }
+    await this.ready;
+    const list = await findList(text, buildName(this.native));
+    if (!list) return { prints, line: null, offered };
+    if (list.line === this.line) return { prints, line: list.line, offered };
+    const wanted = list.keys.map((k) => k.key);
+    // One that's missing is as good as one that can't be read: it's kept again once it's built.
+    wanted.forEach((k) => this.handedIn.add(k));
+    for await (const { key, bytes } of stepBytes(wanted)) {
+      if (JSON.parse(await this.send<string>('step-offer', { bytes }, [bytes.buffer])).ok) offered.push(key);
+      else await dropSteps([key]);
+    }
+    return { prints, line: list.line, offered };
+  }
+
+  /** Keeps what slow steps built here for the next visit, once it has been quiet for a while. */
+  private stepsSoon(ms = stepSettings.after) {
+    clearTimeout(this.stepsTimer);
+    if (!this.keepsSteps || stepsFailed || this.gone) return;
+    this.stepsTimer = setTimeout(() => {
+      if (this.busy || personBusy()) return this.stepsSoon(HANDS_OFF);
+      // As with imports: nothing to show, and a crash is told and put right as any other is.
+      this.keepSteps().catch((e) => { if (e instanceof EngineCrash && e.message !== 'Stopped') stepsFailed = true; });
+    }, ms);
+  }
+
+  /** One step at a time, the slowest first. It ends as soon as anything else is wanted, and goes on when it's quiet again. */
+  private async keepSteps() {
+    const { turn } = this, over = () => this.turn !== turn || this.gone || personBusy(), build = buildName(this.native);
+    const all = JSON.parse(await this.send<string>('step-sources', {}, [], true)) as { feature: number; key?: string; ms?: number; bytes?: number; from: string }[];
+    const slow = all.flatMap((s) => (s.from !== 'no' && s.key && (s.ms ?? 0) >= stepSettings.least ? [{ ...s, key: s.key, ms: s.ms! }] : [])).sort((a, b) => b.ms - a.ms);
+    if (!slow.length) return;
+    const shown = JSON.parse(await this.send<string>('call', { message: JSON.stringify({ name: 'document_show', arguments: { omit_texts_over: BIG_TEXT } }) }, [], true));
+    const is = shown.isError ? null : printsOf(shown.content[0].text);
+    if (!is) return;
+    if (over()) return this.stepsSoon(HANDS_OFF);
+    const mark = `${is.id} ${slow.map((s) => s.key).join()}`;
+    if (mark === this.keptSteps) return;
+    const list = { id: `${build}/${is.id}`, line: (this.line ??= crypto.randomUUID()), build, prints: is.prints };
+    const named = (l: typeof slow) => l.map(({ key, feature, ms }) => ({ key, feature, ms: Math.round(ms) }));
+    // The list first: what no list names may be cleared out by another window.
+    if (!(await keepList({ ...list, keys: named(slow) }))) return void (stepsFailed = true);
+    const known = await knownSteps(slow.map((s) => s.key)), kept: typeof slow = [];
+    let size = 0;
+    for (const s of slow) {
+      const a = known.get(s.key), unread = s.from === 'built' && this.handedIn.has(s.key);
+      if (a?.bad) continue;
+      let bytes = a?.size;
+      if (bytes === undefined || unread) {
+        if (s.bytes && size + s.bytes > stepSettings.room) continue;
+        if (over()) return this.stepsSoon(HANDS_OFF);
+        const made = await this.send<{ info: string; bytes: Uint8Array<ArrayBuffer> }>('step-take', { feature: s.feature }, [], true).catch(async (e) => {
+          if (e instanceof EngineCrash && e.message !== 'Stopped') await neverStep(s.key);
+          throw e;
+        });
+        // The one it's asked for by its number may have changed meanwhile.
+        if (this.turn !== turn || this.gone) return this.stepsSoon(HANDS_OFF);
+        if (!JSON.parse(made.info).ok || size + made.bytes.length > stepSettings.room) continue;
+        if (!(await keepStep(s.key, made.bytes))) return void (stepsFailed = true);
+        this.handedIn.delete(s.key);
+        bytes = made.bytes.length;
+      }
+      if (size + bytes > stepSettings.room) continue;
+      size += bytes;
+      kept.push(s);
+    }
+    await keepList({ ...list, keys: named(kept) });
+    await tidySteps(BUILDS);
+    this.keptSteps = mark;
+  }
+
+  /** Where each step's result came from, and how long it took. */
+  async stepSources(): Promise<{ feature: number; key?: string; ms?: number; bytes?: number; from: 'built' | 'saved' | 'no'; why?: string }[]> {
+    return JSON.parse(await this.send<string>('step-sources', {}, [], true));
+  }
+
+  /** How many megabytes it may take for what slow steps were before, for going back to that at once. */
+  keepEarlier(megabytes: number) {
+    this.earlier = megabytes;
+    this.send('earlier-limit', { feature: megabytes }, [], true).catch(() => {});
   }
 
   /** Keeps the large imports built here for the next visit, once nothing else is going on. */
@@ -276,7 +427,10 @@ export class Engine {
   async mesh(upto: number | null, draft = false): Promise<MeshData> {
     const m = await this.send<any>('mesh', { upto: upto ?? -1, draft });
     // Now that it has its meshes too, which are kept along with it.
-    if (upto === null && !draft) this.keepSoon();
+    if (upto === null && !draft) {
+      this.keepSoon();
+      this.stepsSoon();
+    }
     const info = JSON.parse(m.info);
     if (info.same) {
       const kept = this.lastMesh.get(draft);
@@ -331,12 +485,13 @@ export class Engine {
 
   /** Whether a call is running or waiting. */
   get busy() {
-    return this.pending.size > 0;
+    return this.pending.size > this.aside.size;
   }
 
   /** Ends the instance for good, as an engine no tab needs any more. */
   dispose() {
     clearTimeout(this.keepTimer);
+    clearTimeout(this.stepsTimer);
     this.gone = true;
     this.worker.terminate();
     const stopped = [...this.pending.values()];
@@ -393,8 +548,10 @@ function hook(e: Engine) {
     for (const [k, v] of pool) if (v.engine === e) pool.delete(k);
     e.dispose();
   };
+  e.keepsSteps = true;
 }
 hook(engine);
+engine.keepEarlier(EARLIER_HERE);
 
 /** What the page does when the engine in use is busy, crashes or says how far it's got. */
 export function listenToEngine(h: Events) {
@@ -418,6 +575,8 @@ export function useEngine(key: string, leaving: string | null): { text: string |
   // The first engine, made before any tab was open, becomes the first tab's.
   engineKey = key;
   evict();
+  for (const v of pool.values()) v.engine.keepEarlier(EARLIER_ASIDE);
+  engine.keepEarlier(EARLIER_HERE);
   events.busy?.(engine.busy);
   return { text: held?.text ?? null };
 }

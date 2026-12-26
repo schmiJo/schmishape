@@ -160,7 +160,8 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
       let from: Engine;
       if (own) from = own;
       else {
-        from = reader ??= new Engine();
+        if (!reader) (reader = new Engine()).keepsSteps = true;
+        from = reader;
         const opened = await from.call('document_open', { text });
         if (!opened.ok) throw new Error(opened.text);
       }

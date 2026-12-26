@@ -2,6 +2,18 @@ import type { Reply } from './place';
 
 const dec = new TextDecoder();
 
+/**
+ * What goes to the program under the name of something older, with a number that tells it apart: the package's own
+ * kernels.mjs only passes on what it knows, and an update of the app doesn't change that.
+ */
+const AS: Record<string, (feature: number) => { op: string; a: number; b: number }> = {
+  'step-sources': () => ({ op: 'saved-sources', a: 1, b: 0 }),
+  'step-take': (feature) => ({ op: 'saved-take', a: feature, b: 1 }),
+  'step-offer': () => ({ op: 'saved-offer', a: 1, b: 0 }),
+  'step-drop': () => ({ op: 'mesh-reset', a: 1, b: 0 }),
+  'earlier-limit': (megabytes) => ({ op: 'saved-version', a: megabytes, b: 1 }),
+};
+
 /** What an engine needs of a kernel, wherever that runs. */
 export interface Kernel {
   onmessage: ((e: { data: Reply }) => void) | null;
@@ -41,7 +53,7 @@ export class NativeKernel implements Kernel {
     const { id, op, message, upto, draft, feature, bytes, cores } = m;
     if (op === 'cores') return this.port?.postMessage({ cores });
     this.asked.set(id, op);
-    this.port?.postMessage({ id, op, a: op === 'mesh' ? upto : feature, b: draft ? 1 : 0, message, bytes, cores });
+    this.port?.postMessage({ id, ...(AS[op]?.(feature) ?? { op, a: op === 'mesh' ? upto : feature, b: draft ? 1 : 0 }), message, bytes, cores });
   }
 
   terminate() {
@@ -82,10 +94,13 @@ function read(op: string | undefined, n: number, bytes: any): unknown {
         info,
       };
     }
-    case 'mesh-reset': return null;
+    case 'mesh-reset':
+    case 'step-drop':
+    case 'earlier-limit': return null;
     case 'saved-version': return n;
     case 'stl': return bytes;
-    case 'saved-take': {
+    case 'saved-take':
+    case 'step-take': {
       const long = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true);
       return { info: dec.decode(bytes.subarray(4, 4 + long)), bytes: bytes.subarray(4 + long) };
     }

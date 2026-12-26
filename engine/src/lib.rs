@@ -23,6 +23,8 @@ extern "C" {
     fn sx_on_panic(p: *const u8, n: usize);
     /// How far a long call has got, as the kernel's progress JSON: `{"feature":3,"stage":"solids","done":120,"total":711}`.
     fn sx_progress(p: *const u8, n: usize);
+    /// Milliseconds from any start: WebAssembly has no clock of its own, and how long a step took says whether it's worth keeping.
+    fn sx_now() -> f64;
 }
 
 /// The folder tools may use files in. A browser has none, so there it doesn't matter. The native kernel mustn't touch any
@@ -327,6 +329,8 @@ pub extern "C" fn sx_init() {
         let json = p.json();
         unsafe { sx_progress(json.as_ptr(), json.len()) };
     });
+    #[cfg(target_arch = "wasm32")]
+    coreshape_mcp::set_clock(|| unsafe { sx_now() });
 }
 
 #[no_mangle]
@@ -478,15 +482,19 @@ pub extern "C" fn sx_saved_take(feature: u32) -> *const u8 {
             }
             Err(why) => (refused(why), Vec::new()),
         };
-        let info = info.to_text().into_bytes();
         let front = if bytes.is_empty() { Vec::new() } else { write_boxes(&boxes.borrow()) };
-        let mut out = Vec::with_capacity(4 + info.len() + front.len() + bytes.len());
-        out.extend_from_slice(&(info.len() as u32).to_le_bytes());
-        out.extend_from_slice(&info);
-        out.extend_from_slice(&front);
-        out.extend_from_slice(&bytes);
-        answer(e, out)
+        answer(e, with_info(info, &[&front, &bytes]))
     })
+}
+
+/// A JSON text's length in four bytes, the text, and then the bytes.
+fn with_info(info: Value, bytes: &[&[u8]]) -> Vec<u8> {
+    let info = info.to_text().into_bytes();
+    let mut out = Vec::with_capacity(4 + info.len() + bytes.iter().map(|b| b.len()).sum::<usize>());
+    out.extend_from_slice(&(info.len() as u32).to_le_bytes());
+    out.extend_from_slice(&info);
+    bytes.iter().for_each(|b| out.extend_from_slice(b));
+    out
 }
 
 fn refused(why: SavedError) -> Value {
@@ -526,6 +534,74 @@ pub unsafe extern "C" fn sx_saved_offer(p: *mut u8, n: usize) -> *const u8 {
         };
         answer(e, said.to_text().into_bytes())
     })
+}
+
+// Saved steps: what any other slow feature built, as bytes the page keeps the same way. The kernel's docs/MCP.md has the rules.
+
+/// Names this build, which saved steps go by. Without it there are none. It has to come before the document is opened.
+///
+/// # Safety
+/// `p` must come from `sx_alloc(n)` and hold `n` initialised bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sx_steps_build(p: *mut u8, n: usize) {
+    name_build(&String::from_utf8_lossy(&Vec::from_raw_parts(p, n, n)));
+}
+
+pub fn name_build(name: &str) {
+    ENGINE.with(|e| e.borrow_mut().session.set_build(name));
+}
+
+/// Each step that's built: `[{"feature": 3, "key", "ms", "bytes", "from": "saved" | "built" | "no", "why"}]`.
+#[no_mangle]
+pub extern "C" fn sx_steps_sources() -> *const u8 {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let rows: Vec<String> = e.session.step_sources().iter().map(|s| s.json()).collect();
+        answer(&mut e, format!("[{}]", rows.join(",")).into_bytes())
+    })
+}
+
+/// A built step as bytes, laid out as `sx_saved_take` does it: `{"ok": true}` and the bytes, or why there are none.
+#[no_mangle]
+pub extern "C" fn sx_steps_take(feature: u32) -> *const u8 {
+    ENGINE.with(|e| {
+        let e = &mut *e.borrow_mut();
+        let out = match e.session.saved_step(FeatureId(feature)) {
+            Ok(bytes) => with_info(Value::obj(vec![("ok", Value::Bool(true))]), &[&bytes]),
+            Err(why) => with_info(refused(why), &[]),
+        };
+        answer(e, out)
+    })
+}
+
+/// Hands in what `sx_steps_take` gave, for the next `document_open` to use in place of building that step. Takes
+/// ownership of the bytes. Answers `{"ok": true}` or `{"ok": false, "error"}`.
+///
+/// # Safety
+/// `p` must come from `sx_alloc(n)` and hold `n` initialised bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sx_steps_offer(p: *mut u8, n: usize) -> *const u8 {
+    let bytes = Vec::from_raw_parts(p, n, n);
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let said = match e.session.offer_saved_step(bytes) {
+            Ok(_) => Value::obj(vec![("ok", Value::Bool(true))]),
+            Err(why) => refused(why),
+        };
+        answer(&mut e, said.to_text().into_bytes())
+    })
+}
+
+/// Lets go of what was offered and not taken.
+#[no_mangle]
+pub extern "C" fn sx_steps_drop() {
+    ENGINE.with(|e| e.borrow_mut().session.drop_saved_offers());
+}
+
+/// How many megabytes the results slow steps had before may take, for going back to them at once.
+#[no_mangle]
+pub extern "C" fn sx_earlier_limit(megabytes: u32) {
+    ENGINE.with(|e| e.borrow_mut().session.set_earlier_limit((megabytes as usize) << 20));
 }
 
 /// Lets go of the last answer, as after a large one has been copied out.
