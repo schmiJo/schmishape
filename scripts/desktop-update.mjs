@@ -32,7 +32,9 @@ writeFileSync(join(root, 'desktop/kernel-tools.json'), list);
 
 const home = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'schmishape');
 const builds = join(home, 'builds');
-// The app starts a program from here, and only if nobody else could have put it there.
+// The app starts a program from here, and only if nobody else could have put it there. So no folder made here can be
+// written by a group, as Ubuntu's own setting would have it.
+process.umask(0o022);
 mkdirSync(builds, { recursive: true });
 for (const d of [home, builds]) chmodSync(d, 0o755);
 const name = String(build.built);

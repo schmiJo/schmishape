@@ -91,7 +91,7 @@ function Sheet() {
               <option value="" selected={cores() === null}>Automatic</option>
               <For each={Array.from({ length: CORES }, (_, i) => i + 1)}>{(n) => <option value={n} selected={cores() === n}>{n === 1 ? '1 core' : n === CORES ? `All ${n} cores` : `Up to ${n} cores`}</option>}</For>
             </select>
-            <Show when={mayBeNative}><span class="setting-note" data-testid="setting-kernel">{notNative() === null ? 'Native kernel' : `Kernel in WebAssembly, as there’s no native one: ${notNative()}`}</span></Show>
+            <Show when={mayBeNative}><span class="setting-note" data-testid="setting-kernel">{notNative() === null ? 'Native kernel' : `Kernel in WebAssembly. The native one isn’t used: ${notNative()}`}</span></Show>
           </Line>
           <Line label="Claude Code">
             <label class="check"><input type="checkbox" data-testid="setting-claude" checked={bridgeState() !== 'off'} onChange={(e) => turnBridge(e.currentTarget.checked)} /><span>Let it work in this app<Show when={bridgeState() !== 'off'}><span class="setting-note">{bridgeState() === 'connected' ? ', connected' : ', waiting for it'}</span></Show></span></label>
