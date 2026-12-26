@@ -157,7 +157,9 @@ const titled = await page.$eval('.features h2', (e) => e.textContent);
 check('the list has the sketch and the extrude', titled === 'Features (2)', titled);
 await shot('r07-first-extruded');
 
-console.log('the rest of the sketch stays there to extrude');
+console.log('a used sketch is out of sight, and a click in the list brings back what is left of it');
+check('it hides once one of its regions is used', (await regionAt(-45, 0)) !== 'region');
+await clickRow('Sketch 1');
 check('its other regions can still be picked', (await regionAt(-45, 0)) === 'region');
 await clickWorld(-45, 0);
 await cmd('extrude');
@@ -165,6 +167,7 @@ await settle(500);
 await typeInto('length', '10');
 check('another region, at another length', near((await state()).volume, RECT * 20 + RING * 10), `${(await state()).volume}`);
 await accept();
+await clickRow('Sketch 1');
 check('a region down inside a pocket can’t be clicked through its wall', (await regionAt(-30, 0)) === 'face');
 await page.keyboard.press('1');
 await settle(500);
@@ -179,7 +182,7 @@ await wait(500);
 s = await state();
 check('three lengths from one sketch', near(s.volume, RECT * 20 + RING * 10 + DISC * 5) && s.valid, `${s.volume}`);
 check('and no hidden copies', hidden(s).length === 0);
-check('with every region used, the sketch goes away', (await regionAt(25, 0, 0)) !== 'region');
+check('and the sketch is out of sight again', (await regionAt(25, 0, 0)) !== 'region');
 await shot('r08-three-lengths');
 
 console.log('edit, undo and reload');

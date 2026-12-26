@@ -153,34 +153,18 @@ export function cancelSketch() {
 }
 
 /**
- * Which sketches show in the part view: any not yet used, and whichever is selected or picked from. Extruding some of a
- * sketch's regions doesn't use it up, so the rest stay there to pick until each has been used.
+ * The sketches a feature has used, even if only some of their areas, so they're out of sight unless shown, as Onshape hides
+ * a sketch once it's used. Its eye or a click on it in the list brings it back, to pick what's left of it.
  */
-/** The sketches a feature has used up, so they're out of sight unless shown, as Onshape hides a sketch once it's used. */
 function usedSketches(): Set<number> {
   const last = doc.rollback ?? doc.features.length - 1;
   const used = new Set<number>();
-  const picked = new Map<number, Set<string>>();
-  const pick = (sketch: number, id: string) => {
-    if (!picked.has(sketch)) picked.set(sketch, new Set());
-    picked.get(sketch)!.add(id);
-  };
+  const use = (x: any) => { const id = typeof x === 'number' ? x : x?.sketch; if (typeof id === 'number') used.add(id); };
   doc.features.forEach((f, i) => {
     if (i > last) return;
-    if (Array.isArray(f.sections)) f.sections.forEach((x: any) => (typeof x === 'number' ? used.add(x) : x && pick(x.sketch, x.region)));
-    if (Array.isArray(f.regions) && f.regions.length) {
-      for (const r of f.regions) {
-        if (typeof r === 'string') pick(f.sketch, r);
-        else if (r && typeof r.sketch === 'number') pick(r.sketch, r.region);
-      }
-    } else if (typeof f.sketch === 'number') used.add(f.sketch);
-    // A sweep's path is used up as its profile is.
-    if (f.path && typeof f.path.sketch === 'number') used.add(f.path.sketch);
+    // A sweep's path is used as its profile is.
+    for (const x of [f.sketch, f.path, ...(Array.isArray(f.sections) ? f.sections : []), ...(Array.isArray(f.regions) ? f.regions : [])]) use(x);
   });
-  // Every region, holes too: a disc inside a ring is there to extrude until something has.
-  for (const [id, ids] of picked) {
-    if ((sketchRegions().get(id) ?? []).every((r) => ids.has(r.id))) used.add(id);
-  }
   return used;
 }
 
@@ -189,7 +173,7 @@ const idList = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is 
 export const shownSketchIds = () => idList(doc.app?.sketches_shown);
 export const hiddenSketchIds = () => idList(doc.app?.sketches_hidden);
 
-/** Whether a sketch is on show, by its eye: used-up sketches are hidden until shown, and the rest shown until hidden. */
+/** Whether a sketch is on show, by its eye: used sketches are hidden until shown, and the rest shown until hidden. */
 export function sketchShown(id: number) {
   return usedSketches().has(id) ? shownSketchIds().includes(id) : !hiddenSketchIds().includes(id);
 }
