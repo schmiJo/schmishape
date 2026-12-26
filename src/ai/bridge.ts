@@ -68,8 +68,33 @@ function connect() {
   };
 }
 
+/**
+ * A browser holds only six connections to one place, so of many windows those used least lately let go of theirs, after
+ * their last answer, and connect again when they're used. If one closes, the others are there again.
+ */
+const MOST = 4;
+const others = 'BroadcastChannel' in window ? new BroadcastChannel('schmishape.windows') : null;
+const self = crypto.randomUUID();
+const since = new Set<string>();
+if (others) {
+  others.onmessage = ({ data }) => {
+    if (data.gone) { since.delete(data.gone); if (bridgeState() === 'waiting' && !source) connect(); return; }
+    since.add(data.front);
+    if (since.size < MOST || bridgeState() === 'off') return;
+    void answered().then(() => {
+      if (since.size < MOST || bridgeState() === 'off') return;
+      clearTimeout(again);
+      source?.close();
+      source = null;
+      setBridgeState('waiting');
+    });
+  };
+  window.addEventListener('pagehide', () => others.postMessage({ gone: self }));
+}
+
 /** With several windows open, Claude works in the one used last. */
 function front() {
+  if (document.hasFocus()) { since.clear(); others?.postMessage({ front: self }); }
   if (bridgeState() === 'waiting') connect();
   if (bridgeState() === 'connected' && document.hasFocus()) void fetch(`${BRIDGE}/front?app=${me}`, { method: 'POST' }).catch(() => {});
 }

@@ -185,6 +185,7 @@ export const COMMANDS: Command[] = [
   { id: 'tab.assembly', title: 'Create Assembly', icon: 'assembly', group: 'File', enabled: notSketching, run: () => createTab('assembly') },
   { id: 'tab.drawing', title: 'Create Drawing', icon: 'drawing', group: 'File', enabled: () => notSketching() && tabs().some((t) => t.kind === 'part-studio'), run: () => createTab('drawing') },
   { id: 'tab.folder', title: 'Create folder', icon: 'folder', group: 'File', enabled: notSketching, run: () => createTab('folder') },
+  ...(desktop?.newWindow ? [{ id: 'window.new', title: 'New window', icon: 'plus', keys: 'Ctrl Shift N', group: 'File', run: () => desktop!.newWindow!() } satisfies Command] : []),
   { id: 'open', title: 'Open file as a Part Studio', icon: 'import', keys: 'Ctrl O', group: 'File', enabled: notSketching, run: openFile },
   { id: 'save', title: 'Save this Part Studio to a file', icon: 'download', keys: 'Ctrl S', group: 'File', enabled: inPart, run: saveDocument },
   { id: 'save.document', title: 'Save the whole document to a file', icon: 'download', keys: 'Ctrl Shift S', group: 'File', enabled: notSketching, run: () => saveWholeDocument() },
@@ -267,6 +268,11 @@ export function handleKey(e: KeyboardEvent) {
   if (ctrl && key === 'k') {
     e.preventDefault();
     setPaletteOpen(true);
+    return;
+  }
+  if (ctrl && e.shiftKey && key === 'n' && desktop?.newWindow) {
+    e.preventDefault();
+    if (!e.repeat) void desktop.newWindow();
     return;
   }
   if (ctrl && key === 's') {

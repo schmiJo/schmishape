@@ -1,9 +1,17 @@
 // The little the page gets from the desktop app. See src/desktop.ts for the page's side.
 const { contextBridge, ipcRenderer } = require('electron');
 const bridge = process.argv.find((a) => a.startsWith('--claude-bridge='))?.slice('--claude-bridge='.length) ?? '';
+const number = Number(process.argv.find((a) => a.startsWith('--window-number='))?.slice('--window-number='.length) ?? 0);
 
 contextBridge.exposeInMainWorld('schmishapeDesktop', {
   bridge,
+  /** Which of the app's windows this is, whether it starts empty, and whether others were open when it did. */
+  window: number,
+  fresh: process.argv.includes('--window-fresh'),
+  beside: process.argv.includes('--window-beside'),
+  newWindow: () => ipcRenderer.invoke('new-window'),
+  /** Opens a file in a window of its own, or goes to the one that has it. False if it's to open here, in an empty one. */
+  openWindow: (id, empty) => ipcRenderer.invoke('open-window', id, empty),
   pickOpen: (types) => ipcRenderer.invoke('pick-open', types),
   pickSave: (name, types) => ipcRenderer.invoke('pick-save', name, types),
   read: (id) => ipcRenderer.invoke('read', id),

@@ -8,7 +8,7 @@ import { importJob, importRunning, setImportJob, updateImport } from './store/im
 import { flatDxf, sheetParts, shownSheet } from './store/sheetmetal';
 import { activeTab, activeTabId, openBlankStudio, openInTab } from './store/tabs';
 import { toast } from './store/ui';
-import { documentFile, isDocumentFile, openDocumentFile } from './store/versions';
+import { documentFile, isDocumentFile, markSaved, markStudioSaved, openDocumentFile, untouched } from './store/versions';
 
 /** The file each Part Studio was opened from or saved to, so saving one never writes over another's. */
 const handles = new Map<string, any>();
@@ -76,6 +76,7 @@ export async function saveDocument() {
       const w = await handle.createWritable();
       await w.write(text);
       await w.close();
+      markStudioSaved(tab);
       toast(`Saved ${handle.name}`);
       return;
     } catch (e) {
@@ -84,7 +85,10 @@ export async function saveDocument() {
     }
   }
   const h = await saveBlob(new Blob([text], { type: 'application/json' }), `${safeName()}.coreshape`, 'CoreShape document', '.coreshape');
-  if (h) handles.set(tab, h);
+  if (h) {
+    handles.set(tab, h);
+    markStudioSaved(tab);
+  }
 }
 
 const docName = () => (doc.title === UNTITLED ? 'document' : doc.title).replace(/[^\w\- ]+/g, '').trim() || 'document';
@@ -97,23 +101,31 @@ export async function saveWholeDocument(version?: { id: string; name: string }, 
     const known = desktop && !version && !as ? await desktop.document() : null;
     if (known) {
       await desktop!.write(known.id, text);
+      markSaved();
       toast(`Saved ${known.name}`);
       return;
     }
     const name = `${docName()}${version ? ` - ${version.name.replace(/[^\w\- ]+/g, '').trim()}` : ''}.schmishape`;
     const h = await saveBlob(new Blob([text], { type: 'application/json' }), name, 'schmishape document', '.schmishape');
-    if (desktop && h && !version) await desktop.setDocument(h.id);
+    if (desktop && h && !version) {
+      await desktop.setDocument(h.id);
+      markSaved();
+    }
   } catch (e) {
     toast(`The document couldn't be saved. ${(e as Error).message}`, 'error');
   }
 }
 
-/** Opens a whole document file in place of this one, which is kept as a version first. */
+/** The desktop app opens a document in a window of its own, unless this one is still empty. */
+const inAnother = async (handle: any) => (await desktop?.openWindow?.(handle.id, untouched())) ?? false;
+
+/** Opens a whole document file. In a browser that's in place of this one, which is kept as a version first. */
 export async function openWholeDocument() {
   const f = await pickFile('.schmishape,.json', [{ description: 'schmishape document', accept: { 'application/json': ['.schmishape', '.json'] } }]);
   if (!f) return;
   const picked = lastPicked;
   try {
+    if (await inAnother(picked)) return;
     await openDocumentFile(await f.text(), f.name);
     if (desktop) await desktop.setDocument(picked.id);
   } catch (e) {
@@ -132,22 +144,26 @@ export function takeOpened() {
   let last: Promise<unknown> = Promise.resolve();
   return desktop?.onOpen((given) => {
     const h = desktopHandle(given);
-    last = last.then(async () => openGiven(await h.getFile(), h)).catch((e) => toast(`${h.name} couldn't be opened. ${(e as Error).message}`, 'error'));
+    last = last.then(async () => openGiven(await h.getFile(), h, undefined, true)).catch((e) => toast(`${h.name} couldn't be opened. ${(e as Error).message}`, 'error'));
   });
 }
 
-/** Opens a document or a Part Studio from its file. `from` is where the list of documents has it. */
-export async function openGiven(f: File, handle: any, from?: string) {
+/** Opens a document or a Part Studio from its file. `from` is where the list of documents has it, and `here` keeps it to this window. */
+export async function openGiven(f: File, handle: any, from?: string, here = false) {
   try {
     const text = await f.text();
     // A whole document, not one Part Studio, opens in place of this one.
     if (isDocumentFile(text)) {
+      if (!here && (await inAnother(handle))) return;
       await openDocumentFile(text, f.name, from);
       if (desktop) await desktop.setDocument(handle.id);
       return;
     }
     await openInTab(text, f.name.replace(/\.[^.]+$/, ''));
-    if (handle) handles.set(activeTabId(), handle);
+    if (handle) {
+      handles.set(activeTabId(), handle);
+      markStudioSaved(activeTabId());
+    }
   } catch (e) {
     toast(`${f.name} couldn't be opened. ${(e as Error).message}`, 'error');
   }

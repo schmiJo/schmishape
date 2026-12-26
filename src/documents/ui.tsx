@@ -1,3 +1,4 @@
+import { desktop } from '../desktop';
 import './documents.css';
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { fmtNum } from '../features/words';
@@ -244,7 +245,7 @@ function PreviewPane() {
         </div>
         <footer>
           <Show when={item()!.show}><button class="btn" data-testid="documents-show" onClick={showIt}>Show in folder</button></Show>
-          <span class="documents-kept">{item()!.open ? 'It’s the open document, as last saved.' : 'What’s open now is kept as a version.'}</span>
+          <span class="documents-kept">{item()!.open ? 'It’s the open document, as last saved.' : item()!.kind === 'file' && desktop?.openWindow ? 'It opens in a window of its own.' : 'What’s open now is kept as a version.'}</span>
           <button class="btn primary" data-testid="documents-open" disabled={!!p()!.broken} onClick={() => void openChosen()}>{item()!.open ? 'Go back to it' : 'Open'}</button>
         </footer>
       </Show>

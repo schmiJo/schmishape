@@ -5,6 +5,12 @@ type Types = { description: string; accept: Record<string, string[]> }[];
 interface Desktop {
   /** Where the Claude Code bridge is on this computer. */
   bridge: string;
+  /** Which of the app's windows this is, whether others were open when it started, and ways to more. See public/window.js. */
+  window?: number;
+  beside?: boolean;
+  newWindow?: () => Promise<void>;
+  /** Opens a file in a window of its own, or goes to the one that has it. False if it's to open here, in an empty one. */
+  openWindow?: (id: string, empty: boolean) => Promise<boolean>;
   pickOpen: (types: Types) => Promise<Given | null>;
   pickSave: (name: string, types: Types) => Promise<Given | null>;
   read: (id: string) => Promise<Uint8Array<ArrayBuffer>>;

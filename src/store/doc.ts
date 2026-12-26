@@ -1,3 +1,4 @@
+import { desktop } from '../desktop';
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regions';
@@ -1219,6 +1220,8 @@ export async function boot() {
     await mutate('document_new');
   }
   setBooted(true);
+  // Another window's undo may still need some that no kept document names.
+  if (desktop?.beside) return;
   // Imported files that no kept document names any more, such as one whose Part Studio was deleted.
   const kept: (string | null)[] = [];
   try {

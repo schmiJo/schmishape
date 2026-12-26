@@ -116,7 +116,7 @@ export async function renameVersion(id: string, name: string, description?: stri
  * Puts a document in place of this one and opens it. What's here now is kept as a version first, so going back is
  * never a loss. Opening it fresh, as the page does at the start, is what makes every tab read it.
  */
-async function replaceWith(entries: Record<string, string>, before: string, blobs: Record<string, string> = {}, from?: string) {
+async function replaceWith(entries: Record<string, string>, before: string, blobs: Record<string, string> = {}, from?: string, saved = false) {
   await createVersion(before, '', true);
   for (const [hash, text] of Object.entries(blobs)) await storeBlob(hash, text);
   // Nothing of the old document may be written back over the new one before the page opens it.
@@ -130,7 +130,50 @@ async function replaceWith(entries: Record<string, string>, before: string, blob
   for (const [k, v] of Object.entries(entries)) if (WORKSPACE.test(k)) storage.set(k, v);
   if (from) storage.set(FROM, from);
   else storage.remove(FROM);
+  if (saved) markSaved();
+  else storage.set(SAVED, 'not');
   location.reload();
+}
+
+/** What the document was when it was last opened from a file or saved into one. */
+const SAVED = 'schmishape.saved';
+/** A short word for everything in the document, but for which tab is open and where dimensions sit. */
+function fingerprint(): string {
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  const all = Object.entries(snapshot()).filter(([k]) => !k.startsWith('schmishape.dimension-places')).sort(([x], [y]) => (x < y ? -1 : 1));
+  for (let [k, v] of all) {
+    if (k === 'schmishape.tabs') try { v = JSON.stringify({ ...JSON.parse(v), active: null }); } catch { /* Then as it is. */ }
+    for (const text of [k, '\u0000', v, '\u0001']) for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 0x01000193);
+      b = Math.imul(b ^ c, 0x85ebca6b) ^ (b >>> 13);
+    }
+  }
+  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+}
+export const markSaved = () => storage.set(SAVED, fingerprint());
+/** The tabs that have something in them, and `variables` if there are shared ones. */
+function filled(): string[] {
+  return Object.entries(snapshot()).flatMap(([k, v]) => {
+    try {
+      const d = JSON.parse(v), id = k.replace(/^schmishape\.\w+\.?/, '');
+      if (k === 'schmishape.variables') return (Array.isArray(d) ? d : Object.keys(d ?? {})).length ? ['variables'] : [];
+      if (/^schmishape\.document\./.test(k)) return d.features?.length || d.parameters?.length || Object.keys(d.parameters ?? {}).length ? [id] : [];
+      if (/^schmishape\.assembly\./.test(k)) return d.instances?.length || d.subs?.length ? [id] : [];
+      return /^schmishape\.drawing\./.test(k) ? [id] : [];
+    } catch { return []; }
+  });
+}
+/** Whether there's something in the document that isn't in a file. */
+export function unsaved(): boolean {
+  const was = storage.get(SAVED);
+  return was ? was !== fingerprint() : filled().length > 0;
+}
+/** Whether nothing has been made or opened here yet. */
+export const untouched = () => !storage.get(SAVED) && !filled().length;
+/** One Part Studio was saved into a file of its own, or opened from one, which is all there is if nothing else is filled. */
+export function markStudioSaved(tab: string) {
+  if (filled().every((t) => t === tab)) markSaved();
 }
 
 export async function restoreVersion(id: string) {
@@ -186,5 +229,5 @@ export const isDocumentFile = (text: string) => new RegExp(`^\\s*\\{\\s*"format"
 /** Opens a document file in place of this document, after keeping this one as a version. `from` is where the list of documents has it. */
 export async function openDocumentFile(text: string, name: string, from?: string) {
   const { entries, blobs } = readDocument(text);
-  await replaceWith(entries, `Before opening ${name}`, blobs, from);
+  await replaceWith(entries, `Before opening ${name}`, blobs, from, true);
 }

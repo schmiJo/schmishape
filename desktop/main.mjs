@@ -1,4 +1,4 @@
-// schmishape as an app of its own: a window on the built page in dist/, with files opened and saved by their paths.
+// schmishape as an app of its own: windows on the built page in dist/, with files opened and saved by their paths.
 // The page gets only what preload.cjs hands it, and only files the person chose in a dialog or opened with the app.
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, session, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -101,7 +101,7 @@ async function lookIn(folder, found, limits) {
 /** Whether one from the list is still where the person let the app look: a link put in its place could lead anywhere. */
 async function mayRead(path) {
   if (!isDocument(path)) return false;
-  if (state.recent?.includes(path) || state.document?.path === path) return true;
+  if (state.recent?.includes(path) || Object.values(state.windows ?? {}).some((w) => w.path === path)) return true;
   return (state.folders ?? []).some((f) => within(path, f)) && (await realpath(path)) === path;
 }
 
@@ -120,13 +120,33 @@ async function save(path, data) {
   }
 }
 
-let win = null;
-/** Files opened with the app wait here until the page is up, as it reloads to open a whole document. */
-let ready = false;
-let waiting = [];
-function openPaths(paths) {
-  waiting.push(...paths);
-  if (ready && win) for (const p of waiting.splice(0)) win.webContents.send('open', hand(p));
+/**
+ * The open windows. Each has a number, under which the page keeps its document (see public/window.js). `given` is a file
+ * it was opened for, and `waiting` those it's yet to open, as the page isn't up at first and reloads to open a document.
+ */
+const windows = new Set();
+/**
+ * Numbers whose documents are kept, with the file each is saved in: those of open windows, and of closed ones that are
+ * to be there at the next start. Any other number is free, and what was kept under it is done with.
+ */
+const kept = () => (state.windows ??= {});
+const keepWindow = (n, more) => remember({ windows: { ...kept(), [n]: { ...kept()[n], ...more } } });
+const dropWindow = (n) => { const { [n]: _, ...rest } = kept(); remember({ windows: rest }); };
+const pathIn = (w) => kept()[w.n]?.path;
+const holds = (path, but) => [...windows].find((w) => w !== but && (pathIn(w) === path || w.given === path));
+const show = (w) => { if (w.win.isMinimized()) w.win.restore(); w.win.show(); w.win.focus(); };
+
+/** A file opens in a window of its own, or the one that has it comes to the front: two would write over each other. */
+function openPath(path) {
+  const there = holds(path);
+  if (there) return show(there);
+  const n = Object.keys(kept()).map(Number).find((k) => kept()[k].path === path && ![...windows].some((w) => w.n === k));
+  createWindow(n ?? freeNumber(), path);
+}
+function freeNumber() {
+  let n = 0;
+  while (kept()[n] || [...windows].some((w) => w.n === n)) n++;
+  return n;
 }
 /** The files a start was given. A file manager gives their addresses, `file:///…`, and a terminal their paths. */
 const given = (argv, cwd) => argv.slice(1).flatMap((a) => {
@@ -139,19 +159,22 @@ const given = (argv, cwd) => argv.slice(1).flatMap((a) => {
   }
 });
 
+/** The window that asks. */
 const mine = (e) => {
-  if (!win || e.sender !== win.webContents || !e.senderFrame?.url.startsWith(HOME)) throw new Error('Not from the app’s page.');
+  const w = [...windows].find((x) => !x.win.isDestroyed() && e.sender === x.win.webContents);
+  if (!w || !e.senderFrame?.url.startsWith(HOME)) throw new Error('Not from the app’s page.');
+  return w;
 };
 const filters = (types) => types.map((t) => ({ name: t.description, extensions: Object.values(t.accept).flat().map((x) => x.replace(/^\./, '')) }));
 
 ipcMain.handle('pick-open', async (e, types) => {
-  mine(e);
+  const { win } = mine(e);
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: filters(types) });
   return r.canceled ? null : hand(r.filePaths[0]);
 });
 ipcMain.handle('pick-save', async (e, name, types) => {
-  mine(e);
-  const near = state.document?.path ? join(state.document.path, '..') : app.getPath('documents');
+  const w = mine(e), { win } = w;
+  const near = pathIn(w) ? join(pathIn(w), '..') : app.getPath('documents');
   const r = await dialog.showSaveDialog(win, { defaultPath: join(near, basename(name)), filters: filters(types), properties: ['showOverwriteConfirmation', 'createDirectory'] });
   if (r.canceled || !r.filePath) return null;
   const ext = extname(name);
@@ -163,6 +186,10 @@ ipcMain.handle('pick-save', async (e, name, types) => {
       const { response } = await dialog.showMessageBox(win, { type: 'question', message: `${basename(path)} is already there. Replace it?`, buttons: ['Cancel', 'Replace'], defaultId: 0, cancelId: 0 });
       if (response !== 1) return null;
     }
+  }
+  if (holds(path, w)) {
+    await dialog.showMessageBox(win, { type: 'info', message: `${basename(path)} is open in another window.`, detail: 'Save under another name, or close that window first.', buttons: ['OK'] });
+    return null;
   }
   return hand(path);
 });
@@ -180,7 +207,14 @@ ipcMain.handle('write', async (e, id, data) => {
   await save(path, typeof data === 'string' ? data : Buffer.from(data));
   used(path);
 });
-ipcMain.handle('document', (e) => { mine(e); return state.document?.path ? hand(state.document.path) : null; });
+ipcMain.handle('document', (e) => { const path = pathIn(mine(e)); return path ? hand(path) : null; });
+ipcMain.handle('new-window', (e) => { mine(e); createWindow(freeNumber()); });
+ipcMain.handle('open-window', async (e, id, empty) => {
+  const w = mine(e), path = await opened(id);
+  if (pathIn(w) === path || (empty && !holds(path, w))) return false;
+  openPath(path);
+  return true;
+});
 ipcMain.handle('theme', (e, theme) => {
   mine(e);
   if (!['auto', 'light', 'dark'].includes(theme)) throw new Error('That’s no theme.');
@@ -195,11 +229,10 @@ async function opened(id) {
   used(path);
   return path;
 }
-ipcMain.handle('set-document', async (e, id) => { mine(e); remember({ document: { path: await opened(id) } }); });
+ipcMain.handle('set-document', async (e, id) => { const w = mine(e); keepWindow(w.n, { path: await opened(id) }); w.given = null; });
 ipcMain.handle('opened', async (e, id) => { mine(e); await opened(id); });
 ipcMain.handle('documents', async (e) => {
-  mine(e);
-  const open = state.document?.path, found = new Set([...(open ? [open] : []), ...(state.recent ?? [])]);
+  const open = pathIn(mine(e)), found = new Set([...(open ? [open] : []), ...(state.recent ?? [])]);
   const limits = { seen: 0, until: performance.now() + PATIENT, cut: false }, folders = [];
   for (const path of state.folders ?? []) {
     const gone = !(await stat(path).then((s) => s.isDirectory(), () => false));
@@ -219,7 +252,7 @@ ipcMain.handle('documents', async (e) => {
   return { folders, files: out.filter(Boolean), cut: limits.cut };
 });
 ipcMain.handle('add-folder', async (e) => {
-  mine(e);
+  const { win } = mine(e);
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Look for documents in', buttonLabel: 'Look here', defaultPath: app.getPath('documents') });
   if (r.canceled || !r.filePaths[0]) return false;
   const path = await realpath(r.filePaths[0]);
@@ -234,22 +267,28 @@ ipcMain.handle('show-in-folder', async (e, id) => {
   if (listed.has(id) && !(await mayRead(path))) throw new Error('That file isn’t in the list of documents any more.');
   shell.showItemInFolder(path);
 });
-ipcMain.handle('ready', (e) => { mine(e); ready = true; openPaths([]); });
+ipcMain.handle('ready', (e) => { const w = mine(e); for (const p of w.waiting.splice(0)) w.win.webContents.send('open', hand(p)); });
 
 /** The colors of the window itself and of what the computer draws in it, and what's there before the page is. */
 const follow = () => { nativeTheme.themeSource = state.theme === 'light' || state.theme === 'dark' ? state.theme : 'system'; };
 const ground = () => (nativeTheme.shouldUseDarkColors ? '#16191b' : '#fcfdfd');
 
-function createWindow() {
+/** A window on the document kept under this number, or an empty one if there's none, which then opens `path`. */
+function createWindow(n, path) {
   const { width = 1440, height = 900, maximized = false } = state.window ?? {};
-  win = new BrowserWindow({
+  const fresh = !kept()[n], front = BrowserWindow.getFocusedWindow() ?? [...windows].at(-1)?.win, at = front?.getPosition();
+  const win = new BrowserWindow({
     width, height, minWidth: 800, minHeight: 560, title: 'schmishape', show: false, backgroundColor: ground(),
+    // Beside the one in front, so that it's seen to be another.
+    ...(at && !front.isMaximized() ? { x: at[0] + 32, y: at[1] + 32 } : {}),
     icon: join(site, 'icon-512.png'),
-    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: [`--claude-bridge=${bridge}`] },
+    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: [`--claude-bridge=${bridge}`, `--window-number=${n}`, ...(fresh ? ['--window-fresh'] : []), ...(windows.size ? ['--window-beside'] : [])] },
   });
+  const w = { n, win, given: path ?? null, waiting: path ? [path] : [], sure: false, asking: false };
+  windows.add(w);
+  keepWindow(n, { clean: false });
   if (maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
-  win.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) ready = false; });
   // Links go to the browser, and the window stays on the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url);
@@ -261,29 +300,74 @@ function createWindow() {
     if (k.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
     if (k.key === 'F12') { win.webContents.toggleDevTools(); e.preventDefault(); }
   });
-  win.on('close', () => {
+  win.on('close', (e) => {
     const b = win.getNormalBounds();
     remember({ window: { width: b.width, height: b.height, maximized: win.isMaximized() } });
+    if (w.sure || quitting) return;
+    e.preventDefault();
+    void leave(w);
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => windows.delete(w));
   void win.loadURL(HOME);
 }
 
-// Two windows would write over each other's document, so a second start hands its file to the first.
+/** Set once the whole app ends, as when the computer is shut down. Then all windows are there again at the next start. */
+let quitting = false;
+/** Has the page say something, or gives null if it doesn't in time, as one that hangs or has crashed. */
+const ask = (w, what, patience) => Promise.race([w.win.webContents.executeJavaScript(what).catch(() => null), new Promise((r) => setTimeout(r, patience, null))]);
+const UNSAVED = 'window.schmishape.unsaved()';
+
+/**
+ * Closes a window. The last one keeps its document for the next start, saved or not, as the app always has. With others
+ * open it's closed for good, so it asks first if there's something in it that isn't in a file.
+ */
+async function leave(w) {
+  if (w.asking) return;
+  w.asking = true;
+  try {
+    let unsaved = await ask(w, UNSAVED, 4000);
+    if (windows.size > 1 && unsaved !== false) {
+      show(w);
+      const { response } = await dialog.showMessageBox(w.win, { type: 'question', message: 'Save the document before closing this window?', detail: 'It has changes that aren’t in a file, and they would be lost.', buttons: ['Save', 'Close without saving', 'Cancel'], defaultId: 0, cancelId: 2 });
+      if (response === 2) return;
+      if (response === 0) {
+        // It may ask where to, for as long as that takes.
+        await w.win.webContents.executeJavaScript('window.schmishape.saveWholeDocument()').catch(() => {});
+        if ((unsaved = await ask(w, UNSAVED, 4000)) !== false) return;
+      }
+    }
+    if (w.win.isDestroyed()) return;
+    if (windows.size > 1) dropWindow(w.n);
+    else {
+      // Those kept from before are only still wanted for what's in no file.
+      for (const [n, k] of Object.entries(kept())) if (Number(n) !== w.n && k.clean) dropWindow(n);
+      keepWindow(w.n, { clean: unsaved === false });
+    }
+    w.sure = true;
+    w.win.close();
+  } finally {
+    w.asking = false;
+  }
+}
+
+// All windows are one program, which knows what each has open. A second start only asks it for another window.
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', (_e, argv, cwd) => {
-    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
-    openPaths(given(argv, cwd));
+    const paths = given(argv, cwd);
+    if (paths.length) for (const p of paths) openPath(p);
+    else createWindow(freeNumber());
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => session.defaultSession.flushStorageData());
+  app.on('before-quit', () => { quitting = true; session.defaultSession.flushStorageData(); });
   // Not awaited: Electron is only ready once this file has run to its end.
   void app.whenReady().then(start);
 }
 
 function start() {
   try { state = JSON.parse(readFileSync(stateFile(), 'utf8')); } catch { /* The first start. */ }
+  // From before there could be several windows, when the one there was had a document.
+  if (!state.windows) remember({ windows: { 0: state.document?.path ? { path: state.document.path } : {} }, document: undefined });
   Menu.setApplicationMenu(null);
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
@@ -298,8 +382,10 @@ function start() {
   // The page needs only the clipboard and full screen.
   const allowed = new Set(['clipboard-sanitized-write', 'clipboard-read', 'fullscreen']);
   session.defaultSession.setPermissionRequestHandler((_w, p, done) => done(allowed.has(p)));
-  waiting = given(process.argv, process.cwd());
   follow();
-  nativeTheme.on('updated', () => win?.setBackgroundColor(ground()));
-  createWindow();
+  nativeTheme.on('updated', () => { for (const w of windows) w.win.setBackgroundColor(ground()); });
+  const paths = given(process.argv, process.cwd()), before = Object.keys(kept()).map(Number);
+  // A file opens by itself, and what was open before is there again at a start without one.
+  if (paths.length) for (const p of paths) openPath(p);
+  else for (const n of before.length ? before : [0]) createWindow(n);
 }
