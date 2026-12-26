@@ -10,6 +10,11 @@ contextBridge.exposeInMainWorld('schmishapeDesktop', {
   write: (id, data) => ipcRenderer.invoke('write', id, data),
   document: () => ipcRenderer.invoke('document'),
   setDocument: (id) => ipcRenderer.invoke('set-document', id),
+  documents: () => ipcRenderer.invoke('documents'),
+  addFolder: () => ipcRenderer.invoke('add-folder'),
+  removeFolder: (id) => ipcRenderer.invoke('remove-folder', id),
+  showInFolder: (id) => ipcRenderer.invoke('show-in-folder', id),
+  opened: (id) => ipcRenderer.invoke('opened', id),
   /** Calls back with each file opened with the app, from now on and from before. */
   onOpen: (f) => {
     ipcRenderer.on('open', (_e, file) => f(file));
