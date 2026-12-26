@@ -452,6 +452,12 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .shortcut kbd { font-size: 12px; font-weight: 500; color: var(--text); }
 .shortcut span { color: var(--text-2); }
 
+/* What to do with a document in no file, when its window closes. */
+.closing { width: min(400px, 92vw); padding: 16px; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--raised-shadow); }
+.closing h2 { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.closing p { color: var(--text-2); }
+.closing-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
 /* Settings: a name on the left and what it's set to on the right, a line each. */
 .settings { width: min(460px, 92vw); max-height: 76vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--raised-shadow); outline: none; }
 .settings-head { display: flex; align-items: center; height: 34px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--alloy-2); }

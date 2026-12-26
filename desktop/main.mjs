@@ -323,8 +323,8 @@ ipcMain.handle('ready', (e) => { const w = mine(e); for (const p of w.waiting.sp
 const follow = () => { nativeTheme.themeSource = state.theme === 'light' || state.theme === 'dark' ? state.theme : 'system'; };
 const ground = () => (nativeTheme.shouldUseDarkColors ? '#16191b' : '#fcfdfd');
 
-/** A window on the document kept under this number, or an empty one if there's none, which then opens `path`. */
-function createWindow(n, path) {
+/** A window on the document kept under this number, or an empty one if there's none, which then opens `path`. A quiet one doesn't take over the keyboard. */
+function createWindow(n, path, quiet = false) {
   const { width = 1440, height = 900, maximized = false } = state.window ?? {};
   const fresh = !kept()[n], front = BrowserWindow.getFocusedWindow() ?? [...windows].at(-1)?.win, at = front?.getPosition();
   const win = new BrowserWindow({
@@ -338,7 +338,7 @@ function createWindow(n, path) {
   windows.add(w);
   keepWindow(n, { clean: false });
   if (maximized) win.maximize();
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => (quiet ? win.showInactive() : win.show()));
   // Links go to the browser, and the window stays on the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url);
@@ -355,7 +355,7 @@ function createWindow(n, path) {
     remember({ window: { width: b.width, height: b.height, maximized: win.isMaximized() } });
     if (w.sure || quitting) return;
     e.preventDefault();
-    void leave(w);
+    closeSoon(w);
   });
   win.on('closed', () => windows.delete(w));
   void win.loadURL(HOME);
@@ -367,37 +367,46 @@ let quitting = false;
 const ask = (w, what, patience) => Promise.race([w.win.webContents.executeJavaScript(what).catch(() => null), new Promise((r) => setTimeout(r, patience, null))]);
 const UNSAVED = 'window.schmishape.unsaved()';
 
+/** Those told to close within a moment. When that's all of them, as when the app is quit from the dock, the app ends. */
+const closing = new Set();
+function closeSoon(w) {
+  if (!closing.size) setTimeout(() => {
+    const told = [...closing];
+    closing.clear();
+    if (windows.size > 1 && [...windows].every((x) => told.includes(x))) app.quit();
+    else for (const x of told) void leave(x);
+  }, 250);
+  closing.add(w);
+}
+
 /**
  * Closes a window. The last one keeps its document for the next start, saved or not, as the app always has. With others
- * open it's closed for good, so it asks first if there's something in it that isn't in a file.
+ * open it's closed for good, so the page asks first if there's something in it that isn't in a file. It's never brought
+ * to the front for that, as that would take the person to wherever it is. One that doesn't answer closes, and is there
+ * again at the next start.
  */
 async function leave(w) {
-  if (w.asking) return;
-  w.asking = true;
-  try {
-    let unsaved = await ask(w, UNSAVED, 4000);
-    if (windows.size > 1 && unsaved !== false) {
-      show(w);
-      const { response } = await dialog.showMessageBox(w.win, { type: 'question', message: 'Save the document before closing this window?', detail: 'It has changes that aren’t in a file, and they would be lost.', buttons: ['Save', 'Close without saving', 'Cancel'], defaultId: 0, cancelId: 2 });
-      if (response === 2) return;
-      if (response === 0) {
-        // It may ask where to, for as long as that takes.
-        await w.win.webContents.executeJavaScript('window.schmishape.saveWholeDocument()').catch(() => {});
-        if ((unsaved = await ask(w, UNSAVED, 4000)) !== false) return;
-      }
-    }
-    if (w.win.isDestroyed()) return;
-    if (windows.size > 1) dropWindow(w.n);
-    else {
-      // Those kept from before are only still wanted for what's in no file.
-      for (const [n, k] of Object.entries(kept())) if (Number(n) !== w.n && k.clean) dropWindow(n);
-      keepWindow(w.n, { clean: unsaved === false });
-    }
-    w.sure = true;
-    w.win.close();
-  } finally {
+  if (w.win.isDestroyed()) return;
+  const unsaved = await ask(w, UNSAVED, 4000);
+  if (w.win.isDestroyed() || (w.asking && unsaved !== null)) return;
+  let keep = windows.size < 2 || unsaved === null;
+  if (!keep && unsaved) {
+    w.asking = true;
+    // It may take as long as it likes. A page that's gone meanwhile has said nothing, and its document is kept.
+    const close = await w.win.webContents.executeJavaScript('window.schmishape.askToClose()').catch(() => null);
     w.asking = false;
+    if (close === false || w.win.isDestroyed()) return;
+    keep = close === null || windows.size < 2;
   }
+  if (!keep) dropWindow(w.n);
+  else {
+    // Those kept from before are only still wanted for what's in no file.
+    if (windows.size < 2) for (const [n, k] of Object.entries(kept())) if (Number(n) !== w.n && k.clean) dropWindow(n);
+    keepWindow(w.n, { clean: unsaved === false });
+  }
+  w.sure = true;
+  if (unsaved === null) w.win.destroy();
+  else w.win.close();
 }
 
 // All windows are one program, which knows what each has open. A second start only asks it for another window.
@@ -437,5 +446,5 @@ function start() {
   const paths = given(process.argv, process.cwd()), before = Object.keys(kept()).map(Number);
   // A file opens by itself, and what was open before is there again at a start without one.
   if (paths.length) for (const p of paths) openPath(p);
-  else for (const n of before.length ? before : [0]) createWindow(n);
+  else (before.length ? before : [0]).forEach((n, i) => createWindow(n, undefined, i > 0));
 }

@@ -45,6 +45,7 @@ import { Sections, SideEdge } from './sections';
 import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
 import { Settings, watchSettingsKeys } from './Settings';
 import { Shortcuts } from './Shortcuts';
+import { Closing } from './Closing';
 import { Readout } from './StatusBar';
 import { Toasts } from './Toasts';
 import { ToolBar } from './ToolBar';
@@ -160,6 +161,7 @@ export function App() {
       <Palette />
       <Documents />
       <Shortcuts />
+      <Closing />
       <Settings />
     </div>
   );

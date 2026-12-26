@@ -71,7 +71,7 @@ const another = async (a, make) => {
   throw new Error('No other window came up.');
 };
 /** Closes a window as its cross does. Cut off from outside it's there again at the next start, as after a crash. */
-const close = async (page) => { await page.evaluate(() => console.log('close this window')); await wait(2500); };
+const closeIt = async (page) => { await page.evaluate(() => console.log('close this window')); await wait(2500); };
 const state = (page) => page.evaluate(() => ({ n: window.schmishape.doc.features.length, volume: window.schmishape.doc.solid?.volume ?? 0, tabs: window.schmishape.tabs.tabs().map((t) => t.name), toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent) }));
 const box = (page, size) => page.evaluate((s) => window.schmishape.mutate('feature_add', { name: 'Box', feature: { type: 'solid', shape: 'box', dx: s, dy: s, dz: s, at: { origin: [0, 0, 0] }, mode: 'new_body' } }), size);
 const keys = async (page, k, shift) => { await page.keyboard.down('Control'); if (shift) await page.keyboard.down('Shift'); await page.keyboard.press(k); if (shift) await page.keyboard.up('Shift'); await page.keyboard.up('Control'); await wait(1200); };
@@ -81,8 +81,18 @@ const pass = async (...files) => { const c = spawn(bin, [...args, ...flags, ...f
 async function manyWindows() {
   let a = await start();
   console.log('many windows');
-  const asked = () => (existsSync(env.SCHMISHAPE_TEST_ASKED) ? readFileSync(env.SCHMISHAPE_TEST_ASKED, 'utf8').trim().split('\n').filter(Boolean).length : 0);
-  const answer = (text) => writeFileSync(env.SCHMISHAPE_TEST_ANSWER, text);
+  let questions = 0, says = 'cancel';
+  const asked = () => questions;
+  const answer = (what) => { says = what; };
+  // The question is in the window, and is answered there.
+  const close = async (page) => {
+    await closeIt(page);
+    if (page.isClosed() || !(await page.$('[data-testid=closing]').catch(() => null))) return;
+    questions++;
+    if (process.env.SCHMISHAPE_TEST_SHOTS) await page.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, 'closing.png') });
+    await page.click(`[data-answer=${says}]`).catch(() => {});
+    await wait(2500);
+  };
   await box(a.page, 10);
   const one = a.page, start1 = await state(one);
   const two = await another(a, () => pass()), three = await another(a, async () => { await two.keyboard.down('Control'); await two.keyboard.down('Shift'); await two.keyboard.press('N'); await two.keyboard.up('Shift'); await two.keyboard.up('Control'); });
@@ -96,10 +106,10 @@ async function manyWindows() {
   check('settings are the same in all of them', (await one.evaluate(() => document.documentElement.dataset.theme)) === 'light');
   await close(await another(a, () => pass()));
   check('an empty one closes without a question', asked() === 0 && (await windows(a)).length === 3, `${asked()} asked, ${(await windows(a)).length} open`);
-  answer('Cancel');
+  answer('cancel');
   await close(two);
   check('one with something in no file asks first, and stays if that’s called off', asked() === 1 && (await windows(a)).length === 3, `${asked()} asked`);
-  answer('Save');
+  answer('save');
   await close(two);
   check('it’s saved if that’s the answer, and closes', asked() === 2 && (await windows(a)).length === 2 && JSON.parse(readFileSync(join(dir, 'picked.schmishape'), 'utf8')).entries, `${asked()} asked`);
   const opened = await another(a, () => pass(join(dir, 'picked.schmishape')));
@@ -107,7 +117,7 @@ async function manyWindows() {
   await wait(1500);
   await close(opened);
   check('and closes without a question when nothing was changed', asked() === 2 && (await windows(a)).length === 2, `${asked()} asked`);
-  answer('Close without saving');
+  answer('drop');
   await close(one);
   const asks = asked();
   check('or closed without, if that’s the answer', asks === 3 && (await windows(a)).length === 1, `${asks} asked`);
@@ -127,6 +137,23 @@ async function manyWindows() {
   a = await start();
   await wait(2500);
   check('ended with several open, all are there again', (await windows(a)).length === 2, String((await windows(a)).length));
+  // Quit from the dock: every window is told to close at once.
+  const quit = new Promise((r) => a.child.once('exit', r));
+  await a.page.evaluate(() => console.log('close every window'));
+  await Promise.race([quit, wait(8000)]);
+  check('told to close all at once, the app ends without a question', a.child.exitCode !== null);
+  a = await start();
+  await wait(2500);
+  check('and they’re all there at the next start', (await windows(a)).length === 2, String((await windows(a)).length));
+  // One that hangs can't hold up its own closing.
+  const stuck = (await windows(a)).find((p) => p !== a.page);
+  void stuck.evaluate(() => { console.log('close this window'); const t = Date.now(); while (Date.now() - t < 20000); }).catch(() => {});
+  await wait(8000);
+  check('one that hangs closes all the same', a.child.exitCode === null && (await windows(a)).length === 1, String((await windows(a)).length));
+  await a.stop();
+  a = await start();
+  await wait(2500);
+  check('and what was in it is there at the next start', (await windows(a)).length === 2, String((await windows(a)).length));
   for (const p of (await windows(a)).filter((p) => p !== a.page)) await p.close();
   await a.stop();
 }
@@ -178,8 +205,9 @@ async function theRest() {
   await pass(part);
   check('opened again it’s still one window', (await windows(a)).length === 2);
   if (!packaged) {
-    writeFileSync(env.SCHMISHAPE_TEST_ANSWER, 'Close without saving');
-    await close(first0);
+    await closeIt(first0);
+    await first0.click('[data-answer=drop]').catch(() => {});
+    await wait(2500);
     check('the first one closes, once it has asked', (await windows(a)).length === 1);
   }
   await box(a.page, 20);
@@ -265,7 +293,7 @@ async function theRest() {
     const was = await state(a.page), old = a.page;
     a.page = await another(a, () => old.click('[data-testid=documents-open]'));
     check('opening one from the list takes a window of its own', (await state(a.page)).n === 2 && JSON.stringify((await state(old)).tabs) === JSON.stringify(was.tabs));
-    await close(old);
+    await closeIt(old);
     check('and the one it was opened from, which is saved, closes', (await windows(a)).length === 1);
     writeFileSync(join(library, 'top.schmishape'), '');
     await keys(a.page, 's', true);
@@ -422,7 +450,7 @@ async function theKernel() {
   await box(two, 7);
   check('each has kernels of its own', second.length > 0 && near((await state(two)).volume, 343) && near((await state(a.page)).volume, whole), `${first.length} and ${second.length}`);
   const during = await long(a, two);
-  if (packaged) await two.close(); else await close(two);
+  if (packaged) await two.close(); else await closeIt(two);
   check('closing one in the middle of something ends its own only', await until(() => !alive(during) && second.every((p) => !alive(p))) && first.every(alive));
   await a.page.reload();
   await up(a.page);
