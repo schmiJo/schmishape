@@ -62,7 +62,7 @@ export function SizeClash() {
     <Show when={clash()}>
       {(c) => (
         <div class="size-clash" role="alertdialog" aria-label="Sizes that don’t fit" data-testid="size-clash" onPointerDown={(e) => e.stopPropagation()}>
-          <p>{c().extra ? 'The others already say this size. Let one only follow the rest, or delete one.' : c().rows.length > 1 ? 'These sizes don’t fit together. Let one only follow the rest, or delete one.' : 'This size doesn’t fit the constraints there are. Let it only follow them, or delete it.'}</p>
+          <p>{c().extra ? 'The others already say this size. Let one only follow the rest, or delete one.' : !c().rows.some((r) => r.typed) ? 'That doesn’t fit the sizes there are. Let one only follow the rest, or delete one.' : c().rows.length > 1 ? 'These sizes don’t fit together. Let one only follow the rest, or delete one.' : 'This size doesn’t fit the constraints there are. Let it only follow them, or delete it.'}</p>
           <For each={c().rows}>
             {(r) => (
               <div class="clash-row" data-clash={r.id} onPointerEnter={() => point(r.id)} onPointerLeave={() => point(null)}>
