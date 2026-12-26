@@ -1,4 +1,5 @@
 import { apply } from '../assembly/solver';
+import { checks } from '../checks/store';
 import { fmtNum } from '../features/words';
 import { tabs, type Tab } from '../store/tabs';
 import type { V3 } from '../viewport/math';
@@ -22,11 +23,24 @@ const NBSP = '\u00a0';
 const arrow = (a: string, b: string) => `${a}${NBSP}→${NBSP}${b}`;
 /** Its number in the kernel's or the app's list, such as f6 or m14, and its name. */
 const named = (s: string) => { const m = /^([a-z]\d+) (.*)$/s.exec(s); return m ? { id: m[1], name: m[2] } : { id: '', name: s }; };
+/** A check goes by its tab's id and its own, such as "t3.c1 Wall". */
+function checkNamed(s: string) {
+  const m = /^(([^. ]+)\.\S+) (.*)$/s.exec(s);
+  return m ? { id: m[1], name: m[3], where: tabs().find((t) => t.id === m[2])?.name ?? '' } : { id: '', name: s, where: '' };
+}
+const UNSEEN = /^check (\S+ .*), (as .*)$/s;
+/** Checks nobody can say hold with these values: they weren't looked at, or it couldn't be told. */
+export const openChecks = (r: any): { name: string; where: string; why: string }[] => [
+  ...(r?.checks?.would_not_be_known ?? []).map((c: any) => ({ ...checkNamed(c.check), why: sentence(c.why ?? 'It can’t be told.') })),
+  ...(r?.not_looked_at ?? []).flatMap((x: string) => { const m = UNSEEN.exec(x); return m ? [{ ...checkNamed(m[1]), why: sentence(`not looked at, ${m[2]}`) }] : []; }),
+];
+/** What else wasn't looked at. */
+export const unseenOf = (r: any): string[] => (r?.not_looked_at ?? []).filter((x: string) => !UNSEEN.test(x));
 const all = (r: any): any[] => [...(r?.part_studios ?? []), ...(r?.assemblies ?? []), ...(r?.drawings ?? [])];
 
 export function breaksOf(r: any): Broken[] {
   // Promises the document makes and wouldn't keep any more. One broken already isn't the new value's doing.
-  const promised = [r?.checks?.would_break ?? []].flat().filter((c: any) => c.before !== 'broken already').map((c: any): Broken => ({ kind: 'check', ...named(c.check), why: sentence(c.why ?? ''), where: '' }));
+  const promised = [r?.checks?.would_break ?? []].flat().filter((c: any) => c.before !== 'broken already').map((c: any): Broken => ({ kind: 'check', ...checkNamed(c.check), why: `${sentence(c.why ?? '')}${c.before === 'not checked' ? ' It wasn’t checked before.' : ''}` }));
   return [...promised, ...all(r).flatMap((x) => (x.breaks ?? []).map((b: any): Broken => {
     if (typeof b === 'string') {
       const m = /^(view|dimension) (\d+): (.*)$/s.exec(b);
@@ -81,7 +95,22 @@ function mateSpot(s: Scene, id: string): V3[] {
   for (const [i, c] of m ? [[m.a, m.ca], [m.b, m.cb]] as const : []) { const x = s.items.find((y) => y.id === i); if (x) return [apply(seenOf(x).pose, c.frame.o)]; }
   return [];
 }
+/** What a check is about: the instances of a gap, the faces of a measure, or the part. No place is known for collisions. */
+function checkSpot(s: Scene, key: string): V3[] {
+  const c = checks().find((x) => x.key === key), about = c?.check;
+  if (!c || !about) return [];
+  if (c.tab.kind === 'assembly') return [about.a?.[0], about.b?.[0]].flatMap((id) => { const i = s.items.find((x) => x.id === id); return i ? [top(seenOf(i))] : []; });
+  const items = s.items.filter((i) => i.tab === c.tab.id);
+  const faces = (about.things ?? []).flatMap((t) => ('face' in t ? [t.face] : []));
+  if (about.kind === 'measure') return faces.flatMap((key) => {
+    for (const which of ['now', 'was'] as const) for (const i of items) { const x = i[which], f = x?.part.faces.find((y) => y?.key === key); if (x && f) return [apply(x.pose, f.center)]; }
+    return [];
+  });
+  const i = items.find((x) => !about.body || x.kernel === about.body);
+  return i ? [corner(seenOf(i))] : [];
+}
 function spotOf(s: Scene, where: Tab | undefined, here: Tab, kind: string, id: string): V3[] {
+  if (kind === 'check') return checkSpot(s, id);
   if (kind === 'feature' && where) return featureSpot(s, where.id, id);
   if (where !== here) return [];
   if (kind === 'relation') { const r = s.assembly?.relations?.find((x) => x.id === id); return r ? [...new Set([r.first, r.second])].flatMap((m) => mateSpot(s, m)) : []; }
@@ -152,10 +181,11 @@ export function notesOf(r: any, s: Scene | null, here: Tab): Note[] {
       plain.push({ tone: 'plain', names: [name], text: `${sentence(k.replaceAll('_', ' ')).replace(/\.$/, '')} ${arrow(say(was), say(now))}`, spots: s ? spotOf(s, byName(a.tab), here, kind, id) : [], where: a.tab });
     }
   }
+  const again: Note[] = (r?.checks?.would_hold_again ?? []).map((x: string) => ({ tone: 'plain', names: [checkNamed(x).name], text: 'Would hold again', spots: s ? checkSpot(s, checkNamed(x).id) : [], where: checkNamed(x).where }));
   const more: Note[] = (r?.drawings ?? []).flatMap((d: any) => (d.dimensions?.length ? [{ tone: 'plain', names: [d.tab], text: `${d.dimensions.length} ${d.dimensions.length === 1 ? 'dimension changes' : 'dimensions change'}`, spots: [], where: d.tab }] : []));
   // A thread that keeps its size is what's most often forgotten, then a limit. The rest come after what changes.
   const often = (n: Note) => /^(Size|Limit)/.test(n.text), kept = join(mind);
-  return [...join(bad), ...kept.filter(often).sort((a, b) => Number(/^Size/.test(b.text)) - Number(/^Size/.test(a.text))), ...join(plain), ...kept.filter((n) => !often(n)), ...more];
+  return [...join(bad), ...kept.filter(often).sort((a, b) => Number(/^Size/.test(b.text)) - Number(/^Size/.test(a.text))), ...again, ...join(plain), ...kept.filter((n) => !often(n)), ...more];
 }
 
 /** What was looked at, for saying what "nothing breaks" goes by. */

@@ -128,9 +128,15 @@ check('and it’s one step to undo', !(await show()).relations.some((r) => r.nam
 await undo();
 
 console.log('named positions and a drag');
-const watch = page.evaluate(() => new Promise((done) => { const A = window.schmishape.assembly, seen = [], go = performance.now(); const tick = () => { const v = A.jointValues(), by = Object.fromEntries(A.asm().mates.map((m) => [m.name, v.get(m.id)])); seen.push([by['Gear A'].turn, by['Gear B'].turn, by['Slide A'].travel, by['Slide B'].travel]); if (performance.now() - go < 2600) requestAnimationFrame(tick); else done(seen); }; tick(); }));
-await call('position_go', { name: 'Shut' });
-const seen = await watch;
+const watch = () => page.evaluate(() => new Promise((done) => { const A = window.schmishape.assembly, seen = [], go = performance.now(); const tick = () => { const v = A.jointValues(), by = Object.fromEntries(A.asm().mates.map((m) => [m.name, v.get(m.id)])); seen.push([by['Gear A'].turn, by['Gear B'].turn, by['Slide A'].travel, by['Slide B'].travel]); if (performance.now() - go < 2600) requestAnimationFrame(tick); else done(seen); }; tick(); }));
+// A busy computer may show only a few places on the way, so it goes there again until there are some to look at.
+let seen = [];
+for (let n = 0; n < 6 && new Set(seen.map((x) => Math.round(x[0]))).size <= 2; n++) {
+  if (n) await undo();
+  const watching = watch();
+  await call('position_go', { name: 'Shut' });
+  seen = await watching;
+}
 const steady = seen.every(([p, q, u, v]) => near(p + q, seen[0][0] + seen[0][1], 1e-3) && near(u - mm * p, seen[0][2] - mm * seen[0][0], 1e-3) && near(v - mm * q, seen[0][3] - mm * seen[0][1], 1e-3));
 check('on the way between positions they stay coupled', steady && new Set(seen.map((x) => Math.round(x[0]))).size > 2, `${seen.length} looks, ${new Set(seen.map((x) => Math.round(x[0]))).size} places`);
 a = await show();

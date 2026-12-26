@@ -8,8 +8,8 @@ import { covered } from '../ui/layout';
 import { frame, view } from '../viewport/instance';
 import { place, type P2, type Placed, type Rect } from './place';
 import { cornersOf, drawingOf, type Item } from './scene';
-import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hold, nowOf, numberFor, others, previewOpen, rangeOf, removeRow, rows, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Point, type Row } from './store';
-import { lookedAt, notesOf, num, staysOf, titleOf, type Note } from './words';
+import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hold, nowOf, numberFor, others, previewOpen, rangeOf, removeRow, rows, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Mark, type Row } from './store';
+import { lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
 
 /** Whether the labels that only tell of changes show. Broken ones always do. */
 const [labelsOn, setLabelsOn] = createSignal(true);
@@ -24,14 +24,15 @@ const ofWhole = (r: Row) => (v: number) => (r.step >= 1 ? String(Math.round(v)) 
 const lasting = (ms: number) => { const s = Math.round(ms / 1000); return s < 60 ? `${Math.max(1, s)} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
 
 /** Which values broke, by those really tried: the two nearest the variable's own value it changes between, not a range. */
-function verdict(r: Row, points: { at: number; bad: boolean; point: Point }[]) {
+function verdict(r: Row, points: Mark[]) {
   const n = points.length, say = ofWhole(r);
   if (n < 2) return { bad: false, text: '' };
-  if (!points.some((p) => p.bad)) return { bad: false, text: `Holds at all ${n} checked` };
+  const open = points.filter((p) => p.open).length;
+  if (!points.some((p) => p.bad)) return open ? { bad: false, text: `Unsure at ${open} of ${n} checked` } : { bad: false, text: `Holds at all ${n} checked` };
   if (points.every((p) => p.bad)) return { bad: true, text: `Breaks at all ${n} checked` };
   const turns = points.slice(1).flatMap((b, i) => (points[i].bad !== b.bad ? [points[i].bad ? [points[i], b] : [b, points[i]]] : []));
   const [bad, good] = turns.sort((a, b) => Math.abs(a[0].at - r.now) - Math.abs(b[0].at - r.now))[0];
-  return { bad: true, text: `Breaks at ${say(bad.at)}, not at ${say(good.at)}` };
+  return { bad: true, text: `Breaks at ${say(bad.at)}, ${good.open ? `${say(good.at)} unsure` : `not at ${say(good.at)}`}` };
 }
 
 function Track(props: { row: Row }) {
@@ -58,7 +59,7 @@ function Track(props: { row: Row }) {
       <div class="preview-rail">
         <div class="preview-line" />
         <For each={bad()}>{([a, b]) => <div class="preview-bad" style={{ left: pc(a), right: `calc(100% - ${pc(b)})` }} />}</For>
-        <For each={inside()}>{(p) => <i classList={{ bad: p.bad }} style={{ left: pc(p.at) }} data-at={p.at} />}</For>
+        <For each={inside()}>{(p) => <i classList={{ bad: p.bad, open: p.open }} style={{ left: pc(p.at) }} data-at={p.at} />}</For>
         <div class="preview-now" style={{ left: pc(r().now) }} />
         <div class="preview-thumb" classList={{ moved: moved() }} style={{ left: pc(at()) }} />
         <input
@@ -118,25 +119,27 @@ function Told() {
   const count = () => shown()?.breaks.length ?? 0;
   const elsewhere = () => broken().filter((n) => !n.spots.length || leftOver().includes(n));
   const changes = () => notes().filter((n) => n.tone === 'plain');
-  const not = (): string[] => r()?.not_looked_at ?? [];
+  const not = () => unseenOf(r()), open = createMemo(() => openChecks(r()));
+  const holds = () => (lookedAt(r()) ? `Nothing breaks in the ${lookedAt(r())} looked at.` : r()?.checks ? 'No check that was looked at breaks.' : not().length || open().length ? 'Nothing could be looked at.' : 'Nothing uses what would change.');
   const here = () => activeTab()?.name ?? '';
   const unseen = () => (shown()?.scene ? '' : not().some((x) => x.startsWith(`${here()}, as not all its parts`)) ? `${here()} is drawn as it is, as not all its parts could be built.` : `Nothing in ${here()} looks different.`);
   const fold = (which: 'changes' | 'stays' | 'not', text: string) => <button class="preview-fold" aria-expanded={listed() === which} data-list={which} onClick={() => setListed(listed() === which ? null : which)}>{text}<Icon name="caret" size={11} /></button>;
   const lines = (): { b: string; where: string; text: string }[] =>
     listed() === 'changes' ? changes().map((n) => ({ b: titleOf(n), where: n.where === here() ? '' : n.where, text: n.text }))
       : listed() === 'stays' ? stays().map((x) => ({ b: x.name, where: x.where, text: x.says }))
-        : listed() === 'not' ? not().map((x) => ({ b: '', where: '', text: x.charAt(0).toUpperCase() + x.slice(1) })) : [];
+        : listed() === 'not' ? [...open().map((x) => ({ b: x.name, where: x.where, text: x.why })), ...not().map((x) => ({ b: '', where: '', text: x.charAt(0).toUpperCase() + x.slice(1) }))] : [];
   return (
     <>
       <div class="preview-says" data-testid="preview-says">
-        <Show when={count()} fallback={<span>{lookedAt(r()) ? `Nothing breaks in the ${lookedAt(r())} looked at.` : 'Nothing uses what would change.'}</span>}>
+        <Show when={count()} fallback={<span>{holds()}</span>}>
           <b class="preview-count">{count()} {count() === 1 ? 'thing breaks' : 'things break'}</b>
         </Show>
+        <Show when={open().length}><span class="preview-open">{open().length} {open().length === 1 ? 'check isn’t' : 'checks aren’t'} known to hold.</span></Show>
         <Show when={lookedAt(r()) && unseen()}><span class="preview-soft">{unseen()}</span></Show>
         <span class="preview-folds">
           <Show when={changes().length}>{fold('changes', `${changes().length} ${changes().length === 1 ? 'change' : 'changes'}`)}</Show>
           <Show when={stays().length}>{fold('stays', `${stays().length} ${stays().length === 1 ? 'keeps its' : 'keep their'} own size`)}</Show>
-          <Show when={not().length}>{fold('not', `${not().length} not checked`)}</Show>
+          <Show when={not().length + open().length}>{fold('not', `${not().length + open().length} not checked`)}</Show>
         </span>
       </div>
       <Show when={elsewhere().length}>

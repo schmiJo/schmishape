@@ -1,6 +1,6 @@
 // Drawing tabs: made from a Part Studio, laid out by the kernel, with views, sections and dimensions added, the sheet and
 // title block changed, undo, following the model, one part or an assembly as the source, export, coming back after a
-// reload, details, auxiliary views and breaks, every kind of dimension, moving views and picking places on the sheet, and what
+// reload, details, a parts list and balloons, auxiliary views and breaks, every kind of dimension, moving views and picking places on the sheet, and what
 // dimensions are tied to, by Claude's tools. Usage: node scripts/smoke-drawing.mjs <url> <screenshot folder>
 import puppeteer from 'puppeteer-core';
 import { spawn } from 'node:child_process';
@@ -232,7 +232,7 @@ await drawn();
 await wait(300);
 d = await data();
 check('the drawing is of that part', d.source.body === partOpts[1][0] && !(await error()), await error());
-check('the title block says which', texts(await svg()).includes(`${partOpts[1][1]} of Part Studio 1`), texts(await svg()).slice(-24).join('|'));
+check('the title block says which', texts(await svg()).includes(partOpts[1][1]) && !(await svg()).includes(' of Part Studio 1'), texts(await svg()).slice(-24).join('|'));
 await page.select('[data-testid=drawing-part]', partOpts[2][0]);
 await drawn();
 const said = await page.$eval('[data-testid=drawing-notes]', (e) => e.textContent).catch(() => '');
@@ -812,6 +812,105 @@ await tool('tab_open', { tab: 'Lids drawing' });
 await drawn();
 const moved = await now();
 check('and goes along with it', moved.views[1].now_at?.[0] === 300 && !moved.problem && moved.notes.length === 0, `${JSON.stringify(moved.views[1])} ${moved.notes.join(' | ')} ${moved.problem}`);
+console.log('a parts list and balloons');
+await tool('tab_new', { kind: 'part-studio', name: 'Pin' });
+await tool('feature_add', { feature: { type: 'solid', shape: 'box', dx: 12, dy: 12, dz: 40 } });
+const pinLook = await tool('part_look', { body: 'f1', name: 'Paßstift für die Gehäusehälfte aus gehärtetem Stahl', material: 'Steel' });
+check('the pin has a name and material', pinLook.ok, pinLook.text);
+// A studio with one part has the part by another name than the kernel does.
+await tool('tab_new', { kind: 'drawing', of: 'Pin', body: 'f1', name: 'Pin drawing' });
+await drawn();
+const block = (await tool('drawing_edit', { language: 'de' })).json;
+check('the title block has the part\'s name and material, in the sheet\'s language', /^Paßstift/.test(block.title_filled_in?.part) && !/ of /.test(block.title_filled_in.part) && block.title_filled_in.material === 'Stahl', JSON.stringify(block.title_filled_in));
+await tool('tab_new', { kind: 'part-studio', name: 'Core' });
+await tool('feature_add', { feature: { type: 'solid', shape: 'box', dx: 2, dy: 2, dz: 2 } });
+await tool('tab_open', { tab: 'Two lids' });
+const pin = (await tool('instance_add', { tab: 'Pin' })).json.added[0], core = (await tool('instance_add', { tab: 'Core' })).json.added[0];
+await tool('instance_edit', { instance: pin, position: [0, 100, 0] });
+await tool('instance_edit', { instance: core, position: [5, 105, 5] });
+await tool('tab_open', { tab: 'Lids drawing' });
+await drawn();
+const bare = await tool('drawing_edit', { sheet: 'A2', scale: 1, views: [{ id: 1, type: 'top', at: [260, 280] }], dimensions: [] });
+check('a sheet without them says nothing of them', bare.ok && !('parts_list_says' in bare.json) && !('balloons' in bare.json), bare.text.slice(0, 300));
+const listed = await tool('drawing_edit', { parts_list: true, number_all: true });
+const says = listed.json?.parts_list_says ?? [];
+check('the parts list has each part once, with how many', says.length === 3 && says.map((x) => `${x.item}x${x.count}`).join() === '1x2,2x1,3x1' && says[1].material === 'Steel' && Math.abs(says[1].grams_each - 12 * 12 * 40 * 7.85e-3) < 0.1, JSON.stringify(says));
+check('each part that\'s seen has a balloon with its number', listed.json?.balloons?.map((b) => b.item).sort().join() === '1,2', JSON.stringify(listed.json?.balloons));
+check('and the one that isn\'t is said', listed.json?.not_numbered?.join() === '3 Part 1', JSON.stringify(listed.json?.not_numbered));
+const extras = () => page.evaluate(() => { const x = window.schmishape.drawing.rendered().extras; return { list: x.list, balloons: [...x.balloons], placed: window.schmishape.drawing.rendered().views }; });
+let ex = await extras();
+const pinBalloon = ex.balloons.find(([, b]) => b.item === 2)[1], topBox = ex.placed[0].box;
+// The view's middle is at 260, 280, and the pin takes up its upper left 12 mm, at a scale of 1.
+check('its line ends on the part', pinBalloon.end[0] > topBox[0][0] && pinBalloon.end[0] < topBox[0][0] + 12 && pinBalloon.end[1] < topBox[1][1] && pinBalloon.end[1] > topBox[1][1] - 12, JSON.stringify([pinBalloon, topBox]));
+check('and the balloon is beside the view', ex.balloons.every(([, b]) => b.at[0] < topBox[0][0] || b.at[0] > topBox[1][0] || b.at[1] < topBox[0][1] || b.at[1] > topBox[1][1]));
+check('the list stands on the title block', ex.list.length === 1 && Math.abs(ex.list[0][0][0] - (594 - 190)) < 0.01 && Math.abs(ex.list[0][0][1] - 50) < 0.01, JSON.stringify(ex.list));
+const files = async () => page.evaluate(async () => { const o = {}; for (const f of ['svg', 'pdf', 'dxf', 'png']) o[f] = await window.schmishape.drawing.drawingFile(f); o.pdf = atob(o.pdf); o.png = o.png.length; return o; });
+await tool('drawing_edit', { language: 'de' });
+const inAll = await files();
+check('the SVG has them', texts(inAll.svg).includes('BENENNUNG') && texts(inAll.svg).includes('Stahl') && texts(inAll.svg).some((x) => /Paßstift/.test(x)) && (inAll.svg.match(/<circle/g) ?? []).length === 4, texts(inAll.svg).slice(-24).join('|'));
+check('the DXF has them', /\nBENENNUNG\n/.test(inAll.dxf) && (inAll.dxf.match(/^CIRCLE$/gm) ?? []).length === 2 && inAll.dxf.trimEnd().endsWith('EOF') && /^SOLID$/m.test(inAll.dxf));
+const xref = Number(/startxref\s+(\d+)/.exec(inAll.pdf)?.[1]), length = Number(/\/Length (\d+)/.exec(inAll.pdf)?.[1]);
+check('the PDF has them, and its table of places is right', inAll.pdf.includes('(BENENNUNG) Tj') && inAll.pdf.slice(xref, xref + 4) === 'xref' && inAll.pdf.slice(inAll.pdf.indexOf('stream\n') + 7 + length).trimStart().startsWith('endstream'), `${xref} ${length}`);
+check('and it has a PNG', inAll.png > 10000, String(inAll.png));
+await shot('d15-parts-list');
+await tool('drawing_edit', { language: 'en' });
+const balloonOf = (await data()).drawing.balloons[0];
+check('a wrong instance is refused, with those there are', /balloons\[0\]\.instance is "i99"/.test((await tool('drawing_edit', { balloons: [{ view: 1, instance: 'i99' }] })).text));
+check('and a wrong place for the list', !(await tool('drawing_edit', { parts_list: { at: [1] } })).ok);
+
+// By hand: dragging, the list's button, undo.
+const clientAt = (p) => onSheet(...p);
+ex = await extras();
+const [bid, bnow] = ex.balloons.find(([id]) => id === balloonOf.id), from = await clientAt(bnow.at), to = await clientAt([bnow.at[0] - 25, bnow.at[1] + 20]);
+{
+  await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2); await page.mouse.move(...to); await page.mouse.up();
+  await wait(200); await drawn();
+  const after = (await extras()).balloons.find(([id]) => id === bid)[1];
+  check('a balloon can be dragged', Math.hypot(after.at[0] - bnow.at[0] + 25, after.at[1] - bnow.at[1] - 20) < 1.5, JSON.stringify([bnow.at, after.at]));
+  await ctrl('z');
+  check('and undone', !(await data()).drawing.balloons.find((b) => b.id === bid).at);
+}
+await page.$eval('[data-testid=drawing-list]', (e) => e.click());
+await wait(200); await drawn();
+check('the button takes the list off, and the balloons stay', !(await data()).drawing.parts_list && (await data()).drawing.balloons.length === 2 && !texts(await svg()).includes('MASS EACH'));
+await ctrl('z');
+check('and undo puts it back', !!(await data()).drawing.parts_list && texts(await svg()).includes('MASS EACH'));
+
+// They follow the assembly.
+await tool('tab_open', { tab: 'Two lids' });
+await tool('instance_edit', { instance: pin, position: [100, 100, 0] });
+const second = (await tool('instance_add', { tab: 'Pin' })).json.added[0];
+await tool('instance_edit', { instance: second, position: [0, 100, 0] });
+await tool('tab_open', { tab: 'Lids drawing' });
+await drawn();
+const later = await now(), endNow = (await extras()).balloons.find(([, b]) => b.item === 2)[1].end;
+check('the list counts one more', later.parts_list_says[1].count === 2, JSON.stringify(later.parts_list_says));
+check('and the line follows its part', endNow[0] - (await extras()).placed[0].box[0][0] > 95, JSON.stringify(endNow));
+// The small part is inside the pin: a section cuts it, has it behind the cut, or leaves it out.
+await tool('tab_open', { tab: 'Two lids' });
+await tool('instance_edit', { instance: core, position: [105, 105, 5] });
+await tool('tab_open', { tab: 'Lids drawing' });
+await drawn();
+const inCut = async (y) => (await tool('drawing_edit', { views: [{ id: 1, type: 'top', at: [260, 280] }, { id: 50, type: 'section', point: [0, y, 0], normal: [0, -1, 0], letter: 'B', at: [260, 150] }], balloons: [{ view: 50, instance: core }] })).json;
+const through = await inCut(106), beside = [await inCut(104), await inCut(108)];
+check('a part that\'s cut in a section is seen there', !through.notes.some((n) => /^balloon/.test(n)), through.notes.join(' | '));
+check('one inside what\'s cut isn\'t', beside.every((b) => b.notes.some((n) => /^balloon \d+: Part 1 isn't seen in its view/.test(n))), beside.map((b) => b.notes.join(' | ')).join(' / '));
+await tool('drawing_edit', { number_all: false, balloons: [] });
+check('the balloons can go', !(await data()).drawing.balloons);
+
+// The balloon form: a click on a part numbers it, and the check mark the rest.
+await tool('drawing_edit', { views: [{ id: 1, type: 'top', at: [260, 280] }] });
+await press('[data-testid=drawing-balloon]');
+await wait(150);
+const [b0] = (await extras()).placed;
+await clickSheet(b0.box[0][0] + 20, b0.box[0][1] + 20);
+await drawn();
+const clicked = (await data()).drawing.balloons ?? [];
+check('a click on a part gives it a balloon', clicked.length === 1 && clicked[0].instance === two[0], JSON.stringify(clicked));
+await add('balloon');
+await wait(200); await drawn();
+const numbered = (await now()).balloons ?? [];
+check('the check mark numbers the rest', numbered.map((b) => b.item).sort().join() === '1,2', JSON.stringify(numbered));
 bridge.stdin.end();
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -10,7 +10,9 @@ import { activeTab, activeTabId, inAssembly, inDrawing, tabDocumentText, tabs } 
 import { mode, toast } from '../store/ui';
 import { namesIn, shared, sharedByName, workOut, type Value } from '../store/variables';
 import { sceneOf, type Scene } from './scene';
-import { breaksOf, type Broken } from './words';
+import { brokenChecks, checks } from '../checks/store';
+import { checkDraft } from '../checks/ui';
+import { breaksOf, openChecks, type Broken } from './words';
 
 /**
  * Trying other values of variables before they're set. Everything is worked out on copies by `whatIf`, the same that
@@ -20,7 +22,7 @@ import { breaksOf, type Broken } from './words';
 /** A variable being tried: how it is in the document, and how far its slider goes. */
 export interface Row { name: string; own: boolean; value: Value; now: number; lo: number; hi: number; step: number }
 /** What came out for some values. `scene` is what there is to draw, if anything. With many points the older ones' is `dropped` again. */
-export interface Point { key: string; values: Record<string, Value>; result: any; breaks: Broken[]; scene: Scene | null; dropped?: boolean; error?: string }
+export interface Point { key: string; values: Record<string, Value>; result: any; breaks: Broken[]; /** Checks that can't be said to hold. */ open: number; scene: Scene | null; dropped?: boolean; error?: string }
 
 export const [rows, setRows] = createSignal<Row[]>([]);
 /** What's being tried, for each row. */
@@ -92,14 +94,14 @@ export const nowOf = (name: string) => find(name)?.now ?? 0;
 const whyNot = () =>
   inDrawing() ? 'Open a Part Studio or an assembly to preview values in it.'
     : session() || mode() !== 'part' ? 'Finish the sketch first.'
-      : activeDef() || mateDraft() || extraDraft() ? 'Close the open dialog first.'
+      : activeDef() || mateDraft() || extraDraft() || checkDraft() ? 'Close the open dialog first.'
         : simulating() ? 'Close the simulator first.'
           : !inAssembly() && doc.rollback !== null ? 'Move the rollback bar to the end first, as a preview shows the whole model.'
             : null;
 
 let signature = '', tab = '';
 /** Everything `whatIf` goes by. When any of it changes, nothing worked out before counts. */
-const signed = () => JSON.stringify([shared(), ...tabs().map((t) => [t.id, t.name, t.kind === 'part-studio' ? tabDocumentText(t.id) : storage.get(`schmishape.${t.kind}.${t.id}`)])]);
+const signed = () => JSON.stringify([shared(), brokenChecks().map((c) => c.key), ...tabs().map((t) => [t.id, t.name, t.kind === 'part-studio' ? tabDocumentText(t.id) : storage.get(`schmishape.${t.kind}.${t.id}`)])]);
 
 export function openPreview(name?: string) {
   const why = whyNot();
@@ -242,10 +244,10 @@ async function start(values: Record<string, Value>) {
     if (run !== mine) return;
     times.push(performance.now() - since);
     if (times.length > 7) times.shift();
-    point = { key: mine.key, values, result, breaks: breaksOf(result), scene: sceneOf(of, watch) };
+    point = { key: mine.key, values, result, breaks: breaksOf(result), open: openChecks(result).length, scene: sceneOf(of, watch) };
   } catch (e) {
     if (run !== mine) return;
-    point = { key: mine.key, values, result: null, breaks: [], scene: null, error: (e as Error).message };
+    point = { key: mine.key, values, result: null, breaks: [], open: 0, scene: null, error: (e as Error).message };
   }
   run = null;
   setWorking(null);
@@ -261,13 +263,20 @@ async function start(values: Record<string, Value>) {
 
 // ---- The marks on a slider ----
 
-/** Those worked out along one row, with the other rows as they stand. How the document is counts as holding. */
-export function pointsOf(r: Row): { at: number; bad: boolean; point: Point }[] {
+/**
+ * Those worked out along one row, with the other rows as they stand. How the document is counts as holding, unless it has
+ * checks that aren't known to. `open` is one where nothing was seen to break but a check couldn't be looked at.
+ */
+export interface Mark { at: number; bad: boolean; open: boolean; point: Point }
+export function pointsOf(r: Row): Mark[] {
   knownCount();
   const rest = (v: Record<string, Value>) => { const { [r.name]: _, ...x } = v; return keyOf(x); };
   const line = rest(changed());
-  const out = [...known.values()].filter((p) => rest(p.values) === line).flatMap((p) => { const at = numberFor(r, p.values[r.name] ?? r.value); return at === null ? [] : [{ at, bad: p.breaks.length > 0 || !!p.error, point: p }]; });
-  if (line === keyOf({})) out.push({ at: r.now, bad: false, point: { key: keyOf({}), values: {}, result: null, breaks: [], scene: null } });
+  const out = [...known.values()].filter((p) => rest(p.values) === line).flatMap((p) => { const at = numberFor(r, p.values[r.name] ?? r.value); return at === null ? [] : [{ at, bad: p.breaks.length > 0 || !!p.error, open: !p.breaks.length && !p.error && p.open > 0, point: p }]; });
+  if (line === keyOf({})) {
+    const open = checks().filter((c) => c.state === 'stale' || c.state === 'unsure').length;
+    out.push({ at: r.now, bad: false, open: open > 0, point: { key: keyOf({}), values: {}, result: null, breaks: [], open, scene: null } });
+  }
   return out.sort((a, b) => a.at - b.at).filter((p, i, all) => !i || p.at - all[i - 1].at > r.step / 1000);
 }
 const MOST = 16;
@@ -349,5 +358,5 @@ function changedUnderneath() {
 /** Ends the preview when the tab changes or something else opens, and starts it over when the document changes. The panel sets it going. */
 export function followDocument() {
   createEffect(on([activeTabId, () => !!whyNot()], () => { if (previewOpen() && !applying() && (activeTabId() !== tab || whyNot())) closePreview(); }, { defer: true }));
-  createEffect(on([mesh, shared, asm, tabs], () => { if (previewOpen() && !applying() && signature !== signed()) changedUnderneath(); }, { defer: true }));
+  createEffect(on([mesh, shared, asm, tabs, brokenChecks], () => { if (previewOpen() && !applying() && signature !== signed()) changedUnderneath(); }, { defer: true }));
 }

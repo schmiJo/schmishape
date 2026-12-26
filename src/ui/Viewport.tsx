@@ -17,6 +17,7 @@ import type { MeshData } from '../engine/client';
 import { doc, edgeList, faceList, flushAutosave, mesh, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
+import { answered } from '../ai/bridge';
 import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
@@ -530,7 +531,8 @@ export function Viewport() {
       flushAutosave();
       setGlProblem('lost');
     });
-    glCanvas.addEventListener('webglcontextrestored', () => location.reload());
+    // What Claude has asked for is finished and answered first, for as long as anyone would wait.
+    glCanvas.addEventListener('webglcontextrestored', () => void Promise.race([answered(), new Promise((r) => setTimeout(r, 20_000))]).then(() => location.reload()));
     view.renderer = renderer;
     renderer.camera.margins = covered;
     view.redraw = () => {

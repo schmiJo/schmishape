@@ -23,12 +23,13 @@ console.log('where labels go');
 const run = async (name, args = {}) => {
   const r = await page.evaluate((n, a) => window.schmishape.runTool(n, a), name, args);
   const text = r.content.map((c) => c.text ?? '').join('\n');
+  // News of checks can come after it.
   let json = null;
-  try { json = JSON.parse(text); } catch { /* Words, not data. */ }
+  try { json = JSON.parse(r.content[0].text); } catch { /* Words, not data. */ }
   return { ok: !r.isError, text, json };
 };
 const tab = async (name) => { await run('tab_open', { tab: name }); await settle(300); };
-const list = async () => Object.fromEntries((await run('shared_variables')).json.map((v) => [v.name, v.now ?? v.value]));
+const list = () => page.evaluate(() => Object.fromEntries(window.schmishape.variables.shared().map((v) => [v.name, v.now])));
 /** All that's kept, in memory and in the browser. */
 const kept = () => page.evaluate(() => { const s = window.schmishape; return JSON.stringify([s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)), s.variables.shared(), s.assembly.asm(), Object.entries(localStorage).sort()]); });
 const camera = () => page.evaluate(() => { const c = window.schmishape.view.renderer.camera; return JSON.stringify([c.target, c.rot, c.halfH]); });
@@ -140,13 +141,22 @@ const rail = await (await page.$('.preview-rail')).boundingBox();
 const to = (k) => page.mouse.move(rail.x + rail.width * k, rail.y + rail.height / 2);
 await to(0.5);
 await page.mouse.down();
-// Resting for a moment starts one, which a loaded PC does between two steps, so only what's seen well before that counts.
-await page.evaluate(() => { const rail = document.querySelector('.preview-rail input'); let last = 0; window.__runs = []; rail.addEventListener('input', () => { const now = performance.now(); if (now - last < 120) window.__runs.push(!!window.schmishape.preview.working()); last = now; }); });
-for (let i = 0; i < 40; i++) { await to(0.5 + 0.3 * Math.sin(i / 5)); await wait(16); }
-const runs = await page.evaluate(() => window.__runs);
-s = await state();
-check('nothing is worked out while the slider moves', runs.length > 5 && runs.every((x) => !x), `${runs.filter(Boolean).length} of ${runs.length}`);
-check('what’s shown says it’s of another value', s.stale && /still shows stroke/.test(await text('[data-testid=preview-waiting]')) && JSON.stringify(s.shown) !== JSON.stringify(s.tried), `${JSON.stringify(s.shown)} ${JSON.stringify(s.tried)} ${await text('[data-testid=preview-waiting]')}`);
+for (let i = 0; i < 20; i++) { await to(0.5 + 0.3 * Math.sin(i / 5)); await wait(16); }
+// The rest in the page itself: resting for a moment starts a run, which a loaded PC does between two moves of the mouse.
+const drag = await page.evaluate(async () => {
+  const p = window.schmishape.preview;
+  let early = 0, steps = 0;
+  for (let i = 0; i < 40; i++) {
+    const from = performance.now();
+    p.slideTo('stroke', 17.1 + 0.2 * (i % 9));
+    await new Promise((r) => setTimeout(r, 16));
+    if (performance.now() - from < 120) { steps++; if (p.working()) early++; }
+  }
+  p.slideTo('stroke', 26.4);
+  return { early, steps, stale: p.stale(), says: document.querySelector('[data-testid=preview-waiting]')?.textContent ?? '', shown: p.shown()?.values.stroke, tried: p.tried().stroke };
+});
+check('nothing is worked out while the slider moves', drag.steps > 0 && !drag.early, JSON.stringify(drag));
+check('what’s shown says it’s of another value', drag.stale && drag.tried === 26.4 && drag.shown !== 26.4 && drag.says.includes(`still shows stroke ${drag.shown}`), JSON.stringify(drag));
 await to(0.77);
 await page.mouse.up();
 s = await done();
@@ -200,6 +210,28 @@ check('it comes out as was shown', now.every((x, k) => near(x, size[k])) && (awa
 await run('undo');
 await settle(400);
 check('and one undo takes all of it back', (await page.evaluate(() => JSON.stringify([window.schmishape.variables.shared(), window.schmishape.assembly.asm()]))) === was, JSON.stringify(await list()));
+
+console.log('checks');
+await tab('Plate');
+const kept1 = await run('check_set', { kind: 'size', name: 'Fits the box', most_size: [45, null, null] });
+await tab('Assembly 1');
+await run('position_save', { name: 'here' });
+await run('position_save', { name: 'there' });
+const kept2 = await run('check_set', { kind: 'gap', name: 'Way free', between: [['i1'], ['i2']], least: 0, over: { from: 'here', to: 'there', steps: 3 } });
+check('two to watch over it', kept1.ok && kept2.ok, `${kept1.text.slice(0, 200)} ${kept2.text.slice(0, 200)}`);
+await page.evaluate(() => window.schmishape.preview.openPreview('stroke'));
+await type('stroke', '20');
+s = await done();
+check('a travel that wasn’t looked at isn’t said to hold', /1 check isn’t known to hold/.test(await text('[data-testid=preview-says]')) && s.rows[0].points.some((p) => p.at === 20 && !p.bad), `${await text('[data-testid=preview-says]')} ${JSON.stringify(s.result.checks)} ${JSON.stringify(s.result.not_looked_at)}`);
+await ranged();
+const word = await text('[data-testid=preview-verdict]');
+check('nor in the slider’s words', !/^Holds/.test(word) && !/, not at/.test(word) && (await page.$$('.preview-rail i.open')).length > 0, word);
+await type('stroke', '28');
+s = await done();
+m = await marks();
+check('one that would break is a red label at its part', m.some((x) => x.tone === 'bad' && x.title === 'Fits the box' && /48/.test(x.text)), `${JSON.stringify(m)} ${JSON.stringify(s.result.checks)}`);
+await shot('checks');
+await page.evaluate(() => window.schmishape.preview.closePreview());
 
 console.log('in a Part Studio, with its own variables');
 await tab('Plate');

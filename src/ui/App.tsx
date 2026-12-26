@@ -25,6 +25,7 @@ import { OnshapePanel } from './OnshapePanel';
 import { onshapeOpen } from '../onshape/open';
 import { bootBridge, claudeOpen } from '../ai/bridge';
 import { versionsOpen } from '../store/versions';
+import { CheckDialog, Checks } from '../checks/ui';
 import { AppearanceDialog } from './Appearance';
 import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
@@ -76,6 +77,7 @@ export function App() {
                 <Parts />
                 <Variables />
               </Show>
+              <Checks />
             </aside>
             <button class="mini panel-toggle" aria-label="Hide the panel" data-tip="Hide the panel" onClick={() => setPanelOpen(false)} data-testid="panel-hide"><Icon name="panel" /></button>
           </div>
@@ -112,6 +114,7 @@ export function App() {
           <div class="dock">
             <FeatureDialog />
             <AppearanceDialog />
+            <CheckDialog />
             <Show when={booted() && inAssembly() && !glProblem()}><AssemblyDialogs /></Show>
             <Show when={inDrawing()}><DrawingForms /></Show>
             <Show when={showFlat()}><FlatPanel /></Show>
