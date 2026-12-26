@@ -4,10 +4,11 @@ import { activeTab } from '../store/tabs';
 import { Icon } from '../ui/icons';
 import { covered } from '../ui/layout';
 import { frame, view } from '../viewport/instance';
+import { AddVariable } from './add';
 import { place, type P2, type Placed, type Rect } from './place';
 import { cornersOf, drawingOf } from './scene';
 import { stretches } from './range';
-import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, nowOf, numberFor, others, othersByFolder, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, stopRange, timeLeft, touched, tried, typeValue, usualTime, wanted, working, type Mark, type Range, type Row } from './store';
+import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, numberFor, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, stopRange, timeLeft, touched, tried, typeValue, usualTime, wanted, working, type Mark, type Range, type Row } from './store';
 import { closeFinding, finding, setFinding, slidersHidden } from '../variants/store';
 import { VariantsPart } from '../variants/ui';
 import { breaksWords, lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
@@ -203,18 +204,7 @@ export function PreviewPanel() {
         <div class="preview-body">
           <Show when={!slidersHidden()}>
           <For each={rows().map((r) => r.name)}>{(name) => <Show when={rows().find((r) => r.name === name)}>{(r) => <Track row={r()} />}</Show>}</For>
-          <Show when={others().length}>
-            <label class="preview-add">
-              <Icon name="plus" size={13} />
-              <select class="select" aria-label="Add a variable" disabled={searching()} onChange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) addRow(v); }}>
-                <option value="" selected>{rows().length ? 'Add a variable' : 'Choose a variable'}</option>
-                <For each={othersByFolder()}>{(g) => {
-                  const options = () => <For each={g.names}>{(n) => <option value={n}>{n} ({num(nowOf(n))})</option>}</For>;
-                  return g.folder ? <optgroup label={g.folder}>{options()}</optgroup> : options();
-                }}</For>
-              </select>
-            </label>
-          </Show>
+          <AddVariable />
           </Show>
           <Show when={rows().length}>
             <div class="preview-told" classList={{ first: slidersHidden() }} aria-live="polite">

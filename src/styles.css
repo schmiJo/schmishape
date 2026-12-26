@@ -780,9 +780,19 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .preview-going i { width: 4px; height: 4px; background: currentColor; }
 .preview-verdict.bad { color: var(--oxide); }
 .preview-ask { flex: none; margin: 0; font-size: 11px; color: var(--text-2); }
-.preview-add { position: relative; display: flex; align-items: center; gap: 2px; width: max-content; margin-left: -3px; color: var(--text-2); }
-.preview-add .select { appearance: none; height: 22px; max-width: 200px; padding: 0 2px; background: none; border: 0; border-radius: var(--radius); outline: none; cursor: pointer; }
-.preview-add:hover, .preview-add:focus-within { color: var(--text); }
+.preview-add { display: flex; align-items: center; gap: 4px; width: max-content; height: 22px; margin-left: -3px; padding: 0 6px 0 3px; border-radius: var(--radius); color: var(--text-2); }
+.preview-add:hover:not(:disabled), .preview-add[aria-expanded=true] { color: var(--text); background: var(--alloy-2); }
+.variable-pick { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.variable-pick .palette-input { flex: none; height: 32px; color: var(--text-2); }
+.variable-pick .palette-input input { min-width: 0; font-size: 12px; color: var(--text); }
+.variable-pick-list { flex: 1; min-height: 0; padding: 4px; overflow-y: auto; }
+.variable-pick-list h3 { margin: 0; padding: 8px 8px 3px; color: var(--text-2); font-size: 11px; font-weight: 600; }
+.menu .variable-pick-list button { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) 52px; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; border-radius: 4px; text-align: left; }
+.variable-pick-list button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .variable-pick-list button:hover { background: none; }
+.menu .variable-pick-list button.on { background: var(--alloy-2); }
+.variable-pick-list .pick-typed { color: var(--text-2); font-size: 11px; }
+.variable-pick-list .pick-now { text-align: right; }
 .preview-told { margin: 5px 6px 0 0; padding-top: 6px; border-top: 1px solid var(--alloy-2); }
 .preview-says { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 20px; }
 .preview-says .spinner { flex: none; }

@@ -289,7 +289,12 @@ check('it follows a change', has('Outline · Length | bore + wall = 15 mm'), use
 await page.click('[data-testid=uses-preview]');
 await settle(500);
 check('Preview other values opens for it', await page.evaluate(() => window.schmishape.preview.rows().some((x) => x.name === 'bore')));
-const groups = await page.$$eval('.preview-add optgroup', (l) => l.map((e) => e.label));
+await page.click('[data-testid=preview-add]');
+const groups = await page.$$eval('[data-testid=variable-pick] h3', (l) => l.map((e) => e.textContent));
+await shot('pick');
+await page.keyboard.type('housing');
+check('typing narrows the list, by the folder’s name too', (await page.$$('[data-pick]')).length < (await page.evaluate(() => window.schmishape.variables.shared?.().length ?? 99)) && (await page.$$eval('[data-testid=variable-pick] h3', (l) => l.map((e) => e.textContent))).every((x) => /housing/i.test(x)));
+await page.keyboard.press('Escape');
 check('where the others are listed by folder', groups.includes('Housing'), groups.join());
 await page.keyboard.press('Escape');
 await settle(400);

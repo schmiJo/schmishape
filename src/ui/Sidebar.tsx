@@ -530,6 +530,12 @@ const previewItem = (name: string, disabled = false): MenuItem => ({ label: 'Pre
 const usesItem = (scope: Scope, name: string): MenuItem => ({ label: 'Where it’s used', command: 'uses', run: () => openUses(scope, name) });
 const usesButton = (scope: Scope, name: () => string) => <button class="row-more variable-uses" aria-label={`Where ${name()} is used`} data-tip="Where it’s used" onClick={() => openUses(scope, name())}><Icon name="search" size={13} /></button>;
 
+/** Says all of an expression there isn't room for. */
+const tellAll = (e: PointerEvent & { currentTarget: HTMLInputElement }) => {
+  const el = e.currentTarget;
+  if (el.scrollWidth > el.clientWidth && document.activeElement !== el) el.dataset.tip = el.value; else delete el.dataset.tip;
+};
+
 /** A variable of the whole document's. Its name is changed with a double-click, as a feature's is. */
 function SharedRow(props: { v: Shared }) {
   const [renaming, setRenaming] = createSignal(false);
@@ -565,6 +571,7 @@ function SharedRow(props: { v: Shared }) {
   return (
     <div class="variable-row" data-shared={props.v.name} onContextMenu={menu.open}>
       {menu.view()}
+      <div class="variable-head">
       <Show
         when={renaming()}
         fallback={
@@ -596,8 +603,11 @@ function SharedRow(props: { v: Shared }) {
         />
       </Show>
       {usesButton('shared', () => props.v.name)}
+      </div>
       <input
         class="variable-value"
+        classList={{ plain: typeof props.v.value !== 'string' }}
+        onPointerEnter={tellAll}
         value={String(props.v.value)}
         aria-label={`Value of the shared ${props.v.name}`}
         onChange={(e) => set(e.currentTarget)}
@@ -664,6 +674,7 @@ function VariableRow(props: { name: string; value: number | string }) {
   return (
     <div class="variable-row" data-variable={props.name} onContextMenu={menu.open}>
       {menu.view()}
+      <div class="variable-head">
       <span class="variable-name" data-tip={props.name.length > 14 ? props.name : undefined}>{props.name}</span>
       {usesButton('own', () => props.name)}
       <Show when={sharedByName(props.name)}>
@@ -671,12 +682,13 @@ function VariableRow(props: { name: string; value: number | string }) {
       </Show>
       <Show
         when={sharedByName(props.name)}
-        fallback={<button class="row-more" aria-label={`Share ${props.name}`} data-tip="Share with every Part Studio" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>}
+        fallback={<button class="row-more variable-share" aria-label={`Share ${props.name}`} data-tip="Share with every Part Studio" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>}
       >
-        <button class="row-more" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>
+        <button class="row-more variable-share" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>
       </Show>
-      <input class="variable-value" value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
-      <Show when={typeof props.value === 'string' && computed() !== undefined}><span class="variable-computed">{shortNumber(computed())}</span></Show>
+      </div>
+      <input class="variable-value" classList={{ plain: typeof props.value !== 'string' }} onPointerEnter={tellAll} value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
+      <Show when={typeof props.value === 'string'}><span class="variable-computed">{computed() === undefined ? '' : shortNumber(computed())}</span></Show>
       <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>
   );
@@ -743,7 +755,7 @@ export function Variables() {
           />
         </div>
       </Show>
-      <VariableTree scope="own" locked={midway} row={(name) => <VariableRow name={name} value={doc.parameters.find((p) => p.name === name)?.value ?? ''} />} />
+      <VariableTree scope="own" worked={ownParameters().some((p) => typeof p.value === 'string')} locked={midway} row={(name) => <VariableRow name={name} value={doc.parameters.find((p) => p.name === name)?.value ?? ''} />} />
       <Show when={adding()}><NewVariable what="variable" add={(name, value) => addVariable('own', name, value)} close={() => setAdding(false)} /></Show>
       <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
     </section>
@@ -770,7 +782,7 @@ function SharedList(props: { folds?: boolean }) {
           <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => { setSharedOpen(true); setAdding(true); }}><Icon name="plus" size={13} /></button>
         </span>
       </h2>
-      <Show when={open()}><VariableTree scope="shared" locked={midway} row={sharedRow} /></Show>
+      <Show when={open()}><VariableTree scope="shared" worked={shared().some((v) => typeof v.value === 'string')} locked={midway} row={sharedRow} /></Show>
       <Show when={adding()}><NewVariable what="shared variable" add={(name, value) => addVariable('shared', name, value)} close={() => setAdding(false)} /></Show>
     </>
   );

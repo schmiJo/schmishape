@@ -95,6 +95,8 @@ function find(name: string): Pick<Row, 'own' | 'value' | 'now'> | null {
   if (own) return { own: true, value: own.value, now: typeof own.value === 'number' ? own.value : doc.env[name] };
   return v ? { own: false, value: v.value, now: v.now } : null;
 }
+/** What's typed for one: a number, or an expression. */
+export const typedOf = (name: string) => find(name)?.value;
 /** Those that can still be added. */
 export const others = () => [...(inAssembly() ? [] : ownParameters().map((p) => p.name)), ...shared().map((v) => v.name)].filter((n, i, all) => all.indexOf(n) === i && !rows().some((r) => r.name === n));
 /** The same in the order the panel has them, by the folder they're in. */
@@ -104,7 +106,7 @@ export function othersByFolder(): { folder: string; names: string[] }[] {
     const items = itemsOf(scope);
     for (const n of namesUnder(items)) {
       if (!left.delete(n)) continue;
-      const folder = pathTo(items, n), last = out.at(-1);
+      const folder = pathTo(items, n) || (scope === 'shared' && !inAssembly() ? 'Shared' : ''), last = out.at(-1);
       if (last?.folder === folder) last.names.push(n);
       else out.push({ folder, names: [n] });
     }

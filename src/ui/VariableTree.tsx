@@ -3,6 +3,7 @@ import { foldersAround, foldersIn, linesOf, namesUnder, pathOf, type Folder, typ
 import { toast } from '../store/ui';
 import { addFolder, addVariable, deleteFolder, fold, isFolded, itemsOf, moveItem, moveOut, renameFolder, type Scope } from '../store/varfolders';
 import type { Value } from '../store/variables';
+import { ColumnGrips, columnStyle } from './columns';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { Icon } from './icons';
 import { NewVariable } from './Sidebar';
@@ -170,12 +171,13 @@ function FolderRow(props: { scope: Scope; folder: Folder; locked: () => boolean 
 }
 
 /** A list of variables in its folders. `row` is a variable's own row, and `locked` says when names and places have to stay. */
-export function VariableTree(props: { scope: Scope; row: (name: string) => JSX.Element; locked: () => boolean }) {
+export function VariableTree(props: { scope: Scope; /** Whether any of them is an expression, and so has what it comes to beside it. */ worked: boolean; row: (name: string) => JSX.Element; locked: () => boolean }) {
   const lines = createMemo(() => linesOf(itemsOf(props.scope), (id) => isFolded(props.scope, id)));
   const byKey = createMemo(() => new Map(lines().map((l) => [l.key, l])));
   // By key, so that a row that only moves stays the same row, with what's being typed in it.
   return (
-    <>
+    <div class="variable-list" style={columnStyle()}>
+      <Show when={lines().some((l) => !l.folder)}><ColumnGrips worth={props.worked} /></Show>
       <For each={lines().map((l) => l.key)}>
         {(key) => {
           const line = createMemo<Line>((was) => byKey().get(key) ?? was, byKey().get(key)!);
@@ -204,6 +206,6 @@ export function VariableTree(props: { scope: Scope; row: (name: string) => JSX.E
       <Show when={dragged()?.startsWith(`${props.scope}/`)}>
         <div class="variable-end" classList={{ 'drop-before': drop()?.scope === props.scope && drop()?.on === null }} data-line="" data-scope={props.scope} />
       </Show>
-    </>
+    </div>
   );
 }
