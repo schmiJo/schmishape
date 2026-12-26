@@ -41,7 +41,7 @@ async function start(...files) {
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.message));
   await up(page);
-  return { child, page, browser, stop: async () => { const gone = new Promise((r) => child.once('exit', r)); for (const p of (await browser.pages()).filter((x) => x.url().startsWith('app://'))) await p.close().catch(() => {}); await Promise.race([gone, wait(8000).then(() => child.kill())]); await browser.disconnect().catch(() => {}); } };
+  return { child, page, browser, stop: async () => { const gone = new Promise((r) => child.once('exit', r)); const open = (await browser.pages()).filter((x) => x.url().startsWith('app://')); if (!packaged && open.length === 1) await open[0].evaluate(() => console.log('close this window')).catch(() => {}); else for (const p of open) await p.close().catch(() => {}); await Promise.race([gone, wait(8000).then(() => child.kill())]); await browser.disconnect().catch(() => {}); } };
 }
 /** Up once it has opened what was there: what's modelled before that would be replaced by it. */
 const up = async (page) => { await page.waitForFunction(() => window.schmishape && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length), { timeout: 40000 }); await wait(1500); };
@@ -267,6 +267,7 @@ async function theRest() {
     a = await start();
     found = await listing();
     check('the folder is remembered after a restart', found.folders.length === 1 && found.files.some((f) => f.name === 'nested.schmishape') && found.files.find((f) => f.open)?.name === 'top.schmishape', names());
+    check('and only the window closed last is there again', (await windows(a)).length === 1, `${(await windows(a)).length} open`);
     const nested = idOf('nested.schmishape');
     await a.page.evaluate((id) => window.schmishapeDesktop.removeFolder(id), found.folders[0].id);
     check('and taken away, its files can’t be read any more, and are still there', !(await can('read', nested)) && existsSync(join(library, 'grippers/old/nested.schmishape')));
