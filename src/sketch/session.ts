@@ -648,6 +648,16 @@ export class SketchSession {
     }
     if (best) {
       const hit: Snap = best;
+      // The top, bottom, left and right of a circle are what's meant close by: a level line from just beside one would
+      // miss touching the circle by too little to see.
+      const round = hit.edge ? this.entity(Number(hit.edge)) : undefined;
+      if (round?.type === 'circle' || round?.type === 'arc') {
+        for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const q: V2 = [round.center![0] + round.radius! * x, round.center![1] + round.radius! * y];
+          const on = away(q) < 9 && closestOnEntity(round, q);
+          if (on && dist2(on, q) < 1e-6) return { p: q, edge: hit.edge };
+        }
+      }
       // Coming off a line at a right angle to this one is what's usually meant, near its foot.
       const line = from && hit.edge ? this.entity(Number(hit.edge)) : undefined;
       if (from && line?.type === 'line') {
@@ -907,13 +917,30 @@ export class SketchSession {
     }
   }
 
+  /**
+   * A line that starts or ends on a circle and all but touches it there is meant to be tangent. Left as it is, it would cut
+   * a sliver off the circle, too thin to see, and leave a kink in what's extruded that a fillet can't get past.
+   */
+  private touching(line: Ent, from?: string, to?: string): Omit<Con, 'id'>[] {
+    const len = dist2(line.start!, line.end!);
+    const u: V2 = [(line.end![0] - line.start![0]) / len, (line.end![1] - line.start![1]) / len];
+    const out: Omit<Con, 'id'>[] = [];
+    for (const [edge, p] of [[from, line.start!], [to, line.end!]] as [string | undefined, V2][]) {
+      const e = edge ? this.entity(Number(edge)) : undefined;
+      if ((e?.type !== 'circle' && e?.type !== 'arc') || out.some((c) => c.b === edge)) continue;
+      const slant = Math.abs(u[0] * (p[0] - e.center![0]) + u[1] * (p[1] - e.center![1])) / e.radius!;
+      if (slant < Math.sin((3 * Math.PI) / 180)) out.push({ type: 'tangent', a: `${line.id}`, b: edge });
+    }
+    return out;
+  }
+
   private commitLine(end: Snap) {
     const d = this.draft;
     if (d?.kind !== 'line') return;
     if (dist2(d.start, end.p) < this.camera.worldPerPixel * 3) return;
     const e = this.newEnt({ type: 'line', start: [...d.start] as V2, end: [...end.p] as V2 });
     const hard = d.chain ? [{ type: 'coincident', a: `${e.id}.start`, b: d.chain }] : this.snapCons(`${e.id}.start`, d.snap);
-    const soft = [...this.snapCons(`${e.id}.end`, end), ...this.directionCons(e.id, end)];
+    const soft = [...this.snapCons(`${e.id}.end`, end), ...this.touching(e, d.chain ? undefined : d.snap.edge, end.tangent ? undefined : end.edge), ...this.directionCons(e.id, end)];
     const len = dist2(d.start, end.p);
     this.offerSizes(this.addDrawn([e], hard, soft), `${e.id}.start`, [{ con: { type: 'distance', a: `${e.id}` }, label: 'Length', now: len, ...this.beside(d.start, end.p) }]);
     // Landing on an existing point finishes the chain, as it usually closes a loop.

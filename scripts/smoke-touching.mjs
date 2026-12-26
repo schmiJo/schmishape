@@ -48,6 +48,40 @@ for (let i = 0; i < 200; i++) {
 }
 check('200 of other sizes, places and turns all extrude', !wrong.length, `${wrong.length} don’t, ${wrong[0] ?? ''}`);
 
+console.log('drawn by hand');
+// A line from the bottom of a circle, or a little beside it, across, up and back to the top.
+for (const [what, off] of [['from the bottom', 0], ["3 px beside it", 3], ['12 px beside it', 12, 0], ['12 px to its other side', -12, 0]]) {
+  await page.evaluate(() => (window.schmishape.session() ? window.schmishape.finishSketch() : null));
+  await t.fresh();
+  await t.mutate('feature_add', { name: 'Sketch 1', feature: sketch([circle(1, 0, 0, 16.5), circle(2, 60, 30, 1), circle(3, -30, -30, 1)]) });
+  await settle(300);
+  await t.edit(1);
+  await page.waitForFunction(() => window.schmishape.session?.());
+  await settle(500);
+  await page.keyboard.press('l');
+  const k = await page.evaluate(() => window.schmishape.view.renderer.camera.worldPerPixel);
+  const x = off * k, y = -Math.sqrt(16.5 ** 2 - x * x);
+  for (const p of [[x, y], [27, y], [27, 16.5], [0, 16.5]]) {
+    const q = await t.toScreen(...p);
+    await page.mouse.move(q[0] - 2, q[1] + 1); await page.mouse.move(...q);
+    await settle(60);
+    await page.mouse.down(); await page.mouse.up();
+    await settle(400);
+  }
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await settle(300);
+  const got = await page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.session().data)));
+  const lines = got.entities.filter((e) => e.type === 'line'), ring = got.entities.find((e) => e.id === 1);
+  const far = (e) => { const [a, b] = [e.start, e.end], n = Math.hypot(b[0] - a[0], b[1] - a[1]); return Math.abs((b[0] - a[0]) * (ring.center[1] - a[1]) - (b[1] - a[1]) * (ring.center[0] - a[0])) / n; };
+  check(`${what}, both lines touch the circle exactly`, lines.length === 3 && near(far(lines[0]), ring.radius, 1e-7) && near(far(lines[2]), ring.radius, 1e-7), JSON.stringify(lines.map((e) => far(e) - ring.radius)));
+  await shot(`drawn${off}`);
+  await page.evaluate(() => window.schmishape.finishSketch());
+  // Without the two that only made the view larger.
+  const only = { ...got, entities: got.entities.filter((e) => e.type === 'line' || e.id === 1), constraints: [] };
+  const v = await build([{ id: 1, name: 'S', type: 'constrained_sketch', plane: front, sketch: only }, { id: 2, name: 'E', type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' }, { id: 3, name: 'F', type: 'fillet', radius: 3, edges: { on_face: 'f2:end' } }]);
+  check('and the whole outline can be rounded', typeof v === 'number', String(v));
+}
+
 console.log('what’s in the way');
 await t.fresh();
 await t.mutate('feature_add', { name: 'Block', feature: box(20, 20, 20) });
