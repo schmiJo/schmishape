@@ -1,4 +1,5 @@
 import { onTheme } from '../ui/theme';
+import { activateTab, tabById } from '../store/tabs';
 import { setHoverText, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type V3 } from '../viewport/math';
@@ -7,7 +8,7 @@ import { connectorAt, edgeSpots, faceSpots, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
-  partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable,
+  partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
 } from './store';
 import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
 import { standardOf } from '../standard/parts';
@@ -309,21 +310,44 @@ export function asmBox(found: { faces: number[]; edges: number[] } | null, addin
 }
 
 export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem, iso: MenuItem): (MenuItem | null)[] {
-  if (mateDraft()) return [fit];
+  if (mateDraft() || extraDraft()) return [fit];
+  const said = (what: Promise<string | null>) => void what.then((p) => { if (p) toast(p, 'error'); });
   const owner = ownerOfHit(hit);
-  if (!owner) return [fit, iso];
+  const paste = canPaste() ? [{ label: 'Paste', keys: 'Ctrl V', run: () => said(pasteInstances()) }] : [];
+  const hiddenOnes = asm().instances.some((i) => i.hidden) ? [{ label: 'Show all parts', run: showAll }] : [];
+  if (!owner) {
+    return [
+      { label: 'Insert parts', keys: 'I', run: openInsert },
+      ...paste,
+      { label: 'Mate', keys: 'M', disabled: asm().instances.length < 2, run: () => startMate('fastened') },
+      null,
+      ...hiddenOnes,
+      fit,
+      iso,
+    ];
+  }
   const i = owner.instance;
   if (!selectedInstances().includes(i.id)) selectInstances([i.id]);
   const several = selectedInstances();
   return [
-    { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
-    { label: 'Hide', run: () => setHidden(i.id, true) },
-    { label: 'Rename', run: () => setRenamingInstance(i.id) },
+    ...(tabById(i.tab) && !standardOf(i.tab) ? [{ label: `Edit in ${tabById(i.tab)!.name}`, run: () => void activateTab(i.tab) }] : []),
     ...(standardOf(i.tab) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
+    { label: 'Rename', run: () => setRenamingInstance(i.id) },
     null,
+    { label: several.length > 1 ? `Insert another ${several.length} parts` : 'Insert another', keys: 'Ctrl C, Ctrl V', run: () => said(insertAnother(several)) },
+    { label: 'Linear pattern', run: () => startPattern('linear') },
+    { label: 'Circular pattern', run: () => startPattern('circular') },
+    { label: 'Replicate', disabled: asm().instances.length < 2, run: () => startReplicate() },
+    null,
+    { label: 'Mate', keys: 'M', disabled: asm().instances.length < 2, run: () => startMate('fastened') },
+    { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
+    ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
+    null,
+    { label: 'Hide', run: () => setHidden(i.id, true) },
+    { label: 'Hide other parts', disabled: several.length >= asm().instances.length, run: () => showOnly(several) },
+    ...hiddenOnes,
     fit,
     null,
-    ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }, null] : []),
     { label: several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
   ];
 }

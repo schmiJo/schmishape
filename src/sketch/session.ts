@@ -1988,6 +1988,15 @@ export class SketchSession {
     this.invalidate();
   }
 
+  /** Selects what a right click lands on, unless it's selected already: the menu is about all that is. */
+  selectAt(sx: number, sy: number) {
+    if (this.tool[0]() !== 'select' || this.constraintTool[0]()) return;
+    const key = this.hit(sx, sy);
+    if (key && !this.selection[0]().includes(key)) this.selection[1]([key]);
+    if (!key) this.selection[1]([]);
+    this.invalidate();
+  }
+
   deleteSelection() {
     const keys = this.selection[0]();
     if (!keys.length) return;

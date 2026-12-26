@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js';
+import type { PointSpot } from '../features/refs';
 
 /** Why the model can't be drawn: no WebGL2 here at all, or the graphics driver went away for now. */
 export const [glProblem, setGlProblem] = createSignal<'missing' | 'lost' | null>(null);
@@ -25,7 +26,8 @@ export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast
 export const [hoverText, setHoverText] = createSignal('');
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 
-export interface Selection { faces: number[]; edges: number[] }
+/** `points` are corners of parts, and points of the sketches on show, in the order they were clicked. */
+export interface Selection { faces: number[]; edges: number[]; points?: PointSpot[] }
 export const [selection, setSelection] = createSignal<Selection>({ faces: [], edges: [] });
 export const [selectedFeature, setSelectedFeature] = createSignal<number | null>(null);
 /** The feature under the pointer in the list, whose faces light up in the view. */

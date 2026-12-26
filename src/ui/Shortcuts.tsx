@@ -19,6 +19,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
     title: 'Assembly',
     keys: [
       ['I', 'Insert parts'],
+      ['Ctrl C, Ctrl V', 'Another of each part selected, with the mates between them'],
       ['M', 'Mate'],
       ['Shift', 'While picking a connector, stay on this face or edge'],
       ['Delete', 'Delete the selected instances or mate'],

@@ -68,7 +68,38 @@ const onPlane = (p: V3, at: V3, n: V3): V3 => {
 };
 const mid = (e: EdgeInfo): V3 => e.midpoint;
 
-export function measure(faces: FaceInfo[], edges: EdgeInfo[]): Measured {
+/** What there is to say of points: where one is, how far two are apart, and from a face, an edge or an axis. */
+function measurePoints(points: V3[], faces: FaceInfo[], edges: EdgeInfo[]): Measured {
+  const rows: MeasureRow[] = [];
+  let line: [V3, V3] | null = null;
+  const [p, q, r] = points, others = faces.length + edges.length;
+  if (!others && points.length === 1) ['X', 'Y', 'Z'].forEach((label, i) => rows.push({ label, ...mm(p[i]) }));
+  else if (!others && points.length === 2) {
+    const d = sub(q, p);
+    rows.push({ label: 'Distance', ...mm(length(d)) });
+    // The same again along each axis, where it's not all along one.
+    if (d.filter((c) => Math.abs(c) > 1e-9).length > 1) ['X', 'Y', 'Z'].forEach((label, i) => rows.push({ label: `Along ${label}`, ...mm(Math.abs(d[i])) }));
+    line = [p, q];
+  } else if (!others && points.length === 3) {
+    const a = sub(p, q), b = sub(r, q);
+    if (length(a) > 1e-9 && length(b) > 1e-9) rows.push({ label: 'Angle at the second', ...deg(Math.acos(Math.max(-1, Math.min(1, dot(normalize(a), normalize(b)))))) });
+  } else if (others === 1 && points.length === 1) {
+    const face = faces[0], edge = edges[0], axis = axisOf({ face, edge });
+    let to: V3 | null = null;
+    if (face?.surface === 'plane') to = onPlane(p, face.center, face.normal);
+    else if (edge?.curve === 'line') to = closest(p, [0, 0, 0], edge.start, lineDir(edge))[1];
+    else if (axis) to = edge ? axis.at : closest(p, [0, 0, 0], axis.at, normalize(axis.dir))[1];
+    if (to) {
+      rows.push({ label: axis ? (edge ? 'Distance from center' : 'Distance from axis') : 'Distance', ...mm(length(sub(to, p))) });
+      line = [p, to];
+    }
+  }
+  if (line && length(sub(line[0], line[1])) < 1e-9) line = null;
+  return { rows, line };
+}
+
+export function measure(faces: FaceInfo[], edges: EdgeInfo[], points: V3[] = []): Measured {
+  if (points.length) return measurePoints(points, faces, edges);
   const rows: MeasureRow[] = [];
   let line: [V3, V3] | null = null;
   if (faces.length === 1 && !edges.length) {

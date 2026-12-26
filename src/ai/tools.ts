@@ -703,6 +703,8 @@ async function whatIsSelected() {
     ...(selectedRegions() ? { sketch_regions: selectedRegions() } : {}),
     ...(sel.faces.length ? { faces: sel.faces.map((i) => faces[i]).filter(Boolean) } : {}),
     ...(sel.edges.length ? { edges: sel.edges.map((i) => edges[i]).filter(Boolean) } : {}),
+    // As a plane or anything else that takes points names them.
+    ...(sel.points?.length ? { points: sel.points.map((p) => ({ point: p.ref, at: p.at })) } : {}),
   };
   return Object.keys(out).length ? out : { nothing: true };
 }

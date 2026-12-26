@@ -1,7 +1,9 @@
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js';
-import { fitView, setView } from '../commands';
+import { beginSketch, fitView, setView } from '../commands';
+import { importStep } from '../files';
+import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
-import { activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
+import { activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
@@ -16,11 +18,11 @@ import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
 import type { MeshData } from '../engine/client';
-import { doc, edgeList, faceList, flushAutosave, mesh, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
-import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
 import { setFrame, view } from '../viewport/instance';
@@ -618,6 +620,7 @@ export function Viewport() {
         } else if (!doc.features.length) untrack(showAllParts);
         lastMesh = m;
         renderer.setMesh(m);
+        untrack(followPoints);
         const has = !!m && m.indices.length > 0;
         // Not while picking regions: fitting to the first one would push the others out of view.
         if (has && !hadSolid && !takesRegions()) fitView();
@@ -750,7 +753,11 @@ export function Viewport() {
           return f ? sketchCurveSegments(f).map((g) => [g.a, g.b] as [V3, V3]) : [];
         });
         marks = { points: [], numbered: false, lines: segs, hoverPoint: null, hoverLine: null, hoverLines: hover?.lines ?? [] };
-      } else if (!activeDef() || !key || !(kind === 'point' || kind === 'points' || kind === 'line')) marks = null;
+      } else if (!activeDef() || cornerStartsPlane()) {
+        // The points selected, numbered once there are more, as a plane through them goes by their order.
+        const points = activeDef() ? [] : (selection().points ?? []).map((p) => p.at);
+        marks = points.length || hover?.point ? { points, numbered: points.length > 1, lines: [], hoverPoint: hover?.point ?? null, hoverLine: null } : null;
+      } else if (!key || !(kind === 'point' || kind === 'points' || kind === 'line')) marks = null;
       else {
         const list = [values[key]].flat().filter((x) => x !== null && x !== undefined);
         marks = {
@@ -1090,6 +1097,25 @@ export function Viewport() {
     return best;
   };
 
+  /** After a change to the model, points selected are where their corners are now, and those that have gone are let go. */
+  const followPoints = () => {
+    if (!selection().points?.length) return;
+    void edgeList().then((edges) => {
+      const cur = selection();
+      if (!cur.points?.length) return;
+      const names = (faces: string[]) => [...faces].sort().join('|');
+      setSelection({
+        ...cur,
+        points: cur.points.flatMap((p) => {
+          const ref = p.ref as any;
+          if (!Array.isArray(ref?.faces)) { const at = pointWhere(ref); return at ? [{ ref, at }] : []; }
+          const same = corners(edges).filter((c) => names(c.faces) === names(ref.faces)).map((c) => ({ c, gap: Math.hypot(c.at[0] - p.at[0], c.at[1] - p.at[1], c.at[2] - p.at[2]) })).sort((a, b) => a.gap - b.gap)[0];
+          return same ? [{ ref: same.c.ref, at: same.c.at }] : [];
+        }),
+      });
+    }).catch(() => {});
+  };
+
   /** The sketches on show before the feature in the dialog, whose points and lines it can use. */
   const sketchesToPick = () => {
     const limit = pickLimit();
@@ -1098,6 +1124,16 @@ export function Viewport() {
   const screenGap = (x: number, y: number, at: V3) => {
     const [sx, sy] = renderer.camera.project(at);
     return Math.hypot(sx - x, sy - y);
+  };
+  /** What's under the pointer, or right beside it where there's nothing: a corner on a part's outline is as near from outside. */
+  const pickBeside = (x: number, y: number): PickHit | null => {
+    const hit = renderer.pick(x, y);
+    if (hit?.kind === 'face' || hit?.kind === 'edge') return hit;
+    for (const [dx, dy] of [[0, -5], [5, 0], [0, 5], [-5, 0], [4, -4], [4, 4], [-4, 4], [-4, -4]]) {
+      const beside = renderer.pick(x + dx, y + dy);
+      if (beside?.kind === 'face' || beside?.kind === 'edge') return beside;
+    }
+    return hit;
   };
   const samePoint = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6;
 
@@ -1109,7 +1145,7 @@ export function Viewport() {
     const base = pickBase();
     const sketchOnly = !!pickField()?.sketchOnly;
     const spots: PointSpot[] = [...(sketchOnly ? [] : [{ ref: 'origin', at: [0, 0, 0] as V3 }]), ...sketchPointSpots(sketchesToPick())];
-    const hit = sketchOnly ? null : renderer.pick(x, y);
+    const hit = sketchOnly ? null : pickBeside(x, y);
     if (base && hit?.kind === 'edge') {
       const e = base.edges[hit.id];
       if (e) spots.push(...corners(base.edges).filter((c) => samePoint(c.at, e.start) || samePoint(c.at, e.end)));
@@ -1127,6 +1163,38 @@ export function Viewport() {
       }
     }
     return best;
+  };
+
+  /**
+   * The corner, or point of a sketch on show, that a click would select: close under the pointer, and on the face or edge
+   * that's in front there. Small faces and short edges keep most of themselves, so they can still be clicked.
+   */
+  const cornerAt = (hit: PickHit | null, x: number, y: number): PointSpot | null => {
+    if (activeDef() ? !cornerStartsPlane() : mode() !== 'part' || inAssembly() || previewOpen()) return null;
+    if (hit?.kind !== 'face' && hit?.kind !== 'edge') hit = pickBeside(x, y);
+    const lists = pickBase() ?? listsNow();
+    const spots: PointSpot[] = [];
+    // The corners around those are told apart from them, but aren't what's clicked.
+    let around: PointSpot[] = [];
+    if (lists && hit?.kind === 'edge') {
+      const e = lists.edges[hit.id];
+      if (e) spots.push(...corners(lists.edges).filter((c) => samePoint(c.at, e.start) || samePoint(c.at, e.end)));
+      const faces = new Set(spots.flatMap((c) => (c.ref as { faces: string[] }).faces));
+      around = corners(lists.edges).filter((c) => (c.ref as unknown as { faces: string[] }).faces.some((f) => faces.has(f)));
+    } else if (lists && hit?.kind === 'face') {
+      const f = lists.faces[hit.id];
+      if (f) spots.push(...corners(lists.edges).filter((c) => c.faces.includes(f.name) || c.faces.includes(f.key)));
+    }
+    spots.push(...sketchPointSpots(activeDef() ? sketchesToPick() : visibleSketches(alsoShown(), regionsTakeFaces())));
+    const near = spots.map((spot) => ({ spot, gap: screenGap(x, y, spot.at) })).sort((a, b) => a.gap - b.gap);
+    const best = near[0];
+    if (!best || best.gap > 8) return null;
+    const [bx, by] = renderer.camera.project(best.spot.at);
+    for (const { at } of [...spots, ...around]) {
+      const [ax, ay] = renderer.camera.project(at);
+      if (Math.hypot(ax - bx, ay - by) > 0.5 && best.gap > screenGap(x, y, at) * 0.35) return null;
+    }
+    return best.spot;
   };
 
   /**
@@ -1265,8 +1333,26 @@ export function Viewport() {
       setHoverText(w ? `${w.name}${w.size ? `  ${w.size}` : ''}` : '');
       return;
     }
-    if (hoverRef()) setHoverRef(null);
     const hit = renderer.pick(x, y);
+    // Corners come from the lists of faces and edges, which are fetched once for each model.
+    if (hit && (hit.kind === 'face' || hit.kind === 'edge') && !activeDef() && !inAssembly() && mode() === 'part' && !listsNow()) {
+      void Promise.all([faceList(), edgeList()]).then(() => {
+        if (hoverQueued || hoverHit()?.kind !== hit.kind || hoverHit()?.id !== hit.id || !listsNow()) return;
+        hoverQueued = [x, y];
+        updateHover();
+      });
+    }
+    const corner = cornerAt(hit, x, y);
+    if (corner) {
+      hoverToken++;
+      setHoverRef({ point: corner.at });
+      setHoverHit(null);
+      setHoverPlane(null);
+      const w = pointWords(corner.ref);
+      setHoverText(`${w.name}${w.size ? `  ${w.size}` : ''}`);
+      return;
+    }
+    if (hoverRef()) setHoverRef(null);
     if (inAssembly()) asmHover(hit, x, y);
     const old = hoverHit();
     if (old?.kind === hit?.kind && old?.id === hit?.id) return;
@@ -1329,6 +1415,10 @@ export function Viewport() {
       if (place) pickPlace(place.face, { along: String(place.along), around: String(place.around) });
       return;
     }
+    if (!activeDef()) await Promise.all([faceList(), edgeList()]);
+    const corner = cornerAt(hit, x, y);
+    if (corner && activeDef()) return startPlaneAt(corner.ref);
+    if (corner) return selectPoint(corner, shift);
     const kind = pickKind();
     if (activeDef() && kind && REF_KINDS.has(kind)) {
       let ref: unknown = null;
@@ -1391,6 +1481,13 @@ export function Viewport() {
     }
   };
 
+  /** Selects a point by itself, or with Shift adds it to what's selected, or drops it. */
+  const selectPoint = (spot: PointSpot, adding: boolean) => {
+    const cur = selection(), had = cur.points ?? [], same = (p: PointSpot) => canonical(p.ref) === canonical(spot.ref);
+    clearSelection();
+    setSelection(adding ? { ...cur, points: had.some(same) ? had.filter((p) => !same(p)) : [...had, spot] } : { faces: [], edges: [], points: [spot] });
+  };
+
   /** Selects a region. Shift adds to or drops from the ones already selected, as long as they're in the same sketch. */
   const selectRegion = (r: ShownRegion, adding: boolean) => {
     const cur = selectedRegions();
@@ -1431,8 +1528,11 @@ export function Viewport() {
       null,
       ...(sheet ? [{ label: 'Show flat pattern', run: () => { setFlatBody(part.name); setFlatOpen(true); } }] : []),
       { label: 'Edit appearance…', run: () => { clearSelection(); setAppearanceFor(part.name); } },
+      { label: 'Move or copy part', run: () => { setSelection({ faces: [...part.faces], edges: [] }); void startFeature('transform'); } },
       { label: 'Hide part', run: () => setHiddenParts(new Set([...hiddenParts(), i])) },
       { label: 'Hide other parts', disabled: m.parts.length < 2, run: () => setHiddenParts(new Set(m.parts.map((_, k) => k).filter((k) => k !== i))) },
+      ...(hiddenParts().size ? [{ label: 'Show all parts', run: () => showAllParts() }] : []),
+      { label: 'Delete part', danger: true, run: () => { clearSelection(); return deleteParts([part.name]); } },
       null,
     ];
   };
@@ -1443,10 +1543,31 @@ export function Viewport() {
     const iso = { label: 'Isometric view', keys: '0', run: () => setView('iso') };
     const s = session();
     if (s) {
+      s.selectAt(x, y);
+      const chosen = s.selection[0](), drawnOnes = chosen.some((k) => /^\d+$/.test(k));
+      const tool = (label: string, name: Parameters<typeof s.setTool>[0], keys: string) => ({ label, keys, run: () => s.setTool(name) });
       setContext({
         x: cx,
         y: cy,
         items: [
+          ...(chosen.length ? [
+            // Only the constraints that what's selected can take.
+            ...CONSTRAINTS.filter((c) => s.constraintsFor(c.type)).map((c) => ({ label: c.label, keys: c.key, run: () => s.useConstraint(c.type) })),
+            tool('Dimension', 'dimension', 'D'),
+            null,
+            ...(drawnOnes ? [{ label: 'Construction', keys: 'Q', run: () => s.toggleConstruction() }] : []),
+            ...(s.canUse() ? [{ label: 'Use in this sketch', keys: 'U', run: () => s.useSelection() }] : []),
+            ...(drawnOnes ? [{ label: 'Copy', keys: 'Ctrl C', run: () => { s.copySelection(); } }] : []),
+            { label: 'Delete', keys: 'Delete', danger: true, run: () => s.deleteSelection() },
+          ] : [
+            ...(s.tool[0]() !== 'select' ? [tool('Select', 'select', 'V')] : []),
+            tool('Line', 'line', 'L'),
+            tool('Rectangle', 'rect', 'R'),
+            tool('Circle', 'circle', 'C'),
+            tool('Trim', 'trim', 'T'),
+            tool('Dimension', 'dimension', 'D'),
+          ]),
+          null,
           { label: 'Normal to sketch plane', keys: 'N', command: 'view.normal', run: looksAtSketch },
           fit,
           null,
@@ -1470,6 +1591,7 @@ export function Viewport() {
         y: cy,
         items: [
           { label: 'Extrude', keys: 'Shift E', command: 'menu.extrude', run: () => startFeature('extrude') },
+          { label: 'Revolve', run: () => startFeature('revolve') },
           { label: 'Edit sketch', run: () => editSketch(r.sketch) },
           null,
           { label: 'New sketch', keys: 'Shift S', command: 'menu.sketch', run: () => startSketch(r.plane) },
@@ -1494,6 +1616,19 @@ export function Viewport() {
           fit,
         ],
       });
+    } else if ((await Promise.all([faceList(), edgeList()]), cornerAt(hit, x, y))) {
+      const corner = cornerAt(hit, x, y)!;
+      if (!selection().points?.some((p) => canonical(p.ref) === canonical(corner.ref))) selectPoint(corner, false);
+      const n = selection().points!.length;
+      setContext({
+        x: cx,
+        y: cy,
+        items: [
+          { label: n === 3 ? 'Plane through these points' : n === 2 ? 'Plane midway between these' : 'Plane through this point', run: () => startFeature('plane') },
+          null,
+          fit,
+        ],
+      });
     } else if (hit?.kind === 'plane') {
       const p = PLANES[hit.id - 1];
       clearSelection();
@@ -1515,7 +1650,8 @@ export function Viewport() {
       const face = (await faceList())[hit.id];
       const flat = face?.surface === 'plane';
       setSelectedGeometry(null);
-      setSelection({ faces: [hit.id], edges: [] });
+      // Right-clicking one of several keeps them all, so the menu's features take them all.
+      if (!selection().faces.includes(hit.id)) setSelection({ faces: [hit.id], edges: [] });
       setContext({
         x: cx,
         y: cy,
@@ -1529,14 +1665,17 @@ export function Viewport() {
           ] : []),
           null,
           { label: 'Extrude', keys: 'Shift E', disabled: !flat, run: () => startFeature('extrude') },
+          { label: 'Hole', run: () => startFeature('hole') },
           { label: 'Shell', run: () => startFeature('shell') },
+          { label: 'Offset face', run: () => startFeature('offset') },
+          { label: 'Delete face', run: () => startFeature('delete-face') },
           ...partItems(m?.parts.findIndex((p) => p.faces.includes(hit.id)) ?? -1),
           fit,
         ],
       });
     } else if (hit?.kind === 'edge') {
       setSelectedGeometry(null);
-      setSelection({ faces: [], edges: [hit.id] });
+      if (!selection().edges.includes(hit.id)) setSelection({ faces: [], edges: [hit.id] });
       const edge = (await edgeList())[hit.id];
       const part = m?.parts.findIndex((p) => p.edges.includes(hit.id)) ?? -1;
       const sheet = part >= 0 && sheetParts().some((x) => x.body === m!.parts[part].name);
@@ -1553,7 +1692,25 @@ export function Viewport() {
         ],
       });
     } else {
-      setContext({ x: cx, y: cy, items: [fit, iso, null, { label: 'Show or hide planes', keys: 'P', run: togglePlanes }] });
+      setContext({
+        x: cx,
+        y: cy,
+        items: [
+          { label: 'New sketch', keys: 'Shift S', run: beginSketch },
+          { label: 'Plane', run: () => { clearSelection(); return startFeature('plane'); } },
+          { label: 'Import STEP', run: importStep },
+          null,
+          fit,
+          iso,
+          { label: 'Top view', keys: '1', run: () => setView('top') },
+          { label: 'Front view', keys: '2', run: () => setView('front') },
+          { label: 'Right view', keys: '3', run: () => setView('right') },
+          null,
+          ...(hiddenParts().size ? [{ label: 'Show all parts', run: () => showAllParts() }] : []),
+          { label: 'Show or hide planes', keys: 'P', run: togglePlanes },
+          { label: 'Show or hide sketches', keys: 'Shift H', run: () => setSketchesHidden(!sketchesHidden()) },
+        ],
+      });
     }
   };
 

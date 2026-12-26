@@ -72,7 +72,7 @@
     },
     {
       "name": "selection",
-      "description": "What the person has selected, for when they say \"this face\" or \"that part\": features, faces and edges with the names other tools take, or an assembly's instances.",
+      "description": "What the person has selected, for when they say \"this face\" or \"that part\": features, faces, edges and points with the names other tools take, or an assembly's instances.",
       "inputSchema": { "type": "object", "properties": {} }
     },
     {

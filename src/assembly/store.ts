@@ -840,12 +840,100 @@ export async function insertParts(tab: string, body: string | null): Promise<str
   return null;
 }
 
+// Copies
+
+/** What Ctrl C took: parts as they were, with the mates and groups that are between them alone, and whole subassemblies. */
+interface Taken { from: string; parts: InstanceData[]; mates: MateData[]; groups: GroupData[]; subs: SubData[] }
+let taken: Taken | null = null;
+/** How often what was taken has been pasted, so that each lands beside the one before. */
+let pasted = 0;
+
+function take(ids: string[]): Taken {
+  const data = asm();
+  // A subassembly goes as one when all of it is selected, and otherwise the parts of it do by themselves.
+  const subs = (data.subs ?? []).filter((s) => !isInner(s.id) && partsUnder(data, s.id).length && partsUnder(data, s.id).every((i) => ids.includes(i.id)));
+  const parts = data.instances.filter((i) => ids.includes(i.id) && !subs.some((s) => isUnder(i.id, s.id)));
+  const has = new Set(parts.map((i) => i.id));
+  return JSON.parse(JSON.stringify({
+    from: here, parts, subs,
+    mates: data.mates.filter((m) => !isInner(m.id) && has.has(m.a) && has.has(m.b)),
+    groups: (data.groups ?? []).filter((g) => !isInner(g.id) && Object.keys(g.poses).every((id) => has.has(id))),
+  }));
+}
+
+/** Puts in another of each, to the side of the ones they're from, as one step to undo, and selects them. */
+async function putIn(t: Taken, nth: number): Promise<string | null> {
+  if (!changeable()) return WAIT;
+  if (mateDraft() || extraDraft()) return 'Finish or cancel the open dialog first.';
+  const into = here;
+  for (const x of [...t.parts, ...t.subs]) if (!tabById(x.tab)) return 'The tab it’s from has been deleted.';
+  for (const s of t.subs) if (wouldLoop(s.tab, here)) return `This assembly is in ${tabById(s.tab)!.name}, so ${tabById(s.tab)!.name} can’t go in here.`;
+  await whileReading(false, async () => {
+    for (const tab of new Set(t.parts.map((i) => i.tab))) await loadStudio(tab, tabDocumentText(tab));
+    for (const s of t.subs) { const source = sourceOf(s.tab); if (source) await loadAll(source, false); }
+  });
+  if (into !== here) return LEFT;
+  if (t.parts.some((i) => !partOf(i))) return 'That part isn’t in its Part Studio any more.';
+  // Far enough along X to be clear of all of them.
+  let low = Infinity, high = -Infinity;
+  const reach = (at: number, size: number) => { low = Math.min(low, at - size / 2); high = Math.max(high, at + size / 2); };
+  for (const i of t.parts) reach(i.pose.p[0], partOf(i)?.size ?? 0);
+  for (const s of t.subs) for (const i of sourceOf(s.tab)?.instances ?? []) reach(s.at.p[0] + i.pose.p[0], partOf(i)?.size ?? 0);
+  const off = (high - low) * 1.1 * nth;
+  const added: string[] = [], tops: string[] = [];
+  change((data) => {
+    const now = new Map<string, string>();
+    const free = (used: number[]) => { let n = 1; while (used.includes(n)) n++; return n; };
+    for (const i of t.parts) {
+      const id = `i${data.next++}`;
+      now.set(i.id, id);
+      added.push(id);
+      const { p, q } = i.pose;
+      data.instances.push({ id, tab: i.tab, body: i.body, number: free(data.instances.filter((x) => x.tab === i.tab && x.body === i.body).map((x) => x.number)), name: null, pose: { p: [p[0] + off, p[1], p[2]], q: [...q] }, fixed: false, hidden: false });
+    }
+    for (const m of t.mates) data.mates.push({ ...m, id: `m${data.next++}`, name: firstFreeMateName(data, m.type), a: now.get(m.a)!, b: now.get(m.b)! });
+    for (const g of t.groups) {
+      const list = (data.groups ??= []);
+      const poses = Object.fromEntries(Object.entries(g.poses).map(([id, pose]) => [now.get(id)!, { p: [pose.p[0] + off, pose.p[1], pose.p[2]] as [number, number, number], q: pose.q }]));
+      list.push({ ...g, id: `g${data.next++}`, name: nextName(list, 'Group'), poses });
+    }
+    for (const s of t.subs) {
+      const id = `i${data.next++}`;
+      tops.push(id);
+      (data.subs ??= []).push({ id, tab: s.tab, number: free(data.subs.filter((x) => x.tab === s.tab && !isInner(x.id)).map((x) => x.number)), name: null, locked: s.locked, at: { p: [s.at.p[0] + off, s.at.p[1], s.at.p[2]], q: [...s.at.q] } });
+    }
+    if (tops.length) bringUp(data, sourceOf, tabName);
+  });
+  selectInstances([...added, ...tops.flatMap((s) => partsUnder(asm(), s).map((i) => i.id))]);
+  return null;
+}
+
+/** Another of each of these parts, right away. */
+export const insertAnother = (ids: string[]) => putIn(take(ids), 1);
+export function copyInstances(ids: string[]) {
+  if (!ids.length) return false;
+  taken = take(ids);
+  pasted = 0;
+  return true;
+}
+export const canPaste = () => !!taken;
+export async function pasteInstances(): Promise<string | null> {
+  if (!taken) return null;
+  // In the assembly they're from the first goes beside them. In another there's nothing there yet.
+  const problem = await putIn(taken, taken.from === here ? pasted + 1 : pasted);
+  if (!problem) pasted++;
+  return problem;
+}
+
 // Instances
 
 export const setFixed = (id: string, fixed: boolean) => change((data) => {
   const i = data.instances.find((x) => x.id === id);
   if (i) i.fixed = fixed;
 });
+/** Shows every part that's hidden, or hides all but these, as one step. */
+export const showAll = () => change((data) => { for (const i of data.instances) i.hidden = false; });
+export const showOnly = (ids: string[]) => change((data) => { for (const i of data.instances) i.hidden = !ids.includes(i.id); });
 export function setHidden(id: string, hidden: boolean) {
   const hide = (data: AssemblyData) => {
     const i = data.instances.find((x) => x.id === id);

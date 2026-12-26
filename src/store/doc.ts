@@ -1085,6 +1085,9 @@ export function stopEngine() {
   engine.stop();
 }
 
+/** The faces and edges, if they've been asked for since the last rebuild. */
+export const listsNow = () => (facesCache && edgesCache ? { faces: facesCache, edges: edgesCache } : null);
+
 export async function faceList(): Promise<FaceInfo[]> {
   if (facesCache) return facesCache;
   return serial(async () => {

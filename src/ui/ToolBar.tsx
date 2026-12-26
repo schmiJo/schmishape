@@ -60,7 +60,7 @@ const EDIT_TOOLS: SketchTool[] = [
   { tool: 'sketch-circular', icon: 'sketch-circular', label: 'Circular pattern', key: '' },
 ];
 
-const CONSTRAINTS: { type: string; icon: string; label: string; key?: string }[] = [
+export const CONSTRAINTS: { type: string; icon: string; label: string; key?: string }[] = [
   { type: 'coincident', icon: 'coincident', label: 'Coincident' },
   { type: 'horizontal', icon: 'horizontal', label: 'Horizontal', key: 'H' },
   { type: 'vertical', icon: 'vertical', label: 'Vertical', key: 'I' },

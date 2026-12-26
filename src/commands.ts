@@ -10,7 +10,7 @@ import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch } f
 import { PLANES, type Plane } from './sketch/geometry';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
-import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
+import { asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
@@ -280,6 +280,15 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (typing(e.target)) return;
+  if (ctrl && inAssembly() && !e.shiftKey && (key === 'c' || key === 'v')) {
+    // Words marked on the page are copied as anywhere.
+    if (key === 'c' && (!getSelection()?.isCollapsed || !copyInstances(selectedInstances()))) return;
+    if (key === 'v' && !canPaste()) return;
+    e.preventDefault();
+    if (key === 'c') toast('Copied. Ctrl V puts in another.', 'info');
+    else if (!e.repeat) void pasteInstances().then((p) => { if (p) toast(p, 'error'); });
+    return;
+  }
   // Not the whole page as text, as a browser would. In a sketch it's everything drawn.
   if (ctrl && key === 'a') {
     e.preventDefault();

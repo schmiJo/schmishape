@@ -3,7 +3,7 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
-import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
+import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
 import { failureWords, pointsForHoles, defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
@@ -799,6 +799,23 @@ export function editFeature(id: number) {
   void openDialog(def.id, id);
 }
 
+/** The kind of plane that goes through the points selected, with a flat face or a straight edge beside one of them. */
+function planeThrough(sel: Selection): Values {
+  const n = sel.points!.length;
+  if (n === 1 && sel.faces.length === 1 && !sel.edges.length) return { planeType: 'plane_point' };
+  if (n === 1 && sel.edges.length === 1 && !sel.faces.length) return { planeType: 'point_normal' };
+  return n === 2 ? { planeType: 'mid_plane', midBy: 'points' } : { planeType: 'three_point' };
+}
+
+/** Whether a corner clicked now would start a plane through three points: a new plane with nothing picked for it yet. */
+export const cornerStartsPlane = () => activeDef()?.id === 'plane' && editingId() === null && values.planeType === 'offset' && pickKey() === 'plane' && !values.plane;
+export function startPlaneAt(ref: unknown) {
+  setValue('planeType', 'three_point');
+  setActivePick('points');
+  applyPickMask();
+  pickRef(ref);
+}
+
 /** Starts a feature with whatever's already selected in the viewport, if it can use it. */
 export async function startFeature(defId: string) {
   const def = defById(defId);
@@ -807,13 +824,31 @@ export async function startFeature(defId: string) {
   // A sketch selected first, in the list or by a region of it, is what a feature that takes a sketch takes.
   const picked = doc.features.find((f) => f.id === selectedFeature());
   const chosenSketch = picked && isSketchFeature(picked) ? (picked.id as number) : selectedRegions()?.sketch ?? null;
-  await openDialog(defId, null, regionField(def) ? regionsFromSelection() : undefined);
+  const points = sel.points ?? [];
+  await openDialog(defId, null, regionField(def) ? regionsFromSelection() : defId === 'plane' && points.length ? planeThrough(sel) : undefined);
   const sketchField = def.fields.find((f) => f.kind === 'sketch');
   if (sketchField && chosenSketch !== null && activeDef()) setValue(sketchField.key, chosenSketch);
   if (defId === 'hole' && chosenSketch !== null && activeDef()) pickSketchPoints(chosenSketch);
   const base = pickBase();
   const field = activeField();
   if (!field || !activeDef()) return;
+  if (points.length) {
+    // Points selected first go in the boxes that take them, and what a plane goes through or lies along beside them.
+    if (defId === 'plane' && base) {
+      const flat = sel.faces.find((i) => flatFace(base, i)), edge = base.edges[sel.edges[0]];
+      if (values.planeType === 'plane_point' && flat !== undefined) setValue('plane', surfaceRef(base, flat));
+      if (values.planeType === 'point_normal' && edge) setValue('line', JSON.parse(JSON.stringify(edge.select)));
+    }
+    const box = pickFields(def).find((f) => shown(f) && (f.kind === 'point' || f.kind === 'points' || f.kind === 'vertex'));
+    if (box) {
+      setActivePick(box.key);
+      applyPickMask();
+      const fit = points.filter((p) => (box.kind === 'vertex' ? Array.isArray((p.ref as any)?.faces) : !box.sketchOnly || typeof (p.ref as any)?.sketch === 'number')).map((p) => p.ref);
+      if (box.kind === 'vertex') { if (fit.length) setValue(box.key, fit[0]); }
+      else for (const ref of fit.slice(0, box.kind === 'point' ? 1 : box.max ?? fit.length)) pickRef(ref);
+      return;
+    }
+  }
   // A plane or flat face selected first is what a plane is made from, as in Onshape.
   if (field.kind === 'plane' || field.kind === 'planes') {
     const g = selectedGeometry();

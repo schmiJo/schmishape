@@ -13,7 +13,7 @@ export const [measureLine, setMeasureLine] = createSignal<[V3, V3] | null>(null)
 
 const amount = (x: number) => String(Number(x.toFixed(4)));
 
-/** Onshape's measurements in the corner of the view, for the faces and edges selected, or how far apart two parts of an assembly are. */
+/** Onshape's measurements in the corner of the view, for the faces, edges and points selected, or how far apart two parts of an assembly are. */
 export function MeasureBox() {
   const [rows, setRows] = createSignal<MeasureRow[]>([]);
   createEffect(() => {
@@ -35,7 +35,7 @@ export function MeasureBox() {
     }
     const sel = selection();
     mesh();
-    if (activeDef() || mode() !== 'part' || notStudio() || selectedPart() !== null || (!sel.faces.length && !sel.edges.length)) {
+    if (activeDef() || mode() !== 'part' || notStudio() || selectedPart() !== null || (!sel.faces.length && !sel.edges.length && !sel.points?.length)) {
       setRows([]);
       setMeasureLine(null);
       return;
@@ -44,7 +44,7 @@ export function MeasureBox() {
     onCleanup(() => { live = false; });
     void Promise.all([faceList(), edgeList()]).then(([faces, edges]) => {
       if (!live) return;
-      const m = measure(sel.faces.map((i) => faces[i]).filter(Boolean), sel.edges.map((i) => edges[i]).filter(Boolean));
+      const m = measure(sel.faces.map((i) => faces[i]).filter(Boolean), sel.edges.map((i) => edges[i]).filter(Boolean), sel.points?.map((p) => p.at));
       setRows(m.rows);
       setMeasureLine(m.line);
     });

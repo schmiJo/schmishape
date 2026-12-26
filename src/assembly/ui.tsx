@@ -1,4 +1,5 @@
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
+import { toast } from '../store/ui';
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
@@ -14,7 +15,7 @@ import {
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
-  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft,
+  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
 } from './store';
 import { activateTab, activeTab, tabById } from '../store/tabs';
 import { refind } from './connectors';
@@ -97,6 +98,7 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
         { label: subFixed(s) ? 'Unfix' : 'Fix', run: () => editSub(s.id, { fixed: !subFixed(s) }) },
         { label: s.locked ? 'Let its parts move' : 'Keep its parts still', disabled: !sourceOf(s.tab), run: () => editSub(s.id, { locked: !s.locked }) },
         { label: 'Rename', run: () => setRenamingInstance(s.id) },
+        { label: 'Insert another', keys: 'Ctrl C, Ctrl V', run: () => void insertAnother(parts().map((i) => i.id)).then((p) => { if (p) toast(p, 'error'); }) },
         null,
         { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(parts().map((i) => i.id)) },
       ],
@@ -163,6 +165,7 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
         { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
         ...(isInner(i.id) ? [] : [{ label: 'Rename', run: () => setRenamingInstance(i.id) }]),
         ...(standardOf(i.tab) && !isInner(i.id) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
+        { label: several.length > 1 ? `Insert another ${several.length} parts` : 'Insert another', keys: 'Ctrl C, Ctrl V', run: () => void insertAnother(several).then((p) => { if (p) toast(p, 'error'); }) },
         ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
         null,
         { label: several.some(isInner) ? 'Delete with its subassembly' : several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
