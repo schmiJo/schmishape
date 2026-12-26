@@ -174,6 +174,11 @@ await does('mate_set', { type: 'fastened', name: 'On top', first: { instance: tw
 await settle(300);
 await page.evaluate(() => { const a = window.schmishape.assembly; a.editMate(a.asm().mates[0].id); });
 await page.waitForSelector('[data-testid=mate-offset-z]');
+const axes = () => page.evaluate(() => { const d = window.schmishape.assembly.mateDraft(); return `${d.flip} ${d.quarter}`; });
+await page.evaluate(() => document.activeElement?.blur());
+const was = await axes(); await press('a'); const flipped = await axes(); await press('a'); await press('q'); const turned = await axes();
+for (let i = 0; i < 3; i++) await press('q');
+check('A flips its primary axis and Q turns its secondary one', was === 'false 0' && flipped === 'true 0' && turned === 'false 1' && (await axes()) === was, [was, flipped, turned, await axes()].join());
 await page.$eval('[data-testid=mate-offset-z]', (e) => { e.focus(); e.select(); });
 await page.keyboard.type('7');
 await page.keyboard.press('Enter');

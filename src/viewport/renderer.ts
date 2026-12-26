@@ -1513,6 +1513,26 @@ export class Renderer {
     return null;
   }
 
+  /** The model's edge that can be seen closest to a pixel, within so many of them, read in one go. */
+  edgeNear(sx: number, sy: number, reach: number): number | null {
+    const gl = this.gl;
+    if (this.pickDirty) this.drawPick();
+    const r = Math.round(reach * this.dpr), cx = Math.round(sx * this.dpr), cy = this.pickH - 1 - Math.round(sy * this.dpr);
+    const x0 = Math.max(0, cx - r), y0 = Math.max(0, cy - r), w = Math.min(this.pickW, cx + r + 1) - x0, h = Math.min(this.pickH, cy + r + 1) - y0;
+    if (w <= 0 || h <= 0) return null;
+    const px = new Uint8Array(w * h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickFbo);
+    gl.readPixels(x0, y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let best: number | null = null, bestD = r * r + 1;
+    for (let k = 0; k < w * h; k++) {
+      if (px[k * 4 + 3] !== 2) continue;
+      const d = (x0 + (k % w) - cx) ** 2 + (y0 + Math.floor(k / w) - cy) ** 2;
+      if (d < bestD) { bestD = d; best = px[k * 4] | (px[k * 4 + 1] << 8) | (px[k * 4 + 2] << 16); }
+    }
+    return best;
+  }
+
   dispose() {
     cancelAnimationFrame(this.raf);
   }

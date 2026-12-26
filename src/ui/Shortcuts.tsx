@@ -23,6 +23,8 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['I', 'Insert parts'],
       ['Ctrl C, Ctrl V', 'Another of each part selected, with the mates between them'],
       ['M', 'Mate'],
+      ['A', 'While mating, flip the primary axis'],
+      ['Q', 'While mating, reorient the secondary axis'],
       ['Shift', 'While picking a connector, stay on this face or edge'],
       ['Delete', 'Delete the selected instances or mate'],
     ],

@@ -439,7 +439,7 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (key === 'escape' && previewOpen()) return void (searching() ? stopSearch() : applying() || closePreview());
-  if (inAssembly() && asmKey(key)) {
+  if (inAssembly() && !((ctrl || e.altKey || e.shiftKey) && 'aq'.includes(key)) && asmKey(key)) {
     e.preventDefault();
     return;
   }

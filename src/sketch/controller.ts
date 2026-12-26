@@ -55,6 +55,7 @@ export function startSketch(plane: Plane, placement: unknown = null) {
  */
 async function loadParts(s: SketchSession) {
   s.pickModel = (x, y) => view.renderer?.pick(x, y) ?? null;
+  s.edgeNear = (x, y, reach) => view.renderer?.edgeNear(x, y, reach) ?? null;
   const g = partGeometry(await edgeList(), mesh());
   if (session() === s) s.setPart(g);
 }

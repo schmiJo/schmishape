@@ -174,6 +174,7 @@ export class SketchSession {
   part: PartGeometry | null = null;
   /** What the view has under a point on screen, which knows what's hidden behind a face. */
   pickModel: ((sx: number, sy: number) => { kind: string; id: number } | null) | null = null;
+  edgeNear: ((sx: number, sy: number, reach: number) => number | null) | null = null;
   /**
    * Where the sketch sits, for the kernel to put geometry projected from a part: its plane, and its place in the history,
    * so only what comes before it counts.
@@ -671,7 +672,7 @@ export class SketchSession {
 
     // An edge of a part, as its corners: what's drawn there stays on it, wherever the part goes.
     const side = corner && isPartEdge(corner) ? this.onPartEdge(corner, raw) : null;
-    if (side && away(side) < EDGE_HIT + 2) return { p: side, edge: corner! };
+    if (side && away(side) < POINT_HIT) return { p: side, edge: corner! };
 
     const step = this.step();
     const round = (v: number) => Math.round(v / step) * step;
@@ -765,8 +766,9 @@ export class SketchSession {
   /** A part's corner or edge under the pointer, if it can be seen there. A corner is an end of an edge close by. */
   private partHit(sx: number, sy: number, anyTool = false): string | null {
     if ((!anyTool && this.tool[0]() !== 'select') || !this.part || !this.pickModel) return null;
-    const h = this.pickModel(sx, sy);
-    const e = h?.kind === 'edge' ? this.part.edges[h.id] : null;
+    // Drawing pulls to edges from as far off as to the sketch's own points. Selecting takes what's under the pointer.
+    const h = anyTool && this.edgeNear ? this.edgeNear(sx, sy, POINT_HIT) : ((q) => (q?.kind === 'edge' ? q.id : null))(this.pickModel(sx, sy));
+    const e = h !== null ? this.part.edges[h] : null;
     if (!e || !e.pts.length) return null;
     if (!e.closed) {
       for (const p of [e.start, e.end]) {
@@ -775,7 +777,7 @@ export class SketchSession {
         if (corner !== null) return `pv${corner}`;
       }
     }
-    return `pe${h!.id}`;
+    return `pe${h}`;
   }
 
   hit(sx: number, sy: number): string | null {

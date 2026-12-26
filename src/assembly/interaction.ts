@@ -8,7 +8,7 @@ import { edgeSpots, faceSpots, pointedAt, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
-  partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
+  updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
 } from './store';
 import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
 import { standardOf } from '../standard/parts';
@@ -369,6 +369,11 @@ export function asmKey(key: string) {
   }
   if (key === 'enter' && extraDraft()) {
     whenTyped(acceptExtra);
+    return true;
+  }
+  const draft = mateDraft();
+  if ((key === 'a' || key === 'q') && draft?.first && draft.second) {
+    updateDraft(key === 'a' ? { flip: !draft.flip } : { quarter: (draft.quarter + 1) % 4 });
     return true;
   }
   if ((key === 'delete' || key === 'backspace') && selectedInstances().length) {
