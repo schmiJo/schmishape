@@ -1175,7 +1175,10 @@ export function Viewport() {
    * The corner, or point of a sketch on show, that a click would select: close under the pointer, and on the face or edge
    * that's in front there. Small faces and short edges keep most of themselves, so they can still be clicked.
    */
+  let shiftHeld = false;
   const cornerAt = (hit: PickHit | null, x: number, y: number): PointSpot | null => {
+    // The middle of a circle is where one clicks to take what's in it. Its centre is meant with Shift, or after another point.
+    const inRegion = hit?.kind === 'region' && !shiftHeld && !selection().points?.length;
     if (activeDef() ? !cornerStartsPlane() : mode() !== 'part' || inAssembly() || previewOpen()) return null;
     if (hit?.kind !== 'face' && hit?.kind !== 'edge') hit = pickBeside(x, y);
     const lists = pickBase() ?? listsNow();
@@ -1191,7 +1194,7 @@ export function Viewport() {
       const f = lists.faces[hit.id];
       if (f) spots.push(...corners(lists.edges).filter((c) => c.faces.includes(f.name) || c.faces.includes(f.key)));
     }
-    spots.push(...sketchPointSpots(activeDef() ? sketchesToPick() : visibleSketches(alsoShown(), regionsTakeFaces())));
+    spots.push(...sketchPointSpots(activeDef() ? sketchesToPick() : visibleSketches(alsoShown(), regionsTakeFaces())).filter((p) => !inRegion || !/^\d+(\.center)?$/.test((p.ref as { point: string }).point)));
     const near = spots.map((spot) => ({ spot, gap: screenGap(x, y, spot.at) })).sort((a, b) => a.gap - b.gap);
     const best = near[0];
     if (!best || best.gap > 8) return null;
@@ -1378,6 +1381,7 @@ export function Viewport() {
   };
 
   const click = async (x: number, y: number, shift: boolean) => {
+    shiftHeld = shift;
     if (previewOpen()) return;
     const hit = renderer.pick(x, y);
     if (inAssembly()) return asmClick(hit, x, y, shift);
@@ -1792,6 +1796,7 @@ export function Viewport() {
     }
     setCursor(hot || turning ? 'grab' : '');
     noteAsmShift(e.shiftKey);
+    shiftHeld = e.shiftKey;
     const fresh = hoverQueued === null;
     hoverQueued = [x, y];
     if (fresh) requestAnimationFrame(updateHover);

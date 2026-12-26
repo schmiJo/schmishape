@@ -94,7 +94,10 @@ await settle(300);
 await t.fit();
 await zoomOut();
 await pick([60, 5, 0]);
-check('a circle’s centre in a sketch can be selected', (await sel()).points.join() === '60,5,0', JSON.stringify(await sel()));
+check('a click in the middle of a circle takes what’s in it', !(await sel()).points.length && await page.evaluate(() => window.schmishape.selectedRegions()?.ids.length === 1), JSON.stringify(await sel()));
+await cancel();
+await shift(() => pick([60, 5, 0]));
+check('with Shift it’s the circle’s centre', (await sel()).points.join() === '60,5,0', JSON.stringify(await sel()));
 for (const size of [1, 5]) {
   await mutate('feature_add', { name: `Tiny ${size}`, feature: box(size, size, size, [20 - size * 4, 10, 20]) });
   await settle(400);
