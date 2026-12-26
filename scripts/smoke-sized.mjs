@@ -56,7 +56,7 @@ r = await run('standard_part_add', { kind: 'bearing', size_by: { bore: 'shaft' }
 check('and a name there isn’t', !r.ok && /shaft isn’t a shared variable/.test(r.text), r.text);
 
 console.log('What would happen');
-const kept = () => page.evaluate(() => JSON.stringify([window.schmishape.tabs.tabs(), window.schmishape.assembly.asm(), Object.entries(localStorage).sort()]));
+const kept = () => page.evaluate(() => JSON.stringify([window.schmishape.tabs.tabs(), window.schmishape.assembly.asm(), Object.entries(localStorage).filter(([k]) => !k.endsWith('tab-pictures')).sort()]));
 const before = await kept();
 r = await run('what_if', { values: { shaft_d: 10, seat_d: 26 } });
 let one = r.json?.assemblies?.[0];

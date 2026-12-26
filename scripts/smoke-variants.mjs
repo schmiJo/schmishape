@@ -16,7 +16,7 @@ const text = (sel) => page.$eval(sel, (e) => e.textContent.replaceAll('\u00a0', 
 const click = async (sel) => { await page.click(sel); await wait(150); };
 const tab = async (name) => { await run('tab_open', { tab: name }); await settle(300); };
 /** All that's kept, in memory and in the browser. */
-const kept = () => page.evaluate(() => { const s = window.schmishape; return JSON.stringify([s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)), s.variables.shared(), s.assembly.asm(), Object.entries(localStorage).sort()]); });
+const kept = () => page.evaluate(() => { const s = window.schmishape; return JSON.stringify([s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)), s.variables.shared(), s.assembly.asm(), Object.entries(localStorage).filter(([k]) => !k.endsWith('tab-pictures')).sort()]); });
 const now = () => page.evaluate(() => { const s = window.schmishape; return { ...Object.fromEntries(s.variables.shared().map((v) => [v.name, v.now])), ribs: s.doc.env.ribs }; });
 const found = () => page.evaluate(() => { const f = window.schmishape.variants.found(); return f && JSON.parse(JSON.stringify({ picks: f.picks, now: f.now, tried: f.tried, holding: f.holding, failing: f.failing, ended: f.ended, blocks: f.blocks, spent: f.spent })); });
 const searched = async () => { await page.waitForFunction(() => !window.schmishape.preview.searching(), { timeout: 300000, polling: 100 }); await wait(100); return found(); };

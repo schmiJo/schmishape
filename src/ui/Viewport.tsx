@@ -45,10 +45,10 @@ let MARK: string, INK: string, PLANE_INK: string, SIZE_INK: string, HALO: string
 onTheme((dark) => { [MARK, INK, PLANE_INK, SIZE_INK, HALO] = dark ? ['#FFB61E', '#E3E6E8', '#93B3DE', '#FFCB70', '#16191B'] : ['#D97E00', '#1C2227', '#4A71A6', '#7a4a00', '#FFFFFF']; });
 
 function describeFace(f?: FaceInfo) {
-  return f ? `${faceWord(f.surface)}  ${f.name}  ${fmtNum(f.area)} mm²` : '';
+  return f ? `${faceWord(f.surface)}  ${fmtNum(f.area)} mm²` : '';
 }
 function describeEdge(e?: EdgeInfo) {
-  return e ? `${edgeWord(e.curve)}  ${e.name}  ${fmtNum(e.length)} mm` : '';
+  return e ? `${edgeWord(e.curve)}  ${fmtNum(e.length)} mm` : '';
 }
 
 /** A closed area of a sketch on show, where it is in the view's list of them. */
@@ -1920,7 +1920,11 @@ export function Viewport() {
           const id = ed().id;
           return (
           <textarea
-            ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
+            ref={(el) => queueMicrotask(() => {
+              el.focus();
+              const ahead = session()?.takeAhead();
+              if (ahead) { el.value = ahead; el.setSelectionRange(ahead.length, ahead.length); } else el.select();
+            })}
             class="dim-input text-input"
             rows={Math.max(1, ed().text.split('\n').length)}
             style={{ left: `${ed().x}px`, top: `${ed().y}px` }}

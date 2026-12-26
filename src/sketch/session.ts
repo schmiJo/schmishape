@@ -299,6 +299,20 @@ export class SketchSession {
     return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
   }
 
+  /** What's typed while a new text's box is still on its way. */
+  private ahead: string | null = null;
+  typeAhead(key: string): boolean {
+    if (this.ahead === null || (key.length !== 1 && key !== 'Backspace')) return false;
+    this.ahead = key.length === 1 ? this.ahead + key : this.ahead.slice(0, -1);
+    return true;
+  }
+  /** Hands that over to the box, once it's there. */
+  takeAhead() {
+    const t = this.ahead;
+    this.ahead = null;
+    return t || null;
+  }
+
   /** Opens the box for typing a text's words, just under its start. */
   openTextEditor(id: number, fresh = false) {
     const t = this.textOf(id);
@@ -328,6 +342,7 @@ export class SketchSession {
 
   /** Places a text: its baseline starts at the click, a capital as tall as a few dozen pixels, upright, then the words are typed. */
   private placeText(sx: number, sy: number) {
+    this.ahead = '';
     const s = this.makeSnap(sx, sy);
     const h = niceHeight(this.camera.worldPerPixel * 28);
     const at = this.newEnt({ type: 'point', at: [...s.p] as V2 });
@@ -342,7 +357,7 @@ export class SketchSession {
       d.constraints.push(...hard);
       d.texts = [...((d.texts ?? []) as SketchText[]), { id, at: at.id, up: up.id, text: 'Text', font: 'sans' }];
     }, this.snapCons(`${at.id}`, s)).then((ok) => {
-      if (!ok) return;
+      if (!ok) return void (this.ahead = null);
       this.selection[1]([String(id)]);
       this.openTextEditor(id, true);
       this.invalidate();
@@ -450,7 +465,7 @@ export class SketchSession {
   }
 
   /** A change the solver has to accept, or it's taken back with the reason. */
-  change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: (number | string)[] } = {}): Promise<boolean> {
+  change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: (number | string)[]; /** It isn't told why it was refused, as something else is tried next. */ quiet?: boolean } = {}): Promise<boolean> {
     return this.enqueue(async () => {
       const before = this.snapshot();
       const redundantBefore = this.analysis[0]().redundant.length;
@@ -468,7 +483,8 @@ export class SketchSession {
       if (refuse) {
         this.restore(before);
         this.analysis[1](analysisBefore);
-        if (clash) this.clash[1]({ ...clash, retry: (also) => this.change((d) => { edit(d); also(d); }, opts) });
+        if (opts.quiet) { /* Something else is tried next. */ }
+        else if (clash) this.clash[1]({ ...clash, retry: (also) => this.change((d) => { edit(d); also(d); }, opts) });
         else toast(refuse, res.ok ? 'info' : 'error');
         this.invalidate();
         return false;
@@ -1381,6 +1397,7 @@ export class SketchSession {
       { type: 'tangent', a: `${arc.id}`, b: `${l2.id}` },
     ].map((c) => ({ ...c, id: this.nextConstraint++ }) as Con);
     this.draft = null;
+    // Nothing but the corner itself moves, though without sizes the sides could.
     void this.change((d) => {
       const x1 = d.entities.find((v) => v.id === l1.id)!, x2 = d.entities.find((v) => v.id === l2.id)!;
       x1[e1] = [...p1] as V2;
@@ -1400,11 +1417,23 @@ export class SketchSession {
         kept.push(c);
       }
       d.constraints = [...kept, ...added, radius];
-    }).then((ok) => {
+    }, { hold: [corner.id, `${l1.id}.${e1 === 'start' ? 'end' : 'start'}`, `${l2.id}.${e2 === 'start' ? 'end' : 'start'}`] }).then((ok) => {
       if (ok) this.openEditor(radius.id, true);
     });
   }
 
+
+  /** For the radius of a rounded corner: the sharp corner and the far ends of its two lines, which stay put as it changes. */
+  private roundedCorner(id: number): string[] | undefined {
+    const c = this.data.constraints.find((x) => x.id === id);
+    if (c?.type !== 'radius' || this.entity(Number(c.of))?.type !== 'arc') return undefined;
+    const on = (a: unknown, b: unknown) => this.data.constraints.some((x) => x.type === 'coincident' && ((x.a === a && x.b === b) || (x.a === b && x.b === a)));
+    const lines = this.data.constraints.filter((x) => x.type === 'tangent' && [x.a, x.b].includes(c.of)).map((x) => String(x.a === c.of ? x.b : x.a)).filter((k) => this.entity(Number(k))?.type === 'line');
+    const corner = lines.length === 2 && this.data.entities.find((e) => e.type === 'point' && e.construction && lines.every((l) => on(`${e.id}`, l)));
+    if (!corner) return undefined;
+    const far = lines.map((l) => ['start', 'end'].map((end) => `${l}.${end}`).find((ref) => !on(ref, `${c.of}.start`) && !on(ref, `${c.of}.end`)));
+    return [`${corner.id}`, ...far.filter((x): x is string => !!x)];
+  }
 
   /** Adds what a tool built, with its links, as one change. */
   private addBuilt(b: Built) {
@@ -2200,6 +2229,23 @@ export class SketchSession {
     const list = this.constraintsFor(type);
     if (!list) return;
     const made = list.map((c) => ({ ...c, id: this.nextConstraint++ }) as Con);
+    // Two points that are level already, as centers snapped to the origin are, only have to be above each other too: the
+    // solver takes that for half said already, and would refuse all of it.
+    const [one] = list, ends = list.length !== 1 ? null : type === 'concentric' ? [`${one.a}.center`, `${one.b}.center`] : type === 'coincident' && this.picks().points.length === 2 ? [String(one.a), String(one.b)] : null;
+    const at = ends?.map((r) => this.pointAt(r));
+    if (at?.[0] && at[1] && dist2(at[0], at[1]) > 1e-9) {
+      void (async () => {
+        for (const next of [made, ...['vertical', 'horizontal'].map((t) => [{ type: t, a: ends![0], b: ends![1], id: this.nextConstraint++ } as Con])]) {
+          if (await this.change((d) => { d.constraints.push(...next); }, { refuseRedundant: 'That is already held by other constraints.', quiet: true })) {
+            const now = ends!.map((r) => this.pointAt(r)!);
+            if (dist2(now[0], now[1]) < 1e-6) return this.selection[1]([]);
+          }
+        }
+        toast('That is already held by other constraints.', 'info');
+        refused?.();
+      })();
+      return;
+    }
     // A part's corners and edges come in as linked entities as the change goes in, so the constraint follows the part.
     void this.change((d) => {
       d.constraints.push(...made);
@@ -2407,8 +2453,9 @@ export class SketchSession {
   setDimension(id: number, text: string) {
     this.editing[1](null);
     const typed = numberOr(text);
-    if (typed === '') return;
-    const hold = this.links.ties.find((t) => t.lead === id)?.hold;
+    // Emptied, it stays as it was, and its label is drawn again.
+    if (typed === '') return this.invalidate();
+    const hold = this.links.ties.find((t) => t.lead === id)?.hold ?? this.roundedCorner(id);
     void this.change((d) => {
       const c = d.constraints.find((x) => x.id === id);
       if (!c) return;

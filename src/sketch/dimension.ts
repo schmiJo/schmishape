@@ -2,7 +2,8 @@ import { dist2, type Con, type V2 } from './geometry';
 import type { SketchSession } from './session';
 import { valueOf, type Env } from '../store/worked';
 
-export const fmt = (v: number) => String(Number(v.toFixed(3)));
+/** To the thousandth, and what's smaller than that by its first digits, so that it's never shown as nothing. */
+export const fmt = (v: number) => String(Number(v !== 0 && Math.abs(v) < 0.001 ? v.toPrecision(2) : v.toFixed(3)));
 
 /** Dimensions whose stored sign only records which way round the geometry is. You only ever see the size. */
 export const SIGNED = new Set(['angle', 'horizontal_distance', 'vertical_distance']);

@@ -12,7 +12,8 @@ import { previewOpen } from '../preview/store';
 import { ChecksWord } from '../checks/ui';
 import { Icon } from './icons';
 
-const n = (v: number, digits = 2) => v.toLocaleString('en', { maximumFractionDigits: digits });
+/** What would round to nothing is told by its first digits. */
+const n = (v: number, digits = 2) => (v !== 0 && Math.abs(v) < 0.5 * 10 ** -digits ? v.toLocaleString('en', { maximumSignificantDigits: 2 }) : v.toLocaleString('en', { maximumFractionDigits: digits }));
 
 function hint() {
   if (glProblem()) return '';

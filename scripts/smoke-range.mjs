@@ -17,7 +17,7 @@ const row = (name) => page.evaluate((n) => {
 }, name);
 const ranged = async (name) => { await page.waitForFunction((n) => { const p = window.schmishape.preview, r = p.rows().find((x) => x.name === n); return r && !p.rangeOf(r).left; }, { timeout: 400000, polling: 200 }, name); await wait(100); return row(name); };
 const slider = (name) => page.evaluate((n) => { window.schmishape.preview.openPreview(n); }, name);
-const kept = () => page.evaluate(() => { const s = window.schmishape; return JSON.stringify([s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)), s.variables.shared(), Object.entries(localStorage).sort()]); });
+const kept = () => page.evaluate(() => { const s = window.schmishape; return JSON.stringify([s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)), s.variables.shared(), Object.entries(localStorage).filter(([k]) => !k.endsWith('tab-pictures')).sort()]); });
 const lined = (sel) => page.$$eval(sel, (l) => { const rail = l[0]?.closest('.preview-rail').getBoundingClientRect(); return l.map((e) => { const b = e.getBoundingClientRect(); return [(b.left - rail.left) / rail.width, (b.right - rail.left) / rail.width]; }); });
 
 // A can 40 × 30 × 20 with walls of `wall`, open at the top. At 15 mm there's nothing left inside.

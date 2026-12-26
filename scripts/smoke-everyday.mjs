@@ -1,0 +1,150 @@
+// What a person trying to break the app ran into: a tool started while another is open, corners rounded in a sketch without
+// sizes, letters typed before a text's box is there, and messages in the kernel's own words. With the mouse and the keys.
+// Usage: node scripts/smoke-everyday.mjs <url> <screenshot folder>
+import { box, circle, open, rect, sketch } from './harness.mjs';
+
+const t = await open('everyday');
+const { page, check, settle, shot, near, state, clickAt } = t;
+const press = async (key, ...held) => { for (const h of held) await page.keyboard.down(h); await page.keyboard.press(key); for (const h of held.reverse()) await page.keyboard.up(h); await settle(300); };
+const names = async () => (await state()).features.map((f) => f.name).join();
+const toast = () => page.$$eval('.toast', (e) => e.map((x) => x.textContent).join(' | '));
+const dialog = () => page.$eval('[data-testid=dialog]', (e) => e.getAttribute('aria-label') ?? '').catch(() => null);
+
+console.log('one tool after another');
+await t.mutate('feature_add', { name: 'Sketch 1', feature: sketch(rect(1, 0, 0, 40, 30)) });
+await settle(300);
+const extrude = async (depth) => { await page.click('[data-feature="1"]'); await press('E', 'Shift'); if (depth) await t.type('length', depth); };
+await extrude('70');
+await t.command('fillet');
+let s = await state();
+check('an extrude with a depth typed is kept when another tool is started', s.features.length === 2 && near(s.volume, 40 * 30 * 70) && !!(await dialog()), `${await names()} ${s.volume}`);
+await press('Escape');
+await press('z', 'Control');
+check('and it’s one step to undo', (await state()).features.length === 1, await names());
+await extrude();
+await t.command('revolve');
+await press('Escape');
+check('one that was only opened leaves nothing behind', (await state()).features.length === 1, await names());
+await extrude('12');
+await page.evaluate(() => window.schmishape.tabs.activateTab(window.schmishape.tabs.tabs().find((x) => x.kind === 'assembly').id));
+await settle(500);
+await page.evaluate(() => window.schmishape.tabs.activateTab('t1'));
+await settle(700);
+s = await state();
+check('going to another tab keeps it too', s.features.length === 2 && near(s.volume, 40 * 30 * 12), `${await names()} ${s.volume}`);
+await page.evaluate(() => document.activeElement?.blur());
+await press('Escape');
+await press('S', 'Shift');
+await press('g');
+check('a feature’s tool ends the picking of a plane for a sketch', !(await page.$('.banner')) && !!(await dialog()), String(await dialog()));
+await press('Escape');
+
+console.log('in a sketch');
+const ents = () => page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.session().data.entities)));
+const openSketch = async (entities) => {
+  await t.fresh();
+  await t.mutate('feature_add', { name: 'Sketch 1', feature: sketch(entities) });
+  await settle(300);
+  await t.edit(1);
+  await page.waitForFunction(() => window.schmishape.session?.());
+  await settle(500);
+};
+const at = (x, y) => t.toScreen(x, y, 0);
+await openSketch(rect(1, 0, 0, 47, 46));
+await press('F', 'Shift');
+await clickAt(...(await at(0, 46)));
+await settle(500);
+const size = async () => { const pts = (await ents()).filter((e) => e.type === 'line').flatMap((e) => [e.start, e.end]); return [0, 1].map((k) => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]))); };
+check('a corner can be rounded', (await ents()).some((e) => e.type === 'arc'), JSON.stringify(await size()));
+for (const r of ['5', '2', '15']) {
+  if (!(await page.$('[data-testid=dim-input]'))) {
+    const label = await page.evaluate(() => { const s = window.schmishape.session(); const c = s.data.constraints.find((x) => x.type === 'radius'); s.openEditor(c.id); return c.id; });
+    if (!label) break;
+    await settle(200);
+  }
+  await page.$eval('[data-testid=dim-input]', (e) => { e.focus(); e.select(); });
+  await page.keyboard.type(r);
+  await page.keyboard.press('Enter');
+  await settle(500);
+  const [w, h] = await size(), arc = (await ents()).find((e) => e.type === 'arc');
+  check(`a radius of ${r} leaves the sides where they are`, near(w, 47, 1e-6) && near(h, 46, 1e-6) && near(arc.radius, Number(r), 1e-6), JSON.stringify([w, h, arc.radius]));
+}
+await shot('rounded');
+const label = () => page.evaluate(() => { const s = window.schmishape.session(); return s.data.constraints.find((x) => x.type === 'radius').value; });
+await page.evaluate(() => { const s = window.schmishape.session(); s.openEditor(s.data.constraints.find((x) => x.type === 'radius').id); });
+await settle(200);
+await page.$eval('[data-testid=dim-input]', (e) => { e.focus(); e.value = ''; });
+await page.keyboard.press('Enter');
+await settle(200);
+check('emptied, a size stays as it was', Number(await label()) === 15 && !(await page.$('[data-testid=dim-input]')), String(await label()));
+
+const level = [circle(1, 0, 0, 12), circle(2, 20, 0, 9)];
+await openSketch(level);
+await page.evaluate(async () => { const s = window.schmishape.session(); await s.change((d) => d.constraints.push({ id: s.nextConstraint++, type: 'horizontal', a: '1.center', b: '2.center' })); s.selection[1](['1', '2']); s.useConstraint('concentric'); });
+await settle(900);
+let [a, b] = await ents();
+check('circles whose centers are level already can be made concentric', Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) < 1e-6 && near(a.radius, 12) && near(b.radius, 9), JSON.stringify([a.center, b.center, await toast()]));
+await page.evaluate(() => { const s = window.schmishape.session(); s.selection[1](['1', '2']); s.useConstraint('concentric'); });
+await settle(600);
+check('and are told so when they are', /already held/.test(await toast()) || !!(await page.$('[data-testid=size-clash]')), await toast());
+
+await openSketch(rect(1, 0, 0, 40, 30));
+await press('W', 'Shift');
+{
+  const [x, y] = await at(5, 10);
+  await page.mouse.move(x, y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.keyboard.type('ABC');
+}
+await page.waitForSelector('[data-testid=text-input]', { timeout: 10000 });
+await settle(200);
+await page.keyboard.type('D');
+check('letters typed at once go into a new text', (await page.$eval('[data-testid=text-input]', (e) => e.value)) === 'ABCD' && (await page.evaluate(() => window.schmishape.session().tool[0]())) === 'text', await page.$eval('[data-testid=text-input]', (e) => e.value));
+await page.keyboard.press('Enter');
+await settle(400);
+check('and into the sketch', (await page.evaluate(() => window.schmishape.session().data.texts[0].text)) === 'ABCD');
+
+console.log('in words');
+const odd = /\bf\d+\b|entity \d|[{}]|\d\.\d{5}/;
+await t.fresh();
+const gap = [[[0, 0], [40, 0]], [[40, 0], [40, 30]], [[40, 30], [0, 30]], [[0, 30], [0, 2]]].map(([p, q], i) => ({ id: i + 1, type: 'line', start: p, end: q }));
+await t.mutate('feature_add', { name: 'Sketch 1', feature: sketch(gap) });
+await settle(300);
+await page.click('[data-feature="1"]');
+await press('E', 'Shift');
+await settle(500);
+await shot('open');
+const said = async () => ({ dialog: await page.$eval('[data-testid=dialog-error], [data-testid=dialog-blocked]', (e) => e.textContent).catch(() => ''), corner: await page.$eval('.status-failed', (e) => e.textContent).catch(() => '') });
+let w = await said();
+check('an open outline says where it’s open, and nothing of the kernel’s', /open end at \(0, [02]\)/.test(w.dialog) && !odd.test(w.dialog) && !odd.test(w.corner), JSON.stringify(w));
+await press('Escape');
+await t.fresh();
+await t.mutate('feature_add', { name: 'Block', feature: box(30, 20, 10) });
+await t.mutate('feature_add', { name: 'Hollow', feature: { type: 'shell', thickness: 2 } });
+await t.mutate('feature_edit', { id: 1, feature: box(3, 20, 10) }).catch(() => {});
+await t.mutate('feature_add', { name: 'After', feature: box(5, 5, 5, [50, 0, 0], 'new_body') });
+await settle(300);
+w = await said();
+check('a wall that’s too thick is told without the kernel’s names', w.corner.startsWith('Hollow: ') && !odd.test(w.corner), w.corner);
+check('and what comes after it is marked as not built', !!(await page.$('[data-testid=feature-blocked]')), JSON.stringify((await state()).steps));
+await t.fresh();
+await t.mutate('feature_add', { name: 'Block', feature: box(30, 20, 10) });
+await settle(300);
+const face = (await page.evaluate(async () => { const b = window.schmishape; return b.view.renderer.camera.project([15, 10, 10]); }));
+const v = await page.$eval('[data-testid=viewport]', (e) => { const q = e.getBoundingClientRect(); return [q.left, q.top]; });
+await page.mouse.move(face[0] + v[0], face[1] + v[1], { steps: 3 });
+await settle(400);
+const hover = await page.$eval('.status-left', (e) => e.textContent);
+check('a face under the pointer is told by its kind and size alone', /^Flat face\s+600 mm²$/.test(hover.trim()), hover);
+
+console.log('variables');
+await page.click('[aria-label="New variable"], [aria-label="Add variable"]').catch(async () => { await page.$$eval('button', (all) => all.find((x) => /variable/i.test(x.getAttribute('aria-label') ?? '') && /new|add/i.test(x.getAttribute('aria-label')))?.click()); });
+await settle(200);
+const adds = async (name, value) => { await page.$eval('[aria-label="New variable name"]', (e) => { e.value = ''; e.focus(); }); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.$eval('[aria-label="New variable value"]', (e) => { e.value = ''; e.focus(); }); await page.keyboard.type(value); await page.keyboard.press('Enter'); await settle(400); };
+await adds('w', '25');
+await adds('w', '9');
+const params = () => page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.doc.parameters)).map((p) => `${p.name}=${p.value}`).join());
+check('a name that’s taken isn’t overwritten', (await params()) === 'w=25' && /already/.test(await toast()), `${await params()} ${await toast()}`);
+await adds('2x', '4');
+check('and a name that starts with a digit is refused for that', /can’t start with a digit/.test(await toast()), await toast());
+await t.done();

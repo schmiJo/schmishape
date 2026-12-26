@@ -412,7 +412,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   edgesCache = null;
   looking++;
   batch(() => {
-    show(parsed, { steps: summary?.features ?? [], failed: summary?.failed ? String(summary.failed).replace(/invalid (input|profile): /i, '') : null, notes: summary?.notes ?? [], solid: summary?.solid ?? null, env, planes, regions, holes: holeMap, sheets, mesh: m });
+    show(parsed, { steps: summary?.features ?? [], failed: failedWords(summary?.failed), notes: summary?.notes ?? [], solid: summary?.solid ?? null, env, planes, regions, holes: holeMap, sheets, mesh: m });
     setDoc('ms', Math.round(performance.now() - t0));
     setLastTime(false);
     setEdition((n) => n + 1);
@@ -541,10 +541,24 @@ listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash });
 
 /** The kernel's words, without the category it files them under. */
 export function tidyError(text: string) {
-  const t = plainUnits(text).replace(/^invalid (input|profile): /i, '')
-    .replace(/^(?:(?:outer|inner|hole \d+) wire: )?segment \d+(?: of an open curve)? is too short \([^)]*\)/i, 'two of the sketch’s curves meet so closely that the piece between them is too short to build. Move one of them a little, or trim it where they meet');
+  let t = plainUnits(text).replace(/^invalid (input|profile): /i, '');
+  for (const [what, words] of PLAIN) t = t.replace(what, words as string);
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
+const place = (x: string, y: string) => `(${Number(Number(x).toFixed(3))}, ${Number(Number(y).toFixed(3))})`;
+/** What the kernel says in its own names, as a person would put it: no feature or entity numbers, no JSON, no radians. */
+const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
+  [/(?:(?:outer|inner|hole \d+) wire: )?segment \d+(?: of an open curve)? is too short \([^)]*\)/i, 'two of the sketch’s curves meet so closely that the piece between them is too short to build. Move one of them a little, or trim it where they meet'],
+  [/needs a closed region, and the sketch f\d+ has none: the sketch isn't closed: entity \d+ has a free end at \(([-\d.]+), ([-\d.]+)\)/, (_, x, y) => `needs a closed outline, and this sketch has an open end at ${place(x, y)}`],
+  [/the sketch isn't closed: entity \d+ has a free end at \(([-\d.]+), ([-\d.]+)\)/, (_, x, y) => `the sketch has an open end at ${place(x, y)}, so it encloses nothing`],
+  [/revolve angle [-\d.e]+ is out of range/i, 'the angle has to be more than 0° and at most 360°. Flip direction turns the other way'],
+  [/"([^"]*)" can't be a parameter name(: use letters, digits and _)?/, (_, name) => (/^\d/.test(name) ? `a variable’s name can’t start with a digit, as “${name}” does` : `“${name}” can’t be a variable’s name: use letters, digits and _, starting with a letter`)],
+  [/there is no parameter named "([^"]*)"/, 'there is no variable named $1'],
+  [/one of the (\d+) (edges|faces) picked, .*?, no longer exists in the model, and leaving it out would change what this does without saying: pick it again, or take it off the list/i, 'one of the $1 $2 picked isn’t in the model any more. Take it off the list, and pick another if you need one'],
+  [/^(f\d+) \((.+?)\): /, '$2: '],
+];
+/** What failed, for the corner of the view: the step's name, and why. */
+const failedWords = (failed: unknown) => (failed ? tidyError(String(failed).replace(/^f\d+ \((.+?)\): (?:invalid (?:input|profile): )?/i, '$1: ')) : null);
 
 /** A note of the kernel's, but for open curves, which it words like something gone wrong: a rib or a path is made of them. */
 export const tidyNote = (n: string) => n.replace(/: the curves of entities ([\d, ]+), or parts of them, close no outline, so they add no material\. The outlines that do close were used$/, (_, ids: string) => `: ${ids.includes(',') ? 'entities' : 'entity'} ${ids} ${ids.includes(',') ? 'have' : 'has'} an open end, so no area. That's right for a rib, a thin wall or a path to sweep along, and an extrude of closed areas goes without`);

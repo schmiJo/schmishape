@@ -70,7 +70,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['N', 'Normal to the sketch, plane or flat face'],
       ['P', 'Show or hide planes, outside a sketch'],
       ['Shift H', 'Show or hide sketches'],
-      ['0', 'Isometric'],
+      ['0', 'Isometric, outside a sketch, where numbers are sizes. So are 1, 2 and 3'],
       ['1', 'Top'],
       ['2', 'Front'],
       ['3', 'Right'],

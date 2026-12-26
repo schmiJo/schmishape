@@ -3,7 +3,7 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, opens, pushUndo, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
-import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
+import { mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
 import { failureWords, pointsForHoles, defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
@@ -108,9 +108,15 @@ export function regionPicksShown(): RegionPick[] {
   return (values.regions ?? []) as RegionPick[];
 }
 /** What the feature still needs before it can be added, if anything. */
-export const dialogMissing = () => fieldProblem()?.why ?? activeDef()?.missing?.(values) ?? null;
+const wholeCount = () => {
+  const n = Number(values.count);
+  return activeDef()?.fields.some((f) => f.key === 'count') && String(values.count ?? '').trim() && Number.isFinite(n) && !Number.isInteger(n) ? 'Count has to be a whole number' : null;
+};
+export const dialogMissing = () => fieldProblem()?.why ?? wholeCount() ?? activeDef()?.missing?.(values) ?? null;
 /** What was typed into one of the dialog's fields that can't be used, such as an angle for a length. The rest stays as it was. */
 export const [fieldProblem, setFieldProblem] = createSignal<{ key: string; why: string } | null>(null);
+/** Whether anything in the dialog was typed or picked since it opened. */
+let byHand = false;
 let held: { timer: number; put: () => void } | null = null;
 /**
  * Takes what's being typed into a field: into the feature at once, unless it has a unit that doesn't fit, or may be about
@@ -271,6 +277,7 @@ export function applyPreview() {
 }
 
 export function setValue(key: string, value: unknown) {
+  byHand = true;
   if (key === 'flip') aimed = true;
   // Put in whole: the store would merge an object into the one there, and a line picked after another would be both.
   setValues(produce((v) => { v[key] = value; }));
@@ -280,6 +287,7 @@ export function setValue(key: string, value: unknown) {
 
 /** Changes one thing inside a value, such as one step of a sweep's path, so what shows it stays put while it's typed in. */
 export function setValueAt(key: string, index: number, field: string, value: unknown) {
+  byHand = true;
   (setValues as any)(key, index, field, value);
   void applyPreview();
 }
@@ -326,7 +334,10 @@ export function applyPickMask() {
 
 export async function openDialog(defId: string, editId: number | null = null, preset?: Values) {
   if (opens()) return sayOpening();
-  await cancelDialog();
+  // The pick of a plane for a sketch is over, too: one tool at a time.
+  if (mode() === 'pick-plane') setMode('part');
+  await leaveDialog();
+  byHand = false;
   const def = defById(defId);
   if (!def) return;
   const existing = editId !== null ? doc.features.find((f) => f.id === editId) : null;
@@ -772,6 +783,22 @@ export async function acceptDialog() {
   if (id !== null) setSelectedFeature(id);
   // An edit goes back to where the bar was. A new feature went in at the bar, so the bar belongs just after it.
   await returnBar(editing || id === null ? held : { ...held, feature: id });
+}
+
+/**
+ * Leaves the dialog for something else, such as another tool. What was typed or picked in it by hand is kept, as pressing
+ * Enter first would, and one that was only opened goes away again.
+ */
+export async function leaveDialog() {
+  const def = activeDef();
+  if (!def) return;
+  takeTyped();
+  if (!byHand) return cancelDialog();
+  if (!dialogMissing()) await acceptDialog();
+  if (!activeDef()) return;
+  const editing = editingId() !== null, name = dialogName(), why = dialogMissing() ?? dialogError();
+  await cancelDialog();
+  toast(`${name} ${editing ? 'is as it was before' : 'was left out'}: it wasn’t finished.${why ? ` ${why.replace(/([^.!?])$/, '$1.')}` : ''}`, 'info');
 }
 
 export async function cancelDialog() {

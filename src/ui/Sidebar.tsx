@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
-import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, partPicked, pickFeature, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
+import { activeDef, editFeature, featurePickable, featurePicks, partPicked, pickFeature, leaveDialog, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
 import { failureWords } from '../features/defs';
 import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
@@ -27,6 +27,10 @@ const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  */
 function rowTip(id: number, step: { state: string; error?: string; notes?: string[]; idle?: string } | undefined): string | undefined {
   if (step?.state === 'failed') return failureWords(step.error ?? '', doc.features.find((f) => f.id === id));
+  if (step?.state === 'blocked') {
+    const first = doc.steps.find((s) => s.state === 'failed'), name = first && doc.features.find((f) => f.id === first.id)?.name;
+    return name ? `Not built, as ${name} before it failed` : 'Not built';
+  }
   const lines: string[] = step?.idle ? [step.idle] : [];
   const counts = new Map<string, number>();
   for (const h of holes().get(id) ?? []) counts.set(h.callout, (counts.get(h.callout) ?? 0) + 1);
@@ -37,14 +41,14 @@ function rowTip(id: number, step: { state: string; error?: string; notes?: strin
 
 const fail = (e: unknown) => (e instanceof StillOpening ? sayOpening() : toast((e as ToolError).message, 'error'));
 
-/** Opening a feature rolls the model back to it, so whatever's open closes first: a sketch is kept and a dialog cancelled, as Esc does. */
+/** Opening a feature rolls the model back to it, so whatever's open closes first: a sketch is kept, and so is a dialog something was typed or picked in. */
 async function open(f: any) {
   if (session()) {
     await finishSketch();
     if (session()) return;
   }
   if (isSketchFeature(f)) {
-    await cancelDialog();
+    await leaveDialog();
     editSketch(f.id);
   } else editFeature(f.id);
 }
@@ -365,6 +369,7 @@ export function Features() {
                     />
                   </Show>
                   <Show when={step()?.state === 'failed'}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
+                  <Show when={step()?.state === 'blocked'}><span class="feature-note" aria-label="Not built" data-testid="feature-blocked"><Icon name="warn" size={14} /></span></Show>
                   <Show when={step()?.idle}><span class="feature-note" aria-label="Changes nothing" data-testid="feature-idle"><Icon name="warn" size={14} /></span></Show>
                   <Show when={step()?.state !== 'failed' && !step()?.idle && step()?.notes?.length}><span class="feature-note" aria-label="Has notes" data-testid="feature-note"><Icon name="note" size={14} /></span></Show>
                   <Show when={isPlaneFeature(item.f)}><Eye hidden={hiddenPlanes().includes(item.f.id)} name={item.f.name} toggle={() => void setPlanesHidden([item.f.id], !hiddenPlanes().includes(item.f.id)).catch(fail)} /></Show>

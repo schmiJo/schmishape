@@ -1,5 +1,5 @@
 import { canCheck, startCheck } from './checks/ui';
-import { acceptDialog, activeDef, cancelDialog, startFeature } from './features/dialog';
+import { acceptDialog, activeDef, cancelDialog, leaveDialog, startFeature } from './features/dialog';
 import { checkInterference, exportAssembly, report, setReport } from './assembly/report';
 import { exportFlatDxf, exportStep, exportStl, importStep, loadExample, openFile, openWholeDocument, saveDocument, saveWholeDocument } from './files';
 import { desktop } from './desktop';
@@ -134,7 +134,7 @@ export async function beginSketch() {
   const on = await selectedPlane();
   if (on) return startSketch(on.plane, on.placement ?? null);
   if (opens()) return sayOpening();
-  await cancelDialog();
+  await leaveDialog();
   setMode('pick-plane');
 }
 
@@ -336,6 +336,8 @@ export function handleKey(e: KeyboardEvent) {
     if (ctrl && key === 'c' && s.copySelection()) return e.preventDefault();
     if (ctrl && key === 'v' && s.pasteClipboard()) return e.preventDefault();
     if (ctrl || e.altKey) return;
+    // Letters typed before the box for a new text is there are for it, not tools.
+    if (s.typeAhead(e.key)) return e.preventDefault();
     // A number goes to the size of what was just drawn, or of what's being drawn.
     if (/^[\d.(]$/.test(e.key) && s.beginSize(e.key)) return e.preventDefault();
     if (key === 'tab' && !e.shiftKey && s.sizing[0]() && !buttonHas(e.target)) {

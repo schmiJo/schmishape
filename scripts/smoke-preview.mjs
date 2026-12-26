@@ -31,7 +31,7 @@ const run = async (name, args = {}) => {
 const tab = async (name) => { await run('tab_open', { tab: name }); await settle(300); };
 const list = () => page.evaluate(() => Object.fromEntries(window.schmishape.variables.shared().map((v) => [v.name, v.now])));
 /** All that's kept, in memory and in the browser. */
-const kept = () => page.evaluate(() => { const s = window.schmishape; return JSON.stringify([s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)), s.variables.shared(), s.assembly.asm(), Object.entries(localStorage).sort()]); });
+const kept = () => page.evaluate(() => { const s = window.schmishape; return JSON.stringify([s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)), s.variables.shared(), s.assembly.asm(), Object.entries(localStorage).filter(([k]) => !k.endsWith('tab-pictures')).sort()]); });
 const camera = () => page.evaluate(() => { const c = window.schmishape.view.renderer.camera; return JSON.stringify([c.target, c.rot, c.halfH]); });
 const state = () => page.evaluate(() => {
   const p = window.schmishape.preview, plain = (v) => JSON.parse(JSON.stringify(v ?? null));

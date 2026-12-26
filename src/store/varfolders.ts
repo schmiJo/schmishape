@@ -55,6 +55,7 @@ export function moveOut(scope: Scope, key: string) {
 /** A new variable, in a folder if one's given, as one step to undo. */
 export async function addVariable(scope: Scope, name: string, value: Value, folder: string | null = null) {
   if (scope === 'shared' && sharedByName(name)) throw new Error(`${name} is shared already.`);
+  if (scope === 'own' && ownParameters().some((p) => p.name === name)) throw new Error(`There is a variable ${name} already. Change its value in the list.`);
   const add = () => (scope === 'own' ? commit('parameter_set', { name, value }) : changeShared({ set: { [name]: value } }));
   if (!folder) return void (await add());
   await asOneStep(async () => {

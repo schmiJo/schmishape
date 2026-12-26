@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { cancelDialog } from '../features/dialog';
+import { leaveDialog } from '../features/dialog';
 import { finishSketch, session } from '../sketch/controller';
 import { copyPlaces, dropPlaces, keepPlacesOf, readPlaces, restorePlaces, setPlacesScope } from '../sketch/dimension';
 import { dropEngine, useEngine } from '../engine/client';
@@ -171,12 +171,12 @@ async function switchTo(id: string, opened?: string, stepping = false) {
     setOpenFolder(t.parent);
     return true;
   }
-  // Leaving keeps a sketch and cancels a dialog, the same as Esc does.
+  // Leaving keeps a sketch, and a dialog something was typed or picked in.
   if (session()) {
     await finishSketch();
     if (session()) return false;
   }
-  await cancelDialog();
+  await leaveDialog();
   if (mode() === 'pick-plane') setMode('part');
   await serial(async () => {});
   for (const tell of leaving) tell(activeTabId());

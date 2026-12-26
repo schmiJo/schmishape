@@ -659,6 +659,14 @@ function MateDialog() {
   );
 }
 
+/** Enter in a dialog's box takes what's typed and then accepts the dialog, as it does in a feature's. */
+const fieldKeys = (e: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
+  e.stopPropagation();
+  if (e.key !== 'Enter' || !(mateDraft() || extraDraft())) return;
+  e.preventDefault();
+  e.currentTarget.blur();
+  whenTyped(mateDraft() ? acceptMate : acceptExtra);
+};
 const num = (s: string, fallback: number) => (Number.isFinite(Number(s)) && s.trim() !== '' ? Number(s) : fallback);
 
 export function NumberField(props: { label: string; value: number; unit?: string; testid: string; set: (v: number) => void }) {
@@ -666,7 +674,7 @@ export function NumberField(props: { label: string; value: number; unit?: string
     <label class="field">
       <span class="field-label">{props.label}</span>
       <span class="field-input">
-        <input data-testid={props.testid} value={String(props.value)} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => props.set(num(e.currentTarget.value, props.value))} />
+        <input data-testid={props.testid} value={String(props.value)} onKeyDown={fieldKeys} onChange={(e) => props.set(num(e.currentTarget.value, props.value))} />
         <Show when={props.unit}><span class="unit">{props.unit}</span></Show>
       </span>
     </label>
@@ -678,7 +686,7 @@ function TypedBox(props: { value: number | null; typed?: string; unit: string; t
   const shown = () => props.typed ?? (props.value === null ? '' : String(props.value));
   return (
     <span class="field-input" data-tip={props.typed && props.value !== null ? `${props.typed} = ${fmtNum(props.value)} ${props.unit}`.trim() : undefined}>
-      <input data-testid={props.testid} aria-label={props.label} placeholder={props.placeholder} spellcheck={false} value={shown()} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => { const box = e.currentTarget; void props.set(box.value).then(() => { box.value = shown(); }); }} />
+      <input data-testid={props.testid} aria-label={props.label} placeholder={props.placeholder} spellcheck={false} value={shown()} onKeyDown={fieldKeys} onChange={(e) => { const box = e.currentTarget; void props.set(box.value).then(() => { box.value = shown(); }); }} />
       <span class="unit">{props.unit}</span>
     </span>
   );
