@@ -66,6 +66,7 @@ class Kernel {
       if (n !== cores) { cores = n; share(); }
     }
     if (typeof m.build === 'string') {
+      if (this.build !== undefined) return;
       this.build = m.build;
       const why = await this.start();
       if (this.gone) return;
@@ -102,7 +103,6 @@ class Kernel {
     return new Promise((done) => {
       const file = memory();
       const child = (this.child = spawn(path, [], { stdio: ['pipe', 'pipe', 'pipe', 'pipe', file ?? 'ignore'], env: {}, cwd: '/' }));
-      child.file = file;
       this.threads = 0;
       const late = setTimeout(() => done(null), PATIENT);
       child.said = '';
@@ -113,7 +113,7 @@ class Kernel {
       child.stdout.on('data', reader((kind, n, bytes) => {
         if (this.child !== child) return;
         if (kind === FILED) {
-          for (let at = 0; at < bytes.length;) at += readSync(file, bytes, at, bytes.length - at, at);
+          for (let at = 0, n; at < bytes.length; at += n) if (!(n = readSync(file, bytes, at, bytes.length - at, at))) return void child.kill('SIGKILL');
           ftruncateSync(file);
           this.aside(TAKEN);
           kind = ANSWER;

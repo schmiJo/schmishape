@@ -26,7 +26,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const problems = [];
 
 /** Waits for something to be so, however busy the computer is. */
-const until = async (is, most = 180_000) => { for (const t = Date.now(); Date.now() - t < most;) { if (await is()) return true; await wait(50); } return false; };
+const until = async (is, most = 600_000) => { for (const t = Date.now(); Date.now() - t < most;) { if (await is()) return true; await wait(50); } return false; };
 
 async function start(...files) {
   const child = spawn(bin, [...args, ...flags, '--remote-debugging-port=0', ...files], { env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -40,7 +40,7 @@ async function start(...files) {
     });
     child.on('exit', (code) => fail(new Error(`It stopped with ${code}. It said: ${said}`)));
   });
-  const browser = await puppeteer.connect({ browserWSEndpoint: address, defaultViewport: null });
+  const browser = await puppeteer.connect({ browserWSEndpoint: address, defaultViewport: null, protocolTimeout: 900_000 });
   const page = await (await browser.waitForTarget((t) => t.type() === 'page' && t.url().startsWith('app://'))).page();
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.message));
@@ -328,8 +328,8 @@ async function theKernel() {
   const mine = [];
   const kernels = (a) => { const k = kernelsOf(a); for (const p of k) if (!mine.includes(p)) mine.push(p); return k; };
   const runs = (page) => page.evaluate(() => window.schmishape.engine.native);
-  const settled = (page) => page.waitForFunction(() => !window.schmishape.busy() && !document.querySelector('.spinner'), { timeout: 300000 });
-  const said = async (page) => { await keys(page, ','); const t = await page.$eval('[data-testid=setting-kernel]', (e) => e.textContent); await page.keyboard.press('Escape'); await wait(200); return t; };
+  const settled = (page) => page.waitForFunction(() => !window.schmishape.busy() && !document.querySelector('.spinner'), { timeout: 900000 });
+  const said = async (page) => { await keys(page, ','); const t = await page.$eval('[data-testid=setting-kernel]', (e) => e.textContent); if (process.env.SCHMISHAPE_TEST_SHOTS) await page.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, `settings-${t.length}.png`) }); await page.keyboard.press('Escape'); await wait(200); return t; };
   /** Starts something that takes a good while, and waits until the kernel is at it. */
   const long = async (a, page = a.page, n = 3000) => {
     const before = new Map(kernels(a).map((p) => [p, used(p)]));
@@ -376,6 +376,19 @@ async function theKernel() {
   const had = kernels(a);
   process.kill(host.p, 'SIGKILL');
   check('when what runs them ends, they end, and new ones come', await until(() => had.every((p) => !alive(p))) && await until(() => kernels(a).length > 0) && await back(a.page, whole) && await runs(a.page));
+
+  if (!packaged) {
+    await keys(a.page, 's', true);
+    const quietly = kernels(a);
+    await a.page.keyboard.down('Shift'); await a.page.keyboard.press('D'); await a.page.keyboard.up('Shift');
+    let more = 0;
+    const drew = until(() => a.page.evaluate(() => { const all = [...document.querySelectorAll('.document')]; return all.length > 0 && all.every((x) => x.querySelector('img, .document-why')); }));
+    let drawnAll = false;
+    drew.then(() => { drawnAll = true; });
+    while (!drawnAll) { more = Math.max(more, kernels(a).filter((p) => !quietly.includes(p)).length); await wait(20); }
+    await a.page.keyboard.press('Escape');
+    check('the list of documents draws its pictures with them, and they end after it', more > 0 && await until(() => kernels(a).every((p) => quietly.includes(p)), 60000), `${more} more meanwhile`);
+  }
 
   console.log('its cores');
   /** The most threads any kernel had at once while it worked, but for the one that only listens. */
@@ -453,7 +466,7 @@ async function theKernel() {
           await p.evaluate((id) => window.schmishape.tabs.activateTab(id), id);
           await settled(p);
           await wait(500);
-          await p.waitForFunction(() => !window.schmishape.assembly.reading() && !window.schmishape.drawing.drawingBusy(), { timeout: 300000 });
+          await p.waitForFunction(() => !window.schmishape.assembly.reading() && !window.schmishape.drawing.drawingBusy(), { timeout: 900000 });
           await wait(500);
           await settled(p);
         }

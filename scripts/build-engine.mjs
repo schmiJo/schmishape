@@ -52,6 +52,7 @@ if (rev) {
   writeFileSync(join(nativeDir, 'Cargo.toml'), readFileSync(join(root, 'engine/native/Cargo.toml'), 'utf8')
     .replaceAll('../../../core_shape/', `${copy}/`)
     .replace('path = "main.rs"', `path = "${join(root, 'engine/native/main.rs')}"`));
+  copyFileSync(join(root, 'engine/native/Cargo.lock'), join(nativeDir, 'Cargo.lock'));
   nativeManifest = join(nativeDir, 'Cargo.toml');
   console.log(`kernel ${rev} (${hash.slice(0, 7)}), not the checkout`);
 }
