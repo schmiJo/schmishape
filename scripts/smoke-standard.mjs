@@ -71,6 +71,7 @@ const opens = () => page.evaluate(() => window.__opens ?? 0);
 console.log('Into a hole by hand');
 await t.fit();
 await t.command('asm.standard');
+await page.waitForSelector('[data-testid=standard-place]', { timeout: 5000 }).catch(() => {});
 check('the picker is open, and asks for a hole', /Click a hole/.test(await text('standard-place') ?? ''), await text('standard-place') ?? '');
 check('nothing is kept while it’s being picked', !(await tabs()).some((x) => x.name === 'Standard parts'));
 await page.evaluate(() => window.schmishape.view.renderer.camera.animateTo({ target: [50, 30, 20], rot: window.schmishape.view.renderer.camera.viewRot('top'), halfH: 45 }, 0));

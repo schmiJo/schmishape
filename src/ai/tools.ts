@@ -25,7 +25,7 @@ import { session } from '../sketch/controller';
 import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, storage, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
-import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
+import { tabsSettled, activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { glProblem, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
 import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
 import { documentFile } from '../store/versions';
@@ -1038,7 +1038,7 @@ export async function runTool(name: string, args: any): Promise<Answer> {
   try {
     // The document is still there to save.
     if (stopped() !== null && name !== 'document_save') throw new Refused(`The app has stopped, and needs a reload: ask the person to press Reload in it. It said: ${stopped()}`);
-    if (!AT_ONCE.has(name)) await assemblyRead();
+    if (!AT_ONCE.has(name)) { await tabsSettled(); await assemblyRead(); }
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;

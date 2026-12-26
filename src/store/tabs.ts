@@ -215,6 +215,10 @@ function inTurn<T>(fn: () => Promise<T>): Promise<T> {
   queue = run.catch(() => {});
   return run;
 }
+/** Waits until no change of tabs is under way, the first one as the app starts among them. */
+export async function tabsSettled() {
+  for (let was; was !== queue;) { was = queue; await was; }
+}
 
 export function activateTab(id: string): Promise<boolean> {
   if (asked?.id === id) return asked.done;

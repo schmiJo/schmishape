@@ -339,6 +339,7 @@ console.log('Lofts');
   await unchanged('a loft with a start on a profile');
   await t.edit(3);
   await tick('align');
+  await page.waitForFunction((v) => Math.abs((window.schmishape.doc.solid?.volume ?? 0) - v) < 0.05, { timeout: 10000 }, straight).catch(() => {});
   s = await state();
   check('without it the corners are matched again', last(s).sections.join() === '1,2' && near(s.volume, straight, 1e-6), `${JSON.stringify(last(s).sections)} ${s.volume}`);
   await t.accept();
