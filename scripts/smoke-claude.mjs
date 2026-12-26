@@ -1,5 +1,6 @@
 // Claude Code's bridge: an MCP client models a part, an assembly and a drawing in the open app, over stdio, as Claude
 // Code does. No AI is involved. Usage: node scripts/smoke-claude.mjs [url] [screenshot dir]
+import { read3mf } from './read-3mf.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -229,6 +230,8 @@ await shot('claude-assembly');
 // Files
 const step = await a.call('export_file', { path: 'plate.step' });
 check('it can save a STEP file in its folder', step.ok && readFileSync(join(folder, 'plate.step'), 'utf8').startsWith('ISO-10303-21'), step.text);
+const together3mf = await a.call('export_file', { path: 'both.3mf' }), of3mf = together3mf.ok ? read3mf(readFileSync(join(folder, 'both.3mf'))).read : null;
+check('and a 3MF of the assembly, with each part where it is', of3mf?.unit === 'millimeter' && of3mf.items.length === (await a.call('assembly_show')).json.instances.length && of3mf.objects.every((o) => o.closed && o.volume > 0), `${together3mf.text} ${JSON.stringify(of3mf)}`);
 check('but not outside it', !(await a.call('export_file', { path: '../plate.step' })).ok && !existsSync(join(folder, '../plate.step')));
 symlinkSync(join(folder, 'elsewhere.txt'), join(folder, 'link.step'));
 check('nor through a link', !(await a.call('export_file', { path: 'link.step' })).ok && !existsSync(join(folder, 'elsewhere.txt')));
@@ -249,6 +252,8 @@ check('and save it as a PDF', pdf.ok && readFileSync(join(folder, 'plate.pdf')).
 
 // A flat pattern
 await a.call('tab_open', { tab: tabs.json.tabs[0].id });
+const print = await a.call('export_file', { path: 'plate.3mf' }), plate3mf = print.ok ? read3mf(readFileSync(join(folder, 'plate.3mf'))).read : null;
+check('it can save a Part Studio as a 3MF', plate3mf?.unit === 'millimeter' && plate3mf.objects.length > 0 && plate3mf.objects.every((o) => o.closed && o.volume > 0), `${print.text} ${JSON.stringify(plate3mf)}`);
 const noSheet = await a.call('export_file', { path: 'flat.dxf' });
 check('a DXF without sheet metal is refused', !noSheet.ok && /sheet metal/i.test(noSheet.text), noSheet.text);
 await a.call('tab_new', { kind: 'part-studio', name: 'Bracket' });
