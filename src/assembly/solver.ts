@@ -286,39 +286,99 @@ interface System {
   index: Map<string, number>;
   bodies: Map<string, SolverBody>;
   poses: Map<string, Pose>;
+  /** The parts each unknown moves, as those that are fastened together already move as one. */
+  members: string[][];
+  /** What those turn about, in each one's own coordinates. */
+  middle: Map<string, V3>;
+  /** The mates that fasten them, which nothing here can change any more. */
+  within: Set<string>;
   /** Unknowns are scaled: a move as it is, a turn by the part's size, each by its weight. */
   moveScale: number[];
   turnScale: number[];
+  /** For several parts in one, how it turns for each of its three unknowns, in the first part's coordinates. */
+  turnAxes: (V3[] | null)[];
   angular: number;
   relations: SolverRelation[];
   /** The turns relations go by, which count on past a full one. They follow the poses step by step. */
   turned: Map<string, number>;
 }
 
-function makeSystem(bodies: Map<string, SolverBody>, poses: Map<string, Pose>, vars: string[], light?: Set<string>, relations: SolverRelation[] = [], turned = new Map<string, number>()): System {
-  const index = new Map(vars.map((v, i) => [v, i]));
+/** Fastened mates met this well are taken as one body. Any other is still brought closer, as `polish` does. */
+const MET = 1e-10;
+
+/**
+ * Parts fastened together go in as one unknown, so an arm of 90 parts is as quick to solve as one of 7. It gives what
+ * solving them one by one would, as moving the lot costs what moving each of its parts does.
+ */
+function makeSystem(bodies: Map<string, SolverBody>, poses: Map<string, Pose>, ids: string[], light?: Set<string>, relations: SolverRelation[] = [], turned = new Map<string, number>(), mates: SolverMate[] = []): System {
   let angular = 1;
-  const moveScale: number[] = [], turnScale: number[] = [];
-  for (const id of vars) {
-    const b = bodies.get(id)!;
-    const size = Math.max(b.size ?? 1, 1e-3);
-    angular = Math.max(angular, size);
-    // Something light takes the movement, and everything else stays as still as it can.
-    const weight = light && light.size ? (light.has(id) ? 1 : 0.02) : 1;
-    moveScale.push(weight);
-    turnScale.push(weight / size);
+  for (const id of ids) angular = Math.max(angular, bodies.get(id)!.size ?? 1);
+  const up = new Map<string, string>(), within = new Set<string>();
+  const find = (id: string): string => { let x = id; while (up.has(x)) x = up.get(x)!; return x; };
+  for (const m of mates) {
+    if (m.type !== 'fastened') continue;
+    const A = worldFrame(poses.get(m.a)!, m.fa), B = worldFrame(poses.get(m.b)!, secondFrame(m));
+    if (Math.max(...sub(A.o, B.o).map(Math.abs), ...[...sub(A.z, B.z), ...sub(A.x, B.x)].map((v) => Math.abs(v) * angular)) > MET) continue;
+    within.add(m.id);
+    const a = find(m.a), b = find(m.b);
+    if (a !== b) up.set(a, b);
   }
-  return { vars, index, bodies, poses, moveScale, turnScale, angular, relations, turned: new Map(turned) };
+  const lots = new Map<string, string[]>(), still = new Set<string>();
+  if (within.size) for (const m of mates) for (const id of [m.a, m.b]) if (bodies.get(id)!.fixed) still.add(find(id));
+  for (const id of ids) { const key = find(id); if (!still.has(key)) lots.set(key, [...(lots.get(key) ?? []), id]); }
+
+  const members = [...lots.values()], middle = new Map<string, V3>(), index = new Map<string, number>();
+  const moveScale: number[] = [], turnScale: number[] = [], turnAxes: (V3[] | null)[] = [];
+  // Something light takes the movement, and everything else stays as still as it can.
+  const weightOf = (id: string) => (light && light.size ? (light.has(id) ? 1 : 0.02) : 1);
+  const sizeOf = (id: string) => Math.max(bodies.get(id)!.size ?? 1, 1e-3);
+  members.forEach((lot, i) => {
+    for (const id of lot) index.set(id, i);
+    if (lot.length === 1) {
+      middle.set(lot[0], bodies.get(lot[0])!.center ?? [0, 0, 0]);
+      moveScale.push(weightOf(lot[0]));
+      turnScale.push(weightOf(lot[0]) / sizeOf(lot[0]));
+      turnAxes.push(null);
+      return;
+    }
+    // Each part's move costs by its own center and its turn by its size, which adds up as mass and inertia do.
+    const each = lot.map((id) => ({ c: apply(poses.get(id)!, bodies.get(id)!.center ?? [0, 0, 0]), k: 1 / weightOf(id) ** 2, size: sizeOf(id) }));
+    const total = each.reduce((t, x) => t + x.k, 0), c = scale(each.reduce((t: V3, x) => add(t, scale(x.c, x.k)), [0, 0, 0]), 1 / total);
+    const cost = new Float64Array(9);
+    for (const x of each) {
+      const r = sub(x.c, c), rr = dot(r, r) + x.size ** 2;
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) cost[a * 3 + b] += x.k * ((a === b ? rr : 0) - r[a] * r[b]);
+    }
+    const { values, vectors } = symEig(cost, 3), back = inverse(poses.get(lot[0])!.q);
+    for (const id of lot) { const p = poses.get(id)!; middle.set(id, quatRotate(inverse(p.q), sub(c, p.p))); }
+    moveScale.push(1 / Math.sqrt(total));
+    turnScale.push(1);
+    turnAxes.push([0, 1, 2].map((k) => quatRotate(back, scale([vectors[k], vectors[3 + k], vectors[6 + k]], 1 / Math.sqrt(values[k])))));
+  });
+  return { vars: members.map((lot) => lot[0]), index, bodies, poses, members, middle, within, moveScale, turnScale, turnAxes, angular, relations, turned: new Map(turned) };
 }
 
-const centerOf = (sys: System, id: string): V3 => apply(sys.poses.get(id)!, sys.bodies.get(id)!.center ?? [0, 0, 0]);
+/** What a part turns about as it's solved: its own center, or that of all it's fastened to. */
+const centerOf = (sys: System, id: string): V3 => apply(sys.poses.get(id)!, sys.middle.get(id) ?? sys.bodies.get(id)!.center ?? [0, 0, 0]);
+
+/** The turn that an unknown's three numbers come to, in the world. */
+function turnFrom(sys: System, i: number, x: V3): V3 {
+  const axes = sys.turnAxes[i];
+  if (!axes) return scale(x, sys.turnScale[i]);
+  return quatRotate(sys.poses.get(sys.vars[i])!.q, add(add(scale(axes[0], x[0]), scale(axes[1], x[1])), scale(axes[2], x[2])));
+}
 
 function addCoef(row: Row, sys: System, id: string, move: V3 | null, turn: V3 | null) {
   const i = sys.index.get(id);
   if (i === undefined) return;
   const base = i * 6;
   if (move) for (let k = 0; k < 3; k++) if (move[k]) row.coef.set(base + k, (row.coef.get(base + k) ?? 0) + move[k] * sys.moveScale[i]);
-  if (turn) for (let k = 0; k < 3; k++) if (turn[k]) row.coef.set(base + 3 + k, (row.coef.get(base + 3 + k) ?? 0) + turn[k] * sys.turnScale[i]);
+  if (!turn) return;
+  const axes = sys.turnAxes[i];
+  if (axes) {
+    const own = quatRotate(inverse(sys.poses.get(sys.vars[i])!.q), turn);
+    for (let k = 0; k < 3; k++) row.coef.set(base + 3 + k, (row.coef.get(base + 3 + k) ?? 0) + dot(axes[k], own));
+  } else for (let k = 0; k < 3; k++) if (turn[k]) row.coef.set(base + 3 + k, (row.coef.get(base + 3 + k) ?? 0) + turn[k] * sys.turnScale[i]);
 }
 
 const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -435,7 +495,14 @@ function addJoint(row: Row, sys: System, m: SolverMate, key: keyof Limits, A: Wo
     addCoef(row, sys, m.b, null, scale(B.z, (-k * 180) / Math.PI));
     return;
   }
-  const u = scale(B.z, k), d = sub(A.o, B.o);
+  const d = sub(A.o, B.o);
+  if (m.type === 'pin-slot') {
+    const u = scale(A.x, k);
+    addCoef(row, sys, m.a, u, add(cross(sub(A.o, centerOf(sys, m.a)), u), cross(u, d)));
+    addCoef(row, sys, m.b, scale(u, -1), scale(cross(sub(B.o, centerOf(sys, m.b)), u), -1));
+    return;
+  }
+  const u = scale(B.z, k);
   addCoef(row, sys, m.a, u, cross(sub(A.o, centerOf(sys, m.a)), u));
   addCoef(row, sys, m.b, scale(u, -1), sub(cross(u, d), cross(sub(B.o, centerOf(sys, m.b)), u)));
 }
@@ -578,7 +645,7 @@ function sideways(z: V3): V3 {
   return scale(s, 1 / Math.hypot(s[0], s[1], s[2]));
 }
 
-const allRows = (sys: System, mates: SolverMate[]) => [...mates.flatMap((m) => mateRows(sys, m)), ...relationRows(sys, mates)];
+const allRows = (sys: System, mates: SolverMate[]) => [...mates.flatMap((m) => (sys.within.has(m.id) ? [] : mateRows(sys, m))), ...relationRows(sys, mates)];
 const worst = (rows: Row[]) => rows.reduce((w, r) => Math.max(w, Math.abs(r.value)), 0);
 
 /** The solution of `rows · x = rhs` with the smallest norm, the rank, and what's left free. */
@@ -632,17 +699,18 @@ function leastNorm(rows: { coef: Map<number, number> }[], rhs: number[], basis: 
 /** Moves the parts by a step, keeping turns small enough for the equations to stay close to true. */
 function applyStep(sys: System, step: Float64Array, factor = 1): Map<string, Pose> {
   const out = new Map(sys.poses);
-  sys.vars.forEach((id, i) => {
+  sys.vars.forEach((first, i) => {
     const b = i * 6;
-    const body = sys.bodies.get(id)!;
-    const move: V3 = [step[b] * sys.moveScale[i] * factor, step[b + 1] * sys.moveScale[i] * factor, step[b + 2] * sys.moveScale[i] * factor];
-    const turn: V3 = [step[b + 3] * sys.turnScale[i] * factor, step[b + 4] * sys.turnScale[i] * factor, step[b + 5] * sys.turnScale[i] * factor];
-    const pose = sys.poses.get(id)!;
-    const local = body.center ?? [0, 0, 0];
-    const center = add(apply(pose, local), move);
+    const move = scale([step[b], step[b + 1], step[b + 2]], sys.moveScale[i] * factor);
+    const turn = scale(turnFrom(sys, i, [step[b + 3], step[b + 4], step[b + 5]]), factor);
+    const from = centerOf(sys, first), to = add(from, move);
     const angle = Math.hypot(turn[0], turn[1], turn[2]);
-    const q = angle > 1e-14 ? quatNormalize(quatMul(quatAxis(scale(turn, 1 / angle), angle), pose.q)) : pose.q;
-    out.set(id, { p: sub(center, quatRotate(q, local)), q });
+    const by = angle > 1e-14 ? quatAxis(scale(turn, 1 / angle), angle) : null;
+    const lot = sys.members[i];
+    for (const id of lot) {
+      const pose = sys.poses.get(id)!, q = by ? quatNormalize(quatMul(by, pose.q)) : pose.q;
+      out.set(id, { p: lot.length === 1 ? sub(to, quatRotate(q, sys.middle.get(id)!)) : add(to, by ? quatRotate(by, sub(pose.p, from)) : sub(pose.p, from)), q });
+    }
   });
   return out;
 }
@@ -651,7 +719,7 @@ function largestTurn(sys: System, step: Float64Array) {
   let most = 0;
   sys.vars.forEach((_, i) => {
     const b = i * 6;
-    most = Math.max(most, Math.hypot(step[b + 3], step[b + 4], step[b + 5]) * sys.turnScale[i]);
+    most = Math.max(most, Math.hypot(...turnFrom(sys, i, [step[b + 3], step[b + 4], step[b + 5]])));
   });
   return most;
 }
@@ -666,8 +734,8 @@ function settle(sys: System, mates: SolverMate[], iterations = 80): boolean {
     if (dot(A.z, B.z) < -0.9999) {
       const id = sys.index.has(m.b) ? m.b : m.a;
       if (!sys.index.has(id)) continue;
-      const pose = sys.poses.get(id)!;
-      sys.poses.set(id, { p: pose.p, q: quatNormalize(quatMul(quatAxis(B.x, 0.05), pose.q)) });
+      const { p: o } = sys.poses.get(id)!, by = quatAxis(B.x, 0.05);
+      for (const x of sys.members[sys.index.get(id)!]) { const pose = sys.poses.get(x)!; sys.poses.set(x, { p: add(o, quatRotate(by, sub(pose.p, o))), q: quatNormalize(quatMul(by, pose.q)) }); }
     }
   }
   const n = sys.vars.length * 6;
@@ -839,6 +907,89 @@ export function unwound(bodyList: SolverBody[], mates: SolverMate[], relations: 
   return out;
 }
 
+/**
+ * Which of `others` can stay where they are while the joints in `moving` go somewhere, taken in the order they're given.
+ * One that can't is tied to them by the parts, as a second hinge on the same axis is, or the next one in a loop. It's
+ * told from how the parts can move where they are now.
+ */
+export function canStay(bodyList: SolverBody[], mates: SolverMate[], relations: SolverRelation[], moving: JointRef[], others: JointRef[]): JointRef[] {
+  const bodies = new Map(bodyList.map((b) => [b.id, b])), poses = new Map(bodyList.map((b) => [b.id, b.pose]));
+  const by = new Map(mates.map((m) => [m.id, m])), out = new Set(others);
+  for (const g of groupsOf(bodies, mates, relations)) {
+    const mine = (j: JointRef) => g.mates.includes(by.get(j.mate)!), goes = moving.filter(mine);
+    if (!goes.length) continue;
+    const turns = new Map(g.mates.map((m) => [m.id, m.turned ?? 0]));
+    const sys = makeSystem(bodies, poses, [...g.vars], undefined, g.relations, turns, g.mates);
+    const rows = allRows(sys, g.mates), { free } = leastNorm(rows, rows.map(() => 0), null, sys.vars.length * 6);
+    /** How fast a joint goes for each way the parts can move, for a turn counted as what it moves its parts by. */
+    const speeds = (j: JointRef): number[] => {
+      const m = by.get(j.mate)!, { a: A, b: B } = mateFrames(m, poses), row: Row = { value: 0, coef: new Map() };
+      addJoint(row, sys, m, j.key, A, B, j.key === 'turn' ? (sys.angular * Math.PI) / 180 : 1);
+      return free.map((f) => { let t = 0; for (const [i, v] of row.coef) t += v * f[i]; return t; });
+    };
+    /** What's left of one after taking out the ways to move that are spoken for, as a direction, or null for nothing. */
+    const beyond = (v: number[], taken: number[][]) => {
+      let x = v;
+      for (let twice = 0; twice < 2; twice++) for (const t of taken) { const k = x.reduce((s, c, i) => s + c * t[i], 0); x = x.map((c, i) => c - k * t[i]); }
+      const n = Math.hypot(...x);
+      return n > 1e-6 ? x.map((c) => c / n) : null;
+    };
+    const spanOf = (list: number[][], taken: number[][]) => { const span: number[][] = []; for (const v of list) { const x = beyond(v, [...taken, ...span]); if (x) span.push(x); } return span; };
+    const asked = spanOf(goes.map(speeds), []);
+    let kept: number[][] = [];
+    for (const j of others.filter(mine)) {
+      const x = beyond(speeds(j), kept);
+      // What doesn't move any more anyway stays.
+      if (!x) continue;
+      if (spanOf(asked, [...kept, x]).length < asked.length) out.delete(j);
+      else kept = [...kept, x];
+    }
+  }
+  return others.filter((j) => out.has(j));
+}
+
+/**
+ * The mates that may have to move when those in `moving` do: the ones in a loop of parts with them, and what relations
+ * couple to those. The joints of a chain are in no loop, so they never have to.
+ */
+export function loopedWith(bodyList: SolverBody[], mates: SolverMate[], relations: SolverRelation[], moving: Iterable<string>): Set<string> {
+  const up = new Map<string, string>(), find = (id: string): string => { let x = id; while (up.has(x)) x = up.get(x)!; return x; };
+  const join = (a: string, b: string) => { const x = find(a), y = find(b); if (x !== y) up.set(x, y); };
+  const fixed = bodyList.filter((b) => b.fixed);
+  for (const b of fixed) join(b.id, fixed[0].id);
+  for (const m of mates) if (m.type === 'fastened') join(m.a, m.b);
+  const edges = mates.filter((m) => m.type !== 'fastened' && find(m.a) !== find(m.b)).map((m) => ({ id: m.id, a: find(m.a), b: find(m.b) }));
+  const at = new Map<string, typeof edges>();
+  for (const e of edges) for (const x of [e.a, e.b]) at.set(x, [...(at.get(x) ?? []), e]);
+  // Tarjan's blocks: mates are in the same one if some loop goes through both.
+  const seen = new Map<string, number>(), low = new Map<string, number>(), stack: typeof edges = [], blocks: string[][] = [];
+  const walk = (x: string, by: string | null) => {
+    seen.set(x, seen.size);
+    low.set(x, seen.get(x)!);
+    for (const e of at.get(x) ?? []) {
+      if (e.id === by) continue;
+      const y = e.a === x ? e.b : e.a;
+      if (seen.has(y)) {
+        if (seen.get(y)! < seen.get(x)!) stack.push(e);
+        low.set(x, Math.min(low.get(x)!, seen.get(y)!));
+        continue;
+      }
+      stack.push(e);
+      walk(y, e.id);
+      low.set(x, Math.min(low.get(x)!, low.get(y)!));
+      if (low.get(y)! >= seen.get(x)!) blocks.push(stack.splice(stack.indexOf(e)).map((k) => k.id));
+    }
+  };
+  for (const x of at.keys()) if (!seen.has(x)) walk(x, null);
+  const out = new Set(moving);
+  for (let size = -1; size !== out.size;) {
+    size = out.size;
+    for (const b of blocks) if (b.some((id) => out.has(id))) b.forEach((id) => out.add(id));
+    for (const r of relations) if (out.has(r.first.mate) || out.has(r.second.mate)) { out.add(r.first.mate); out.add(r.second.mate); }
+  }
+  return out;
+}
+
 function reasonFor(m: SolverMate, bodies: Map<string, SolverBody>, others: SolverMate[]) {
   if (m.a === m.b) return 'Both of its connectors are on the same part.';
   if (bodies.get(m.a)?.fixed && bodies.get(m.b)?.fixed) return 'Both of its parts are fixed, so neither can move to meet it. Unfix one of them.';
@@ -863,9 +1014,9 @@ export function freedom(bodyList: SolverBody[], mates: SolverMate[], relations: 
   let dof = bodyList.filter((b) => !b.fixed).length * 6;
   for (const g of groupsOf(bodies, mates, relations)) {
     if (!g.vars.size) continue;
-    const sys = makeSystem(bodies, poses, [...g.vars], undefined, g.relations);
+    const sys = makeSystem(bodies, poses, [...g.vars], undefined, g.relations, undefined, g.mates);
     const rows = allRows(sys, g.mates);
-    dof -= leastNorm(rows, rows.map(() => 0), null, sys.vars.length * 6).rank;
+    dof -= (g.vars.size - sys.vars.length) * 6 + leastNorm(rows, rows.map(() => 0), null, sys.vars.length * 6).rank;
   }
   return dof;
 }
@@ -875,7 +1026,7 @@ export function freedom(bodyList: SolverBody[], mates: SolverMate[], relations: 
  * the earlier ones hold and each one that can't is named with why. Relations go after the mates they're between. `light`
  * parts are the ones to move first.
  */
-export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: { light?: string[]; relations?: SolverRelation[]; /** Leaves out how much can still move, which takes as long as the rest. */ quick?: boolean } = {}): SolveResult {
+export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: { light?: string[]; relations?: SolverRelation[]; /** Leaves out how much can still move, which takes as long as the rest. */ quick?: boolean; /** Gives up as soon as not everything holds at once, without finding out which it is. */ whole?: boolean } = {}): SolveResult {
   const bodies = new Map(bodyList.map((b) => [b.id, b]));
   const poses = new Map(bodyList.map((b) => [b.id, b.pose]));
   const failed: MateFailure[] = [];
@@ -898,7 +1049,7 @@ export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: {
   for (const g of groupsOf(bodies, usable, relations)) {
     const start = new Map(poses);
     const turns = new Map(g.mates.flatMap((m) => (turned.has(m.id) ? [[m.id, turned.get(m.id)!] as const] : [])));
-    const sys = makeSystem(bodies, start, [...g.vars], light, g.relations, turns);
+    const sys = makeSystem(bodies, start, [...g.vars], light, g.relations, turns, g.mates);
     if (settleWithin(sys, g.mates)) {
       for (const id of g.vars) poses.set(id, sys.poses.get(id)!);
       kept.push(...g.mates);
@@ -906,12 +1057,16 @@ export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: {
       keepTurns(sys);
       continue;
     }
+    if (options.whole) {
+      failed.push({ mate: g.mates[0].id, reason: '' });
+      break;
+    }
     // Not all together, so one by one.
     const good: SolverMate[] = [], together: SolverRelation[] = [];
     let current = new Map(poses), at = turns;
     const holds = (trial: SolverMate[], relations: SolverRelation[]) => {
       const vars = [...new Set(trial.flatMap((x) => [x.a, x.b]))].filter((id) => !bodies.get(id)?.fixed);
-      const t = makeSystem(bodies, new Map(current), vars, light, relations, at);
+      const t = makeSystem(bodies, new Map(current), vars, light, relations, at, trial);
       if (!settleWithin(t, trial)) return false;
       current = t.poses;
       at = t.turned;
@@ -945,7 +1100,7 @@ function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
   const rows: Row[] = [];
   const turns: Row[] = [];
   const pose = sys.poses.get(goal.body)!;
-  const c = centerOf(sys, goal.body);
+  const c = centerOf(sys, goal.body), own = sys.bodies.get(goal.body)!.center ?? [0, 0, 0], mine = apply(pose, own);
   for (let k = 0; k < 3; k++) {
     const t: Row = { value: 0, coef: new Map() };
     addCoef(t, sys, goal.body, null, AXES[k]);
@@ -960,10 +1115,10 @@ function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
       rows.push(row);
     });
   } else {
-    const want = apply(goal.pose, sys.bodies.get(goal.body)!.center ?? [0, 0, 0]);
+    const want = apply(goal.pose, own), r = sub(mine, c);
     AXES.forEach((e, k) => {
-      const row: Row = { value: want[k] - c[k], coef: new Map() };
-      addCoef(row, sys, goal.body, e, null);
+      const row: Row = { value: want[k] - mine[k], coef: new Map() };
+      addCoef(row, sys, goal.body, e, cross(r, e));
       rows.push(row);
     });
     const q = quatMul(goal.pose.q, [-pose.q[0], -pose.q[1], -pose.q[2], pose.q[3]]);
@@ -987,7 +1142,7 @@ function goalError(sys: System, goal: DragGoal) {
     return Math.hypot(at[0] - goal.target[0], at[1] - goal.target[1], at[2] - goal.target[2]);
   }
   const body = sys.bodies.get(goal.body)!;
-  const c = centerOf(sys, goal.body), want = apply(goal.pose, body.center ?? [0, 0, 0]);
+  const c = apply(pose, body.center ?? [0, 0, 0]), want = apply(goal.pose, body.center ?? [0, 0, 0]);
   const d = Math.abs(pose.q[0] * goal.pose.q[0] + pose.q[1] * goal.pose.q[1] + pose.q[2] * goal.pose.q[2] + pose.q[3] * goal.pose.q[3]);
   return Math.hypot(c[0] - want[0], c[1] - want[1], c[2] - want[2]) + 2 * Math.acos(Math.min(1, d)) * (body.size ?? 1);
 }
@@ -1006,8 +1161,8 @@ export function dragTo(bodyList: SolverBody[], mates: SolverMate[], goal: DragGo
   // What's geared up turns far for a small pull, and a step is only so big.
   if (group?.relations.length) iterations *= 5;
   const start = new Map(bodyList.map((b) => [b.id, b.pose]));
-  const sys = makeSystem(bodies, new Map(start), vars, undefined, group?.relations, group?.relations.length ? unwound(bodyList, active, group.relations, start) : undefined);
-  const n = vars.length * 6;
+  const sys = makeSystem(bodies, new Map(start), vars, undefined, group?.relations, group?.relations.length ? unwound(bodyList, active, group.relations, start) : undefined, active);
+  const n = sys.vars.length * 6;
   for (let it = 0; it < iterations; it++) {
     const rows = allRows(sys, active);
     const first = leastNorm(rows, rows.map((r) => -r.value), null, n);
