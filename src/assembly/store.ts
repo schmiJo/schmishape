@@ -4,7 +4,7 @@ import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
-import { betweenFrame, findSpot, shapeOf } from './connectors';
+import { betweenFrame, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
@@ -246,14 +246,14 @@ function liveMates(data: AssemblyData, failures: Map<string, string>): SolverMat
       failures.set(m.id, 'One of its parts is gone.');
       continue;
     }
-    const fa = findSpot(pa, m.ca), fb = findSpot(pb, m.cb);
-    if (!fa || !fb) {
-      const gone = !fa ? m.ca : m.cb;
-      failures.set(m.id, `The ${gone.kind} its ${!fa ? 'first' : 'second'} connector was on is gone from its part. Edit this mate to pick another.`);
+    const ca = refind(pa, m.ca), cb = refind(pb, m.cb);
+    if (!ca || !cb) {
+      const gone = !ca ? m.ca : m.cb;
+      failures.set(m.id, `The ${gone.kind} its ${!ca ? 'first' : 'second'} connector was on is gone from its part. Edit this mate to pick another.`);
       continue;
     }
-    m.ca = { ...m.ca, frame: fa };
-    m.cb = { ...m.cb, frame: fb };
+    m.ca = ca;
+    m.cb = cb;
     const wrong = wrongNumbers(m);
     if (wrong) {
       failures.set(m.id, wrong);

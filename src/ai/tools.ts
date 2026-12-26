@@ -1,4 +1,4 @@
-import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
+import { acrossOf, betweenFrame, connectorAt, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicatePlaces } from '../assembly/extras';
 import { checkTravel, jointWay, positionWay, travel, type Way } from '../assembly/travel';
@@ -107,14 +107,13 @@ function connectorFrom(c: any): PickedConnector {
   const near = c.near as V3 | undefined;
   const away = (s: Spot) => Math.hypot(s.frame.o[0] - near![0], s.frame.o[1] - near![1], s.frame.o[2] - near![2]);
   const spot = near ? spots.reduce((a, b) => (away(b) < away(a) ? b : a)) : spots[0];
-  const connector: ConnectorRef = { kind: spot.kind, ref: spot.ref, how: spot.how, frame: spot.frame };
-  return { instance: i.id, connector };
+  return { instance: i.id, connector: connectorAt(spot) };
 }
 
 /** A mate's end as mate_set takes it, so it can be given back. One the person put on an edge has that in place of a face. */
 function endOf(instance: string, c: ConnectorRef) {
   if (c.kind === 'between') {
-    const [face, across] = c.ref.split('|');
+    const [face, across] = acrossOf(c.ref);
     return { instance, face, across };
   }
   return { instance, [c.kind]: c.ref, near: r3(c.frame.o) };

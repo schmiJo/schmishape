@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { faceSpots } from '../assembly/connectors';
+import { adjacentFaces, connectorAt, faceSpots } from '../assembly/connectors';
 import { replicatePlaces } from '../assembly/extras';
 import type { AssemblyData, ConnectorRef, InstanceData, MateData } from '../assembly/model';
 import { knownStudio, type PartMesh } from '../assembly/parts';
@@ -66,7 +66,7 @@ export function placeWords(place: Place): string {
 
 const middleOf = (part: PartMesh, key: string): ConnectorRef => {
   const s = faceSpots(part, part.faces.findIndex((f) => f?.key === key))[0];
-  return { kind: 'face', ref: s.ref, how: s.how, frame: s.frame };
+  return connectorAt(s);
 };
 /** The next of a part's numbers that's free. */
 function nextNumber(data: AssemblyData, tab: string, body: string) {
@@ -227,8 +227,7 @@ export function placeFrom(hit: { kind: string; id: number } | null, toward: V3, 
   const { instance, part, local } = owner, back = conj(instance.pose.q);
   let face = local;
   if (hit!.kind === 'edge') {
-    const e = part.edges[local], names = (e?.select as { between?: string[] } | undefined)?.between ?? e?.name.split('|') ?? [];
-    const beside = part.faces.map((f, i) => ({ f, i })).filter(({ f }) => f && (names.includes(f.key) || names.includes(f.name)));
+    const e = part.edges[local], beside = (e ? adjacentFaces(part, e) : []).map((f) => ({ f, i: part.faces.indexOf(f) }));
     face = (beside.find(({ f }) => f.surface === 'cylinder' || f.surface === 'cone') ?? beside[0])?.i ?? -1;
     const plane = beside.find(({ f }) => f.surface === 'plane');
     if (face >= 0 && plane && e?.center) return outOf(instance, mouthOf(part, part.faces[face].key, plane.f.normal), part.faces[face].key);

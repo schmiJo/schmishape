@@ -9,6 +9,8 @@ export interface ConnectorRef {
   kind: 'face' | 'edge' | 'between';
   /** A face's key or an edge's name, or for `between` the two faces' keys as `a|b`. */
   ref: string;
+  /** For an edge, the kernel's own selection of it, which tells it from others with its name. Older ones have none. */
+  select?: unknown;
   /** Which of that entity's inference points. */
   how: string;
   /** Where it was last, in the part's own coordinates. */

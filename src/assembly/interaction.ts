@@ -2,7 +2,7 @@ import { setHoverText, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type V3 } from '../viewport/math';
 import type { MenuItem } from '../ui/ContextMenu';
-import { edgeSpots, faceSpots, type Spot } from './connectors';
+import { connectorAt, edgeSpots, faceSpots, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
@@ -249,7 +249,7 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
     const s = closest(x, y);
     if (!s) return;
-    pickConnector({ instance: spots.instance, connector: { kind: s.kind, ref: s.ref, how: s.how, frame: s.frame } });
+    pickConnector({ instance: spots.instance, connector: connectorAt(s) });
     invalidate();
     return;
   }
@@ -266,7 +266,7 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
     const s = closest(x, y);
     if (!s) return;
-    pickExtraConnector({ instance: spots.instance, connector: { kind: s.kind, ref: s.ref, how: s.how, frame: s.frame } });
+    pickExtraConnector({ instance: spots.instance, connector: connectorAt(s) });
     spots = null;
     nearest = null;
     invalidate();
