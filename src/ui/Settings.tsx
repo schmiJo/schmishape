@@ -2,6 +2,7 @@ import { For, onCleanup, Show, type JSX } from 'solid-js';
 import { bridgeState, setClaudeOpen, turnBridge } from '../ai/bridge';
 import { command } from '../commands';
 import { CORES, cores, setCores } from '../engine/cores';
+import { mayBeNative, notNative } from '../engine/place';
 import { displayMode, geometryHidden, setDefaultPlanesHidden, setDisplayMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, settingsOpen, snapsOn, toggleGeometry, toggleSnaps, type DisplayMode } from '../store/ui';
 import { Icon } from './icons';
 import { setTheme, theme, type Theme } from './theme';
@@ -86,10 +87,11 @@ function Sheet() {
             <label class="check"><input type="checkbox" data-testid="setting-snaps" checked={snapsOn()} onChange={() => toggleSnaps()} />Snap to points, angles and alignments</label>
           </Line>
           <Line label="Processor">
-            <select class="select" aria-label="Cores used at once" data-testid="setting-cores" data-tip="For work that can be shared out, such as the variant search" onChange={(e) => setCores(Number(e.currentTarget.value) || null)}>
+            <select class="select" aria-label="Cores used at once" data-testid="setting-cores" data-tip={mayBeNative && notNative() === null ? 'For the kernel, all windows together, and for how many variants are built at once' : 'For work that can be shared out, such as the variant search'} onChange={(e) => setCores(Number(e.currentTarget.value) || null)}>
               <option value="" selected={cores() === null}>Automatic</option>
               <For each={Array.from({ length: CORES }, (_, i) => i + 1)}>{(n) => <option value={n} selected={cores() === n}>{n === 1 ? '1 core' : n === CORES ? `All ${n} cores` : `Up to ${n} cores`}</option>}</For>
             </select>
+            <Show when={mayBeNative}><span class="setting-note" data-testid="setting-kernel">{notNative() === null ? 'Native kernel' : `Kernel in WebAssembly. The native one isn’t used: ${notNative()}`}</span></Show>
           </Line>
           <Line label="Claude Code">
             <label class="check"><input type="checkbox" data-testid="setting-claude" checked={bridgeState() !== 'off'} onChange={(e) => turnBridge(e.currentTarget.checked)} /><span>Let it work in this app<Show when={bridgeState() !== 'off'}><span class="setting-note">{bridgeState() === 'connected' ? ', connected' : ', waiting for it'}</span></Show></span></label>

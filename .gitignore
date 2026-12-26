@@ -7,3 +7,4 @@ engine/.kernel
 release
 desktop/build.json
 desktop/kernel-tools.json
+desktop/kernel

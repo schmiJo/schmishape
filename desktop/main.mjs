@@ -1,8 +1,8 @@
 // schmishape as an app of its own: windows on the built page in dist/, with files opened and saved by their paths.
 // The page gets only what preload.cjs hands it, and only files the person chose in a dialog or opened with the app.
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, session, shell } from 'electron';
-import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { app, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, nativeTheme, protocol, session, shell, utilityProcess } from 'electron';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { chmod, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
@@ -36,6 +36,45 @@ const OPENS = new Set(['.coreshape', '.schmishape']);
 
 // Packaged, it's beside the app, as Node outside can't read inside it.
 const bridge = newer ? join(newer, '../../current/bridge/scripts/claude-bridge.mjs') : app.isPackaged ? join(process.resourcesPath, 'bridge/scripts/claude-bridge.mjs') : join(root, 'scripts/claude-bridge.mjs');
+
+/**
+ * The native kernels there are, the package's own first: it's in a folder only the administrator can write. The one that
+ * came with an update is for when the kernel has changed since, and is only used if nobody but the person could have
+ * put it there, who can start any program anyway, and if it's whole.
+ */
+const PROGRAM = 'kernel/schmishape-kernel';
+function kernelPrograms() {
+  if (!app.isPackaged) return [process.env.SCHMISHAPE_KERNEL ?? join(root, 'desktop', PROGRAM)].filter((p) => existsSync(p));
+  const own = join(process.resourcesPath, PROGRAM), later = newer && join(newer, PROGRAM);
+  return [...(existsSync(own) ? [own] : []), ...(later && sound(later) ? [later] : [])];
+}
+function sound(path) {
+  try {
+    if (!lstatSync(path).isFile() || realpathSync(path) !== path) return false;
+    for (let at = path; ; at = dirname(at)) {
+      const s = lstatSync(at), sticky = s.isDirectory() && (s.mode & 0o1000);
+      if ((s.uid !== process.getuid() && s.uid !== 0) || ((s.mode & 0o022) && !sticky)) return false;
+      if (at === dirname(at)) break;
+    }
+    return createHash('sha256').update(readFileSync(path)).digest('hex') === JSON.parse(readFileSync(join(newer, 'build.json'), 'utf8')).kernel;
+  } catch {
+    return false;
+  }
+}
+
+/** The process that runs them (kernels.mjs), started when it's first needed, and again should it end, unless it keeps doing so. */
+let kernels = null, starts = 0;
+let programs = null;
+function kernelHost() {
+  if (kernels || starts >= 5) return kernels;
+  starts++;
+  const from = performance.now(), host = (kernels = utilityProcess.fork(join(import.meta.dirname, 'kernels.mjs'), [], { serviceName: 'schmishape kernels', stdio: 'ignore' }));
+  host.on('exit', () => {
+    if (kernels === host) kernels = null;
+    if (performance.now() - from > 60_000) starts = 0;
+  });
+  return host;
+}
 
 app.setName('schmishape');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }]);
@@ -206,6 +245,17 @@ ipcMain.handle('write', async (e, id, data) => {
   if (listed.has(id)) throw new Error('That file is only in the list of documents, and isn’t open.');
   await save(path, typeof data === 'string' ? data : Buffer.from(data));
   used(path);
+});
+// The page gets a line to a kernel, and has no say in which program that is.
+ipcMain.handle('kernel', (e, key) => {
+  const w = mine(e);
+  programs ??= kernelPrograms();
+  if (!programs.length) throw new Error('it isn’t in this package');
+  const host = kernelHost();
+  if (!host) throw new Error('it ended too often');
+  const { port1, port2 } = new MessageChannelMain();
+  host.postMessage({ programs, owner: w.n }, [port1]);
+  w.win.webContents.postMessage('kernel', String(key), [port2]);
 });
 ipcMain.handle('document', (e) => { const path = pathIn(mine(e)); return path ? hand(path) : null; });
 ipcMain.handle('new-window', (e) => { mine(e); createWindow(freeNumber()); });

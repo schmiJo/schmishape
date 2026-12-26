@@ -25,6 +25,13 @@ extern "C" {
     fn sx_progress(p: *const u8, n: usize);
 }
 
+/// The folder tools may use files in. A browser has none, so there it doesn't matter. The native kernel mustn't touch any
+/// either, and this isn't a folder on any computer, so every path is refused.
+#[cfg(target_arch = "wasm32")]
+const ROOT: &str = "/";
+#[cfg(not(target_arch = "wasm32"))]
+const ROOT: &str = "/dev/null/no files here";
+
 struct Engine {
     session: Session,
     out: Vec<u8>,
@@ -35,6 +42,7 @@ struct Engine {
     segments: Vec<f32>,
     segment_ids: Vec<u32>,
     info: String,
+    #[cfg(target_arch = "wasm32")]
     table: [u32; 14],
     meshes: HashMap<usize, Meshed>,
     draft_meshes: HashMap<usize, Meshed>,
@@ -50,7 +58,7 @@ struct Engine {
 impl Engine {
     fn new() -> Engine {
         Engine {
-            session: Session::new(PathBuf::from("/")),
+            session: Session::new(PathBuf::from(ROOT)),
             out: Vec::new(),
             positions: Vec::new(),
             normals: Vec::new(),
@@ -59,6 +67,7 @@ impl Engine {
             segments: Vec::new(),
             segment_ids: Vec::new(),
             info: String::new(),
+            #[cfg(target_arch = "wasm32")]
             table: [0; 14],
             meshes: HashMap::new(),
             draft_meshes: HashMap::new(),
@@ -548,21 +557,27 @@ pub extern "C" fn sx_env() -> *const u8 {
     })
 }
 
+/// Fills the buffers, and says in `info` how that went. `upto` below zero means the whole history.
+fn make_mesh(e: &mut Engine, upto: i32, draft: bool) {
+    let upto = (upto >= 0).then_some(upto as usize);
+    e.info = match e.fill_mesh(upto, draft) {
+        Ok(Filled::New(faces, edges, parts)) => format!("{{\"ok\":true,\"faces\":{faces},\"edges\":{edges},\"parts\":{parts}}}"),
+        // The page has this mesh already, so it isn't copied out and sent again.
+        Ok(Filled::Same) => "{\"ok\":true,\"same\":true}".to_string(),
+        Err(why) => Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str(why))]).to_text(),
+    };
+}
+
 /// Meshes the solid for display. `upto` below zero means the whole history. Returns seven
 /// `(pointer, length)` pairs: positions, normals, a face per vertex, triangle indices, edge segments,
 /// an edge per segment, and a JSON info string. Indices match `faces_list` and `edges_list`.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn sx_mesh(upto: i32, draft: i32) -> *const u32 {
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let e = &mut *e;
-        let upto = (upto >= 0).then_some(upto as usize);
-        e.info = match e.fill_mesh(upto, draft != 0) {
-            Ok(Filled::New(faces, edges, parts)) => format!("{{\"ok\":true,\"faces\":{faces},\"edges\":{edges},\"parts\":{parts}}}"),
-            // The page has this mesh already, so it isn't copied out and sent again.
-            Ok(Filled::Same) => "{\"ok\":true,\"same\":true}".to_string(),
-            Err(why) => Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str(why))]).to_text(),
-        };
+        make_mesh(e, upto, draft != 0);
         e.table = [
             e.positions.as_ptr() as u32,
             e.positions.len() as u32,
@@ -580,6 +595,25 @@ pub extern "C" fn sx_mesh(upto: i32, draft: i32) -> *const u32 {
             e.info.len() as u32,
         ];
         e.table.as_ptr()
+    })
+}
+
+/// The same for the native kernel, whose addresses don't fit that table: `then` gets the seven as bytes, in that order.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn with_mesh<R>(upto: i32, draft: bool, then: impl FnOnce([&[u8]; 7]) -> R) -> R {
+    // Numbers of four bytes each, which may be read as bytes.
+    fn bytes<T: Copy>(v: &[T]) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
+    }
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        make_mesh(&mut e, upto, draft);
+        let info = e.info.as_bytes();
+        // A mesh the page has is only said to be the same.
+        if info.starts_with(b"{\"ok\":true,\"same\"") {
+            return then([&[], &[], &[], &[], &[], &[], info]);
+        }
+        then([bytes(&e.positions), bytes(&e.normals), bytes(&e.faces), bytes(&e.indices), bytes(&e.segments), bytes(&e.segment_ids), info])
     })
 }
 

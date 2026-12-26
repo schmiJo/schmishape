@@ -21,7 +21,16 @@ window.addEventListener('message', (e: MessageEvent<Start>) => {
   // If any of these is still the browser's own, nothing may run here.
   const apart = window.localStorage === memory && window.sessionStorage === memory && window.indexedDB === undefined;
   if (apart) for (const [k, v] of Object.entries(entries)) memory.setItem(k, v);
-  (globalThis as any).schmishapeKernel = Promise.resolve(kernel);
+  if (kernel) (globalThis as any).schmishapeKernel = Promise.resolve(kernel);
+  // Only the page can ask the desktop app for kernels. One of these is as empty as any new one.
+  // Handed on within the frame it's the frame's own, and ends with it.
+  else (globalThis as any).schmishapeKernelPort = async () => {
+    const theirs: MessagePort = await (window.parent as any).schmishapeKernelPort(), own = new MessageChannel();
+    return new Promise<MessagePort>((done) => {
+      own.port2.onmessage = (e) => { done(e.ports[0]); own.port2.close(); };
+      own.port1.postMessage(null, [theirs]);
+    });
+  };
   const ready = apart ? import('./inside').then(async (x) => { await x.start(blobs); return x; }) : Promise.reject(new Error('This browser can’t keep a preview apart from the open document.'));
   ready.catch(() => {});
   port.onmessage = async ({ data: { id, tab } }: MessageEvent<Ask>) => {
