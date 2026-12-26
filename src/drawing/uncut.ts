@@ -1,4 +1,5 @@
 import { parseAssembly } from '../assembly/model';
+import { assemblyOf } from '../assembly/source';
 import { placedParts, type Placed } from '../assembly/placed';
 import { standardOf } from '../standard/parts';
 import { storage } from '../store/doc';
@@ -22,6 +23,6 @@ export const kernelWhole = (v: DrawingView | undefined, placed: Placed) => place
 
 /** An assembly's parts for the list to choose from: each once, with its instances, and whether it's a standard fastener. */
 export async function partsToCut(s: DrawingSource): Promise<{ name: string; ids: string[]; fastener: boolean }[]> {
-  const placed = await placedParts(parseAssembly(storage.get(`schmishape.assembly.${s.tab}`)));
+  const placed = await placedParts(assemblyOf(s.tab));
   return placed.parts.map((p, i) => ({ name: p.name, ids: [...new Set(placed.uses.filter((u) => u.part === i).map((u) => u.instance))], fastener: isFastener(p.tab) }));
 }

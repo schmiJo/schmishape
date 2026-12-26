@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js';
+import { assemblyOf } from '../assembly/source';
 import { parseAssembly } from '../assembly/model';
 import { isPart, knownStudio, loadStudio } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
@@ -197,11 +198,16 @@ export async function sourceName(s: DrawingSource) {
   return `${parts.parts.find((p) => isPart(p, s.body!))?.label ?? s.body} of ${t.name}`;
 }
 
-/** The kernel knows an instance by a number, and the app by a text with that number in it, such as i3. */
-const numbered = (id: unknown): unknown => (Array.isArray(id) ? id.map(numbered) : typeof id === 'string' && /^i\d+$/.test(id) ? Number(id.slice(1)) : id);
+/** The kernel knows an instance by a number, and the app by a text with that number in it, such as i3. One in a subassembly, such as i3/i1, is given a number of its own. */
+const pathNumbers = new Map<string, number>(), pathOf = new Map<number, string>(), PATHS = 1e6;
+function pathNumber(id: string) {
+  if (!pathNumbers.has(id)) { const n = PATHS + pathNumbers.size; pathNumbers.set(id, n); pathOf.set(n, id); }
+  return pathNumbers.get(id)!;
+}
+const numbered = (id: unknown): unknown => (Array.isArray(id) ? id.map(numbered) : typeof id === 'string' && /^i\d+(\/i\d+)*$/.test(id) ? (id.includes('/') ? pathNumber(id) : Number(id.slice(1))) : id);
 const withInstances = (x: any): any => (Array.isArray(x) ? x.map(withInstances) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'instance' ? numbered(v) : withInstances(v)])) : x);
 /** What the kernel says of an assembly's drawing, with the instances as the app calls them. */
-const appInstances = (s: string) => s.replace(/("instance": ?|\binstance )(\d+)/g, (_, a, n) => (a.startsWith('"') ? `${a}"i${n}"` : `${a}i${n}`));
+const appInstances = (s: string) => s.replace(/("instance": ?|\binstance )(\d+)/g, (_, a, n) => { const id = pathOf.get(Number(n)) ?? `i${n}`; return a.startsWith('"') ? `${a}"${id}"` : `${a}${id}`; });
 /** The last sheets laid out, by all that went into them, so that going back to one or undoing doesn't lay it out again. */
 const laidOut = new Map<string, DrawingResult & { ok: true }>();
 async function lay(d: DrawingData, drawing: object, more: object): Promise<DrawingResult> {
@@ -228,7 +234,7 @@ async function argsFor(d: DrawingData, drawing: object): Promise<object> {
     return { drawing, doc: await wholeText(text), ...(body ? { body: part ? part.kernel : body } : {}) };
   }
   if (t.kind === 'assembly') {
-    const a = parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
+    const a = assemblyOf(t.id);
     const placed = await placedParts(a);
     const parts = placed.uses.map((u) => ({ doc: placed.docs[placed.parts[u.part].doc], body: placed.parts[u.part].body, instance: numbered(u.instance), at: u.at }));
     if (!parts.length) throw new Error(`${t.name} has no parts shown to draw yet.`);
@@ -730,7 +736,7 @@ export async function exactPlaces(source: DrawingSource): Promise<{ at: V3; spot
       }
     }
   } else if (t?.kind === 'assembly') {
-    const placed = await placedParts(parseAssembly(storage.get(`schmishape.assembly.${t.id}`)));
+    const placed = await placedParts(assemblyOf(t.id));
     for (const { part, at: f } of placed.uses) {
       for (const e of placed.parts[part].mesh.edges) {
         for (const p of [e.start, e.end, e.center]) {

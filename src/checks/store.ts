@@ -4,6 +4,7 @@
  * checked at once after a change. Walls, gaps, collisions and travels wait until it's quiet, and stop when something changes.
  */
 import { createEffect, createMemo, createRoot, createSignal, on, untrack } from 'solid-js';
+import { assemblyOf, assemblyText } from '../assembly/source';
 import { parseAssembly } from '../assembly/model';
 import { simulating } from '../assembly/motion';
 import { knownStudio, loadStudio } from '../assembly/parts';
@@ -20,7 +21,7 @@ import { shared } from '../store/variables';
 import { findOut, findThings, limitsFor, NotNow, Stopped, Unsure, type Stand, type World } from './kinds';
 import { checksIn, KINDS_IN, type CheckData, type Verdict } from './model';
 
-const textOf = (t: Tab) => (t.kind === 'assembly' ? storage.get(`schmishape.assembly.${t.id}`) : t.kind === 'part-studio' ? tabDocumentText(t.id) : null) ?? '';
+const textOf = (t: Tab) => (t.kind === 'assembly' ? assemblyText(t.id) : t.kind === 'part-studio' ? tabDocumentText(t.id) : null) ?? '';
 
 /** What a tab's checks go by, but for the shared variables: its own text without the checks, in short, and those of its parts. */
 interface Read { text: string; checks: CheckData[]; state: string; uses: string[] }
@@ -89,7 +90,7 @@ export function checksFor(id: string): Shown[] {
     try { near = new Set([id, JSON.parse(storage.get(`schmishape.drawing.${id}`) ?? '').source.tab]); } catch { /* It says nothing of what it's of. */ }
   }
   for (const x of tabs().filter((y) => y.kind === 'assembly')) {
-    const uses = parseAssembly(storage.get(`schmishape.assembly.${x.id}`)).instances.map((i) => i.tab);
+    const uses = assemblyOf(x.id).instances.map((i) => i.tab);
     if (near.has(x.id)) for (const u of uses) near.add(u);
     else if (uses.includes(id)) near.add(x.id);
   }

@@ -1,4 +1,5 @@
 import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
+import { assemblyOf as keptAssembly, assemblyText } from '../assembly/source';
 import { loadStudio, readStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { suppose } from '../assembly/store';
 import { typedDoubt } from '../drawing/callout';
@@ -19,7 +20,7 @@ import { applied, assemblies as usingAssemblies, copiesIn, evaluate, limitNames,
 
 export const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
-const assemblyOf = (t: Tab) => parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
+const assemblyOf = (t: Tab) => keptAssembly(t.id);
 const drawingOf = (t: Tab) => parseDrawing(storage.get(`schmishape.drawing.${t.id}`));
 const ofKind = (kind: Tab['kind']) => tabs().filter((t) => t.kind === kind);
 
@@ -323,7 +324,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     const until = performance.now() + 20_000;
     let own: Engine | null = null;
     watch?.signal.addEventListener('abort', () => own?.dispose());
-    const after: World = { ...world(() => performance.now() > until || !!watch?.signal.aborted), text: (id) => texts.get(id)?.[1] ?? (tabById(id)?.kind === 'assembly' ? storage.get(`schmishape.assembly.${id}`) : tabDocumentText(id)) ?? '', studio: async (id) => now.get(id) ?? loadStudio(id, tabDocumentText(id)), shared: next, supposed: true, stands: new Map(), kernel: () => (own ??= new Engine()) };
+    const after: World = { ...world(() => performance.now() > until || !!watch?.signal.aborted), text: (id) => texts.get(id)?.[1] ?? (tabById(id)?.kind === 'assembly' ? assemblyText(id) : tabDocumentText(id)) ?? '', studio: async (id) => now.get(id) ?? loadStudio(id, tabDocumentText(id)), shared: next, supposed: true, stands: new Map(), kernel: () => (own ??= new Engine()) };
     const breaks: object[] = [], doubts: object[] = [], mends: string[] = [];
     try {
       for (const c of touched) {

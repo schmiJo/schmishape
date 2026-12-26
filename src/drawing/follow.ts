@@ -1,4 +1,5 @@
 import { parseAssembly } from '../assembly/model';
+import { assemblyOf } from '../assembly/source';
 import { isPart, knownStudio, loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
 import { storage, type HoleInfo } from '../store/doc';
@@ -157,7 +158,7 @@ export async function modelOf(source: DrawingSource): Promise<Model | null> {
     fillStudio(model, s, body);
     last = { of: s, body, model };
   } else if (t?.kind === 'assembly') {
-    const placed = await placedParts(parseAssembly(storage.get(`schmishape.assembly.${t.id}`)));
+    const placed = await placedParts(assemblyOf(t.id));
     model.pieces = placed.uses.map(({ part, instance, at: f }) => {
       const turn = (d: V3) => add(scale(f.x, d[0]), add(scale(f.y, d[1]), scale(f.z, d[2])));
       const back = (p: V3): V3 => { const d = sub(p, f.origin); return [dot(d, f.x), dot(d, f.y), dot(d, f.z)]; };

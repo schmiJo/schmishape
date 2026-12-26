@@ -1,4 +1,5 @@
 import { parseAssembly } from '../assembly/model';
+import { assemblyOf } from '../assembly/source';
 import { placedParts } from '../assembly/placed';
 import { rowsOf, type PartsRow } from '../assembly/rows';
 import { storage } from '../store/doc';
@@ -20,7 +21,7 @@ export interface Laying { width: number; height: number; views: PlacedView[]; te
 const isAssembly = (d: DrawingData) => tabById(d.source.tab)?.kind === 'assembly';
 /** The assembly's parts, numbered as in its list, which has the hidden ones too, and which of them are on show. */
 async function partsOf(d: DrawingData) {
-  const a = parseAssembly(storage.get(`schmishape.assembly.${d.source.tab}`)), placed = await placedParts(a, true);
+  const a = assemblyOf(d.source.tab), placed = await placedParts(a, true);
   const hidden = new Set(a.instances.filter((i) => i.hidden).map((i) => i.id));
   const all = placed.uses.map((u): Use => ({ id: u.id, item: u.part, mesh: placed.parts[u.part].mesh, at: u.at, wholeIn: d.drawing.views.filter((v) => leavesWhole(v, u, placed)).map((v) => v.id) }));
   return { placed, all, uses: all.filter((_, i) => !hidden.has(placed.uses[i].instance)) };

@@ -1,4 +1,7 @@
 import { acrossOf, betweenFrame, connectorAt, faceSpots, type Spot } from '../assembly/connectors';
+import { assemblyOf } from '../assembly/source';
+import { isInner, partsUnder, topOf } from '../assembly/sub';
+import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assembly/store';
 import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
@@ -158,9 +161,16 @@ const showPatterns = () => [
   ...(asm().replicates ?? []).map((r) => ({ id: r.id, name: r.name, type: 'replicate', instances: r.of, at: endOf(r.target, r.connector), copies: copies().filter((c) => c.from === r.id).length, ...(r.suppressed ? { suppressed: true } : {}) })),
 ];
 
+/** A subassembly by its id or name. */
+const findSub = (id: unknown) => (asm().subs ?? []).find((s) => !isInner(s.id) && (s.id === id || subName(s) === id));
+
+/** A mate, group, relation or pattern of a subassembly is changed where it's from. */
+const ownThing = (id: unknown) => { if (typeof id === 'string' && isInner(id)) throw new Refused(`${id} belongs to subassembly ${topOf(id)}. Open its assembly to change it.`); };
+
 function showAssembly() {
   const joints = jointValues();
   return {
+    ...(asm().subs?.length ? { subassemblies: asm().subs!.filter((s) => !isInner(s.id)).map((s) => ({ id: s.id, name: subName(s), assembly: tabs().find((t) => t.id === s.tab)?.name ?? null, ...(subFixed(s) ? { fixed: true } : {}), ...(s.locked ? { locked: true } : {}), ...(subProblem(s) ? { problem: subProblem(s) } : {}) })) } : {}),
     instances: asm().instances.map((i) => ({
       id: i.id,
       name: instanceName(i),
@@ -591,7 +601,7 @@ const showDrawing = async () => {
 };
 
 /** Every instance and copy in an assembly, by its id. */
-const instancesOf = async (tab: string) => (await placedParts(parseAssembly(storage.get(`schmishape.assembly.${tab}`)), true)).uses.map((u) => u.id);
+const instancesOf = async (tab: string) => (await placedParts(assemblyOf(tab), true)).uses.map((u) => u.id);
 
 async function editDrawing(a: any) {
   const known: (keyof KernelDrawing)[] = ['sheet', 'projection', 'language', 'scale', 'auto_dimensions', 'views', 'dimensions', 'title', 'parts_list', 'balloons'];
@@ -1010,7 +1020,15 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'instance_add': {
       needs('assembly');
       const t = findTab(a.tab);
-      if (t.kind !== 'part-studio') throw new Refused(`${t.name} is ${KINDS[t.kind]}. Parts come from a Part Studio.`);
+      if (t.kind === 'assembly') {
+        if (a.part !== undefined) throw new Refused('An assembly goes in whole, as a subassembly. Leave out part.');
+        return assemblyChange(async () => {
+          const why = await insertAssembly(t.id);
+          if (why) throw new Refused(why);
+          return { subassembly: topOf(selectedInstances()[0]), added: selectedInstances() };
+        });
+      }
+      if (t.kind !== 'part-studio') throw new Refused(`${t.name} is ${KINDS[t.kind]}. Parts come from a Part Studio, and subassemblies from an assembly.`);
       const studio = await loadStudio(t.id, tabDocumentText(t.id));
       if (!studio.parts.length) throw new Refused(studio.error ? `${t.name} couldn't be read. ${studio.error}` : `${t.name} has no parts yet.`);
       const part = a.part === undefined ? null : studio.parts.find((p) => p.body === a.part || p.kernel === a.part || p.label.toLowerCase() === String(a.part).toLowerCase());
@@ -1023,8 +1041,15 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'instance_edit': {
       needs('assembly');
+      const { name, fixed, hidden, position, locked } = a, whole = findSub(a.instance);
+      if (whole) {
+        if ([position, a.size, a.length].some((x) => x !== undefined)) throw new Refused('A subassembly is placed by a mate on one of its parts, and its parts have their sizes in its own assembly.');
+        if (locked !== undefined && subProblem(whole)) throw new Refused(subProblem(whole)!);
+        return assemblyChange(() => editSub(whole.id, { name, fixed, hidden, locked }));
+      }
+      if (locked !== undefined) throw new Refused('Only a subassembly can be locked.');
       const i = findInstance(a.instance);
-      const { name, fixed, hidden, position } = a;
+      if (isInner(i.id) && [name, a.size, a.length].some((x) => x !== undefined)) throw new Refused(`${instanceName(i)} belongs to a subassembly. Open its assembly to change its name or size.`);
       if (a.size !== undefined || a.length !== undefined || a.all_of_this_size !== undefined) {
         if (a.size === undefined && a.length === undefined) throw new Refused('Give the size or length it should have.');
         if ([name, fixed, hidden, position].some((x) => x !== undefined)) throw new Refused('Change its size in a call of its own, without the rest.');
@@ -1037,16 +1062,21 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (position && !(Array.isArray(position) && position.length === 3 && position.every(Number.isFinite))) throw new Refused('A position is [x, y, z] in mm.');
       return assemblyChange(() => editInstance(i.id, { name, fixed, hidden, position }));
     }
-    case 'instance_delete': needs('assembly'); return assemblyChange(() => deleteInstances([findInstance(a.instance).id]));
+    case 'instance_delete': needs('assembly'); {
+      const whole = findSub(a.instance), i = whole ? null : findInstance(a.instance);
+      if (i && isInner(i.id)) throw new Refused(`${instanceName(i)} belongs to subassembly ${topOf(i.id)}. Delete that, or open its assembly to take the part out there.`);
+      return assemblyChange(() => deleteInstances(whole ? partsUnder(asm(), whole.id).map((x) => x.id) : [i!.id]));
+    }
     case 'connectors_list': {
       needs('assembly');
       if (a.face !== undefined) return say(spotsOn(a.instance, a.face).spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how, ...(s.circles ? { circle_radii: s.circles.map((x) => r3([x])[0]) } : {}) })));
       return say(facesOf(a.instance).part.faces.filter(Boolean).map((f) => ({ face: f.key, surface: f.surface, center: r3(f.center), normal: r3(f.normal), ...(f.radius ? { radius: r3([f.radius])[0] } : {}) })));
     }
-    case 'mate_set': needs('assembly'); return assemblyChange(() => setMate(a));
-    case 'relation_set': needs('assembly'); return assemblyChange(() => coupleMates(a));
+    case 'mate_set': needs('assembly'); ownThing(a.id); return assemblyChange(() => setMate(a));
+    case 'relation_set': needs('assembly'); ownThing(a.id); return assemblyChange(() => coupleMates(a));
     case 'mate_delete': {
       needs('assembly');
+      ownThing(a.id);
       if (![...asm().mates, ...(asm().groups ?? []), ...(asm().relations ?? [])].some((m) => m.id === a.id)) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
       return assemblyChange(() => deleteMate(a.id));
     }
@@ -1072,12 +1102,13 @@ async function runApp(name: string, a: any): Promise<Answer> {
       needs('assembly');
       return assemblyChange(() => deleteExtra('position', findPosition(a.name).id));
     }
-    case 'pattern_set': needs('assembly'); return assemblyChange(() => addPattern(a));
+    case 'pattern_set': needs('assembly'); ownThing(a.id); return assemblyChange(() => addPattern(a));
     case 'standard_parts_list': return say(listStandard(a.kind === undefined ? undefined : standardKind(a.kind)));
     case 'standard_part_add': needs('assembly'); return assemblyChange(() => addStandard(a));
-    case 'replicate_set': needs('assembly'); return assemblyChange(() => addReplicate(a));
+    case 'replicate_set': needs('assembly'); ownThing(a.id); return assemblyChange(() => addReplicate(a));
     case 'pattern_delete': {
       needs('assembly');
+      ownThing(a.id);
       const kind = asm().patterns?.some((p) => p.id === a.id || p.name === a.id) ? 'pattern' : 'replicate';
       const x = (kind === 'pattern' ? asm().patterns : asm().replicates)?.find((p) => p.id === a.id || p.name === a.id);
       if (!x) throw new Refused(`There's no pattern or replicate ${a.id}. assembly_show lists them.`);

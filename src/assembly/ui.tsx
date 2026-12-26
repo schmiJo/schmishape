@@ -6,14 +6,17 @@ import { Icon } from '../ui/icons';
 import './assembly.css';
 import { MATE_TYPES, type GroupData, type MateData, type PositionData, type RelationData } from './model';
 import { RELATION_ENDS, RELATION_NAMES, RELATION_TYPES, relationRests, relationWords } from './relations';
+import { isInner, isUnder, topOf } from './sub';
+import { sourceOf } from './source';
 import {
+  editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
   acceptMate, asm, asmFreedom, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft,
 } from './store';
-import { activeTab } from '../store/tabs';
+import { activateTab, activeTab, tabById } from '../store/tabs';
 import { refind } from './connectors';
 import { replicateFrom } from './extras';
 import { StandardDialog } from '../standard/Dialog';
@@ -65,6 +68,85 @@ function RenameInput(props: { value: string; label: string; commit: (name: strin
   );
 }
 
+/** Which subassemblies have their parts listed. */
+const [unfolded, setUnfolded] = createSignal<ReadonlySet<string>>(new Set());
+const foldSub = (id: string) => setUnfolded((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
+
+/** A subassembly in the list, with its parts under it once it's unfolded. */
+function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
+  const sub = () => subById(props.id);
+  const parts = () => asm().instances.filter((i) => isUnder(i.id, props.id));
+  const hidden = () => parts().every((i) => i.hidden);
+  const problem = () => {
+    const s = sub(), failed = [...asm().mates, ...(asm().groups ?? []), ...(asm().relations ?? [])].find((m) => isUnder(m.id, props.id) && mateFailures().has(m.id));
+    const part = parts().map(instanceProblem).find(Boolean);
+    return !s ? null : subProblem(s) ?? (failed ? `${failed.name}: ${mateFailures().get(failed.id)}` : part ?? null);
+  };
+  const open = () => unfolded().has(props.id);
+  const menu = (x: number, y: number) => {
+    const s = sub();
+    if (!s) return;
+    selectSub(s.id);
+    props.openMenu({
+      x,
+      y,
+      items: [
+        { label: `Open ${tabById(s.tab)?.name ?? 'its assembly'}`, disabled: !tabById(s.tab), run: () => void activateTab(s.tab) },
+        null,
+        { label: hidden() ? 'Show' : 'Hide', run: () => editSub(s.id, { hidden: !hidden() }) },
+        { label: subFixed(s) ? 'Unfix' : 'Fix', run: () => editSub(s.id, { fixed: !subFixed(s) }) },
+        { label: s.locked ? 'Let its parts move' : 'Keep its parts still', disabled: !sourceOf(s.tab), run: () => editSub(s.id, { locked: !s.locked }) },
+        { label: 'Rename', run: () => setRenamingInstance(s.id) },
+        null,
+        { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(parts().map((i) => i.id)) },
+      ],
+    });
+  };
+  return (
+    <Show when={sub()}>
+      {(s) => (
+        <>
+          <div
+            class="asm-row"
+            classList={{ selected: selectedSub()?.id === s().id, off: hidden(), failed: !!problem() }}
+            data-sub={s().id}
+            tabIndex={0}
+            data-tip={problem() ?? undefined}
+            onClick={() => selectSub(s().id)}
+            onDblClick={() => { if (tabById(s().tab)) void activateTab(s().tab); }}
+            onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' ? !open() : e.key === 'ArrowLeft' && open()) foldSub(s().id);
+              if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+                e.preventDefault();
+                const b = e.currentTarget.getBoundingClientRect();
+                menu(b.left + 24, b.bottom);
+              }
+            }}
+          >
+            <button class="sub-fold" classList={{ open: open() }} aria-expanded={open()} aria-label={`${open() ? 'Fold' : 'Unfold'} ${subName(s())}`} onClick={(e) => { e.stopPropagation(); foldSub(s().id); }} onDblClick={(e) => e.stopPropagation()}><Icon name="caret" size={12} /></button>
+            <Icon name="assembly" />
+            <Show when={renamingInstance() === s().id} fallback={<span class="feature-name" data-tip={subName(s())}>{subName(s())}</span>}>
+              <RenameInput value={subName(s())} label="Subassembly name" commit={(name) => editSub(s().id, { name })} done={() => setRenamingInstance(null)} />
+            </Show>
+            <Show when={s().locked}><span class="asm-fixed" aria-label="Its parts stay still" data-tip="Its parts stay as they are there"><Icon name="group" /></span></Show>
+            <Show when={subFixed(s())}><span class="asm-fixed" aria-label="Fixed" data-tip="Fixed in place"><Icon name="fix" /></span></Show>
+            <Show when={problem()}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
+            <button class="row-eye" classList={{ off: hidden() }} aria-label={`${hidden() ? 'Show' : 'Hide'} ${subName(s())}`} aria-pressed={hidden()} data-tip={hidden() ? 'Show' : 'Hide'} onClick={(e) => { e.stopPropagation(); editSub(s().id, { hidden: !hidden() }); }}>
+              <Icon name={hidden() ? 'eye-off' : 'eye'} />
+            </button>
+          </div>
+          <Show when={open()}><div class="sub-parts"><For each={parts().map((i) => i.id)}>{(id) => <InstanceRow id={id} openMenu={props.openMenu} />}</For></div></Show>
+        </>
+      )}
+    </Show>
+  );
+}
+
+/** The list's rows: an instance of the assembly's own, or a subassembly where its first part is. */
+const listRows = () => [...new Set(asm().instances.map((i) => topOf(i.id) ?? i.id))];
+const own = <T extends { id: string }>(list: T[] | undefined) => (list ?? []).filter((x) => !isInner(x.id));
+
 function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
   const inst = () => instanceById(props.id);
   const problem = () => { const i = inst(); return i ? instanceProblem(i) : null; };
@@ -79,11 +161,11 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
       items: [
         { label: i.hidden ? 'Show' : 'Hide', run: () => setHidden(i.id, !i.hidden) },
         { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
-        { label: 'Rename', run: () => setRenamingInstance(i.id) },
-        ...(standardOf(i.tab) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
+        ...(isInner(i.id) ? [] : [{ label: 'Rename', run: () => setRenamingInstance(i.id) }]),
+        ...(standardOf(i.tab) && !isInner(i.id) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
         ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
         null,
-        { label: several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
+        { label: several.some(isInner) ? 'Delete with its subassembly' : several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
       ],
     });
   };
@@ -114,12 +196,12 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
             when={renamingInstance() === i().id}
             fallback={
               <>
-                <span class="feature-name" data-tip={instanceName(i())}>{/^(.*) <\d+>$/.exec(instanceName(i()))?.[1] ?? instanceName(i())}</span>
-                <Show when={/<\d+>$/.exec(instanceName(i()))}>{(n) => <span class="asm-number">{n()[0]}</span>}</Show>
+                <span class="feature-name" data-tip={instanceName(i())}>{/^(.*) <\d+>$/.exec(ownName(i()))?.[1] ?? ownName(i())}</span>
+                <Show when={/<\d+>$/.exec(ownName(i()))}>{(n) => <span class="asm-number">{n()[0]}</span>}</Show>
               </>
             }
           >
-            <RenameInput value={instanceName(i())} label="Instance name" commit={(name) => renameInstance(i().id, name)} done={() => setRenamingInstance(null)} />
+            <RenameInput value={ownName(i())} label="Instance name" commit={(name) => renameInstance(i().id, name)} done={() => setRenamingInstance(null)} />
           </Show>
           <Show when={i().fixed}><span class="asm-fixed" aria-label="Fixed" data-tip="Fixed in place"><Icon name="fix" /></span></Show>
           <Show when={problem()}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
@@ -330,18 +412,18 @@ export function AssemblyPanels() {
   return (
     <>
       <section class="panel features" aria-label="Instances">
-        <h2>Instances ({asm().instances.length})</h2>
+        <h2>Instances ({listRows().length})</h2>
         <div class="asm-list" data-testid="instances">
-          <For each={asm().instances}>{(i) => <InstanceRow id={i.id} openMenu={setMenu} />}</For>
+          <For each={listRows()}>{(id) => (subById(id) ? <SubRow id={id} openMenu={setMenu} /> : <InstanceRow id={id} openMenu={setMenu} />)}</For>
         </div>
       </section>
       <section class="panel parts" aria-label="Mates">
-        <h2>Mates ({asm().mates.length})</h2>
+        <h2>Mates ({own(asm().mates).length})</h2>
         <div class="asm-mates" data-testid="mates">
-          <For each={asm().mates}>{(m) => <MateRow mate={m} openMenu={setMenu} />}</For>
-          <For each={asm().relations ?? []}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
-          <For each={asm().groups ?? []}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
-          <For each={asm().patterns ?? []}>
+          <For each={own(asm().mates)}>{(m) => <MateRow mate={m} openMenu={setMenu} />}</For>
+          <For each={own(asm().relations)}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
+          <For each={own(asm().groups)}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
+          <For each={own(asm().patterns)}>
             {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} problem={patternProblem(p) ?? (typeof p.axis === 'string' ? null : placeGone(p.axis.instance, p.axis.connector, 'It keeps the direction it had.'))} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
           </For>
           <For each={asm().replicates ?? []}>
@@ -405,8 +487,8 @@ function InsertDialog() {
               <For each={rows()}>
                 {(row) => (
                   <div class="insert-group" data-studio={row.tab}>
-                    <button class="insert-row studio" disabled={!row.parts.length} data-tip={row.parts.length ? 'Insert all of its parts' : undefined} onClick={() => void insertParts(row.tab, null)}>
-                      <Icon name="part-studio" />
+                    <button class="insert-row studio" disabled={row.assembly ? !!row.error : !row.parts.length} data-tip={row.assembly ? 'Insert it as a subassembly' : row.parts.length ? 'Insert all of its parts' : undefined} onClick={() => void (row.assembly ? insertAssembly(row.tab) : insertParts(row.tab, null))}>
+                      <Icon name={row.assembly ? 'assembly' : 'part-studio'} />
                       <span class="feature-name">{row.name}</span>
                     </button>
                     <For each={row.parts}>
@@ -417,8 +499,8 @@ function InsertDialog() {
                         </button>
                       )}
                     </For>
-                    <Show when={row.error}><p class="dialog-error" role="alert">{row.error}</p></Show>
-                    <Show when={!row.parts.length && !row.error}><p class="field-hint">No parts yet</p></Show>
+                    <Show when={row.error}><p class={row.assembly ? 'field-hint' : 'dialog-error'} role={row.assembly ? undefined : 'alert'}>{row.error}</p></Show>
+                    <Show when={!row.assembly && !row.parts.length && !row.error}><p class="field-hint">No parts yet</p></Show>
                   </div>
                 )}
               </For>

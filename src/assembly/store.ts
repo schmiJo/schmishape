@@ -5,7 +5,7 @@ import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, eachLimit, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, refind, shapeOf } from './connectors';
-import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
+import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData, type SubData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces, replicateSpot } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
 import { loopTies, mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
@@ -15,6 +15,8 @@ import { dragTo, freedom, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateT
 import { isTrial, standardOf } from '../standard/parts';
 import { shortName } from '../standard/tables';
 import type { StandardItem } from '../standard/store';
+import { sourceOf, tabName, wouldLoop } from './source';
+import { anchors, bringUp, isInner, isUnder, partsUnder, topOf } from './sub';
 import { canRelate, coupledValues, RELATION_NAMES, relationNumbers, relationProblem, relationRatio, relationRests, toSolverRelation, type RelationType } from './relations';
 
 const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
@@ -28,7 +30,7 @@ export const [renamingMate, setRenamingMate] = createSignal<string | null>(null)
 export const [asmFreedom, setAsmFreedom] = createSignal(0);
 export const [mateFailures, setMateFailures] = createSignal<Map<string, string>>(new Map());
 export const [insertOpen, setInsertOpen] = createSignal(false);
-export interface InsertRow { tab: string; name: string; parts: { body: string; label: string }[]; error?: string }
+export interface InsertRow { tab: string; name: string; /** An assembly, which goes in whole. */ assembly?: boolean; parts: { body: string; label: string }[]; error?: string }
 export const [insertRows, setInsertRows] = createSignal<InsertRow[] | null>(null);
 export const [asmCanUndo, setAsmCanUndo] = createSignal(false);
 export const [asmCanRedo, setAsmCanRedo] = createSignal(false);
@@ -76,11 +78,27 @@ const stack = () => {
 export const instanceById = (id: string) => asm().instances.find((i) => i.id === id);
 /** Other parts than the Part Studios have now, while `suppose` works out where they'd go. */
 let supposed: ((i: InstanceData) => PartMesh | undefined) | null = null;
+let supposedSubs: SubData[] | undefined;
 export const partOf = (i: InstanceData): PartMesh | undefined => (supposed ? supposed(i) : tabById(i.tab) || isTrial(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
 const studioCount = () => tabs().filter((t) => t.kind === 'part-studio' && !standardOf(t.id)).length;
 
-/** As in Onshape's list: "Part 1 <1>". With several Part Studios it says which one, since each has its own Part 1. */
+export const subById = (id: string | null) => asm().subs?.find((s) => s.id === id);
+export const subName = (s: SubData) => s.name ?? `${tabById(s.tab)?.name ?? 'Assembly'} <${s.number}>`;
+/** Why a subassembly doesn't follow what it's of, if it can't. */
+export const subProblem = (s: SubData) => (tabById(s.tab) ? null : 'Its assembly was deleted, so it stays as it was.');
+/** What a subassembly's part or mate can't have done to it here, as it's the other assembly's. */
+function notHere(id: string): boolean {
+  const s = subById(topOf(id));
+  if (s) toast(`That belongs to ${tabById(s.tab)?.name ?? 'its subassembly'}. Open that assembly to change it.`);
+  return !!s;
+}
+/** An instance as it's known here: one in a subassembly by that as well. */
 export function instanceName(i: InstanceData) {
+  const top = topOf(i.id), s = top && (supposed ? supposedSubs : asm().subs)?.find((x) => x.id === top);
+  return s ? `${subName(s)}: ${ownName(i)}` : ownName(i);
+}
+/** As in Onshape's list: "Part 1 <1>". With several Part Studios it says which one, since each has its own Part 1. */
+export function ownName(i: InstanceData) {
   if (i.name) return i.name;
   const label = partOf(i)?.label ?? 'Part', standard = standardOf(i.tab);
   // Its size has to be in sight where there's little room, and the parts list has its whole name.
@@ -400,6 +418,7 @@ export async function suppose(data: AssemblyData, parts: (i: InstanceData) => Pa
   await freshen([data], variables, why);
   const kept = [...shapes], told = untold;
   supposed = parts;
+  supposedSubs = data.subs;
   untold = why;
   try {
     return { ...settle(data), patterns: new Map((data.patterns ?? []).flatMap((p) => { const wrong = p.suppressed ? null : patternProblem(p); return wrong ? [[p.id, wrong] as const] : []; })), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
@@ -563,7 +582,7 @@ export function change(edit: (data: AssemblyData) => void, light?: string[]) {
 export const changeChecks = (list: AssemblyData['checks']) => change((data) => { if (list?.length) data.checks = list; else delete data.checks; });
 
 function showSaved(text: string) {
-  const data = parseAssembly(text);
+  const data = bringUp(parseAssembly(text), sourceOf, tabName);
   resolve(data);
   publish(data);
   const ids = new Set(data.instances.map((i) => i.id));
@@ -590,7 +609,7 @@ async function takeStep(from: UndoStep[], to: UndoStep[]) {
       } finally {
         goingTo = null;
       }
-      const data = parseAssembly(step.text);
+      const data = bringUp(parseAssembly(step.text), sourceOf, tabName);
       await loadAll(data, false);
       await freshenAll(data, tab);
       step.text = JSON.stringify(data);
@@ -655,6 +674,7 @@ async function enterAssembly(tab: string): Promise<boolean> {
   try {
     return await whileReading(true, async () => {
       if (text && !readable(text)) throw new Error('It was saved by another version of the app, or its text is damaged.');
+      bringUp(data, (t) => (t === tab ? null : sourceOf(t)), tabName);
       if (!(await loadAll(data, true))) return false;
       await freshenAll(data, tab);
       here = tab;
@@ -739,7 +759,58 @@ export async function openInsert() {
     rows.push({ tab: t.id, name: t.name, parts: studio.parts.map((p) => ({ body: p.body, label: p.label })), error: studio.error });
     setInsertRows([...rows]);
   }
+  for (const t of tabs().filter((x) => x.kind === 'assembly' && x.id !== here)) {
+    const n = sourceOf(t.id)?.instances.length ?? 0;
+    rows.push({ tab: t.id, name: t.name, assembly: true, parts: [], error: wouldLoop(t.id, here) ? 'This assembly is in it, so it can’t go in here.' : n ? undefined : 'No parts yet' });
+  }
   setInsertRows(rows);
+}
+
+/** Puts another assembly in as a subassembly, where its origin is on this one's, or a little way off if it's there already. */
+export async function insertAssembly(tab: string): Promise<string | null> {
+  if (!changeable()) return WAIT;
+  const name = tabById(tab)?.name, source = sourceOf(tab), into = here;
+  if (wouldLoop(tab, here)) return tab === here ? 'An assembly can’t go into itself.' : `This assembly is in ${name}, so ${name} can’t go in here.`;
+  if (!source?.instances.length) return `${name} has no parts yet.`;
+  await whileReading(false, () => loadAll(source, false));
+  if (into !== here) return LEFT;
+  let id = '';
+  change((data) => {
+    const used = new Set((data.subs ?? []).filter((s) => s.tab === tab && !isInner(s.id)).map((s) => s.number));
+    let number = 1;
+    while (used.has(number)) number++;
+    let size = 0;
+    if (used.size) for (const i of source.instances) size = Math.max(size, partOf(i)?.size ?? 0);
+    id = `i${data.next++}`;
+    (data.subs ??= []).push({ id, tab, number, name: null, locked: false, at: { p: [used.size * size * 2, 0, 0], q: [...IDENTITY.q] } });
+    bringUp(data, sourceOf, tabName);
+  });
+  selectSub(id);
+  return null;
+}
+
+/** Selects all of a subassembly's parts. */
+export const selectSub = (id: string) => selectInstances(partsUnder(asm(), id).map((i) => i.id));
+/** The subassembly that's selected, if it's all of one and nothing else. */
+export const selectedSub = () => {
+  const ids = selectedInstances(), top = ids.length ? topOf(ids[0]) : null;
+  return top && ids.every((id) => isUnder(id, top)) && ids.length === partsUnder(asm(), top).length ? subById(top) : undefined;
+};
+const anchorsOf = (s: SubData) => { const source = sourceOf(s.tab), there = partsUnder(asm(), s.id).map((i) => i.id); const of = source ? anchors(source, s).filter((id) => there.includes(id)) : []; return of.length ? of : there.slice(0, 1); };
+export const subFixed = (s: SubData) => { const of = anchorsOf(s); return of.length > 0 && of.every((id) => instanceById(id)?.fixed); };
+/** Several changes to a subassembly as one step. Fixing it fixes what it has fixed itself, and the rest still moves unless it's locked. */
+export function editSub(id: string, to: { name?: string; fixed?: boolean; hidden?: boolean; locked?: boolean }) {
+  const s = subById(id);
+  if (!s) return;
+  const of = anchorsOf(s);
+  change((data) => {
+    const x = data.subs!.find((y) => y.id === id)!;
+    if (to.name !== undefined) x.name = to.name.trim() || null;
+    if (to.hidden !== undefined) for (const i of partsUnder(data, id)) i.hidden = to.hidden;
+    if (to.fixed !== undefined) for (const i of partsUnder(data, id)) i.fixed = to.fixed && of.includes(i.id);
+    if (to.locked !== undefined) x.locked = to.locked;
+    if (to.locked !== undefined || to.name !== undefined) bringUp(data, sourceOf, tabName);
+  });
 }
 
 /**
@@ -794,29 +865,33 @@ export function setHidden(id: string, hidden: boolean) {
   rebake();
 }
 /** Several changes to an instance as one step: what's given changes, and what's mated to it follows if it can. */
-export const editInstance = (id: string, to: { name?: string; fixed?: boolean; hidden?: boolean; position?: [number, number, number] }) => change((data) => {
+export const editInstance = (id: string, to: { name?: string; fixed?: boolean; hidden?: boolean; position?: [number, number, number] }) => void ((to.name === undefined || !notHere(id)) && change((data) => {
   const i = data.instances.find((x) => x.id === id);
   if (!i) return;
   if (to.name !== undefined) i.name = to.name.trim() || null;
   if (to.fixed !== undefined) i.fixed = to.fixed;
   if (to.hidden !== undefined) i.hidden = to.hidden;
   if (to.position) i.pose = { ...i.pose, p: to.position };
-}, to.position && asm().instances.filter((i) => i.id !== id).map((i) => i.id));
-export const renameInstance = (id: string, name: string) => change((data) => {
+}, to.position && asm().instances.filter((i) => i.id !== id).map((i) => i.id)));
+export const renameInstance = (id: string, name: string) => !notHere(id) && change((data) => {
   const i = data.instances.find((x) => x.id === id);
   if (i) i.name = name.trim() || null;
 });
 
-/** Deletes instances, and the mates they were in, which can't work without them. */
-export function deleteInstances(ids: string[]) {
-  if (!ids.length) return;
-  const lost = asm().mates.filter((m) => ids.includes(m.a) || ids.includes(m.b)).map((m) => m.id), gone = lost.length;
+/** Deletes instances, and the mates they were in, which can't work without them. A part of a subassembly goes with all of it. */
+export function deleteInstances(given: string[]) {
+  if (!given.length) return;
+  const tops = new Set(given.map(topOf).filter((x) => x !== null)), under = (id: string) => tops.has(topOf(id) ?? '');
+  const ids = [...new Set([...given, ...asm().instances.filter((i) => under(i.id)).map((i) => i.id)])];
+  const lost = asm().mates.filter((m) => ids.includes(m.a) || ids.includes(m.b)).map((m) => m.id), gone = lost.filter((id) => !under(id)).length;
   const left = (g: GroupData) => ({ ...g, poses: Object.fromEntries(Object.entries(g.poses).filter(([id]) => !ids.includes(id))) });
   change((data) => {
     data.instances = data.instances.filter((i) => !ids.includes(i.id));
     data.mates = data.mates.filter((m) => !ids.includes(m.a) && !ids.includes(m.b));
     data.relations = data.relations?.filter((r) => !lost.includes(r.first) && !lost.includes(r.second));
     data.groups = data.groups?.map(left).filter((g) => Object.keys(g.poses).length > 1);
+    data.subs = data.subs?.filter((s) => !tops.has(s.id) && !under(s.id));
+    if (!data.subs?.length) delete data.subs;
     // Patterns, replicates and explode steps let go of them, and go if nothing's left.
     data.patterns = data.patterns?.map((p) => ({ ...p, of: p.of.filter((x) => !ids.includes(x)) })).filter((p) => p.of.length && (typeof p.axis === 'string' || !ids.includes(p.axis.instance)));
     data.replicates = data.replicates?.map((r) => ({ ...r, of: r.of.filter((x) => !ids.includes(x)) })).filter((r) => r.of.length && !ids.includes(r.target));
@@ -1018,7 +1093,7 @@ export function editMate(id: string) {
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   const m = asm().mates.find((x) => x.id === id);
-  if (!m) return;
+  if (!m || notHere(id)) return;
   setInsertOpen(false);
   selectInstances([]);
   setMateDraft({ id, editing: true, name: m.name, type: m.type, first: { instance: m.a, connector: m.ca }, second: { instance: m.b, connector: m.cb }, flip: m.flip, quarter: m.quarter, offset: m.offset ?? {}, limits: m.limits ?? {}, typed: m.typed ?? {}, suppressed: m.suppressed, before: snapshot(), error: null });
@@ -1048,7 +1123,9 @@ function previewDraft() {
       const mover = !a.fixed ? a : !b.fixed ? b : null;
       if (mover) {
         // What it's grouped with goes along.
-        const along = companions(data, mover.id);
+        const along = companions(data, mover.id), top = topOf(mover.id);
+        // All of a subassembly goes along too, with its parts where they are from each other.
+        if (top) for (const i of partsUnder(data, top)) for (const x of companions(data, i.id)) along.add(x);
         light = [...along];
         const other = mover === a ? b : a;
         const held = along.has(other.id) || data.instances.some((i) => i.fixed && i !== mover && along.has(i.id)) || data.mates.some((m) => !m.suppressed && (m.a === mover.id || m.b === mover.id || along.has(m.a) !== along.has(m.b)));
@@ -1186,16 +1263,17 @@ export function cancelMate() {
   rebake();
 }
 
-export const setMateSuppressed = (id: string, suppressed: boolean) => change((data) => {
+export const setMateSuppressed = (id: string, suppressed: boolean) => !notHere(id) && change((data) => {
   const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
   if (m) m.suppressed = suppressed;
 });
-export const renameMate = (id: string, name: string) => change((data) => {
+export const renameMate = (id: string, name: string) => !notHere(id) && change((data) => {
   const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
   if (m && name.trim()) m.name = name.trim();
 });
 /** Deletes a mate, with the relations it was in, or a group or a relation. */
 export function deleteMate(id: string) {
+  if (notHere(id)) return;
   const gone = (asm().relations ?? []).filter((r) => r.id !== id && (r.first === id || r.second === id));
   change((data) => {
     data.mates = data.mates.filter((m) => m.id !== id);
@@ -1372,7 +1450,7 @@ export function editExtra(kind: 'pattern' | 'replicate' | 'explode' | 'relation'
   const data = asm();
   const list = { pattern: data.patterns, replicate: data.replicates, explode: data.explodes, relation: data.relations, position: data.positions }[kind] as { id: string }[] | undefined;
   const item = list?.find((x) => x.id === id);
-  if (!item) return;
+  if (!item || notHere(id)) return;
   openExtra({ kind, editing: true, before: snapshot(), picking: false, item: JSON.parse(JSON.stringify(item)) } as ExtraDraft);
   if (kind === 'explode') {
     setShownExplode({ id, amount: 1 });

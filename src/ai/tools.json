@@ -181,8 +181,8 @@
     },
     {
       "name": "instance_add",
-      "description": "Inserts a part of a Part Studio into the open assembly, or all its parts. A part lands where it is in its Part Studio. Fix one part, then mate the rest to it.",
-      "inputSchema": { "type": "object", "properties": { "tab": { "type": "string", "description": "The Part Studio's id or name." }, "part": { "type": "string", "description": "The part's name or body. All of them, if left out." } }, "required": ["tab"] }
+      "description": "Inserts a part of a Part Studio into the open assembly, or all its parts, or another assembly as a subassembly. A part lands where it is in its Part Studio. Fix one part, then mate the rest to it. A subassembly's parts have ids such as i5/i2, take mates as any other, and still move as their own mates let them; what they are and those mates are changed in their own assembly.",
+      "inputSchema": { "type": "object", "properties": { "tab": { "type": "string", "description": "The Part Studio's id or name, or an assembly's." }, "part": { "type": "string", "description": "The part's name or body. All of them, if left out." } }, "required": ["tab"] }
     },
     {
       "name": "instance_edit",
@@ -194,6 +194,7 @@
           "name": { "type": "string" },
           "fixed": { "type": "boolean" },
           "hidden": { "type": "boolean" },
+          "locked": { "type": "boolean", "description": "For a subassembly: its parts stay as its own assembly has them and move as one." },
           "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
           "size": { "type": "string", "description": "For a standard part, another size, like M6 or 6200." },
           "length": { "type": "number", "description": "For a standard screw, another length in mm." },

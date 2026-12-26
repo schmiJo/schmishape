@@ -23,6 +23,7 @@ export async function placedParts(a: AssemblyData, hiddenToo = false): Promise<P
   const partOf = (i: { tab: string; body: string }) => knownStudio(i.tab)?.parts.find((p) => p.body === i.body);
   const docAt = new Map<string, number>();
   const partAt = new Map<string, number>();
+  const inside = (id: string) => { const s = id.includes('/') && a.subs?.find((x) => x.id === id.slice(0, id.indexOf('/'))); return s ? `${s.name ?? `${tabById(s.tab)?.name ?? 'Assembly'} <${s.number}>`}: ` : ''; };
   const made = derivedCopies(a, partOf).map((c, n) => ({ ...c.of, pose: c.pose, name: null, number: `copy ${n + 1}`, copy: c.id }));
   for (const i of [...a.instances, ...made]) {
     const mesh = partOf(i);
@@ -36,7 +37,7 @@ export async function placedParts(a: AssemblyData, hiddenToo = false): Promise<P
     if (!partAt.has(key)) partAt.set(key, out.parts.push({ doc: docAt.get(i.tab)!, body: mesh.kernel, name: mesh.label, color: mesh.color, tab: i.tab, mesh }) - 1);
     out.uses.push({
       part: partAt.get(key)!,
-      name: i.name ?? `${mesh.label} <${i.number}>`,
+      name: `${inside(i.id)}${i.name ?? `${mesh.label} <${i.number}>`}`,
       instance: i.id,
       id: 'copy' in i ? i.copy : i.id,
       at: { origin: i.pose.p, x: quatRotate(i.pose.q, [1, 0, 0]), y: quatRotate(i.pose.q, [0, 1, 0]), z: quatRotate(i.pose.q, [0, 0, 1]) },

@@ -127,12 +127,30 @@ export interface PositionData {
   typed?: Record<string, string>;
 }
 
+/**
+ * Another assembly used in this one. Its parts are instances here too, with the way down to them as their id, such as
+ * `i5/i2`, and so are its mates, groups, relations, patterns and replicates: they go on working here, as in Onshape. What
+ * they are follows the other assembly, and where its parts have got to is kept here. src/assembly/sub.ts keeps them so.
+ */
+export interface SubData {
+  id: string;
+  /** The Assembly tab it's of. */
+  tab: string;
+  number: number;
+  name: string | null;
+  /** Its parts stay as their own assembly has them, and move as one. */
+  locked: boolean;
+  /** Where its origin goes while none of its parts is here yet. */
+  at: Pose;
+}
+
 export interface AssemblyData {
   format: 'schmishape-assembly';
   version: 1;
   instances: InstanceData[];
   mates: MateData[];
   next: number;
+  subs?: SubData[];
   groups?: GroupData[];
   relations?: RelationData[];
   patterns?: PatternData[];
