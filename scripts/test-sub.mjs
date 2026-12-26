@@ -2,7 +2,7 @@
 import { registerHooks } from 'node:module';
 
 registerHooks({ resolve: (s, c, next) => next(/^\.\.?\//.test(s) && !/\.\w+$/.test(s) ? `${s}.ts` : s, c) });
-const { bringUp, upToNow, uses, anchors, topOf } = await import('../src/assembly/sub.ts');
+const { bringUp, upToNow, uses, anchors, topOf, withLimits } = await import('../src/assembly/sub.ts');
 const { patternAxis } = await import('../src/assembly/extras.ts');
 
 let passed = 0;
@@ -55,6 +55,26 @@ check('fixed here stays fixed, and one alone needs no holding together', of(top,
 check('the assembly’s own mate stays', top.mates.at(-1).id === 'm2');
 check('it can be brought up twice with nothing changed', JSON.stringify(bringUp(JSON.parse(JSON.stringify(top)), read)) === JSON.stringify(top));
 check('fixing it fixes what it has fixed itself', anchors(read('g'), top.subs[0]).join() === 'i5/i1');
+
+// Limits of its own here.
+{
+  const mine = top.mates.findIndex((m) => m.id === 'i5/m4'), own = JSON.parse(JSON.stringify(top));
+  own.mates[mine] = withLimits(own.mates[mine], { limits: { turn: [-20, null] }, typed: { 'limits.turn.0': '-reach' } });
+  tabs.g.mates[0].name = 'Knuckle';
+  tabs.g.mates[0].limits = { turn: [5, 50] };
+  bringUp(own, read);
+  check('a mate keeps the limits it has here, and the rest follows', own.mates[mine].limits.turn.join() === '-20,' && own.mates[mine].typed['limits.turn.0'] === '-reach' && own.mates[mine].name.endsWith('Knuckle') && own.mates[mine].ownLimits, JSON.stringify(own.mates[mine]));
+  check('its own assembly keeps its own', tabs.g.mates[0].limits.turn.join() === '5,50' && !tabs.g.mates[0].ownLimits);
+  tabs.high = asm({ subs: [sub('i1', 'own')] });
+  tabs.own = own;
+  const high = upToNow('high', read).mates.find((m) => m.id === 'i1/i5/m4');
+  check('one further up gets them as the subassembly’s', high.limits.turn[0] === -20 && !high.ownLimits, JSON.stringify(high));
+  const none = JSON.parse(JSON.stringify(own));
+  none.mates[mine] = withLimits(none.mates[mine], {});
+  bringUp(none, read);
+  check('it can have none here', !none.mates[mine].limits && !none.mates[mine].typed && none.mates[mine].ownLimits);
+  delete tabs.own; delete tabs.high;
+}
 
 top.subs[0].locked = true;
 tabs.top = top;

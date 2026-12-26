@@ -104,6 +104,8 @@ export function urdfFiles(m: Mechanism, o: UrdfOptions): { files: ZipFile[]; not
     }
     body.push('  </joint>');
   });
+  const free = m.joints.flatMap((j, i) => (j.type === 'revolute' && j.limits.every((v) => v === null) && !follows.has(i) ? [j.name] : []));
+  if (free.length) notes.push(`${free.join(', ')} ${free.length === 1 ? 'has' : 'have'} no limits, so ${free.length === 1 ? 'it is a continuous joint, which turns' : 'they are continuous joints, which turn'} without end. Set the turn's limits in the mate if ${free.length === 1 ? 'it' : 'they'} shouldn't.`);
   if (endless.length) notes.push(`${endless.join(', ')} ${endless.length === 1 ? 'has' : 'have'} no limits at both ends, which URDF needs: a slide is given a metre, and a turn goes all the way round. Set limits in the mate to change that.`);
 
   const names = (which: (many: number) => boolean) => m.follows.filter((f) => which(f.like !== undefined ? 1 : f.of.length)).map((f) => m.joints[f.joint].name).join(', ');

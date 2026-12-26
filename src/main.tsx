@@ -3,7 +3,7 @@ import { equations } from './assembly/dynamics';
 import { runTool } from './ai/tools';
 import { linksAt } from './assembly/mechanism';
 import { mechanism } from './assembly/store';
-import { simulation } from './assembly/motion';
+import { simulation, wayTo } from './assembly/motion';
 import { urdfFiles, zip } from './assembly/urdf';
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
@@ -35,7 +35,7 @@ import * as folders from './store/varfolders';
 import * as uses from './store/uses';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

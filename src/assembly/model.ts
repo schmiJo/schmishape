@@ -47,6 +47,8 @@ export interface MateData {
   quarter: number;
   offset?: Offset;
   limits?: Limits;
+  /** For a subassembly's mate: the limits, and what was typed for them, are this assembly's and not the subassembly's. */
+  ownLimits?: true;
   /**
    * Which of those were typed as expressions of the shared variables, by where they are: `offset.z`, or `limits.travel.0`
    * for the least travel. The number beside it is what it came to last.

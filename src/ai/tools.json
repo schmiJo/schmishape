@@ -213,7 +213,7 @@
     },
     {
       "name": "instance_add",
-      "description": "Inserts a part of a Part Studio into the open assembly, or all its parts, or another assembly as a subassembly. A part lands where it is in its Part Studio. Fix one part, then mate the rest to it. A subassembly's parts have ids such as i5/i2, take mates as any other, and still move as their own mates let them; what they are and those mates are changed in their own assembly.",
+      "description": "Inserts a part of a Part Studio into the open assembly, or all its parts, or another assembly as a subassembly. A part lands where it is in its Part Studio. Fix one part, then mate the rest to it. A subassembly's parts have ids such as i5/i2, take mates as any other, and still move as their own mates let them; what they are and those mates are changed in their own assembly, but for how far a joint goes here, which mate_set sets.",
       "inputSchema": { "type": "object", "properties": { "tab": { "type": "string", "description": "The Part Studio's id or name, or an assembly's." }, "part": { "type": "string", "description": "The part's name or body. All of them, if left out." } }, "required": ["tab"] }
     },
     {
@@ -269,7 +269,7 @@
     },
     {
       "name": "mate_set",
-      "description": "Mates two instances, or changes a mate if given its id. The connectors' origins are brought together with their Z axes pointing the same way, and the type says what's left free. A face's Z points out of its part, so to put two faces against each other, flip. The first instance is the one that moves, unless it's fixed. One that can't hold is refused and changes nothing.",
+      "description": "Mates two instances, or changes a mate if given its id. The connectors' origins are brought together with their Z axes pointing the same way, and the type says what's left free. A face's Z points out of its part, so to put two faces against each other, flip. The first instance is the one that moves, unless it's fixed. One that can't hold is refused and changes nothing. Joints elsewhere stay as they are where they can. Of a mate inside a subassembly, like i5/m2, only the limits can be set here: they count for this use of it, and its own assembly keeps its own.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -280,7 +280,7 @@
           "flip": { "type": "boolean", "description": "Points the Z axes opposite ways, as for two faces that touch." },
           "quarter": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Quarter turns about Z." },
           "offset": { "type": "object", "description": "How far apart the connectors are held: x, y and z in mm, and turn in degrees. A type takes only the ones it would otherwise hold at zero. z is along the Z the first connector ends up with, so between two flipped faces a negative z is a gap. Each is a number or an expression of the shared variables, like \"slot_w / 2\", and then follows them.", "properties": { "x": { "type": ["number", "string"] }, "y": { "type": ["number", "string"] }, "z": { "type": ["number", "string"] }, "turn": { "type": ["number", "string"] } } },
-          "limits": { "type": "object", "description": "How far a free motion can go, as [least, most] with null for no limit: travel in mm for a slider, cylindrical or pin-slot mate, and turn in degrees for a revolute, cylindrical or pin-slot one. Either end can be an expression of the shared variables, like [\"-stroke / 2\", 0], and then follows them.", "properties": { "travel": { "type": "array" }, "turn": { "type": "array" } } },
+          "limits": { "type": ["object", "null"], "description": "How far a free motion can go, as [least, most] with null for no limit: travel in mm for a slider, cylindrical or pin-slot mate, and turn in degrees for a revolute, cylindrical or pin-slot one. {} takes them all away. For a subassembly's mate, null gives it back the limits it has there. Either end can be an expression of the shared variables, like [\"-stroke / 2\", 0], and then follows them.", "properties": { "travel": { "type": "array" }, "turn": { "type": "array" } } },
           "name": { "type": "string" },
           "suppressed": { "type": "boolean" }
         },
@@ -337,7 +337,7 @@
     },
     {
       "name": "joints_set",
-      "description": "Moves joints of the open assembly to values, as one step to undo: turn in degrees for a revolute, cylindrical or pin-slot mate, and travel in mm for a slider, cylindrical or pin-slot one. assembly_show gives each one's value now. A joint that relations couple to it goes along, and its turn counts on past 360. The other joints stay as they are, unless a loop of parts needs them to move. A value can be an expression of the shared variables, worked out once: position_save keeps one. A value past a mate's limits, or one the parts can't reach, is refused and changes nothing.",
+      "description": "Moves joints of the open assembly to values, as one step to undo: turn in degrees for a revolute, cylindrical or pin-slot mate, and travel in mm for a slider, cylindrical or pin-slot one. assembly_show gives each one's value now. A joint that relations couple to it goes along, and its turn counts on past 360. Every other joint stays exactly as it is, but for those the parts tie to it: another mate on the same axis between the same parts, or a loop of parts. went_along names the ones that did. A value can be an expression of the shared variables, worked out once: position_save keeps one. A value past a mate's limits, or one the parts can't reach, is refused and changes nothing.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -375,7 +375,7 @@
     },
     {
       "name": "position_go",
-      "description": "Takes the open assembly's parts back to a named position.",
+      "description": "Takes the open assembly's parts back to a named position. Where a changed mate no longer lets every joint be where it was, as many as can are, and assembly_show says which isn't.",
       "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
     },
     {
@@ -464,7 +464,7 @@
     },
     {
       "name": "assembly_check",
-      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, how much they share at worst and where, and how close the closest others come, give or take off_by_up_to, or touching_or_nearly where it can't be told from none. Pairs that turn in place, as a pin in its bearing, are listed apart from those. It may stop before all places are checked: go_on goes on from there. parts or pairs hold it to what you want to know, which is quicker. No part moves for it. total_grams leaves out what's listed in without_a_mass.",
+      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, each joint going the way its limits let it, how much they share at worst and where, and how close the closest others come, give or take off_by_up_to, or touching_or_nearly where it can't be told from none. Pairs that turn in place, as a pin in its bearing, are listed apart from those. It may stop before all places are checked: go_on goes on from there. parts or pairs hold it to what you want to know, which is quicker. No part moves for it. total_grams leaves out what's listed in without_a_mass.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -576,7 +576,7 @@
     },
     {
       "name": "export_file",
-      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP, STL or 3MF, which is what to give a slicer, with each part's name and color, a Part Studio as a .coreshape file with its history, a sheet metal part's flat pattern as DXF, with OUTLINE, HOLES, BEND_UP, BEND_DOWN and BEND_NOTES as its layers, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP, STL or 3MF, which is what to give a slicer, with each part's name and color, a Part Studio as a .coreshape file with its history, a sheet metal part's flat pattern as DXF, with OUTLINE, HOLES, BEND_UP, BEND_DOWN and BEND_NOTES as its layers, an assembly as a robot, a .zip with its URDF and meshes, where the answer says which joints have no limits and what had to be left out, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
       "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." }, "body": { "type": "string", "description": "For a flat pattern: which part, like f2, where the Part Studio has several sheet metal parts. For a 3MF: the one part to save, all of them if left out." }, "instance": { "type": "string", "description": "For a 3MF of one part of an assembly, by its id or name." }, "up": { "type": "string", "description": "For a 3MF of one part: turns it to lie on the bed this way up, said as in print_check. As it's modelled if left out." } }, "required": ["path"] }
     }
   ]

@@ -79,3 +79,6 @@ h2.with-action { display: flex; align-items: center; justify-content: space-betw
 .sub-fold { width: 14px; height: 18px; margin: 0 -4px 0 -6px; display: grid; place-items: center; flex: none; color: var(--text-2); transform: rotate(-90deg); }
 .sub-fold.open { transform: none; }
 .sub-parts .asm-row { padding-left: 26px; }
+.asm-reach { flex: none; margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.asm-reach.own { color: var(--accent); }
+.limits-whose .link { margin-left: 0; }

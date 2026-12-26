@@ -85,6 +85,26 @@ console.log('a tree of joints');
   check('and one that’s too weak gives its most and lets it down', near(Math.abs(gave), 0.05, 1e-9) && w.q[0] > 0.5, `${w.q[0].toFixed(3)} rad`);
 }
 
+console.log('two hinges on one axis');
+{
+  // A drive's own hinge without limits comes first, and becomes the joint. The one with limits is between other parts on the same axis.
+  const deg = 180 / Math.PI, arm = box('Arm', [200, 20, 20], [100, 0, 0]);
+  const parts = [part('base', box('Base', [100, 100, 10]), at(), true), part('case', box('Case', [30, 30, 30])), part('hub', box('Hub', [20, 40, 20]), at([0, 0, 0], aboutY(30))), part('arm', arm, at([0, 0, 0], aboutY(30)))];
+  const turns = (id, a, b, more = {}) => ({ id, name: id, type: 'revolute', a, b, fa: frame([0, 0, 0], Y), fb: frame([0, 0, 0], Y), ...more });
+  const stuck = (id, a, b) => ({ ...turns(id, a, b), type: 'fastened', ...(id === 'on' ? { fa: frame([0, 0, 0], Y), fb: frame([0, 0, 0], Y) } : {}) });
+  const with2 = (more) => mechanismOf(parts, [stuck('seat', 'case', 'base'), turns('drive', 'hub', 'case'), stuck('on', 'arm', 'hub'), more]);
+  const m = with2(turns('elbow', 'arm', 'base', { limits: { turn: [-135, 135] } }));
+  check('are one joint, with the limits of the one that has them', m.joints.length === 1 && m.exact && near(m.joints[0].limits[0] * deg, -135) && near(m.joints[0].limits[1] * deg, 135), JSON.stringify(m.joints[0]?.limits));
+  const back = with2(turns('elbow', 'base', 'arm', { limits: { turn: [-20, 120] } }));
+  check('the other way round if it counts that way', near(back.joints[0].limits[0] * deg, -120) && near(back.joints[0].limits[1] * deg, 20), JSON.stringify(back.joints[0].limits));
+  const shifted = with2({ ...turns('elbow', 'arm', 'base', { limits: { turn: [-100, 100] } }), fb: frame([0, 0, 0], Y, [Math.cos(Math.PI / 6), 0, -Math.sin(Math.PI / 6)]) });
+  check('and moved by where it counts from', near(shifted.joints[0].limits[0] * deg, -70) && near(shifted.joints[0].limits[1] * deg, 130), JSON.stringify(shifted.joints[0].limits.map((v) => v * deg)));
+  const urdf = (x) => urdfFiles(x, { name: 'x', paths: 'relative', effort: 1, speed: 1 }), text = (x) => new TextDecoder().decode(urdf(x).files[0].data);
+  check('the URDF has them', /type="revolute"/.test(text(m)) && /lower="-2.35619\d*" upper="2.35619\d*"/.test(text(m)) && !urdf(m).notes.some((n) => /no limits/.test(n)), text(m).match(/<limit[^>]*>/)?.[0]);
+  const free = with2(turns('elbow', 'arm', 'base'));
+  check('and says which joint has none', /type="continuous"/.test(text(free)) && urdf(free).notes.some((n) => /^drive has no limits/.test(n)), urdf(free).notes.join());
+}
+
 console.log('several joints');
 {
   // Two arms and a slide, swinging hard: with no friction the energy stays what it was.
