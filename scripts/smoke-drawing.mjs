@@ -1001,6 +1001,42 @@ console.log('sheet metal laid flat on the sheet');
   const none = await tool('drawing_edit', { views: [{ type: 'flat' }] });
   check('and it\'s refused with the reason', !none.ok && /sheet metal/.test(none.text), none.text);
 }
+console.log('holes that start wider');
+await tool('tab_new', { kind: 'part-studio', name: 'Cover' });
+const cover = (await tool('tabs_list')).json.tabs.find((t) => t.name === 'Cover').id;
+await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 90, dy: 40, dz: 20 } });
+/** One row of holes for each way to start and to end, and what a sheet has to say of it in English and in German. */
+const starts = [
+  [{ size: 'M3', style: 'counterbore', cbore_diameter: 6.5, cbore_depth: 9, end: 'through_all' }, '2\u00d7 \u00d83.4 through, counterbore \u00d86.5 9 deep', '2\u00d7 \u00d83,4 durchgehend, Zylindersenkung \u00d86,5 9 tief'],
+  [{ size: 'M3', style: 'counterbore', cbore_diameter: 6.5, cbore_depth: 4, end: 'blind', depth: 15 }, '2\u00d7 \u00d83.4, 15 deep, counterbore \u00d86.5 4 deep', '2\u00d7 \u00d83,4, 15 tief, Zylindersenkung \u00d86,5 4 tief'],
+  [{ size: 'M4', style: 'countersink', csink_diameter: 9, csink_angle: 90, end: 'through_all' }, '2\u00d7 \u00d84.5 through, countersink \u00d89 \u00d7 90\u00b0', '2\u00d7 \u00d84,5 durchgehend, Kegelsenkung \u00d89 \u00d7 90\u00b0'],
+  [{ size: 'M4', style: 'spot_face', cbore_diameter: 10, cbore_depth: 1.5, end: 'through_all' }, '2\u00d7 \u00d84.5 through, spot face \u00d810 1.5 deep', '2\u00d7 \u00d84,5 durchgehend, Anspiegelung \u00d810 1,5 tief'],
+  [{ size: 'M4', tapped: true, style: 'counterbore', cbore_diameter: 8, cbore_depth: 5, end: 'through_all' }, '2\u00d7 M4 through, counterbore \u00d88 5 deep', '2\u00d7 M4 durchgehend, Zylindersenkung \u00d88 5 tief'],
+  [{ size: 'M5', end: 'through_all' }, '2\u00d7 \u00d85.5', '2\u00d7 \u00d85,5'],
+];
+for (const [i, [hole]] of starts.entries()) {
+  const made = await mutate('feature_add', { feature: { type: 'hole', plane: 'f1:end', points: [[10 + 14 * i, 10], [10 + 14 * i, 28]], ...hole } });
+  if (made?.ok === false) check(`hole ${i + 1} can be made`, false, JSON.stringify(made));
+}
+await settle(500);
+await tool('tab_new', { kind: 'drawing', of: cover, name: 'Cover drawing' });
+await drawn();
+const noted = await tool('drawing_edit', { sheet: 'A2', scale: 2, auto_dimensions: false, views: [{ id: 1, type: 'top', at: [200, 250] }], dimensions: starts.map((_, i) => ({ id: 10 + i, view: 1, type: 'diameter', near: { face: `f${i + 2}:bore.0` } })) });
+for (const [k, language] of [[1, 'en'], [2, 'de']]) {
+  await tool('drawing_edit', { language });
+  await drawn();
+  const sheet = texts(await svg());
+  for (const x of starts) check(`${language}: ${x[k]}`, sheet.includes(x[k]), noted.ok ? sheet.join('|') : noted.text);
+}
+await shot('d18-counterbores');
+await tool('drawing_edit', { language: 'en' });
+const typing = async (text, i = 0) => (await tool('drawing_edit', { dimensions: [{ id: 10 + i, view: 1, type: 'diameter', near: { face: `f${i + 2}:bore.0` }, text }] })).json?.notes ?? ['refused'];
+let doubt = await typing('4x \u00d83,4, 9 tief');
+check('a typed note that gives a through hole its counterbore\'s depth is doubted', doubt.some((x) => /says 9 deep, and the hole goes through/.test(x)), doubt.join(' | '));
+for (const [text, i] of [['2x \u00d83,4 durchgehend, Senkung \u00d86,5 9 tief', 0], ['2x \u23003.4 through, counterbore \u23006.5 9 deep', 0], ['\u00d83.4 THRU \u00d86.5 9 deep', 0], ['\u00d83.4 15 deep, c\'bore 4 deep', 1]]) { doubt = await typing(text, i); check(`but not \u201c${text}\u201d`, !doubt.length, doubt.join(' | ')); }
+doubt = await typing('\u00d83.4 through, counterbore \u00d86.5 8 deep');
+check('and one with another counterbore depth is', doubt.some((x) => /says 8 deep, and its counterbore is 9 deep/.test(x)), doubt.join(' | '));
+
 bridge.stdin.end();
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
