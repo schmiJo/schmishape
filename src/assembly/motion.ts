@@ -2,11 +2,11 @@ import { batch, createSignal } from 'solid-js';
 import { saveBlob } from '../files';
 import { activeTabId, tabById } from '../store/tabs';
 import { toast } from '../store/ui';
-import { lerp3, quatSlerp, sub } from '../viewport/math';
+import { add, quatMul, quatRotate, quatSlerp, scale, sub, type Quat } from '../viewport/math';
 import { step, type Drive, type Motion } from './dynamics';
-import { followed, partsAt, type Joint, type Mechanism } from './mechanism';
+import { followed, partsAt, waysAt, type Joint, type Mechanism } from './mechanism';
 import type { Pose } from './solver';
-import { asm, changeable, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPlaces, positionPoses, posesNow, showPoses } from './store';
+import { asm, changeable, goToPosition, heldPoses, inLoops, keepPoses, mechanism, motionHooks, positionPlaces, positionPoses, posesNow, showPoses } from './store';
 import { urdfFiles, zip, type UrdfOptions } from './urdf';
 
 // Parts moving on their own: from one named position to another, and in the simulator. Either way they're only shown
@@ -49,10 +49,20 @@ export function wayTo(to: Map<string, Pose>, from = posesNow()): { at: (t: numbe
   const off = Math.max(0, ...[...to].map(([id, p]) => { const e = ends.get(id); return e ? Math.hypot(...sub(e.p, p.p)) : 0; }));
   // A joint at 120° a second, or 150 mm, and never so short that it's a jump or so long that it's a wait.
   const longest = Math.max(0, ...m.joints.map((j, i) => Math.abs(b[i] - a[i]) / (j.type === 'revolute' ? 2.1 : 0.15)));
-  if (m.joints.length && off < 0.01) return { at: (t) => partsAt(m, a.map((v, i) => v + (b[i] - v) * t)), seconds: Math.min(1.6, Math.max(0.45, longest)) };
-  const between = (t: number) => new Map([...from].map(([id, p]) => { const e = to.get(id) ?? p; return [id, { p: lerp3(p.p, e.p, t), q: quatSlerp(p.q, e.q, t) }] as const; }));
-  return { at: (t) => heldPoses(between(t)), seconds: 0.8 };
+  if (m.joints.length && m.exact && off < 0.01) return { at: (t) => partsAt(m, a.map((v, i) => v + (b[i] - v) * t)), seconds: Math.min(1.6, Math.max(0.45, longest)) };
+  // What the joints don't say, as with a ball or a loop, is added bit by bit, and then the mates are held. The joints that
+  // have no part in that stay on their own way, so none is taken across where its limits don't let it.
+  const free = inLoops(m), aside = (id: string) => { const p = to.get(id) ?? from.get(id)!, e = ends.get(id) ?? p, back = conj(e.q); return { p: quatRotate(back, sub(p.p, e.p)), q: quatMul(back, p.q) }; };
+  const asides = new Map([...from.keys()].map((id) => [id, aside(id)]));
+  const at = (t: number) => {
+    const q = a.map((v, i) => v + (b[i] - v) * t), placed = partsAt(m, q);
+    const start = new Map([...from].map(([id, p]) => { const x = placed.get(id) ?? p, s = asides.get(id)!; return [id, { p: add(x.p, quatRotate(x.q, scale(s.p, t))), q: quatMul(x.q, quatSlerp([0, 0, 0, 1], s.q, t)) }] as const; }));
+    return heldPoses(start, waysAt(m, q, free));
+  };
+  return { at, seconds: Math.min(1.6, Math.max(0.8, longest)) };
 }
+
+const conj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
 
 function fly(to: Map<string, Pose>): Promise<void> {
   const way = wayTo(to);

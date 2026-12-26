@@ -6,7 +6,7 @@ import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } fr
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, limitedHere, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, theirLimits, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { parseAssembly } from '../assembly/model';
 import { loadStudio } from '../assembly/parts';
@@ -149,6 +149,7 @@ function typedMate(m: MateData) {
     ...(Object.keys(limits).length ? { limits } : {}),
     ...(typed.some((k) => k.startsWith('offset')) ? { offset_now: rounded(m.offset!) } : {}),
     ...(typed.some((k) => k.startsWith('limits')) ? { limits_now: m.limits } : {}),
+    ...(m.ownLimits ? { limits_set_here: true } : {}),
   };
 }
 
@@ -283,9 +284,28 @@ async function amountsOf(a: any, was: Record<string, string>): Promise<Partial<M
   return { ...out, typed };
 }
 
+/** Gives a subassembly's mate limits of its own in the assembly above, or with null the subassembly's again. */
+async function limitHere(m: MateData, a: any) {
+  const other = Object.keys(a).filter((k) => k !== 'id' && k !== 'limits' && a[k] !== undefined);
+  if (other.length || a.limits === undefined) throw new Refused(`${m.id} belongs to subassembly ${topOf(m.id)}, so only its limits can be set here, not ${other.join(' or ') || 'nothing'}. Open its assembly to change the rest.`);
+  if (!limitedHere(m)) throw new Refused(m.suppressed ? `${m.name} is suppressed, or its subassembly is locked, so it doesn't move here.` : `${m.name} is a ${m.type} mate, which takes no limits.`);
+  const takes = MATE_LIMITS[m.type] as string[], wrong = Object.keys(a.limits ?? {}).filter((k) => !takes.includes(k));
+  if (wrong.length) throw new Refused(`${m.name} takes limits of ${takes.join(' and ')}, not ${wrong.join(' or ')}.`);
+  const amounts = a.limits === null ? null : await amountsOf({ limits: a.limits }, m.typed ?? {});
+  editMate(m.id);
+  const why = amounts ? (updateDraft(amounts), null) : await theirLimits(), draft = mateDraft()!;
+  if (why || draft.error) {
+    cancelMate();
+    throw new Refused(why ?? `Those limits can't hold, so nothing changed. ${draft.error}`);
+  }
+  acceptMate();
+  return { mate: m.id };
+}
+
 async function setMate(a: any) {
   const was = a.id === undefined ? null : asm().mates.find((m) => m.id === a.id);
   if (was === undefined) throw new Refused(`There's no mate ${a.id}. assembly_show lists them.`);
+  if (was && isInner(was.id)) return limitHere(was, a);
   if (!was && (!a.type || !a.first || !a.second)) throw new Refused('A new mate needs a type, a first connector and a second.');
   // Read before a dialog's draft is started, so a connector that isn't there leaves nothing half done.
   const first = a.first && connectorFrom(a.first), second = a.second && connectorFrom(a.second);
@@ -388,8 +408,14 @@ function inLimits(m: MateData, k: keyof JointValue, v: number) {
 
 /** Moves joints to where they're asked to be. */
 async function moveJoints(list: any) {
-  const why = setJoints((await jointsFrom(list)).to);
-  if (why) throw new Refused(`The parts can't get there, so nothing changed. ${why}`);
+  const done = setJoints((await jointsFrom(list)).to);
+  if (typeof done === 'string') throw new Refused(`The parts can't get there, so nothing changed. ${done}`);
+  return alongWords([...new Set(done.along.map((j) => j.mate))]);
+}
+/** The joints that had to go along with the ones that were asked for, if any did. */
+function alongWords(ids: string[]) {
+  const names = ids.map((id) => `${asm().mates.find((m) => m.id === id)?.name ?? id} (${id})`);
+  return names.length ? { went_along: `${names.join(', ')} had to move too, as the parts tie ${names.length === 1 ? 'it' : 'them'} to what was asked for: on the same axis between the same parts, or in a loop. Every other joint is where it was.` } : {};
 }
 
 function findPosition(ref: unknown) {
@@ -566,6 +592,7 @@ function toldWay() {
   const gapOf = (c: Close) => (touching(c) ? { touching_or_nearly: true, gap_mm_at_most: Number(Math.max(c.gap + c.offBy, 1e-4).toFixed(4)) } : { gap_mm: Number(c.gap.toFixed(4)), off_by_up_to: Number(Math.max(c.offBy, 1e-4).toFixed(4)) });
   const n = t.clashes.length, some = `${t.checked < total ? `Only the first ${t.checked} of ${total}` : `All ${total}`} places were checked${t.checked < total ? ', as it was stopped or took too long. Call assembly_check with only go_on: true for the rest' : ''}.${t.only.parts || t.only.pairs ? ` Only the ${t.pairs === 1 ? 'pair' : `${t.pairs} pairs`} asked for ${t.pairs === 1 ? 'was' : 'were'} looked at.` : ''}`;
   return {
+    ...alongWords(t.way.along ?? []),
     result: `${n ? `${pairs(n)} ${n === 1 ? 'runs' : 'run'} into each other on the way.` : t.unsure.length ? '' : t.checked ? 'No parts run into each other at the places checked.' : ''} ${t.unsure.length ? `${pairs(t.unsure.length)} couldn't be checked everywhere, so this isn't a clean result.` : ''} ${inThreads(t.threaded)} ${some} The parts are where they were. Pairs that keep still against each other aren't in this: assembly_check without a joint has them.${asm().instances.some((i) => i.hidden) ? ' Nor are hidden instances.' : ''}`.trim().replace(/ {2,}/g, ' '),
     run_into_each_other: t.clashes.map((c) => ({ a: c.a, b: c.b, worst_mm3: r3([c.volume])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}), worst_at: joints(c.place), at_places: c.places })),
     ...(t.unsure.length ? { could_not_be_checked: t.unsure.map((c) => ({ a: c.a, b: c.b, why: c.why, first_at: joints(c.place) })) } : {}),
@@ -1126,7 +1153,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (a.face !== undefined) return say(spotsOn(a.instance, a.face).spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how, ...(s.circles ? { circle_radii: s.circles.map((x) => r3([x])[0]) } : {}) })));
       return say(facesOf(a.instance).part.faces.filter(Boolean).map((f) => ({ face: f.key, surface: f.surface, center: r3(f.center), normal: r3(f.normal), ...(f.radius ? { radius: r3([f.radius])[0] } : {}) })));
     }
-    case 'mate_set': needs('assembly'); ownThing(a.id); return assemblyChange(() => setMate(a));
+    case 'mate_set': needs('assembly'); return assemblyChange(() => setMate(a));
     case 'relation_set': needs('assembly'); ownThing(a.id); return assemblyChange(() => coupleMates(a));
     case 'mate_delete': {
       needs('assembly');

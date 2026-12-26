@@ -18,16 +18,16 @@ import { asm, coupledNow, heldPoses, jointPoses, jointValues, partOf, positionPo
 // finer first, and a pair that turns about an axis one of them is round about is only looked at once, as it stays as it is.
 
 /** The places on the way, each with where the parts are, and the joints that move with their values there. */
-export interface Way { what: string; places: { poses: Map<string, Pose>; joints: Record<string, JointValue> }[] }
+export interface Way { what: string; /** The joints that had to go along with the one it's of, by their mates' ids. */ along?: string[]; places: { poses: Map<string, Pose>; joints: Record<string, JointValue> }[] }
 
 const breathe = () => new Promise((r) => setTimeout(r));
 const spread = (n: number) => Array.from({ length: n }, (_, i) => i / (n - 1));
 
-/** Along one joint, from a value to another. The others stay as they are, unless a loop of parts needs them to move. */
+/** Along one joint, from a value to another. The others stay as they are, but for those the parts tie to it. */
 export async function jointWay(mate: MateData, key: keyof JointValue, from: number, to: number, steps: number): Promise<Way | string> {
   const places: Way['places'] = [];
   let at: { poses: Map<string, Pose>; turned?: Map<string, number> } = { poses: posesNow() };
-  const whole = coupledNow(mate.id, key);
+  const whole = coupledNow(mate.id, key), along = new Set<string>();
   for (const t of spread(steps)) {
     const v = from + (to - from) * t;
     // A turn is told within half a turn of none, and it goes on from where it is, the short way. With relations it's told whole.
@@ -35,10 +35,11 @@ export async function jointWay(mate: MateData, key: keyof JointValue, from: numb
     const next = jointPoses(new Map([[mate.id, { [key]: key === 'turn' && !whole ? v + 360 * Math.round((now - v) / 360) : v }]]), at);
     if (typeof next === 'string') return `The parts can't get to ${Number(v.toFixed(3))}${key === 'turn' ? '°' : ' mm'}. ${next}`;
     at = next;
+    for (const j of next.along) along.add(j.mate);
     places.push({ poses: next.poses, joints: { [mate.id]: { [key]: v } } });
     await breathe();
   }
-  return { what: mate.name, places };
+  return { what: mate.name, ...(along.size ? { along: [...along] } : {}), places };
 }
 
 /** The way the parts go when a position is clicked, from another one. */
