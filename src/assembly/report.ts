@@ -5,7 +5,7 @@ import { activeTabId, tabById } from '../store/tabs';
 import { toast } from '../store/ui';
 import { placedParts, type Placed } from './placed';
 import { rowsOf, type PartsRow } from './rows';
-import { asm } from './store';
+import { asm, assemblyRead } from './store';
 import { besidesThreads } from '../standard/thread';
 
 /** What the panel beside an assembly shows: its parts list, or the parts that run into each other. */
@@ -14,6 +14,12 @@ export const [report, setReport] = createSignal<Report | null>(null);
 export const [reportBusy, setReportBusy] = createSignal(false);
 
 export const [partsRows, setPartsRows] = createSignal<PartsRow[]>([]);
+
+/** What they weigh together, or null if none has a mass, and those that have none. */
+export function partsMass(): { grams: number | null; without: PartsRow[] } {
+  const known = partsRows().filter((r) => r.mass !== null && r.volume);
+  return { grams: known.length ? known.reduce((t, r) => t + r.mass! * r.count, 0) : null, without: partsRows().filter((r) => !known.includes(r)) };
+}
 
 export interface Clash { a: string; b: string; instances: string[]; volume: number | null; why?: string; /** How far off the volume can be, for parts within rounding of only touching. */ offBy?: number }
 /** Two parts that only share the thread one is screwed into the other by, which isn't counted. */
@@ -42,6 +48,8 @@ let asked = 0;
 /** Works the parts list out again. It's every part, hidden or not, as a list to buy or make from should be. Gives why it couldn't, if so. */
 export async function readPartsList(): Promise<string | null> {
   const mine = ++asked;
+  await assemblyRead();
+  if (mine !== asked) return null;
   const placed = await placedParts(asm(), true);
   try {
     const rows = await rowsOf(placed);
@@ -68,6 +76,8 @@ export function checkInterference(): Promise<string | null> {
 async function checkNow(): Promise<string | null> {
   let why: string | null = null;
   setReportBusy(true);
+  // One that's still being opened has nothing in it yet, and would be found clear.
+  await assemblyRead();
   const of = shape();
   const tab = activeTabId();
   try {
@@ -116,9 +126,11 @@ export async function savePartsCsv() {
   // A cell starting with one of these is run as a formula by a spreadsheet.
   const cell = (v: string | number) => `"${String(v).replace(/^([=+\-@])/, "'$1").replaceAll('"', '""')}"`;
   const round = (v: number) => Number(v.toFixed(3));
+  const { grams, without } = partsMass();
   const lines = [
     ['Item', 'Part', 'Part Studio', 'Quantity', 'Material', 'Volume each (mm³)', 'Mass each (g)', 'Mass total (g)'],
     ...partsRows().map((r, i) => [i + 1, r.name, r.studio, r.count, r.material ?? '', round(r.volume), r.mass === null ? '' : round(r.mass), r.mass === null ? '' : round(r.mass * r.count)]),
+    ['', 'Total', '', partsRows().reduce((t, r) => t + r.count, 0), without.length ? `Mass without ${without.map((r) => r.name).join(', ')}` : '', '', '', grams === null ? '' : round(grams)],
   ];
   await saveBlob(new Blob([`﻿${lines.map((l) => l.map(cell).join(',')).join('\r\n')}\r\n`], { type: 'text/csv' }), `${fileName()} parts.csv`, 'CSV file', '.csv');
 }

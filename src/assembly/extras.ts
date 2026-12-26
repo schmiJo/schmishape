@@ -10,8 +10,11 @@ import type { PartMesh } from './parts';
 import { outerShape } from '../standard/site';
 import { apply, type Frame, type Pose } from './solver';
 
-/** A copy a pattern or replicate places: an id of its own, the instance it copies, and where it goes. */
-export interface Copy { id: string; of: InstanceData; pose: Pose; from: string }
+/**
+ * A copy a pattern or replicate places: an id of its own, the instance it copies, and where it goes. `nth` tells the places
+ * apart, and `by` is the instance those follow, which has a pattern's axis or a replicate's holes, or null for the assembly.
+ */
+export interface Copy { id: string; of: InstanceData; pose: Pose; from: string; nth: number; by: string | null }
 
 const conj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
 export const compose = (a: Pose, b: Pose): Pose => ({ p: add(a.p, quatRotate(a.q, b.p)), q: quatNormalize(quatMul(a.q, b.q)) });
@@ -86,13 +89,14 @@ export function derivedCopies(data: AssemblyData, partOf: (i: InstanceData) => P
     if (p.suppressed) continue;
     const axis = patternAxis(data, p.axis, partOf);
     if (!axis) continue;
-    for (let k = 1; k < p.count; k++) {
+    // A count that an expression has brought out of range is said to be wrong, and doesn't fill the memory meanwhile.
+    for (let k = 1; k < Math.min(1000, Math.floor(p.count)); k++) {
       const move: Pose = p.type === 'linear'
         ? { p: scale(axis.dir, (p.spacing * k) / (Math.hypot(...axis.dir) || 1)), q: [0, 0, 0, 1] }
         : turnAbout(axis.point, axis.dir, p.degrees * k);
       for (const id of p.of) {
         const seed = byId.get(id);
-        if (seed && !seed.hidden) out.push({ id: `${p.id}.${k}.${id}`, of: seed, pose: compose(move, seed.pose), from: p.id });
+        if (seed && !seed.hidden) out.push({ id: `${p.id}.${k}.${id}`, of: seed, pose: compose(move, seed.pose), from: p.id, nth: k, by: typeof p.axis === 'string' ? null : p.axis.instance });
       }
     }
   }
@@ -109,7 +113,7 @@ export function derivedCopies(data: AssemblyData, partOf: (i: InstanceData) => P
       const move = compose(target.pose, compose(local, inverse(target.pose)));
       for (const id of r.of) {
         const seed = byId.get(id);
-        if (seed && !seed.hidden) out.push({ id: `${r.id}.${k + 1}.${id}`, of: seed, pose: compose(move, seed.pose), from: r.id });
+        if (seed && !seed.hidden) out.push({ id: `${r.id}.${k + 1}.${id}`, of: seed, pose: compose(move, seed.pose), from: r.id, nth: k + 1, by: r.target });
       }
     });
   }

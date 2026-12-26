@@ -267,6 +267,20 @@ await t.mutate('feature_edit', { id: shank.id, feature: Object.fromEntries(Objec
 check('and can be changed by hand', !(await t.state()).failed && !near((await t.state()).volume, m.volume, 1e-3), JSON.stringify(shank));
 await t.settle(400);
 await openTab('Assembly 1');
+{
+  // Another tab opened while the kernel makes it: it says so, and neither assembly gets anything.
+  const left = await page.evaluate(async () => {
+    const W = window.schmishape, tabs = W.tabs.tabs(), other = tabs.find((x) => x.name === 'Own assembly').id, before = W.assembly.asm().instances.length;
+    const answer = W.runTool('standard_part_add', { kind: 'iso4762', size: 'M8', length: 45 });
+    await Promise.resolve();
+    await W.tabs.activateTab(other);
+    const text = await answer.then((x) => `${x.isError ? 'ERR ' : ''}${x.content[0].text}`, String);
+    return { text, before, other: W.assembly.asm().instances.length, made: W.tabs.tabs().some((x) => /M8×45/.test(x.name)) };
+  });
+  await openTab('Assembly 1');
+  a = await asm();
+  check('one left before it was made isn’t put anywhere, and that’s said', /^ERR .*Another tab was opened/.test(left.text) && a.instances.length === left.before && left.other === 2 && !left.made, JSON.stringify(left));
+}
 r = await run('instance_edit', { instance: screw.id, length: 25 });
 check('one changed by hand is the person’s own from then on', !r.ok && /isn’t a standard part/.test(r.text), r.text);
 await t.done();

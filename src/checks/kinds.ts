@@ -3,7 +3,7 @@
  * the dialog and in tools.json: whatever it needs, it asks of the World, so that `what_if` can try it on other parts.
  */
 import { placedUses, type Use } from './place';
-import { boxGap, gapBetween, mayBeInside, treeOf } from '../assembly/gap';
+import { boxGap, fineTreeOf, gapBetween, mayBeInside, treeOf } from '../assembly/gap';
 import { parseAssembly, type AssemblyData, type InstanceData, type JointValue } from '../assembly/model';
 import type { PartMesh, StudioParts } from '../assembly/parts';
 import { MATE_LIMITS, poseFrom, type Pose } from '../assembly/solver';
@@ -233,8 +233,14 @@ async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): 
       if (performance.now() - last > 12) { await breathe(); goOn(w); last = performance.now(); }
       const from = poseFrom(x.pose, y.pose), below = near?.gap.most ?? Infinity;
       if (boxGap(x.mesh, y.mesh, from) - treeOf(x.mesh).nodeUnder[0] - treeOf(y.mesh).nodeUnder[0] > below) continue;
-      const g = gapBetween(treeOf(x.mesh), treeOf(y.mesh), from, below);
-      if (g.least > 0 && !mayBeInside(treeOf(x.mesh), treeOf(y.mesh), from)) {
+      let g = gapBetween(treeOf(x.mesh), treeOf(y.mesh), from, below), apart = g.least > 0 && !mayBeInside(treeOf(x.mesh), treeOf(y.mesh), from);
+      // The meshes on screen can't tell on which side of the limit it is, so finer ones say.
+      if (!apart || [least, most].some((l) => l !== null && l !== undefined && g.least < l && g.most >= l)) {
+        const c = fineTreeOf(x.mesh), d = fineTreeOf(y.mesh), f = gapBetween(c, d, from, Math.min(Math.max(g.most, 1e-3) * 1.01, below));
+        g = { least: Math.max(g.least, Math.min(f.least, g.most)), most: Math.min(g.most, f.most) };
+        apart ||= f.least > 0 && !mayBeInside(c, d, from);
+      }
+      if (apart) {
         floor = Math.min(floor, g.least);
         if (g.most < below) near = { gap: g, pair: [x, y], place };
       } else {

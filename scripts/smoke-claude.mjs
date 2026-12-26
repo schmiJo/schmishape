@@ -191,6 +191,7 @@ check('a mate that can\'t hold is refused and changes nothing', !impossible.ok &
 await a.call('mate_set', { id: mated.json.mate, offset: { z: 0 } });
 const checked = await a.call('assembly_check');
 check('it can check the assembly and list its parts', checked.ok && checked.json.parts.length === 2 && checked.json.parts.some((p) => p.name === 'Base plate' && near(p.grams_each, 9600 * 7.85e-3, 0.02)), checked.text.slice(0, 300));
+check('with what they weigh together, and what that leaves out', near(checked.json.total_grams, checked.json.parts.reduce((t, p) => t + (p.grams_each ?? 0) * p.quantity, 0), 0.01) && (checked.json.without_a_mass ?? []).map((p) => p.name).join() === checked.json.parts.filter((p) => p.grams_each === null).map((p) => p.name).join(), JSON.stringify([checked.json.total_grams, checked.json.without_a_mass]));
 check('it sees the assembly too', (await a.call('look')).content[0]?.type === 'image');
 
 // Its joints, positions and exploded views

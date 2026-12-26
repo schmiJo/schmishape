@@ -11,7 +11,7 @@ import {
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
-  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInRelation, reading, unreadable, type RelationDraft,
+  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft,
 } from './store';
 import { activeTab } from '../store/tabs';
 import { replicatePlaces } from './extras';
@@ -335,7 +335,7 @@ export function AssemblyPanels() {
           <For each={asm().relations ?? []}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
           <For each={asm().groups ?? []}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
           <For each={asm().patterns ?? []}>
-            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
+            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} problem={patternProblem(p)} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
           </For>
           <For each={asm().replicates ?? []}>
             {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
@@ -669,10 +669,10 @@ function ExtraDialog() {
               <Show when={typeof p().axis !== 'string' || d().picking}>
                 <p class="field-hint" data-testid="pattern-axis-pick">{d().picking ? 'Click a face or edge in the view: the pattern goes along its connector’s Z.' : `Along ${connectorWords(p().axis as { instance: string; connector: ConnectorRef })}, following it.`}</p>
               </Show>
-              <Show when={p().type === 'linear'} fallback={<NumberField label="Angle" unit="°" value={p().degrees} testid="pattern-degrees" set={(v) => updateExtra({ degrees: v })} />}>
-                <NumberField label="Distance" unit="mm" value={p().spacing} testid="pattern-spacing" set={(v) => updateExtra({ spacing: v })} />
+              <Show when={p().type === 'linear'} fallback={<TypedField label="Angle" unit="°" value={p().degrees} typed={p().typed?.degrees} testid="pattern-degrees" set={(t) => typeInPattern('degrees', t)} />}>
+                <TypedField label="Distance" unit="mm" value={p().spacing} typed={p().typed?.spacing} testid="pattern-spacing" set={(t) => typeInPattern('spacing', t)} />
               </Show>
-              <NumberField label="Instances" value={p().count} testid="pattern-count" set={(v) => updateExtra({ count: Math.max(1, Math.round(v)) })} />
+              <TypedField label="Instances" unit="" value={p().count} typed={p().typed?.count} testid="pattern-count" set={(t) => typeInPattern('count', t)} />
               <p class="field-hint">Copies follow the parts as their mates move them. They can't be mated themselves.</p>
             </>
           )}
