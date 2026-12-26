@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('schmishapeDesktop', {
   read: (id) => ipcRenderer.invoke('read', id),
   write: (id, data) => ipcRenderer.invoke('write', id, data),
   document: () => ipcRenderer.invoke('document'),
+  theme: (theme) => ipcRenderer.invoke('theme', theme),
   setDocument: (id) => ipcRenderer.invoke('set-document', id),
   /** Calls back with each file opened with the app, from now on and from before. */
   onOpen: (f) => {

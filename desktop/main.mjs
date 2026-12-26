@@ -1,6 +1,6 @@
 // schmishape as an app of its own: a window on the built page in dist/, with files opened and saved by their paths.
 // The page gets only what preload.cjs hands it, and only files the person chose in a dialog or opened with the app.
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, session, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -127,12 +127,22 @@ ipcMain.handle('read', (e, id) => { mine(e); return readFile(pathOf(id)); });
 ipcMain.handle('write', (e, id, data) => { mine(e); return save(pathOf(id), typeof data === 'string' ? data : Buffer.from(data)); });
 ipcMain.handle('document', (e) => { mine(e); return state.document?.path ? hand(state.document.path) : null; });
 ipcMain.handle('set-document', (e, id) => { mine(e); remember({ document: { path: pathOf(id) } }); });
+ipcMain.handle('theme', (e, theme) => {
+  mine(e);
+  if (!['auto', 'light', 'dark'].includes(theme)) throw new Error('That’s no theme.');
+  if (theme !== state.theme) remember({ theme });
+  follow();
+});
 ipcMain.handle('ready', (e) => { mine(e); ready = true; openPaths([]); });
+
+/** The colors of the window itself and of what the computer draws in it, and what's there before the page is. */
+const follow = () => { nativeTheme.themeSource = state.theme === 'light' || state.theme === 'dark' ? state.theme : 'system'; };
+const ground = () => (nativeTheme.shouldUseDarkColors ? '#16191b' : '#fcfdfd');
 
 function createWindow() {
   const { width = 1440, height = 900, maximized = false } = state.window ?? {};
   win = new BrowserWindow({
-    width, height, minWidth: 800, minHeight: 560, title: 'schmishape', show: false, backgroundColor: '#fcfdfd',
+    width, height, minWidth: 800, minHeight: 560, title: 'schmishape', show: false, backgroundColor: ground(),
     icon: join(site, 'icon-512.png'),
     webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: [`--claude-bridge=${bridge}`] },
   });
@@ -188,5 +198,7 @@ function start() {
   const allowed = new Set(['clipboard-sanitized-write', 'clipboard-read', 'fullscreen']);
   session.defaultSession.setPermissionRequestHandler((_w, p, done) => done(allowed.has(p)));
   waiting = given(process.argv, process.cwd());
+  follow();
+  nativeTheme.on('updated', () => win?.setBackgroundColor(ground()));
   createWindow();
 }
