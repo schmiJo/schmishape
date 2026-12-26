@@ -288,6 +288,9 @@ export async function load(which: Source = source()) {
     // What's listed already stays the same card, so that nothing flickers.
     const before = new Map((found()[which]?.items ?? []).map((i) => [`${pictureKey(i)}|${i.open}|${i.folder}`, i]));
     list.items = list.items.map((i) => { const was = before.get(`${pictureKey(i)}|${i.open}|${i.folder}`); return was && i.modified !== null ? Object.assign(was, { read: i.read, openIt: i.openIt, show: i.show }) : i; });
+    // And a folder the same row, so that a click on it as the list comes in isn't lost.
+    const places = found()[which]?.folders ?? [];
+    list.folders = list.folders.map((f) => places.find((p) => p.id === f.id && p.path === f.path && p.state === f.state) ?? f);
     batch(() => {
       for (const [key, p] of kept) if (!cards[key]) setCards(key, p.image ? { image: p.image } : { why: p.why });
       setFound((f) => ({ ...f, [which]: list }));

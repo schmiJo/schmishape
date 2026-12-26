@@ -223,7 +223,8 @@ await forget();
 for (const n of [names[0], 'nested one.schmishape', 'old plate.coreshape', names[0]]) { await page.click(`[data-document="${n}"]`); await wait(30); }
 await page.click('[data-document="gripper.schmishape"]');
 s = await shown();
-check('choosing another ends the one before', s.name === 'gripper.schmishape' && (await page.$$('iframe')).length === 1, `${s.name} ${(await page.$$('iframe')).length}`);
+// None is left at all when what it shows was kept.
+check('choosing another ends the one before', s.name === 'gripper.schmishape' && s.kind === 'model' && (await page.$$('iframe')).length <= 1, `${s.name} ${(await page.$$('iframe')).length}`);
 
 console.log('What’s kept');
 await choose('old plate.coreshape');
@@ -344,6 +345,10 @@ check('a double-click opens a .coreshape file as a tab', (await tabNames()).incl
 console.log('A folder taken away, and a browser that has none');
 await press('D', 'Shift');
 await page.waitForSelector('.document');
+// The list is read again as it opens. The folder's row stays the same one, or a click on it just then would be lost.
+const row = await page.$('[data-testid=documents-folders] .mini');
+await settle(900);
+check('a folder’s row stays put while the list is read again', await row.evaluate((e) => e.isConnected));
 await page.click('[data-testid=documents-folders] .mini');
 await page.waitForSelector('[data-testid=documents-nothing]');
 check('its files are gone from the list, not from the disk', !(await page.$('.document')) && await page.evaluate(async () => !!(await (await (await navigator.storage.getDirectory()).getDirectoryHandle('CAD')).getFileHandle('gripper.schmishape'))));
