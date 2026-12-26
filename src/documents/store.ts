@@ -1,3 +1,4 @@
+import { enginesAtMost } from '../engine/cores';
 import { batch, createSignal } from 'solid-js';
 import { dark } from '../ui/theme';
 import { createStore, reconcile } from 'solid-js/store';
@@ -123,34 +124,40 @@ async function draw(content: Content, tab: string, shown: Shown): Promise<TabPic
 }
 const kept = async (content: Content, tab: string) => { const key = await contentKey(sourceOf(content), tab), p = key ? (await findTabPictures([key])).get(key) : undefined; return p && !p.why ? p : null; };
 
-let wanted: Item[] = [], working = false, making: Apart | null = null, opened = 0;
-/** Says which cards are in sight, so that those get their pictures, one after the other. */
+let wanted: Item[] = [], lanes = 0, opened = 0;
+/** The frames pictures are being made in. */
+const making = new Set<Apart>();
+const stopMaking = () => { for (const m of [...making]) m.end(); };
+/** Says which cards are in sight, so that those get their pictures: as many at a time as there may be engines. */
 export function want(items: Item[]) {
   wanted = items;
-  void work();
+  work();
 }
 const previewBusy = () => { const p = preview(); return !!p && !p.why && (!p.content || !!p.busy); };
-async function work() {
-  if (working) return;
-  working = true;
+/** What's being previewed comes first. */
+const nextWanted = () => (opened && current && !previewBusy() ? wanted.find((i) => !cards[pictureKey(i)]) : undefined);
+function work() {
+  while (lanes < enginesAtMost() && nextWanted()) void lane();
+}
+async function lane() {
+  lanes++;
   const mine = opened;
   try {
-    // What's being previewed comes first.
-    for (let next; mine === opened && current && !previewBusy() && (next = wanted.find((i) => !cards[pictureKey(i)]));) {
+    // A card is taken by being marked as busy, which `makePicture` does before it waits for anything.
+    for (let next; mine === opened && lanes <= enginesAtMost() && (next = nextWanted());) {
       await makePicture(next);
       await wait(30);
     }
   } finally {
-    working = false;
-    // The list was closed and opened again meanwhile.
-    if (mine !== opened && opened) void work();
+    lanes--;
+    work();
   }
 }
 
 async function makePicture(item: Item) {
   const key = pictureKey(item), mine = opened;
   setCards(key, { busy: true });
-  let last: Error | null = null;
+  let last: Error | null = null, frame: Apart | null = null;
   try {
     if ((item.size ?? 0) > PICTURE_BYTES) throw new Error(`It’s ${megabytes(item.size!)}, too large for a picture here.`);
     const text = await item.read().catch(unread);
@@ -162,10 +169,11 @@ async function makePicture(item: Item) {
     if (there) return settlePicture(item, there);
     if (content.heavy) throw new Error('Its large import takes minutes to build.');
     if (previewBusy()) throw new Ended();
-    making = new Apart(content.entries, content.blobs);
+    frame = new Apart(content.entries, content.blobs);
+    making.add(frame);
     for (const tab of content.first.slice(0, 3)) {
       try {
-        const p = await draw(content, tab, await making.show(tab, patience.picture));
+        const p = await draw(content, tab, await frame.show(tab, patience.picture));
         if (p) return settlePicture(item, p);
       } catch (e) {
         if (e instanceof Ended || e instanceof TookTooLong) throw e;
@@ -180,8 +188,7 @@ async function makePicture(item: Item) {
     else if (e instanceof TookTooLong) settle(item, { why: 'It takes too long to build for a picture.' }, true);
     else settle(item, { why: (e as Error).message });
   } finally {
-    making?.end();
-    making = null;
+    if (frame) { frame.end(); making.delete(frame); }
   }
 }
 
@@ -200,7 +207,7 @@ function endPreview() {
 export function dropPreview() {
   endPreview();
   setPreview(null);
-  void work();
+  work();
 }
 
 /** Previews a document. With `soon` it waits a moment, as the arrow keys go past many. */
@@ -209,7 +216,7 @@ export async function choose(item: Item, soon = false) {
   endPreview();
   const mine = turn;
   setPreview({ item });
-  making?.end();
+  stopMaking();
   if (soon) await wait(200);
   if (mine !== turn) return;
   try {
@@ -222,7 +229,7 @@ export async function choose(item: Item, soon = false) {
   } catch (e) {
     if (mine === turn) change({ why: (e as Error).message, broken: true });
   } finally {
-    void work();
+    work();
   }
 }
 
@@ -262,7 +269,7 @@ export async function showTab(tab: string) {
     if (mine !== turn || e instanceof Ended || preview()?.tab !== tab) return;
     change({ tabWhy: (e as Error).message, busy: undefined });
   } finally {
-    void work();
+    work();
   }
 }
 
@@ -286,7 +293,7 @@ export async function load(which: Source = source()) {
       setFound((f) => ({ ...f, [which]: list }));
     });
     current = true;
-    void work();
+    work();
   } catch (e) {
     if (mine !== loading) return;
     setFound((f) => ({ ...f, [which]: { items: [], folders: [], cut: false } }));
@@ -311,7 +318,7 @@ export function closeList() {
   opened++;
   loading++;
   wanted = [];
-  making?.end();
+  stopMaking();
   endPreview();
   setPreview(null);
   // One that was being made, or couldn't be, has its turn when it's opened again.

@@ -1,6 +1,7 @@
 // The open document's tabs as pictures. A tab's is taken from what's on show once it has been quiet for a while, or when
 // the tab is left, so it costs no building. The rest are put together from parts and shapes that are kept already, and
 // only what's left is built, in a frame of its own (frame.ts), one tab after the other and while nothing else goes on.
+import { enginesAtMost } from '../engine/cores';
 import { batch, createEffect, on, onCleanup } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { knownStudio, loadStudio, readAlready } from '../assembly/parts';
@@ -170,13 +171,19 @@ export async function look() {
       else if (before?.key !== key || !before.why) setCard(t.id, { key, picture: old, old: !!old, busy: before?.key === key && before.busy });
     }
   });
-  if (may()) void work();
+  if (may()) work();
 }
 
 // ----- Building what's left -----
 
-let apart: { of: string; frame: Apart } | null = null, working = false, begun = false;
-const endApart = () => { apart?.frame.end(); apart = null; };
+/** A frame to build in, and the Part Studios it has built, which it needn't build again for what's made from them. */
+interface Slot { apart: { of: string; frame: Apart } | null; built: Set<string>; running: boolean }
+const slots: Slot[] = [];
+let begun = false;
+/** The tabs being built now. */
+const taken = new Set<string>();
+const endSlot = (s: Slot) => { s.apart?.frame.end(); s.apart = null; s.built.clear(); };
+const endApart = () => slots.forEach(endSlot);
 const shownHere = () => documentsOpen() === 'tabs';
 /** With the window closed the rest is made while the computer isn't used, and stops with the first press of a key. */
 const resting = () => !documentsOpen() && performance.now() - lastInput > IDLE && settled() && !document.hidden;
@@ -205,7 +212,7 @@ async function lastShape(id: string): Promise<boolean> {
 }
 
 /** Gives whether it came to an end, and wasn't stopped before. */
-async function build(t: Tab): Promise<boolean> {
+async function build(t: Tab, slot: Slot): Promise<boolean> {
   const from = here(), key = await contentKey(from, t.id);
   if (!key) return true;
   const card = (more: Partial<TabCard>) => { if (tabCards[t.id]?.key === key) setTabCards(t.id, more); };
@@ -220,14 +227,15 @@ async function build(t: Tab): Promise<boolean> {
     if (madeFrom(here(), t.id).some((m) => heavyText(m.text))) { card({ why: 'Its large import takes minutes to build. It gets a picture once you’ve opened it.' }); return true; }
     const entries = snapshot(), of = JSON.stringify(Object.entries(entries).filter(([k]) => !k.includes('dimension-places')).sort()), now: Source = { tabs: tabs(), read: (k) => entries[k] ?? null };
     const mine = contentKey(now, t.id), full = contentKey(now, t.id, true);
-    if (!apart || apart.frame.gone || apart.of !== of) {
-      endApart();
+    if (!slot.apart || slot.apart.frame.gone || slot.apart.of !== of) {
+      endSlot(slot);
       const blobs: Record<string, string> = {};
       for (const x of Object.values(entries)) if (!heavyText(x)) Object.assign(blobs, (await blobsFor(x)) ?? {});
       if (!may()) return false;
-      apart = { of, frame: new Apart(entries, blobs) };
+      slot.apart = { of, frame: new Apart(entries, blobs) };
     }
-    const s = await apart.frame.show(t.id, tabPatience.picture);
+    const s = await slot.apart.frame.show(t.id, tabPatience.picture);
+    for (const m of madeFrom(now, t.id)) if (m.tab.kind === 'part-studio') slot.built.add(m.tab.id);
     await settle(t.id, await mine, await full, s);
     return true;
   } catch (e) {
@@ -241,26 +249,55 @@ async function build(t: Tab): Promise<boolean> {
   }
 }
 
-async function work() {
-  if (working) return;
-  working = true;
+/** Those still without a picture, as they are in the window, those in folders last. */
+const leftOver = () => tabs().filter((t) => t.kind !== 'folder' && !taken.has(t.id)).sort((a, b) => Number(!!a.parent) - Number(!!b.parent)).filter((t) => { const c = tabCards[t.id]; return c?.key && !c.why && (!c.picture || c.old) && (shownHere() || !tried.has(c.key)); });
+const hasBuilt = (s: Slot, of: string[]) => (s.apart && !s.apart.frame.gone ? of.filter((x) => s.built.has(x)).length : 0);
+/**
+ * What a frame is to build next: Part Studios first, each in any of them, and then what's made from those, in the frame
+ * that has built the most of it. `wait` while that's still being built, and null if there's nothing for this one.
+ */
+function nextFor(slot: Slot): Tab | 'wait' | null {
+  const todo = leftOver(), studio = todo.find((t) => t.kind === 'part-studio');
+  if (studio || !todo.length) return studio ?? null;
+  let waits = false;
+  for (const t of todo) {
+    const of = madeFrom(here(), t.id).map((m) => m.tab.id).filter((x) => x !== t.id);
+    if (of.some((x) => taken.has(x))) waits = true;
+    else if (slots.every((s) => s === slot || !s.running || hasBuilt(s, of) <= hasBuilt(slot, of))) return t;
+  }
+  return waits ? 'wait' : null;
+}
+/** As many at once as there may be engines while they're waited for, and one while they aren't. */
+const most = () => (shownHere() ? enginesAtMost() : 1);
+function work() {
+  while (slots.length < most()) slots.push({ apart: null, built: new Set(), running: false });
+  slots.forEach((s, i) => { if (!s.running && i < most() && leftOver().length) void lane(s, i); });
+}
+async function lane(slot: Slot, i: number) {
+  slot.running = true;
   try {
-    while (may()) {
-      // As they are in the window, those in folders last.
-      const next = tabs().filter((t) => t.kind !== 'folder').sort((a, b) => Number(!!a.parent) - Number(!!b.parent)).find((t) => { const c = tabCards[t.id]; return c?.key && !c.why && (!c.picture || c.old) && (shownHere() || !tried.has(c.key)); });
+    while (may() && i < most()) {
+      const next = nextFor(slot);
       if (!next) break;
-      tried.add(tabCards[next.id].key!);
+      if (next === 'wait') { await wait(100); continue; }
       const { key } = tabCards[next.id];
-      const ended = await build(next);
-      // Whatever it was, it would only be the same again.
-      const c = tabCards[next.id];
-      if (ended && shownHere() && c?.key === key && !c?.why && (!c?.picture || c.old)) setTabCards(next.id, { why: 'It couldn’t be drawn.' });
+      tried.add(key!);
+      taken.add(next.id);
+      try {
+        const ended = await build(next, slot);
+        // Whatever it was, it would only be the same again.
+        const c = tabCards[next.id];
+        if (ended && shownHere() && c?.key === key && !c?.why && (!c?.picture || c.old)) setTabCards(next.id, { why: 'It couldn’t be drawn.' });
+      } finally {
+        taken.delete(next.id);
+      }
       await wait(30);
       await idle();
     }
   } finally {
-    working = false;
-    endApart();
+    slot.running = false;
+    // Its engine’s memory is worth more than what it has built by now.
+    endSlot(slot);
   }
 }
 /** Goes on with what's left once nobody has touched anything for a while, if the window has ever been open. */
@@ -276,7 +313,7 @@ export function watchTabs() {
   leaving.push(left);
   const input = () => {
     lastInput = performance.now();
-    if (shownHere() || !apart) return;
+    if (shownHere() || !slots.some((s) => s.apart)) return;
     endApart();
     later();
   };

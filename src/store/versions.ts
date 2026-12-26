@@ -185,6 +185,16 @@ export function unsaved(): boolean {
 }
 /** Whether nothing has been made or opened here yet. */
 export const untouched = () => !storage.get(SAVED) && !filled().length;
+/**
+ * Writes down what follows from the document by itself, such as where an assembly's connectors have got to since its file
+ * was written. It's nothing anybody did, so a document that was all in its file still is.
+ */
+export function writeFollowing(key: string, text: string) {
+  if (storage.get(key) === text) return;
+  const saved = !!storage.get(SAVED) && !unsaved();
+  storage.set(key, text);
+  if (saved) markSaved();
+}
 /** One Part Studio was saved into a file of its own, or opened from one, which is all there is if nothing else is filled. */
 export function markStudioSaved(tab: string) {
   if (filled().every((t) => t === tab)) markSaved();

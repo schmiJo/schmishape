@@ -3,6 +3,7 @@ import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, eachLimit, isFolders, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
+import { writeFollowing } from '../store/versions';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, lostWords, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData, type SubData } from './model';
@@ -765,7 +766,7 @@ async function enterAssembly(tab: string): Promise<boolean> {
       setAsmCanUndo(s.undo.length > 0);
       setAsmCanRedo(s.redo.length > 0);
       rebake();
-      save();
+      writeFollowing(assemblyKey(tab), JSON.stringify(asm()));
       const was = leftAs.get(tab);
       if (was) changeHooks.followed(was, sideOf(data));
       return true;
