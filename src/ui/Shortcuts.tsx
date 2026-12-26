@@ -83,6 +83,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['Ctrl Shift Z', 'Redo'],
       ['Ctrl S', 'Save this Part Studio to a file'],
       ['Ctrl Shift S', 'Save the whole document to a file'],
+      ['Shift D', 'Documents'],
       ['Ctrl O', 'Open file'],
       ['?', 'This list'],
     ],

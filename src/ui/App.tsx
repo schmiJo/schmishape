@@ -28,6 +28,7 @@ import { OnshapePanel } from './OnshapePanel';
 import { onshapeOpen } from '../onshape/open';
 import { bootBridge, claudeOpen } from '../ai/bridge';
 import { versionsOpen } from '../store/versions';
+import { Documents } from '../documents/ui';
 import { CheckDialog, Checks } from '../checks/ui';
 import { AppearanceDialog } from './Appearance';
 import { Icon } from './icons';
@@ -146,6 +147,7 @@ export function App() {
         </div>
       </div>
       <Palette />
+      <Documents />
       <Shortcuts />
     </div>
   );

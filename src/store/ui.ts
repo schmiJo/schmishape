@@ -24,6 +24,7 @@ export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast
 /** What the pointer rests on or the last pick, in words, for the status bar. */
 export const [hoverText, setHoverText] = createSignal('');
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
+export const [documentsOpen, setDocumentsOpen] = createSignal(false);
 
 export interface Selection { faces: number[]; edges: number[] }
 export const [selection, setSelection] = createSignal<Selection>({ faces: [], edges: [] });

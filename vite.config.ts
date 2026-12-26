@@ -8,6 +8,7 @@ export default defineConfig(({ command }) => ({
   define: { __BRIDGE__: JSON.stringify(command === 'serve' ? fileURLToPath(new URL('scripts/claude-bridge.mjs', import.meta.url)) : 'path/to/schmishape/scripts/claude-bridge.mjs') },
   plugins: [solid()],
   worker: { format: 'es' },
-  build: { target: 'es2022', assetsInlineLimit: 0 },
+  // apart.html is the frame documents are previewed in, apart from the open one.
+  build: { target: 'es2022', assetsInlineLimit: 0, rolldownOptions: { input: ['index.html', 'apart.html'] } },
   server: { port: 5183, strictPort: false },
 }));
