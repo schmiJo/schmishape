@@ -1,6 +1,6 @@
 {
   "kernel": {
-    "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "bends_list", "render"],
+    "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "gears_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "bends_list", "render"],
     "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move", "bend_edit"],
     "without": ["path", "explode", "omit_texts_over"],
     "fields": {
