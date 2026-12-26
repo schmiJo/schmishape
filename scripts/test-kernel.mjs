@@ -56,6 +56,25 @@ check('several asked for at once don’t get into each other', (await twice).sli
 await slow.end();
 await k.call('document_open', { text: plate(6, 4) });
 
+console.log('the two ways of measuring');
+const level = (z) => ({ origin: [0, 0, z], z: [0, 0, 1], x: [1, 0, 0] });
+const grip = doc([
+  { type: 'sketch', plane: level(0), regions: [{ outer: { type: 'ellipse', rx: 16, ry: 12 } }] }, { type: 'sketch', plane: level(25), regions: [{ outer: { type: 'circle', r: 11 } }] },
+  { type: 'sketch', plane: level(50), regions: [{ outer: { type: 'ellipse', rx: 14, ry: 17 } }] }, { type: 'loft', sections: [1, 2, 3] }, { type: 'shell', thickness: 2, open: [] },
+]);
+for (const [name, x] of [['the program', k], ['WebAssembly', w]]) {
+  await x.call('document_open', { text: grip });
+  const seen = async () => { const [b] = JSON.parse(await x.call('bodies_list')); return { volume: b.volume, mesh: Buffer.from((await x.mesh()).positions), stl: Buffer.from(await x.send('stl')) }; };
+  const quick = await seen();
+  await x.send('saved-version', { a: 0, b: 2 });
+  const before = await seen();
+  check(`${name} measures another way when told`, before.volume !== quick.volume && Math.abs(before.volume / quick.volume - 1) < 1e-7 && before.mesh.length === quick.mesh.length && !before.stl.equals(quick.stl), `${before.volume} and ${quick.volume}`);
+  await x.send('saved-version', { a: 1, b: 2 });
+  const again = await seen();
+  check('and exactly as at first when told to go back', again.volume === quick.volume && again.mesh.equals(quick.mesh) && again.stl.equals(quick.stl));
+}
+await k.call('document_open', { text: plate(6, 4) }); await w.call('document_open', { text: plate(6, 4) });
+
 console.log('imports it keeps built');
 const step = await k.call('export', { format: 'step' });
 const imported = doc([{ type: 'import_step', text: step, mode: 'new_body' }]);

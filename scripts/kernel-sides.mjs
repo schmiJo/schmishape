@@ -93,7 +93,9 @@ export async function wasmKernel() {
         case 'saved-offer': return out(hand(x.sx_saved_offer, bytes));
         case 'saved-take': return out(x.sx_saved_take(a));
         case 'saved-sources': return out(x.sx_saved_sources());
-        case 'saved-version': k.last = x.sx_saved_version(); return new Uint8Array();
+        case 'saved-version':
+          if (b === 2) return x.sx_measuring(a), new Uint8Array();
+          k.last = x.sx_saved_version(); return new Uint8Array();
         case 'env': return out(x.sx_env());
         case 'tools': return out(x.sx_tools());
         case 'stl': return out(x.sx_stl());
