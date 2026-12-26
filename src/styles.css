@@ -178,10 +178,10 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .view-menu-button { position: absolute; right: 0; bottom: 0; height: 20px; padding: 0 2px; display: flex; align-items: center; color: var(--text-2); border-radius: var(--radius); }
 .view-menu-button:hover { background: var(--alloy-2); color: var(--text); }
 .select-box { position: absolute; border: 1px solid #c77f0a; background: rgba(255, 182, 30, .07); pointer-events: none; }
-.dim-input { position: absolute; width: 84px; height: 22px; margin: -11px 0 0 -42px; text-align: center; background: #fff; color: var(--text); border: 1px solid #c77f0a; border-radius: var(--radius); outline: none; }
-.size-field { position: absolute; display: flex; align-items: center; width: 68px; height: 20px; margin: -10px 0 0 -34px; background: #fff; border: 1px solid var(--alloy-3); border-radius: var(--radius); }
-.size-field:focus-within { width: 112px; margin-left: -56px; border-color: #c77f0a; z-index: 1; }
-.size-field input { flex: 1; width: 0; height: 100%; padding: 0 4px; text-align: center; background: none; border: 0; outline: none; color: var(--text); }
+.dim-input { position: absolute; field-sizing: content; min-width: 84px; max-width: 420px; height: 22px; padding: 0 6px; margin: -11px 0 0; transform: translateX(-50%); text-align: center; background: #fff; color: var(--text); border: 1px solid #c77f0a; border-radius: var(--radius); outline: none; }
+.size-field { position: absolute; display: flex; align-items: center; min-width: 68px; height: 20px; margin: -10px 0 0; transform: translateX(-50%); background: #fff; border: 1px solid var(--alloy-3); border-radius: var(--radius); }
+.size-field:focus-within { min-width: 112px; border-color: #c77f0a; z-index: 1; }
+.size-field input { flex: 1; field-sizing: content; min-width: 60px; max-width: 420px; height: 100%; padding: 0 4px; text-align: center; background: none; border: 0; outline: none; color: var(--text); }
 .size-field input::placeholder { color: var(--text-2); opacity: 1; }
 /* While a chain of lines goes on, the next click is meant for the sketch under them. */
 .size-field.waiting { pointer-events: none; }
@@ -191,7 +191,7 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .size-clash .clash-row { display: flex; align-items: center; gap: 8px; height: 26px; }
 .size-clash .clash-size { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .size-clash .clash-size b { font-weight: 500; color: var(--oxide); }
-.text-input { width: 180px; height: auto; min-height: 22px; margin: 0; padding: 2px 5px; text-align: left; resize: none; font: inherit; line-height: 16px; }
+.text-input { field-sizing: fixed; max-width: none; transform: none; width: 180px; height: auto; min-height: 22px; margin: 0; padding: 2px 5px; text-align: left; resize: none; font: inherit; line-height: 16px; }
 /* Centred over what's between the panel and the dock, as the tools are. */
 .banner { position: absolute; top: 54px; left: calc(50% - 38px); transform: translateX(-50%); padding: 7px 12px; background: var(--accent); color: #fff; border-radius: var(--radius); white-space: nowrap; }
 .banner .link { color: #fff; }

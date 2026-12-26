@@ -394,4 +394,49 @@ await section('hide', async () => {
   check('nor by Cancel', (await hidden()) === 'true,false' && !(await page.evaluate(() => !!window.schmishape.assembly.mateDraft())), await hidden());
 });
 
+await section('small', async () => {
+  await t.fresh();
+  await add(box(20, 20, 10));
+  await settle();
+  await page.evaluate(() => document.activeElement?.blur());
+  const all = async () => { await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await settle(200); };
+  await all();
+  check('Ctrl A doesn’t mark the page', (await page.evaluate(() => String(getSelection()))) === '');
+  await page.evaluate(() => { delete window.showSaveFilePicker; window.showSaveFilePicker = undefined; });
+  const quiet = [];
+  for (const id of await page.evaluate(() => ['save', 'save.document', 'export.stl', 'export.step'])) {
+    await said();
+    await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control');
+    await settle(200);
+    await page.keyboard.type({ save: 'Save this Part', 'save.document': 'Save the whole document', 'export.stl': 'Export STL', 'export.step': 'Export STEP' }[id]);
+    await settle(200);
+    const title = await page.$eval('.palette [aria-selected=true], .palette .selected', (e) => e.textContent).catch(() => '?');
+    await page.keyboard.press('Enter');
+    await settle(900);
+    const toast = await said();
+    if (!/Saved .+/.test(toast)) quiet.push(`${id} (${title}): ${toast}`);
+  }
+  check('every save and export says so', !quiet.length, quiet.join('; '));
+  await t.fit();
+  await draw();
+  await key('r');
+  await click(2, 22);
+  await click(14, 28);
+  await key('Escape');
+  await all();
+  const picked = await page.evaluate(() => { const s = window.schmishape.session(); return [s.selection[0]().join(), s.tool[0](), s.data.entities.length]; });
+  check('in a sketch it takes everything drawn', picked[0].split(',').length === 4, picked.join(' '));
+  await key('Escape');
+  await key('d');
+  await click(8, 22);
+  await click(8, 18);
+  await page.waitForSelector('[data-testid=dim-input]');
+  await page.type('[data-testid=dim-input]', '(100 + 20 / 2 - 3 * 4) / 3 + 0.25 * 8');
+  const room = await page.$eval('[data-testid=dim-input]', (e) => [e.scrollWidth, e.clientWidth]);
+  check('a long expression fits its box', room[0] <= room[1], room.join());
+  await t.shot('long');
+  await key('Escape');
+  await key('Escape');
+});
+
 await t.done();

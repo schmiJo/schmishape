@@ -1982,6 +1982,12 @@ export class SketchSession {
     return false;
   }
 
+  selectAll() {
+    if (this.tool[0]() !== 'select') this.setTool('select');
+    this.selection[1]([...this.shown(), ...this.texts()].map((e) => String(e.id)));
+    this.invalidate();
+  }
+
   deleteSelection() {
     const keys = this.selection[0]();
     if (!keys.length) return;

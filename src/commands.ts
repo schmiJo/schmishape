@@ -269,6 +269,12 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (typing(e.target)) return;
+  // Not the whole page as text, as a browser would. In a sketch it's everything drawn.
+  if (ctrl && key === 'a') {
+    e.preventDefault();
+    session()?.selectAll();
+    return;
+  }
   if (key === 'enter' && !ctrl && buttonHas(e.target)) return;
   if (ctrl && key === 'z') {
     e.preventDefault();
