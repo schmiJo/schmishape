@@ -14,11 +14,11 @@ import { placedParts } from '../assembly/placed';
 import { notNumbered } from '../drawing/extras';
 import { wrongBalloon, wrongDimension, wrongList, wrongSheet, wrongView } from '../drawing/form';
 import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, numberParts, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
-import { engine, type ToolResult } from '../engine/client';
+import { engine, Engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
-import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard } from '../standard/store';
+import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, seatOf, type Place } from '../standard/store';
 import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
@@ -47,7 +47,9 @@ import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
 import { findFor } from '../variants/tool';
+import { SOME } from '../assembly/aftermath';
 import { replacePart } from '../assembly/replace';
+import { blockedBy } from '../standard/clear';
 import { lookingAt } from '../assembly/notice';
 import { madeFrom, matedBy, supposing, whatIf } from './whatif';
 
@@ -485,7 +487,7 @@ async function addStandard(a: any) {
   const spec: StandardSpec = { kind, size: size ?? (fits && sizesOf(kind).includes(fits.size) ? fits.size : '') };
   if (!spec.size) throw new Refused(place ? `No size can be told from that hole${hole?.words ? `, ${hole.words}` : ''}. Give one: ${sizesOf(kind).join(', ')}.` : `Give a size: ${sizesOf(kind).join(', ')}.`);
   if (!sizesOf(kind).includes(spec.size)) throw new Refused(specProblem(spec)!);
-  let why: string | undefined;
+  let why: string | undefined, where = place;
   if (a.length !== undefined) spec.length = Number(a.length);
   else if (isScrew(kind)) {
     const found = place && lengthAt(place, spec);
@@ -493,13 +495,41 @@ async function addStandard(a: any) {
     spec.length = found.length;
     why = found.words;
   }
-  const like = place ? placesLike({ spec, place }) : 0;
-  const made = await insertStandard(spec, place, !!a.every_like_hole);
+  const clear = place && !specProblem(spec) && typeof seatOf({ spec, place }) !== 'string' ? await sideFor(a, spec, place) : null;
+  if (clear?.place) { where = clear.place; spec.length = clear.length ?? spec.length; if (clear.words) why = clear.words; }
+  const like = where ? placesLike({ spec, place: where }) : 0;
+  const made = await insertStandard(spec, where, !!a.every_like_hole);
   if (typeof made === 'string') throw new Refused(made);
   return {
     added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec),
     ...(hole?.words ? { hole: hole.words } : {}), ...(why ? { length_picked: why } : {}), ...(like && !made.replicate ? { like_holes: like } : {}), ...(made.note ? { note: made.note } : {}),
+    ...clear?.said,
   };
+}
+
+/**
+ * Whether a standard part has room where it's to go. A hole that's open at both ends takes it from either side: with
+ * something in the way on the one it would go on, and nothing on the other, it goes there. Otherwise it's said.
+ */
+async function sideFor(a: any, spec: StandardSpec, place: Place): Promise<{ place?: Place; length?: number; words?: string; said: object }> {
+  let engine: Engine | null = null;
+  const look = (s: StandardSpec, p: Place) => blockedBy(s, p, !!a.every_like_hole, () => (engine ??= new Engine()));
+  try {
+    const here = await look(spec, place);
+    if (!here.by.length) return { said: here.unknown ? { could_not_be_checked: `${here.unknown} ${here.unknown === 1 ? 'pair' : 'pairs'} with what's around it. assembly_check says more.` } : {} };
+    const other = placeOn(findInstance(a.instance).id, a.face, !a.other_side), into = here.by.slice(0, SOME), there = a.other_side ? 'without other_side' : 'with other_side';
+    let found: ReturnType<typeof lengthAt> = null, free: Awaited<ReturnType<typeof look>> | null = null;
+    if (typeof other !== 'string') {
+      // From the other end there's another way for it to go, so it may take another length.
+      found = a.length === undefined && isScrew(spec.kind) ? lengthAt(other, spec) : null;
+      if (typeof seatOf({ spec, place: other }) !== 'string') free = await look({ ...spec, ...(found ? { length: found.length } : {}) }, other);
+    }
+    const open = !!free && !free.by.length && !free.unknown;
+    if (open && a.other_side === undefined) return { place: other as Place, ...(found ? { length: found.length, words: found.words } : {}), said: { side: `It's on the hole's other side, as on this one it would run into ${listed(into.map((x) => x.name))}. Give other_side: false to have it here all the same.` } };
+    return { said: { runs_into: into, remedy: open ? `It has room on the hole's other side: undo this and add it ${there}.` : free ? 'It has no room on the hole\'s other side either, so give another size or length, or make room.' : 'The hole is only open at this end, so give another size or length, or make room.' } };
+  } finally {
+    (engine as Engine | null)?.dispose();
+  }
 }
 
 /** How long a check over a travel may take when Claude asks for it, in ms, as it waits for the answer. */

@@ -56,7 +56,7 @@ and groups, patterns and copies of parts, joints set to an angle, relations betw
 delete a tab, and put it back until the app is reloaded. It can save STEP, STL, 3MF, a robot as a zipped URDF, PDF, SVG, DXF
 and PNG files, a sheet metal part's flat pattern as DXF, a Part Studio as `.coreshape` and the whole document as `.schmishape`, only into the folder Claude Code was
 started in. It can't change anything while you have a sketch or a dialog open, and is told so. A field a tool doesn't have
-is refused, with those it has, and a pair of parts the interference check can't tell about is said to be unchecked. `standard_parts_list` and `standard_part_add` have the standard parts, and `instance_edit` changes their size. A change to an assembly is answered with what changed and what's wrong, not with all of it.
+is refused, with those it has, and a pair of parts the interference check can't tell about is said to be unchecked. `standard_parts_list` and `standard_part_add` have the standard parts, which go on a through hole's free side if only the other has something in the way and otherwise say what they run into, and `instance_edit` changes their size. A change to an assembly is answered with what changed and what's wrong, not with all of it.
 
 Some of its tools need a word more:
 

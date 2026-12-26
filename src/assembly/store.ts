@@ -1680,6 +1680,12 @@ export function acceptExtra() {
   if (d.kind === 'explode') setShownExplode(null);
   if (d.kind === 'relation') setSelectedMate(d.item.id);
   rebake();
+  // Put in every hole at once, some can be where nobody looks.
+  if (d.kind === 'standard') {
+    // What was there stands where it did, so before it is now without what's new.
+    const before = parseAssembly(d.before), now = sideOf(data), had = new Set(before.instances.map((i) => i.id)), kept = (id: string) => isInner(id) || had.has(id);
+    changeHooks.followed({ ...now, data: { ...now.data, instances: now.data.instances.filter((i) => kept(i.id)), mates: now.data.mates.filter((m) => kept(m.a) && kept(m.b)), replicates: before.replicates } }, now);
+  }
 }
 
 export function cancelExtra() {

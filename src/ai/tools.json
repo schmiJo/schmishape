@@ -234,7 +234,7 @@
     },
     {
       "name": "standard_part_add",
-      "description": "Inserts a standard part into the open assembly, and into a hole if one is given: on its axis, with its head, nut or ring against the face around it, held by one fastened mate. With every_like_hole it's in all the holes like that one too, as a replicate. Left out, the size is the one the hole takes, and a screw's length goes a diameter deep into the thread it meets, or through everything and a nut. A tapped or clearance hole made by a hole feature says its size best. A bearing is two parts with a revolute mate between them: its outer ring, held by a hole, and its inner ring, held by a shaft. added has the outer one first. It's an ordinary part in a Part Studio of its own, used again when the same is inserted again. Threads aren't modelled, and assembly_check leaves out what a screw shares with a thread of its size, and says how many it left out.",
+      "description": "Inserts a standard part into the open assembly, and into a hole if one is given: on its axis, with its head, nut or ring against the face around it, held by one fastened mate. With every_like_hole it's in all the holes like that one too, as a replicate. It's checked against the parts around it: in a hole open at both ends it goes on the side that has room if only the other hasn't, which side says, and otherwise runs_into says what it's inside of, with a remedy. Left out, the size is the one the hole takes, and a screw's length goes a diameter deep into the thread it meets, or through everything and a nut. A tapped or clearance hole made by a hole feature says its size best. A bearing is two parts with a revolute mate between them: its outer ring, held by a hole, and its inner ring, held by a shaft. added has the outer one first. It's an ordinary part in a Part Studio of its own, used again when the same is inserted again. Threads aren't modelled, and assembly_check leaves out what a screw shares with a thread of its size, and says how many it left out.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -243,7 +243,7 @@
           "length": { "type": "number", "description": "A screw's length in mm, for a countersunk one with its head." },
           "instance": { "type": "string", "description": "The instance with the hole or shaft." },
           "face": { "type": "string", "description": "The key of the hole's round wall, or of a shaft's, from connectors_list. A flat face with one hole in it does too." },
-          "other_side": { "type": "boolean", "description": "From the hole's other end, as a nut on the far side of a screw. A hole's near end is its wide one, or the one that faces up in its Part Studio." },
+          "other_side": { "type": "boolean", "description": "From the hole's other end, as a nut on the far side of a screw. Given as false, it stays on the near side even where that has no room. A hole's near end is its wide one, or the one that faces up in its Part Studio." },
           "every_like_hole": { "type": "boolean", "description": "In every hole of that part with the same radius and direction as well." }
         },
         "required": ["kind"]
