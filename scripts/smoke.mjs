@@ -2,6 +2,7 @@
 // and read the numbers back from the UI. Usage: node scripts/smoke.mjs <url> <screenshot folder>
 import { drawn, quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
+import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
 const url = process.argv[2] ?? 'http://localhost:5183/';
@@ -13,8 +14,11 @@ const browser = await puppeteer.launch({
   headless: 'new',
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   defaultViewport: { width: 1440, height: 900 },
+  // Not into the person's own downloads.
+  downloadBehavior: { policy: 'allow', downloadPath: resolve(out, 'downloads') },
 });
 const page = await browser.newPage();
+await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
 const problems = [];
 page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
 page.on('pageerror', (e) => problems.push(`page: ${e.message}`));
@@ -1443,6 +1447,7 @@ await page.screenshot({ path: `${out}/42-import-failed.png` });
 console.log('no WebGL at all');
 const bare = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-3d-apis'], defaultViewport: { width: 1440, height: 900 } });
 const pg = await bare.newPage();
+await pg.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
 const bareErrors = [];
 pg.on('pageerror', (e) => bareErrors.push(e.message));
 await pg.goto(url, { waitUntil: 'load' });

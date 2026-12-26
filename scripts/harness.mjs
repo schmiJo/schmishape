@@ -1,6 +1,7 @@
 // What a suite needs to drive the app in headless Chrome: opening it, clicking things in the model, reading the document,
 // and counting what passed. Usage: const t = await open('name'); …; await t.done();
 import puppeteer from 'puppeteer-core';
+import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
 /**
@@ -28,8 +29,12 @@ export async function open(suite) {
     headless: 'new',
     args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
     defaultViewport: { width: 1440, height: 900 },
+    // Not into the person's own downloads.
+    downloadBehavior: { policy: 'allow', downloadPath: resolve(out, 'downloads') },
   });
   const page = await browser.newPage();
+  // The app follows the computer unless told otherwise, and the suites look at it in light.
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
   const problems = [];
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
   page.on('pageerror', (e) => problems.push(`page: ${e.message}`));
