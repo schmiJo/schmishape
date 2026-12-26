@@ -1,6 +1,7 @@
 import { batch, createSignal } from 'solid-js';
 import { dark } from '../ui/theme';
 import { createStore, reconcile } from 'solid-js/store';
+import { finishSketch, session } from '../sketch/controller';
 import { heavyText } from '../engine/client';
 import { isDocumentFile, readDocument } from '../store/versions';
 import type { Tab } from '../store/tabs';
@@ -145,7 +146,7 @@ async function work() {
   const mine = opened;
   try {
     // What's being previewed comes first.
-    for (let next; mine === opened && !previewBusy() && (next = wanted.find((i) => !cards[pictureKey(i)]));) {
+    for (let next; mine === opened && current && !previewBusy() && (next = wanted.find((i) => !cards[pictureKey(i)]));) {
       await makePicture(next);
       await wait(30);
     }
@@ -262,19 +263,25 @@ export async function showTab(tab: string) {
 
 // ----- The list -----
 
-let loading = 0;
+let loading = 0, current = false;
 /** Looks for the documents again. */
 export async function load(which: Source = source()) {
   const mine = ++loading;
+  current = false;
   setListError(null);
   try {
     const list: Found = which === 'files' ? await findFiles() : { items: await findVersions(), folders: [], cut: false };
     const kept = await findPictures(list.items.map(pictureKey));
     if (mine !== loading) return;
+    // What's listed already stays the same card, so that nothing flickers.
+    const before = new Map((found()[which]?.items ?? []).map((i) => [`${pictureKey(i)}|${i.open}|${i.folder}`, i]));
+    list.items = list.items.map((i) => { const was = before.get(`${pictureKey(i)}|${i.open}|${i.folder}`); return was && i.modified !== null ? Object.assign(was, { read: i.read, openIt: i.openIt, show: i.show }) : i; });
     batch(() => {
       for (const [key, p] of kept) if (!cards[key]) setCards(key, p.image ? { image: p.image } : { why: p.why });
       setFound((f) => ({ ...f, [which]: list }));
     });
+    current = true;
+    void work();
   } catch (e) {
     if (mine !== loading) return;
     setFound((f) => ({ ...f, [which]: { items: [], folders: [], cut: false } }));
@@ -292,7 +299,6 @@ export function openList() {
   opened++;
   setQuery('');
   setSource(can() === 'no-picker' ? 'versions' : 'files');
-  setFound({ files: null, versions: null });
   void load();
 }
 /** Ends whatever is going on for the list, its frames and engines too. */
@@ -313,6 +319,11 @@ export async function openChosen() {
   if (!p || p.broken) return;
   setDocumentsOpen(false);
   if (p.item.open) return;
+  // Going on to another document keeps a sketch, as going to another tab does.
+  if (session()) {
+    await finishSketch();
+    if (session()) return;
+  }
   try {
     await p.item.openIt();
   } catch (e) {

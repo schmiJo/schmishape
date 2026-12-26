@@ -1,4 +1,4 @@
-import { For, onCleanup, onMount, Show } from 'solid-js';
+import { onCleanup, onMount, Show } from 'solid-js';
 import { handleKey, command } from '../commands';
 import { SIDE_EVENTS, sideButton } from './backforward';
 import { letGo, watchPointer } from './focus';
@@ -12,10 +12,10 @@ import { LoadsPanel } from '../assembly/LoadsPanel';
 import { RobotPanel, SimulatorPanel } from '../assembly/Simulator';
 import { booted, doc, lastTime, opens, setAsideAutosave, setAutosaveKey } from '../store/doc';
 import { watchShape } from '../store/last';
-import { bootTabs, inAssembly, inDrawing, notStudio, tabManagerOpen } from '../store/tabs';
+import { bootTabs, inAssembly, inDrawing, notStudio } from '../store/tabs';
 import { DrawingForms, DrawingPanels, DrawingSheet } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
-import { dismissToast, glProblem, mode, setStopped, toast, toasts } from '../store/ui';
+import { documentsOpen, glProblem, mode, setStopped, toast } from '../store/ui';
 import { FeatureDialog } from './FeatureDialog';
 import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
@@ -33,6 +33,7 @@ import { OnshapePanel } from './OnshapePanel';
 import { onshapeOpen } from '../onshape/open';
 import { bootBridge, claudeOpen } from '../ai/bridge';
 import { versionsOpen } from '../store/versions';
+import { watchTabs } from '../documents/here';
 import { Documents } from '../documents/ui';
 import { CheckDialog, Checks } from '../checks/ui';
 import { AppearanceDialog } from './Appearance';
@@ -45,7 +46,7 @@ import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './S
 import { Settings, watchSettingsKeys } from './Settings';
 import { Shortcuts } from './Shortcuts';
 import { Readout } from './StatusBar';
-import { TabManager } from './TabBar';
+import { Toasts } from './Toasts';
 import { ToolBar } from './ToolBar';
 import { TopBar } from './TopBar';
 import { Viewport } from './Viewport';
@@ -69,6 +70,7 @@ export function Crashed(props: { error: unknown }) {
 export function App() {
   watchSettingsKeys();
   watchShape();
+  watchTabs();
   const showFlat = () => flatOpen() && !notStudio();
   onMount(() => {
     window.addEventListener('keydown', handleKey);
@@ -96,7 +98,6 @@ export function App() {
         <TopBar />
         <div class="left">
           <div class="left-panel" classList={{ away: !panelOpen() }}>
-            <Show when={tabManagerOpen()}><TabManager /></Show>
             <Sections kind={() => (inDrawing() ? 'drawing' : notStudio() ? 'assembly' : 'studio')}>
               <Show when={!notStudio()} fallback={<>{inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}<SharedVariables folds /></>}>
                 <Features />
@@ -119,16 +120,7 @@ export function App() {
           <PatternBar />
         </div>
         <div class="over-tools">
-          <div class="toasts" aria-live="polite">
-            <For each={toasts()}>
-              {(t) => (
-                <div class="toast" classList={{ error: t.kind === 'error' }}>
-                  {t.text}
-                  <Show when={t.action}>{(a) => <button class="toast-action" onClick={() => { dismissToast(t.id); void a().run(); }}>{a().label}</button>}</Show>
-                </div>
-              )}
-            </For>
-          </div>
+          <Show when={!documentsOpen()}><Toasts /></Show>
           <Show when={booted() && !opens() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>
             <div class="empty" data-testid="empty">
               <p>Right-click a plane to create a sketch.</p>

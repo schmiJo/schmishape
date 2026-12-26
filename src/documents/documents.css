@@ -1,11 +1,22 @@
-/* The list of documents: cards on the left, what's chosen on the right. */
+/* The window of documents. All of them: cards on the left, what's chosen on the right. The open one's tabs: cards all over. */
 .documents-scrim { align-items: center; padding: 0; }
 .documents {
   display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.05fr); width: min(1240px, calc(100vw - 32px)); height: min(820px, calc(100vh - 32px)); overflow: hidden;
   background: var(--panel, #fff); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--raised-shadow);
 }
 .documents-head { grid-column: 1 / 3; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--alloy-2); }
-.documents-head h2 { font-size: 12px; font-weight: 600; }
+.documents-path { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; margin-left: -6px; }
+.documents-path > * { flex: none; }
+.documents-crumb { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; color: var(--text-2); border-radius: var(--radius); white-space: nowrap; }
+.documents-path > .documents-crumb:has(.tab-name) { flex: 0 1 auto; min-width: 40px; max-width: 240px; }
+.documents-crumb:hover { color: var(--text); background: var(--alloy-1); }
+.documents-crumb.here { color: var(--text); font-weight: 600; }
+/* From all documents it's the way back into the open one. */
+.documents-crumb.into { color: var(--text); background: var(--alloy-1); }
+.documents-crumb.into:hover { background: var(--alloy-2); }
+.documents-crumb.drop-into, .tab-folder.drop-into { background: light-dark(#fbeccb, #45371d); box-shadow: inset 0 0 0 1px #c77f0a; }
+.documents-step { display: grid; color: var(--text-2); transform: rotate(-90deg); }
+.documents-toasts { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); pointer-events: none; }
 .documents-head .segment { flex: none; }
 .documents-search { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 8px; color: var(--text-2); background: var(--alloy-1); border: 1px solid transparent; border-radius: var(--radius); }
 .documents-search:focus-within { background: var(--panel, #fff); border-color: var(--accent); }
@@ -19,7 +30,8 @@
 .document.on { border-color: var(--marker); box-shadow: inset 0 0 0 1px var(--marker); }
 .document-picture { position: relative; display: grid; place-items: center; aspect-ratio: 3 / 2; margin: 2px 2px 5px; overflow: hidden; color: var(--alloy-3); background: var(--ground, #fbfcfc); border-radius: 3px; }
 .document-picture > .icon { opacity: .35; }
-.document-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* Laid over it, as a taller one would make the frame taller. */
+.document-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .document-why { display: -webkit-box; max-height: 100%; padding: 0 10px; overflow: hidden; color: var(--text-2); font-size: 11px; text-align: center; -webkit-box-orient: vertical; -webkit-line-clamp: 5; }
 .document-open { position: absolute; left: 4px; bottom: 4px; padding: 1px 5px; color: var(--marker-ink); font-size: 11px; font-weight: 500; background: var(--panel, #fff); border-radius: 3px; }
 .document-name, .document-about { margin: 0 8px; overflow: hidden; }
@@ -28,6 +40,33 @@
 .document-about { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; color: var(--text-2); font-size: 11px; white-space: nowrap; }
 .document-about > span { flex: none; }
 .document-about > .document-folder { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The open document's tabs. Folders come one under the other, each with its own tabs, so any tab is one click away. */
+.tabs-list { grid-area: 2 / 1 / 4 / 3; min-height: 0; overflow-y: auto; }
+.tab-group { min-height: 40px; }
+.tabs-list > .tab-group { min-height: 100%; padding: 12px; }
+.tab-group.drop-into { background: light-dark(#fdf6e6, #2b2619); }
+.tab-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(206px, 1fr)); gap: 10px; }
+.few .tab-cards { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+.tab-card { cursor: pointer; }
+.tab-card.old img { opacity: .5; }
+.tab-card.drop-before { box-shadow: -3px 0 0 -1px var(--marker); }
+.tab-card.drop-after { box-shadow: 3px 0 0 -1px var(--marker); }
+.tab-card .document-picture > .spinner { position: absolute; right: 6px; bottom: 6px; }
+.tab-card-name { display: flex; align-items: center; gap: 5px; height: 20px; margin: 0 8px; font-weight: 500; }
+.tab-card-name .tab-rename { flex: 1; width: 0; }
+.tab-card .document-about { margin-top: 0; }
+.tab-group section { margin-top: 12px; }
+.tab-group section > .tab-group { padding: 6px 0 0 14px; }
+.tab-folder { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px 0 4px; border-bottom: 1px solid var(--alloy-2); user-select: none; }
+.tab-folder.drop-before { box-shadow: inset 0 2px 0 var(--marker); }
+.tab-folder.drop-after { box-shadow: inset 0 -2px 0 var(--marker); }
+.tab-folder .tab-caret { display: grid; place-items: center; width: 18px; height: 22px; }
+.tab-folder .tab-rename { width: 180px; }
+.tab-folder-name { display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 6px; font-weight: 600; border-radius: var(--radius); }
+.tab-folder-name:hover { background: var(--alloy-1); }
+.tab-folder-count { color: var(--text-2); }
+.tab-group-empty { padding: 10px 0; color: var(--text-2); }
 
 .documents-nothing { flex: 1; display: grid; place-content: center; justify-items: center; padding: 20px; color: var(--text-2); text-align: center; }
 .documents-nothing p { max-width: 44ch; }

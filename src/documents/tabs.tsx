@@ -1,0 +1,140 @@
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { activateTab, activeTabId, childrenOf, folderPath, iconForTab, renamingTab, setRenamingTab, tabById, tabs, type Tab } from '../store/tabs';
+import { setDocumentsOpen } from '../store/ui';
+import { dropClass, insertMenu, keyMenu, levelClass, startDrag, tabMenu, TabMenu, TabName, wasDragged } from '../ui/TabBar';
+import { Icon } from '../ui/icons';
+import { dark } from '../ui/theme';
+import { WindowHead } from './head';
+import { tabCards } from './here';
+import { windowKeys, type Way } from './keys';
+import { inFolder, showTabs } from './level';
+import { imageOf } from './pictures';
+
+const KIND: Record<Tab['kind'], string> = { 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing', folder: 'Folder' };
+const [query, setQuery] = createSignal('');
+/** The one Enter goes to. */
+const [chosen, setChosen] = createSignal('');
+/** Folders folded up, until the page closes. */
+const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set<string>());
+const fold = (id: string) => { const next = new Set(folded()); if (!next.delete(id)) next.add(id); setFolded(next); };
+
+const isTab = (t: Tab) => t.kind !== 'folder';
+/** All in a folder, as they're shown: its own tabs, then its folders one by one. */
+const under = (folder: string | null): Tab[] => [...childrenOf(folder).filter(isTab), ...childrenOf(folder).filter((t) => !isTab(t)).flatMap((f) => (folded().has(f.id) ? [] : under(f.id)))];
+/** Those with all the words in their name or their folders', or null while nothing is searched for. */
+const found = createMemo(() => {
+  const words = query().trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  const within = folderPath(inFolder()).length;
+  return tabs().filter((t) => {
+    if (!isTab(t)) return false;
+    const path = folderPath(t.parent);
+    if (inFolder() && path[within - 1]?.id !== inFolder()) return false;
+    const name = [...path.slice(within), t].map((x) => x.name).join(' ').toLowerCase();
+    return words.every((w) => name.includes(w));
+  });
+});
+const shown = createMemo(() => found() ?? under(inFolder()));
+
+function go(id: string) {
+  if (!tabById(id)) return;
+  setDocumentsOpen(false);
+  void activateTab(id);
+}
+
+function TabCardOf(props: { tab: Tab; folder?: boolean }) {
+  let el!: HTMLDivElement;
+  const t = () => props.tab, card = () => tabCards[t().id], image = () => imageOf(card()?.picture, dark()), on = () => chosen() === t().id;
+  createEffect(() => { if (on()) el.scrollIntoView({ block: 'nearest' }); });
+  return (
+    <div
+      ref={el} class={`document tab-card ${on() ? 'on' : ''} ${card()?.old ? 'old' : ''} ${dropClass(t().id)}`} role="option" aria-selected={on()} data-tab={t().id} data-kind={t().kind}
+      title={card()?.old ? `${t().name}\nChanged since this picture` : t().name}
+      onPointerDown={(e) => startDrag(e, t(), 'x')}
+      onClick={() => { if (!wasDragged() && renamingTab() !== t().id) go(t().id); }}
+      onContextMenu={(e) => { e.preventDefault(); setChosen(t().id); tabMenu(t(), e.clientX, e.clientY); }}
+    >
+      <span class="document-picture">
+        <Show when={image()} fallback={<Show when={card()?.why} fallback={<Icon name={iconForTab(t())} />}>{(why) => <span class="document-why">{why()}</span>}</Show>}>
+          {(src) => <img src={src()} alt="" draggable={false} />}
+        </Show>
+        <Show when={card()?.busy}><span class="spinner" /></Show>
+        <Show when={t().id === activeTabId()}><span class="document-open">Open now</span></Show>
+      </span>
+      <span class="tab-card-name"><Icon name={iconForTab(t())} size={14} /><TabName tab={t()} inWindow /></span>
+      <span class="document-about"><span>{KIND[t().kind]}</span><Show when={props.folder && t().parent}>{(f) => <span class="document-folder">{tabById(f())?.name}</span>}</Show></span>
+    </div>
+  );
+}
+
+/** The tabs in a folder, or at the top of the document, and then each folder in it with its own. */
+function Group(props: { folder: string | null }) {
+  const own = () => childrenOf(props.folder).filter(isTab), folders = () => childrenOf(props.folder).filter((t) => !isTab(t));
+  return (
+    <div class={`tab-group ${levelClass(props.folder)}`} data-tab-level={props.folder ?? ''}>
+      <Show when={own().length} fallback={<Show when={!folders().length}><p class="tab-group-empty">This folder is empty. Drag tabs onto it, or create one with +.</p></Show>}>
+        <div class="tab-cards"><For each={own()}>{(t) => <TabCardOf tab={t} />}</For></div>
+      </Show>
+      <For each={folders()}>{(f) => (
+        <section aria-label={f.name}>
+          <div class={`tab-folder ${dropClass(f.id)}`} data-tab={f.id} data-kind="folder" data-axis="y" onPointerDown={(e) => startDrag(e, f, 'y')} onContextMenu={(e) => { e.preventDefault(); tabMenu(f, e.clientX, e.clientY); }}>
+            <button class="tab-caret" classList={{ closed: folded().has(f.id) }} aria-label={folded().has(f.id) ? `Unfold ${f.name}` : `Fold ${f.name}`} aria-expanded={!folded().has(f.id)} onClick={() => fold(f.id)}><Icon name="caret" size={13} /></button>
+            <Show when={renamingTab() === f.id} fallback={<button class="tab-folder-name" data-tip="Only this folder" onClick={() => { if (!wasDragged()) showTabs(f.id); }} onKeyDown={(e) => keyMenu(e, f)}><Icon name="folder" size={14} /><span class="tab-name">{f.name}</span></button>}>
+              <Icon name="folder" size={14} /><TabName tab={f} inWindow />
+            </Show>
+            <span class="tab-folder-count">{childrenOf(f.id).length}</span>
+          </div>
+          <Show when={!folded().has(f.id)}><Group folder={f.id} /></Show>
+        </section>
+      )}</For>
+    </div>
+  );
+}
+
+/** The tabs of the open document as pictures. A click goes to one. */
+export function TabsLevel(props: { box: () => HTMLElement }) {
+  let search!: HTMLInputElement, list!: HTMLDivElement;
+  setQuery('');
+  setChosen(activeTabId());
+  // The first one found is the one Enter goes to.
+  createEffect(on(shown, (now) => { if (!now.some((t) => t.id === chosen())) setChosen(now[0]?.id ?? ''); }));
+  createEffect(on(query, (q) => { if (q) setChosen(shown()[0]?.id ?? ''); }, { defer: true }));
+  createEffect(on(activeTabId, setChosen, { defer: true }));
+  onCleanup(() => { if (renamingTab()) setRenamingTab(null); });
+
+  const cardOf = (id: string) => list.querySelector<HTMLElement>(`.tab-card[data-tab="${id}"]`);
+  /** The next one to a side, by where they are, as folders make rows of their own. */
+  const move = (way: Way) => {
+    const all = shown(), at = all.findIndex((t) => t.id === chosen()), now = cardOf(chosen())?.getBoundingClientRect();
+    if (way === 'left' || way === 'right' || !now) return void setChosen((all[at + (way === 'left' || way === 'up' ? -1 : 1)] ?? all[Math.max(at, 0)])?.id ?? '');
+    const rows = all.map((t) => ({ id: t.id, b: cardOf(t.id)!.getBoundingClientRect() })).filter(({ b }) => (way === 'down' ? b.top >= now.bottom : b.bottom <= now.top));
+    const nearest = Math.min(...rows.map(({ b }) => Math.abs(b.top - now.top)));
+    const row = rows.filter(({ b }) => Math.abs(b.top - now.top) < nearest + 4).sort((a, b) => Math.abs(a.b.left - now.left) - Math.abs(b.b.left - now.left));
+    if (row[0]) setChosen(row[0].id);
+  };
+  const more = (e: KeyboardEvent) => {
+    const t = tabById(chosen()), card = t && cardOf(t.id);
+    if (e.key === 'F2' && t) { setRenamingTab(t.id); return true; }
+    if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && card && (e.target as HTMLElement).tagName !== 'BUTTON') { const b = card.getBoundingClientRect(); tabMenu(t, b.left + 12, b.top + 24); return true; }
+    return false;
+  };
+  windowKeys({ box: props.box, search: () => search, enter: () => { if (shown().length) go(chosen()); }, move, more });
+
+  return (
+    <>
+      <WindowHead search={(el) => { search = el; }} placeholder="Search tabs" query={query()} onQuery={setQuery} testid="tabs-search">
+        <button class="mini" aria-label="Insert new tab" aria-haspopup="menu" data-tip="Insert new tab" data-testid="tabs-insert" onClick={(e) => insertMenu(e, inFolder(), () => setDocumentsOpen(false))}><Icon name="plus" /></button>
+      </WindowHead>
+      <div class="tabs-list" classList={{ few: shown().length <= 8 }} ref={list} role="listbox" aria-label="Tabs" data-testid="tabs-list">
+        <Show when={found()} fallback={<Group folder={inFolder()} />}>
+          {(all) => (
+            <Show when={all().length} fallback={<p class="documents-nothing">No tab’s name has “{query().trim()}” in it.</p>}>
+              <div class="tab-group"><div class="tab-cards"><For each={all()}>{(t) => <TabCardOf tab={t} folder />}</For></div></div>
+            </Show>
+          )}
+        </Show>
+      </div>
+      <TabMenu />
+    </>
+  );
+}

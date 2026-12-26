@@ -1,0 +1,362 @@
+// The window with the open document's tabs as pictures: the pictures and what they cost, going to a tab, the way up to
+// all documents and back, folders, dragging, renaming and new tabs, and that a picture is never of another tab or document.
+// Usage: node scripts/smoke-tab-view.mjs <url> <screenshot folder>
+import { box, open, rect, sketch } from './harness.mjs';
+
+const t = await open('tab-view');
+const { page, check, settle, shot, wait } = t;
+
+const does = async (name, args = {}) => {
+  const r = await page.evaluate((n, a) => window.schmishape.runTool(n, a), name, args), text = r.content.map((c) => c.text ?? '').join('\n');
+  if (r.isError) check(`${name} works`, false, text);
+  try { return JSON.parse(text); } catch { return text; }
+};
+const press = async (key, ...held) => { for (const h of held) await page.keyboard.down(h); await page.keyboard.press(key); for (const h of held) await page.keyboard.up(h); await wait(60); };
+const until = (f, ...args) => page.waitForFunction(f, { timeout: 120000, polling: 20 }, ...args).then(() => true, () => false);
+const toggle = () => page.click('[data-testid=tab-manager-toggle]');
+const inTabs = () => page.$('[data-testid=tabs-window]').then(Boolean);
+const inDocuments = () => page.$('[data-testid=documents]').then(Boolean);
+const active = () => page.evaluate(() => window.schmishape.tabs.activeTab().name);
+const goneTo = (name) => until((n) => window.schmishape.tabs.activeTab().name === n && !window.schmishape.opens(), name);
+const idOf = (name) => page.evaluate((n) => window.schmishape.tabs.tabs().find((x) => x.name === n)?.id, name);
+const parentOf = (name) => page.evaluate((n) => { const s = window.schmishape.tabs, x = s.tabs().find((y) => y.name === n); return x?.parent ? s.tabById(x.parent).name : null; }, name);
+const order = () => page.$$eval('.tab-card', (c) => c.map((x) => x.querySelector('.tab-name')?.textContent ?? ''));
+const chosen = () => page.$eval('.tab-card.on .tab-name', (e) => e.textContent).catch(() => null);
+const path = () => page.$$eval('.documents-crumb', (c) => c.map((x) => x.textContent.trim().replace(/\s+/g, ' ') + (x.classList.contains('here') ? '*' : '')).join(' > '));
+const card = async (name) => `.tab-card[data-tab="${await idOf(name)}"]`;
+const middle = async (selector) => { await page.$eval(selector, (e) => e.scrollIntoView({ block: 'nearest' })); return page.$eval(selector, (e) => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, b.width]; }); };
+/** Every card has a picture of what's in its tab now, or says why not. */
+const pictures = async () => {
+  await page.evaluate(() => window.schmishape.tabView.look());
+  return until(() => { const c = [...document.querySelectorAll('.tab-card')]; return c.length && c.every((x) => !x.classList.contains('old') && !x.querySelector('.spinner') && x.querySelector('img, .document-why')); });
+};
+/** The strongest color in the middle of a card's picture, as red, green, blue, grey. */
+const colorOf = async (name) => page.$eval(await card(name), async (e) => {
+  const src = e.querySelector('img')?.src;
+  if (!src) return 'none';
+  const i = new Image(); i.src = src; await i.decode();
+  const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }).getContext('2d');
+  c.drawImage(i, 0, 0);
+  const d = c.getImageData(0, 0, i.width, i.height).data, n = { red: 0, green: 0, blue: 0 };
+  for (let k = 0; k < d.length; k += 4) { const [r, g, b] = [d[k], d[k + 1], d[k + 2]]; if (r > 1.6 * g && r > 1.6 * b) n.red++; else if (g > 1.3 * r && g > 1.3 * b) n.green++; else if (b > 1.3 * r && b > 1.15 * g) n.blue++; }
+  const [name, count] = Object.entries(n).sort((x, y) => y[1] - x[1])[0];
+  return count > 800 ? name : 'grey';
+});
+/** How bright a picture's corner is. */
+const cornerOf = async (name) => page.$eval(await card(name), async (e) => { const i = new Image(); i.src = e.querySelector('img').src; await i.decode(); const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d'); g.drawImage(i, 2, 2, 1, 1, 0, 0, 1, 1); return g.getImageData(0, 0, 1, 1).data[1]; });
+/** Counts the frames that are made to build something apart, and what the page's own engines open. */
+const count = () => page.evaluate(() => {
+  window.__frames = 0; window.__opens = 0;
+  new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.tagName === 'IFRAME') window.__frames++; }).observe(document.body, { childList: true });
+  const kernel = Object.getPrototypeOf(window.schmishape.engine), call = kernel.call;
+  kernel.call = function (name, args) { if (name === 'document_open') window.__opens++; return call.call(this, name, args); };
+});
+const frames = () => page.evaluate(() => window.__frames), opens = () => page.evaluate(() => window.__opens);
+const documentNow = () => page.evaluate(() => { const s = window.schmishape, c = s.view.renderer.camera; return JSON.stringify({ local: Object.entries(localStorage).filter(([k]) => k !== 'schmishape.tab-pictures').sort(), text: s.documentText(), tabs: s.tabs.tabs(), active: s.tabs.activeTabId(), camera: [c.target, c.rot, c.halfH] }); });
+/** The open tab's picture has been taken, with the window closed. */
+const taken = (name) => until((n) => { const s = window.schmishape, x = s.tabs.tabs().find((y) => y.name === n), c = s.tabView.tabCards[x.id]; return !!c?.picture && !c.old && !c.why; }, name);
+const colored = async (name, color, size) => {
+  await does('feature_add', { name: 'Body', feature: box(...size) });
+  await does('part_look', { body: 'f1', name, color });
+};
+
+console.log('A document with every kind of tab');
+await count();
+await colored('Housing', '#d02020', [40, 30, 20]);
+check('the open tab’s picture is taken by itself once it’s quiet', await taken('Part Studio 1'));
+await does('tab_new', { kind: 'part-studio', name: 'Green one' });
+await colored('Lid', '#20a040', [30, 30, 30]);
+// It's left at once, before its picture is taken.
+await does('tab_new', { kind: 'part-studio', name: 'Blue one' });
+await colored('Pin', '#2050d0', [10, 10, 40]);
+await does('tab_new', { kind: 'assembly', name: 'Both' });
+await does('instance_add', { tab: 'Green one', part: 'Lid' });
+await does('tab_new', { kind: 'drawing', name: 'Sheet', of: 'Green one' });
+await does('tab_new', { kind: 'part-studio', name: 'Hollow' });
+await settle(300);
+check('and that of a tab left before then, soon after', await taken('Green one'));
+check('none of that has opened a document again, or built one apart', (await frames()) === 0, `${await frames()} frames`);
+
+console.log('The window');
+const was = await opens();
+await toggle();
+check('the button at the left of the tabs opens it', await inTabs());
+check('it has a card for each tab, with its name and kind', (await order()).sort().join() === 'Assembly 1,Blue one,Both,Green one,Hollow,Part Studio 1,Sheet' && (await page.$eval(`${await card('Both')} .document-about`, (e) => e.textContent)) === 'Assembly', (await order()).join());
+check('the open one is marked', (await page.$$eval('.tab-card:has(.document-open) .tab-name', (e) => e.map((x) => x.textContent))).join() === 'Hollow' && (await chosen()) === 'Hollow');
+check('each gets a picture, or says that it’s empty', (await pictures()) && (await page.$eval(`${await card('Hollow')}`, (e) => e.textContent)).includes('Nothing in it yet'));
+const colors = async () => Object.fromEntries(await Promise.all(['Part Studio 1', 'Green one', 'Blue one', 'Both', 'Sheet'].map(async (n) => [n, await colorOf(n)])));
+check('each of its own tab', JSON.stringify(await colors()) === JSON.stringify({ 'Part Studio 1': 'red', 'Green one': 'green', 'Blue one': 'blue', Both: 'green', Sheet: 'grey' }), JSON.stringify(await colors()));
+check('the open document wasn’t opened again for them', (await opens()) === was, `${(await opens()) - was} opens`);
+await shot('light');
+await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+await wait(100);
+check('in the dark they’re dark at once', (await cornerOf('Green one')) < 60 && (await page.$$('.tab-card.old')).length === 0, `${await cornerOf('Green one')}`);
+await shot('dark');
+await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+await wait(100);
+check('and light again', (await cornerOf('Green one')) > 220);
+
+console.log('Going to a tab');
+await page.click(await card('Green one'));
+check('one click goes there and closes the window', !(await inTabs()) && (await goneTo('Green one')));
+await press('T', 'Shift');
+check('Shift T opens it too', await inTabs());
+await press('Escape');
+check('Esc closes it', !(await inTabs()) && (await active()) === 'Green one');
+await toggle();
+await page.keyboard.type('blue');
+await wait(60);
+check('typing searches, and the first one found is chosen', (await order()).join() === 'Blue one' && (await chosen()) === 'Blue one');
+await press('Enter');
+check('Enter goes to it', !(await inTabs()) && (await goneTo('Blue one')));
+await toggle();
+const row = await order(), at = row.indexOf('Blue one');
+await press('ArrowLeft');
+check('the arrows go along the cards', (await chosen()) === row[at - 1], await chosen());
+await press('ArrowRight'); await press('ArrowRight');
+check('and back', (await chosen()) === row[at + 1], await chosen());
+await press('ArrowUp'); await press('ArrowUp'); await press('ArrowDown');
+const rows = await page.evaluate(() => { const c = [...document.querySelectorAll('.tab-card')], top = c[0].offsetTop; return { first: c.filter((x) => x.offsetTop === top).length, at: c.findIndex((x) => x.classList.contains('on')) }; });
+check('up and down go by rows', rows.at >= rows.first, JSON.stringify(rows));
+await page.keyboard.type('no such tab');
+await wait(60);
+check('it says when no tab has that name', (await page.$eval('[data-testid=tabs-list]', (e) => e.textContent)).includes('No tab’s name has'));
+await press('Enter');
+check('and Enter then goes nowhere', await inTabs());
+await page.mouse.click(4, 450);
+await wait(60);
+check('a click beside it closes it', !(await inTabs()));
+
+console.log('After a change');
+await toggle(); await page.click(await card('Green one')); await goneTo('Green one');
+await does('part_look', { body: 'f1', color: '#d02020' });
+await settle(200);
+await page.evaluate(() => { window.__old = null; new MutationObserver(() => { window.__old ??= document.querySelector('.tab-card.old .tab-name')?.textContent ?? null; }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); });
+await toggle();
+await pictures();
+check('the pictures of what uses the part are made new', (await colorOf('Both')) === 'red' && (await colorOf('Green one')) === 'red', `${await colorOf('Both')}, ${await colorOf('Green one')}`);
+check('an old one was shown until then', !!(await page.evaluate(() => window.__old)), await page.evaluate(() => window.__old));
+check('and those of others weren’t touched', (await colorOf('Blue one')) === 'blue');
+await press('Escape');
+await page.evaluate(() => window.schmishape.variables.undo());
+await settle(200);
+const before = await frames();
+await toggle();
+await pictures();
+check('undone, the pictures from before are found again, and nothing is built', (await colorOf('Both')) === 'green' && (await frames()) === before, `${await colorOf('Both')}, ${(await frames()) - before} frames`);
+await press('Escape');
+
+console.log('The way up to all documents, and back');
+const place = (selector) => page.$eval(selector, (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join(); });
+await settle(300);
+const same = await documentNow();
+await toggle();
+const size = await place('.documents');
+await page.evaluate(() => { window.__box = document.querySelector('.documents'); });
+check('the way is shown', /^All documents > .+\*$/.test(await path()), await path());
+await shot('path');
+await page.click('[data-testid=documents-back]');
+check('back shows all documents', (await inDocuments()) && !(await inTabs()) && (await path()).startsWith('All documents*'), await path());
+check('in the same window, at the same place', (await place('.documents')) === size && await page.evaluate(() => window.__box === document.querySelector('.documents')));
+await shot('documents');
+await page.click('[data-testid=documents-tabs-of]');
+check('and the document’s name there goes back into its tabs', (await inTabs()) && (await place('.documents')) === size);
+await page.click('[data-testid=documents-all]');
+check('“All documents” goes there as well', await inDocuments());
+await press('ArrowRight', 'Alt');
+check('Alt and an arrow go down', await inTabs());
+await press('ArrowLeft', 'Alt');
+check('and up', await inDocuments());
+await page.mouse.move(700, 450);
+await page.mouse.down({ button: 'forward' }); await page.mouse.up({ button: 'forward' }); await wait(60);
+check('so does the mouse’s forward button', await inTabs());
+await page.mouse.down({ button: 'back' }); await page.mouse.up({ button: 'back' }); await wait(60);
+check('and its back button', await inDocuments());
+await press('Escape');
+check('Esc closes it from there', !(await inDocuments()) && !(await inTabs()));
+await press('D', 'Shift');
+check('Shift D shows all documents at once', await inDocuments());
+await page.click('[data-testid=documents-tabs-of]');
+await press('Escape');
+check('and Esc from the tabs after that closes it too', !(await inDocuments()) && !(await inTabs()));
+await settle(300);
+check('the open document is as it was, and the page the same', (await documentNow()) === same && page.url() === t.url);
+
+console.log('Folders');
+await toggle();
+await page.click('[data-testid=tabs-insert]');
+await page.click('.menu [data-command="tab.folder"]');
+await page.waitForSelector('.tab-folder .tab-rename');
+check('a new folder asks for its name, once', (await page.$$('.tab-rename')).length === 1);
+await page.keyboard.type('Brackets');
+await press('Enter');
+check('and takes it', !!(await page.$('.tab-folder')) && (await page.$eval('.tab-folder', (e) => e.textContent)).trim().startsWith('Brackets') && await inTabs());
+const dragTo = async (from, to, dx = 0, dy = 0) => { const [x, y] = await middle(from), [u, v, w] = await middle(to); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(u + dx * w, v + dy, { steps: 8 }); await wait(40); await page.mouse.up(); await wait(120); };
+const folder = `.tab-folder[data-tab="${await idOf('Brackets')}"]`;
+await dragTo(await card('Blue one'), folder);
+check('dragging a card onto it moves it in', (await parentOf('Blue one')) === 'Brackets' && await inTabs());
+await dragTo(await card('Green one'), await card('Blue one'), 0.4);
+check('and beside one in it, there', (await parentOf('Green one')) === 'Brackets' && (await order()).slice(-2).join() === 'Blue one,Green one', (await order()).join());
+await shot('folders');
+await dragTo(await card('Green one'), await card('Both'), -0.4);
+let now = await order();
+check('dragging it out works too, to where it’s let go', (await parentOf('Green one')) === null && now.indexOf('Green one') === now.indexOf('Both') - 1, now.join());
+await dragTo(await card('Green one'), await card('Sheet'), 0.4);
+now = await order();
+check('and so does putting them in another order', now.indexOf('Green one') === now.indexOf('Sheet') + 1, now.join());
+await page.click(`${folder} .tab-caret`);
+check('a folder folds', !(await order()).includes('Blue one'));
+await page.click(`${folder} .tab-caret`);
+await page.click(`${folder} .tab-folder-name`);
+check('a click on its name shows only that, and the way there', (await order()).join() === 'Blue one' && /^All documents > .+ > Brackets\*$/.test(await path()), await path());
+await page.click('[data-testid=tabs-insert]');
+await page.click('.menu [data-command="tab.part-studio"]');
+await until(() => /Part Studio \d/.test(window.schmishape.tabs.activeTab().name) && window.schmishape.tabs.activeTab().parent);
+const made = await active();
+check('a new tab made there is in it, and opens', (await parentOf(made)) === 'Brackets' && !(await inTabs()), made);
+await toggle();
+await page.click(`${folder} .tab-folder-name`);
+await dragTo(await card(made), '.documents-crumb[data-tab-level=""]');
+check('a card dragged onto the way up leaves the folder', (await parentOf(made)) === null);
+await page.click('[data-testid=documents-back]');
+check('the way up goes from the folder to the document', (await inTabs()) && (await order()).length > 5);
+await press('ArrowLeft', 'Alt');
+check('and from there to all documents', await inDocuments());
+await page.click('[data-testid=documents-tabs-of]');
+
+console.log('The menu, names and deleting');
+const menu = async (name, item) => { const [x, y] = await middle(await card(name)); await page.mouse.click(x, y, { button: 'right' }); await page.waitForSelector('.menu'); if (item) { await page.click(`.menu [data-item="${item}"]`); await wait(80); } };
+await menu('Both');
+const items = await page.$$eval('.menu [data-item]', (e) => e.map((x) => x.dataset.item));
+check('the right-click menu has all it has on a tab', items.join() === 'Rename,Duplicate,Move to Brackets,Delete', items.join());
+await press('Escape');
+check('Esc closes only the menu', !(await page.$('.menu')) && await inTabs());
+await menu('Both', 'Rename');
+check('one field asks for the name', (await page.$$('.tab-rename')).length === 1);
+await page.keyboard.type('Gearbox');
+await press('Enter');
+check('and it’s renamed', !!(await idOf('Gearbox')) && await inTabs());
+check('which leaves its picture as it is', !(await page.$(`${await card('Gearbox')}.old`)) && (await colorOf('Gearbox')) === 'green');
+await press('F2');
+await page.keyboard.type('Not this');
+await press('Escape');
+check('F2 does too, and Esc there leaves the name', !(await idOf('Not this')) && await inTabs());
+await menu('Gearbox', 'Move to Brackets');
+check('Move to works', (await parentOf('Gearbox')) === 'Brackets');
+await menu('Gearbox', 'Move to parent folder');
+await menu(made, 'Delete');
+await until((n) => !window.schmishape.tabs.tabs().some((x) => x.name === n), made);
+check('Delete works, with its Undo in sight', !(await idOf(made)) && await page.$eval('.toast-action', (e) => { const b = e.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === e; }));
+await page.click('.toast-action');
+await until((n) => window.schmishape.tabs.tabs().some((x) => x.name === n), made);
+check('which has it back', !!(await idOf(made)) && await inTabs());
+await menu('Green one', 'Duplicate');
+await goneTo('Copy of Green one');
+check('a duplicate has the same picture at once', await until((id) => !!document.querySelector(`.tab-card[data-tab="${id}"]:not(.old) img`), await idOf('Copy of Green one')) && (await colorOf('Copy of Green one')) === 'green');
+await menu('Copy of Green one', 'Delete');
+await until(() => !window.schmishape.tabs.tabs().some((x) => x.name === 'Copy of Green one'));
+await press('Escape');
+
+console.log('With something under way');
+await toggle(); await page.click(await card('Green one')); await goneTo('Green one'); await settle(200);
+await page.evaluate(() => window.schmishape.startFeature('fillet'));
+await page.waitForSelector('[data-testid=dialog]');
+await toggle();
+check('with a dialog open the button works, and leaves it open', (await inTabs()) && !!(await page.$('[data-testid=dialog]')));
+await press('Escape');
+check('so Esc goes back to it', !(await inTabs()) && !!(await page.$('[data-testid=dialog]')));
+await toggle(); await page.click(await card('Blue one')); await goneTo('Blue one');
+check('going to a tab cancels it, as a click on the tab does', !(await page.$('[data-testid=dialog]')));
+await does('feature_add', { name: 'Drawn', feature: sketch(rect(1, 0, 0, 12, 12)) });
+await settle(200);
+const drawn = await page.evaluate(() => window.schmishape.doc.features.find((f) => f.name === 'Drawn').id);
+await t.edit(drawn);
+await until(() => !!window.schmishape.session());
+await toggle();
+check('in a sketch too', (await inTabs()) && await page.evaluate(() => !!window.schmishape.session()));
+await page.click(await card('Green one')); await goneTo('Green one');
+check('which keeps the sketch', await page.evaluate(() => !window.schmishape.session()));
+
+console.log('After a reload');
+await taken('Green one');
+await toggle(); await pictures(); await press('Escape');
+await settle(300);
+await page.evaluateOnNewDocument(() => { window.__frames = 0; document.addEventListener('DOMContentLoaded', () => new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.tagName === 'IFRAME') window.__frames++; }).observe(document.body, { childList: true })); });
+await page.reload({ waitUntil: 'load' });
+await page.waitForSelector('[data-testid=tab-manager-toggle]');
+await until(() => window.schmishape?.tabs.tabs().length > 3);
+const waited = await page.evaluate(async () => {
+  document.querySelector('[data-testid=tab-manager-toggle]').click();
+  const at = performance.now();
+  while (![...document.querySelectorAll('.tab-card')].every((x) => x.querySelector('img, .document-why')) || !document.querySelector('.tab-card')) { if (performance.now() - at > 30000) return -1; await new Promise((r) => setTimeout(r, 5)); }
+  return Math.round(performance.now() - at);
+});
+check('all pictures are there without building any', waited >= 0 && (await frames()) === 0, `${waited} ms`);
+await page.click(await card('Gearbox'));
+check('and a tab can be gone to while the first one is still being opened', await goneTo('Gearbox'));
+await settle(300);
+
+console.log('Another document');
+const file = JSON.parse(await page.evaluate(() => window.schmishape.documentFile()));
+// The same tabs by number, each with something else in it.
+const swap = Object.fromEntries(Object.entries(file.entries).map(([k, v]) => [k, v.replaceAll('#d02020', '#2050d1').replaceAll('#20a040', '#2050d2')]));
+await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.evaluate((text) => void window.schmishape.openDocumentFile(text, 'other.schmishape'), JSON.stringify({ ...file, entries: swap }))]);
+await page.waitForSelector('[data-testid=tab-manager-toggle]');
+await until(() => window.schmishape?.engine && window.schmishape.tabs.tabs().length > 3 && !window.schmishape.opens());
+await page.evaluate(() => {
+  window.__seen = [];
+  const note = () => { for (const c of document.querySelectorAll('.tab-card')) { const src = c.querySelector('img')?.src; if (src && !window.__seen.some((x) => x[1] === src && x[0] === c.dataset.tab)) window.__seen.push([c.dataset.tab, src]); } };
+  new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true });
+});
+await toggle();
+await pictures();
+check('with the same tabs by number, its pictures are its own', (await colorOf('Part Studio 1')) === 'blue' && (await colorOf('Green one')) === 'blue' && (await colorOf('Gearbox')) === 'blue', JSON.stringify([await colorOf('Part Studio 1'), await colorOf('Green one')]));
+const seen = await page.evaluate(async () => { const red = []; for (const [tab, src] of window.__seen) { const i = new Image(); i.src = src; await i.decode(); const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }).getContext('2d'); c.drawImage(i, 0, 0); const d = c.getImageData(0, 0, i.width, i.height).data; let n = 0; for (let k = 0; k < d.length; k += 4) if ((d[k] > 1.6 * d[k + 1] && d[k] > 1.6 * d[k + 2]) || (d[k + 1] > 1.3 * d[k] && d[k + 1] > 1.3 * d[k + 2])) n++; if (n > 800) red.push(window.schmishape.tabs.tabById(tab).name); } return [window.__seen.length, red.join()]; });
+check('and none of the other document’s was ever shown, not even as an old one', seen[0] >= 3 && seen[1] === '', seen.join());
+await press('Escape');
+
+console.log('One that takes too long');
+await page.evaluate(() => { window.schmishape.tabView.tabPatience.picture = 1; });
+await does('tab_open', { tab: 'Green one' });
+const text = await page.evaluate(() => window.schmishape.documentText().replaceAll('Lid', 'Slow'));
+await page.evaluate((x) => window.schmishape.tabs.addQuietly('part-studio', 'Slow one', null, x), text);
+await toggle();
+await pictures();
+check('says so on its card', /too long/.test(await page.$eval(await card('Slow one'), (e) => e.textContent)), await page.$eval(await card('Slow one'), (e) => e.textContent));
+await page.click(await card('Slow one'));
+await goneTo('Slow one');
+check('and has its picture once it’s been opened', await taken('Slow one'));
+
+console.log('A browser that can’t look into folders');
+await page.evaluate(() => { delete Window.prototype.showDirectoryPicker; delete window.showDirectoryPicker; });
+await toggle();
+await page.click('[data-testid=documents-back]');
+await wait(150);
+check('back shows what Shift D shows there', (await inDocuments()) && (await page.$eval('[data-testid=documents-versions]', (e) => e.getAttribute('aria-pressed'))) === 'true');
+await press('Escape');
+
+console.log('Many tabs, and few');
+await page.evaluate(() => { window.schmishape.tabView.tabPatience.picture = 45000; });
+for (let i = 1; i <= 12; i++) await page.evaluate((i, a) => window.schmishape.tabs.addQuietly('part-studio', `Bracket ${i}`, i > 8 ? a : null, JSON.stringify((() => { const d = JSON.parse(window.schmishape.documentText()); d.features = d.features.map((f) => ({ ...f, dx: 10 + 6 * i, dy: 90 - 5 * i })); delete d.app; return d; })())), i, await idOf('Brackets'));
+await toggle();
+check('twenty tabs get their pictures', await pictures(), `${(await order()).length} tabs`);
+await shot('many-light');
+await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+await wait(150);
+await shot('many-dark');
+await page.setViewport({ width: 800, height: 560 });
+await wait(150);
+await shot('small');
+check('it fits a window of 800 by 560', await page.evaluate(() => { const b = document.querySelector('.documents').getBoundingClientRect(), c = document.querySelector('[data-testid=documents-close]').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && c.right <= b.right; }));
+await page.setViewport({ width: 1440, height: 900 });
+await press('Escape');
+await page.evaluate(async () => { const s = window.schmishape.tabs; for (const x of s.tabs().filter((x) => x.kind !== 'folder' && !['Part Studio 1', 'Gearbox', 'Sheet'].includes(x.name))) await s.deleteTab(x.id, true); for (const f of s.tabs().filter((x) => x.kind === 'folder')) s.unpackFolder(f.id); });
+await toggle(); await pictures();
+await shot('few-dark');
+await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+await wait(150);
+await shot('few-light');
+await press('Escape');
+await wait(200);
+check('no frame is left over', (await page.$$('iframe')).length === 0);
+await t.done();

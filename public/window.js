@@ -5,7 +5,7 @@
   const app = window.schmishapeDesktop, n = app?.window;
   if (n === undefined) return;
   // Everything about the open document. src/store/versions.ts says which of it goes into a file.
-  const OWN = /^schmishape\.((tabs|title|variables|variable-folders|opened-from|folded-variables|saved)$|(document|assembly|drawing|dimension-places)(\.|$))/;
+  const OWN = /^schmishape\.((tabs|title|variables|variable-folders|opened-from|folded-variables|saved|tab-pictures)$|(document|assembly|drawing|dimension-places)(\.|$))/;
   const real = window.localStorage, mine = n ? `window-${n}/` : '';
   if (app.fresh && !sessionStorage.getItem('schmishape.begun')) {
     // The number was another window's, which was closed for good.

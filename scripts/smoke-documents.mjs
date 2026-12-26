@@ -33,16 +33,18 @@ const tab = async (name) => { await page.click(`[data-testid=documents-tabs] [da
 const everything = () => page.evaluate(async () => {
   const kept = {};
   for (const { name } of await indexedDB.databases()) {
-    if (name === 'schmishape-documents') continue;
+    if (name === 'schmishape-documents' || name === 'schmishape-pictures') continue;
     const db = await new Promise((r, no) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); q.onerror = no; });
     for (const store of db.objectStoreNames) {
       const get = (what) => new Promise((r) => { const q = db.transaction(store).objectStore(store)[what](); q.onsuccess = () => r(q.result); });
-      kept[`${name} ${store}`] = [await get('getAllKeys'), (await get('getAll')).map((v) => (typeof v === 'string' ? v : JSON.stringify(v)?.length))];
+      // What a preview shows is kept beside the parts read for assemblies.
+      const keys = await get('getAllKeys'), all = await get('getAll'), rest = keys.flatMap((k, i) => (String(k).startsWith('preview:') ? [] : [i]));
+      kept[`${name} ${store}`] = [rest.map((i) => keys[i]), rest.map((i) => all[i]).map((v) => (typeof v === 'string' ? v : JSON.stringify(v)?.length))];
     }
     db.close();
   }
   const s = window.schmishape, c = s.view.renderer.camera;
-  return JSON.stringify({ local: Object.entries(localStorage).sort(), session: Object.entries(sessionStorage), kept, text: s.documentText(), title: s.doc.title, tabs: s.tabs.tabs(), active: s.tabs.activeTabId(), undo: document.querySelector('[aria-label=Undo]').disabled, faces: s.mesh()?.faces, camera: [c.target, c.rot, c.halfH], shared: s.variables.shared() });
+  return JSON.stringify({ local: Object.entries(localStorage).filter(([k]) => k !== 'schmishape.tab-pictures').sort(), session: Object.entries(sessionStorage), kept, text: s.documentText(), title: s.doc.title, tabs: s.tabs.tabs(), active: s.tabs.activeTabId(), undo: document.querySelector('[aria-label=Undo]').disabled, faces: s.mesh()?.faces, camera: [c.target, c.rot, c.halfH], shared: s.variables.shared() });
 });
 /** Counts what the open document's engine, and any other of the page itself, is asked. */
 const listen = () => page.evaluate(() => {

@@ -29,6 +29,7 @@ import { App, Crashed } from './ui/App';
 import * as preview from './preview/store';
 import * as variants from './variants/store';
 import * as documents from './documents/store';
+import * as tabView from './documents/here';
 import * as thickness from './print/colors';
 import { Tooltip } from './ui/Tooltip';
 import { sheetParts } from './store/sheetmetal';
@@ -38,7 +39,7 @@ import { saveWholeDocument } from './files';
 import { documentFile, openDocumentFile, unsaved, versionTexts } from './store/versions';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { unsaved, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { tabView, unsaved, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

@@ -85,6 +85,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['Ctrl S', 'Save this Part Studio to a file'],
       ['Ctrl Shift S', 'Save the whole document to a file'],
       ['Shift D', 'Documents'],
+      ['Shift T', 'Tabs of this document, outside a sketch'],
       ['Ctrl O', 'Open file'],
       ['Ctrl ,', 'Settings'],
       ['Mouse back, forward', 'Go back to the tab shown before, and forward again'],

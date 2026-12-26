@@ -1,3 +1,4 @@
+import { goDown, goUp } from '../documents/level';
 import { stepShown } from '../store/tabs';
 import { documentsOpen, paletteOpen, settingsOpen, shortcutsOpen } from '../store/ui';
 
@@ -14,7 +15,9 @@ export function sideButton(e: MouseEvent) {
   if (e.type.startsWith('pointer')) return;
   e.preventDefault();
   // As with a click on a tab: not over an open menu or window, and not in the middle of a drag.
-  if (e.type !== 'mouseup' || e.buttons || paletteOpen() || shortcutsOpen() || documentsOpen() || settingsOpen() || document.querySelector('.menu-scrim')) return;
+  if (e.type !== 'mouseup' || e.buttons || paletteOpen() || shortcutsOpen() || settingsOpen() || document.querySelector('.menu-scrim')) return;
+  // In the window with all documents, and the tabs of one, they go between the two.
+  if (documentsOpen()) return e.button === 3 ? goUp() : goDown();
   // A value being typed is taken for the tab it's in.
   (document.activeElement as HTMLElement | null)?.blur?.();
   void stepShown(e.button === 3 ? -1 : 1);

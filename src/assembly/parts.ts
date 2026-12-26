@@ -176,6 +176,16 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
   return run;
 }
 
+/** A Part Studio's parts if they've been read already, now or on an earlier visit. Nothing is built for it. */
+export async function readAlready(tab: string, text: string | null): Promise<StudioParts | null> {
+  const known = cache.get(tab);
+  if (known && known.text === text) return known;
+  const kept = text ? await findParts(text) : null;
+  // It may have been read meanwhile, and from a newer text.
+  if (kept && cache.get(tab) === known) cache.set(tab, kept);
+  return kept;
+}
+
 /** Another tab with the same text has the same parts, so they needn't be read again. */
 export function adoptStudio(tab: string, from: string) {
   const known = cache.get(from);
