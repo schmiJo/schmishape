@@ -47,6 +47,7 @@ import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
 import { findFor } from '../variants/tool';
+import { rangeFor } from './range';
 import { SOME } from '../assembly/aftermath';
 import { replacePart } from '../assembly/replace';
 import { blockedBy } from '../standard/clear';
@@ -1108,6 +1109,11 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (of && of.kind !== 'part-studio') throw new Refused(`${of.name} is ${KINDS[of.kind]}. Only a Part Studio has variables of its own.`);
       return say(await whatIf(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, numberOr(String(v))])), of));
     }
+    case 'variable_range': {
+      const of = a.tab === undefined ? undefined : findTab(a.tab);
+      if (of && of.kind !== 'part-studio') throw new Refused(`${of.name} is ${KINDS[of.kind]}. Only a Part Studio has variables of its own.`);
+      return say(await rangeFor(a, of));
+    }
     case 'variants_find': {
       const [of, goal] = [a.tab, a.of].map((t) => (t === undefined ? undefined : findTab(t)));
       if (of && of.kind !== 'part-studio') throw new Refused(`${of.name} is ${KINDS[of.kind]}. Only a Part Studio has variables of its own.`);
@@ -1315,7 +1321,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'print_check', 'what_if', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);

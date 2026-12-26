@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
-import { whatIf, type Watch } from '../ai/whatif';
+import { Kept, whatIf, type Watch } from '../ai/whatif';
 import type { AssemblyData } from '../assembly/model';
 import { simulating } from '../assembly/motion';
 import { asm, extraDraft, mateDraft } from '../assembly/store';
@@ -14,7 +14,8 @@ import { namesIn, shared, sharedByName, workOut, type Value } from '../store/var
 import { sceneOf, type Item, type Scene } from './scene';
 import { brokenChecks, checks } from '../checks/store';
 import { checkDraft } from '../checks/ui';
-import { breaksOf, openChecks, type Broken } from './words';
+import { nextValue, snap, spanOf, type Span, type State } from './range';
+import { breaksOf, judge, openChecks, type Broken, type Judged } from './words';
 
 /**
  * Trying other values of variables before they're set. Everything is worked out on copies by `whatIf`, the same that
@@ -60,7 +61,6 @@ export const numberFor = (r: Row, v: Value = tried()[r.name]): number | null => 
 // ---- How far a slider goes ----
 
 const nice = (x: number) => { const p = 10 ** Math.floor(Math.log10(x)), m = x / p; return (m >= 5 ? 5 : m >= 2 ? 2 : 1) * p; };
-export const snap = (x: number, step: number) => Number((Math.round(x / step) * step).toPrecision(9));
 
 /** Variables that count something, such as teeth or copies, which only take whole numbers. */
 function counting(): Set<string> {
@@ -79,7 +79,7 @@ function counting(): Set<string> {
 /** Whether a variable counts something as far as can be seen, so that only whole numbers make sense. */
 export const countsThings = (name: string, now: number) => Number.isInteger(now) && now > 1 && counting().has(name);
 /** From a quarter of the value to two and a half times it. Someone who wants to go further types it. */
-function reach(name: string, now: number): Pick<Row, 'lo' | 'hi' | 'step' | 'whole'> {
+export function reach(name: string, now: number): Pick<Row, 'lo' | 'hi' | 'step' | 'whole'> {
   if (countsThings(name, now)) return { whole: true, lo: Math.max(1, Math.round(now / 2)), hi: now * 2, step: 1 };
   if (Math.abs(now) < 1e-9) return { lo: -10, hi: 10, step: 0.1 };
   const size = Math.abs(now), step = nice((size * 2.25) / 100), near = snap(size / 4, step * 5) || step, far = snap(size * 2.5, step * 5);
@@ -157,7 +157,7 @@ export function removeRow(name: string) {
   setRows(rows().filter((r) => r.name !== name));
   const { [name]: _, ...rest } = tried();
   setTried(rest);
-  asked.delete(name);
+  halted.delete(name);
   moved();
 }
 /** Leaves the document as it is, and everything in the view as it was. */
@@ -171,9 +171,10 @@ export function closePreview() {
   setShown(null);
   setApplyFailed('');
   known.clear();
-  asked.clear();
+  forgetTimes();
+  halted.clear();
+  kept.dispose();
   also = [];
-  times.length = 0;
 }
 
 /** Puts a slider somewhere. Back where it was, the variable has its own value again, an expression if it was one. */
@@ -240,20 +241,37 @@ export function setReach(name: string, end: 'lo' | 'hi', v: number) {
 // ---- Working it out ----
 
 let held = false;
-let run: { key: string; stop: AbortController } | null = null;
+/** `row` is the variable whose range it's for, and `line` the values of the others with it, if nobody is waiting for it in the view. */
+interface Run { key: string; stop: AbortController; row?: string; line?: string; since: number }
+let run: Run | null = null;
+/** The engines go on from one value to the next, so that only what's different is built. */
+const kept = new Kept();
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** How long the last few took, to say how long the next will. */
 const times: number[] = [];
 export const usualTime = () => { knownCount(); const t = [...times].sort((a, b) => a - b); return t.length ? t[t.length >> 1] : 0; };
 /** Taking longer than this for one value, a range is only checked when someone asks for it. */
 const SLOW = 15_000;
-export const slow = () => usualTime() > SLOW;
-/** Rows whose range was asked for although it's slow. */
-const asked = new Set<string>();
+/** One was given up for that before it was done, so how long it takes isn't known. */
+let gaveUp = false;
+export const slow = () => { knownCount(); return gaveUp || usualTime() > SLOW; };
+/** So long is spent on a range before it waits to be asked to go on, in ms. Someone who asked gets what it's thought to take, but no more than the second. */
+export const BUDGET = 60_000, ASKED = 15 * 60_000;
+/** What's been spent on a range, and what may be, by its variable and where the others stand. */
+const spent = new Map<string, number>(), allowed = new Map<string, number>();
+/** Rows whose range was stopped by hand. */
+const halted = new Set<string>();
+function forgetTimes() {
+  times.length = 0;
+  gaveUp = false;
+  spent.clear();
+  allowed.clear();
+}
 /** Drawings of this many points are kept. Those let go are worked out again if they're wanted. */
 const SCENES = 40;
 
 function stop() {
+  if (run?.line) spent.set(run.line, (spent.get(run.line) ?? 0) + performance.now() - run.since);
   run?.stop.abort();
   run = null;
   setWorking(null);
@@ -289,13 +307,15 @@ function next() {
   const too = also.find((v) => keyOf(v) !== keyOf({}) && !known.has(keyOf(v)));
   if (too) return void start(too);
   const more = nextToCheck();
-  if (more) start(more);
+  if (more) void start(more.values, more.row);
 }
-async function start(values: Record<string, Value>) {
+async function start(values: Record<string, Value>, row?: Row) {
   if (signature !== signed()) return changedUnderneath();
-  const mine = { key: keyOf(values), stop: new AbortController() }, since = performance.now(), of = activeTab()!;
+  const since = performance.now(), mine: Run = { key: keyOf(values), stop: new AbortController(), since, ...(row ? { row: row.name, line: lineOf(row) } : {}) }, of = activeTab()!;
   run = mine;
-  const watch: Watch = { signal: mine.stop.signal, was: new Map(), now: new Map(), assemblies: new Map() };
+  const watch: Watch = { signal: mine.stop.signal, was: new Map(), now: new Map(), assemblies: new Map(), kept };
+  // Nobody asked for this one, so it's given up when it turns out to be a lot of work.
+  const late = row && !allowed.has(mine.line!) ? setTimeout(() => { if (run === mine && wanted() !== mine.key) { gaveUp = true; stop(); noteKnown(); schedule(0); } }, SLOW) : undefined;
   setWorking({ key: mine.key, values, since, ready: () => watch.now.size });
   const stopped = new Promise<never>((_, no) => mine.stop.signal.addEventListener('abort', () => no(mine.stop.signal.reason)));
   let point: Point;
@@ -308,7 +328,10 @@ async function start(values: Record<string, Value>) {
   } catch (e) {
     if (run !== mine) return;
     point = { key: mine.key, values, result: null, breaks: [], open: 0, scene: null, error: (e as Error).message };
+  } finally {
+    clearTimeout(late);
   }
+  if (mine.line) spent.set(mine.line, (spent.get(mine.line) ?? 0) + performance.now() - since);
   run = null;
   setWorking(null);
   if (signature !== signed()) return changedUnderneath();
@@ -323,62 +346,63 @@ async function start(values: Record<string, Value>) {
 
 // ---- The marks on a slider ----
 
+/** How a row stands with the others: its own value left out. */
+const restOf = (r: Row, v: Record<string, Value>) => { const { [r.name]: _, ...x } = v; return keyOf(x); };
+const lineOf = (r: Row) => `${r.name} ${restOf(r, changed())}`;
 /**
- * Those worked out along one row, with the other rows as they stand. How the document is counts as holding, unless it has
- * checks that aren't known to. `open` is one where nothing was seen to break but a check couldn't be looked at.
+ * Those worked out along one row, with the other rows as they stand. How the document is counts as working, unless some
+ * value mends what's broken in it, or it has checks that aren't known to hold. `open` is one where nothing was seen to
+ * break but something couldn't be told.
  */
-export interface Mark { at: number; bad: boolean; open: boolean; point: Point }
-export function pointsOf(r: Row): Mark[] {
+export interface Mark extends Judged { bad: boolean; open: boolean; point: Point }
+/** Those marks, and what's broken in the document whatever this variable is. */
+function marksOf(r: Row): { points: Mark[]; already: Broken[] } {
   knownCount();
-  const rest = (v: Record<string, Value>) => { const { [r.name]: _, ...x } = v; return keyOf(x); };
-  const line = rest(changed());
-  const out = [...known.values()].filter((p) => rest(p.values) === line).flatMap((p) => { const at = numberFor(r, p.values[r.name] ?? r.value); return at === null ? [] : [{ at, bad: p.breaks.length > 0 || !!p.error, open: !p.breaks.length && !p.error && p.open > 0, point: p }]; });
-  if (line === keyOf({})) {
-    const open = checks().filter((c) => c.state === 'stale' || c.state === 'unsure').length;
-    out.push({ at: r.now, bad: false, open: open > 0, point: { key: keyOf({}), values: {}, result: null, breaks: [], open, scene: null } });
-  }
-  return out.sort((a, b) => a.at - b.at).filter((p, i, all) => !i || p.at - all[i - 1].at > r.step / 1000);
+  const line = restOf(r, changed()), base = line === keyOf({});
+  const list = [...known.values()].filter((p) => restOf(r, p.values) === line).flatMap((p) => { const at = numberFor(r, p.values[r.name] ?? r.value); return at === null ? [] : [{ at, point: p, result: p.result, error: p.error }]; });
+  const open = checks().filter((c) => c.state === 'stale' || c.state === 'unsure').length;
+  const { all, already } = judge(r.now, base ? checks() : null, list);
+  const own: Point = { key: keyOf({}), values: {}, result: null, breaks: [], open, scene: null };
+  const points = all.map((j): Mark => ({ ...j, bad: j.state === 'breaks', open: j.state === 'unsure', point: list.find((x) => x.at === j.at)?.point ?? own }));
+  return { points: points.filter((p, i) => !i || p.at - points[i - 1].at > r.step / 1000), already };
 }
-const MOST = 16;
-/** Both ends and round numbers between them, seven to ten in all, those nearest the slider first. */
-function plan(r: Row): number[] {
-  const from = numberFor(r) ?? r.now;
-  const least = (r.hi - r.lo) / 9, ten = 10 ** Math.floor(Math.log10(least)), by = Math.max(r.step, [1, 2, 2.5, 5, 10].map((k) => k * ten).find((x) => x >= least * 0.999)!);
-  const all = [r.lo, r.hi];
-  // Not right beside an end, which says the same.
-  for (let k = Math.ceil(r.lo / by); k * by < r.hi; k++) if (k * by - r.lo > by * 0.3 && r.hi - k * by > by * 0.3) all.push(snap(k * by, r.step));
-  return [...new Set(all)].sort((a, b) => Math.abs(a - from) - Math.abs(b - from));
+export const pointsOf = (r: Row): Mark[] => marksOf(r).points;
+/** Why a range that isn't done isn't being worked on: one value takes long, someone stopped it, or its time is up. */
+export type Waits = 'slow' | 'stopped' | 'time' | null;
+function waitsFor(r: Row): Waits {
+  const line = lineOf(r), may = allowed.get(line);
+  return halted.has(r.name) ? 'stopped' : slow() && may === undefined ? 'slow' : (spent.get(line) ?? 0) >= (may ?? BUDGET) ? 'time' : null;
 }
-/** What's left to check of a row: the evenly spaced ones, and then halving the way between one that holds and one that breaks. */
-function left(r: Row): number[] {
-  const got = pointsOf(r), missing = plan(r).filter((v) => !got.some((p) => Math.abs(p.at - v) < r.step / 2));
-  if (missing.length || got.length >= MOST || slow()) return missing;
-  const fine = Math.max(r.step, (r.hi - r.lo) / 60);
-  for (let i = 1; i < got.length; i++) {
-    const [a, b] = [got[i - 1], got[i]];
-    if (a.bad === b.bad || b.at - a.at <= fine * 1.5) continue;
-    const mid = snap((a.at + b.at) / 2, r.step);
-    if (mid > a.at + r.step / 2 && mid < b.at - r.step / 2) return [mid];
-  }
-  return [];
-}
-function nextToCheck(): Record<string, Value> | null {
+function nextToCheck(): { row: Row; values: Record<string, Value> } | null {
   const list = [...rows()].sort((a, b) => Number(b.name === touched()) - Number(a.name === touched()));
-  for (const r of list) {
-    if (slow() && !asked.has(r.name)) continue;
-    const at = left(r)[0];
-    if (at !== undefined) return { ...changed(), [r.name]: at };
+  for (const row of list) {
+    if (waitsFor(row)) continue;
+    const { at } = nextValue(pointsOf(row), row);
+    if (at !== null) return { row, values: { ...changed(), [row.name]: at } };
   }
   return null;
 }
-/** How a row's range stands: what's been checked, and whether more is coming or has to be asked for. */
-export function rangeOf(r: Row): { points: ReturnType<typeof pointsOf>; left: number; waits: boolean } {
-  const points = pointsOf(r), n = left(r).length;
-  return { points, left: n, waits: slow() && !asked.has(r.name) && n > 0 };
+/** How a row's range stands: what's been worked out, between which values it works, and whether more is coming or has to be asked for. */
+export interface Range { points: Mark[]; span: Span<Mark> | null; left: number; waits: Waits; already: Broken[] }
+export function rangeOf(r: Row): Range {
+  const { points, already } = marksOf(r), { left } = nextValue(points, r);
+  return { points, already, span: spanOf(points, r.now), left, waits: left ? waitsFor(r) : null };
 }
+/** How long the rest of a range is thought to take, in ms, or no less than that if one value was given up before it was done. */
+export const timeLeft = (left: number) => ({ ms: Math.max(usualTime(), gaveUp ? SLOW : 0) * left, least: gaveUp && usualTime() < SLOW });
+/** Works a range out although it's slow, or goes on with one that was stopped or had its time. */
 export function checkRange(name: string) {
-  asked.add(name);
+  const r = rows().find((x) => x.name === name)!, line = lineOf(r);
+  halted.delete(name);
+  allowed.set(line, (spent.get(line) ?? 0) + Math.min(ASKED, Math.max(BUDGET, 1.5 * timeLeft(rangeOf(r).left).ms)));
   setTouched(name);
+  noteKnown();
+  schedule(0);
+}
+/** Leaves a range at what's known of it. */
+export function stopRange(name: string) {
+  halted.add(name);
+  if (run?.row === name) stop();
   noteKnown();
   schedule(0);
 }
@@ -410,6 +434,7 @@ function changedUnderneath() {
   stop();
   signature = signed();
   known.clear();
+  forgetTimes();
   const now = rows().flatMap((r) => { const v = find(r.name); return v ? [{ r, v }] : []; });
   const kept = Object.fromEntries(now.map(({ r, v }) => [r.name, tried()[r.name] === r.value ? v.value : tried()[r.name]]));
   setRows(now.map(({ r, v }) => holding({ ...r, ...v }, v.now)));

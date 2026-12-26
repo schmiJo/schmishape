@@ -86,7 +86,13 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
 
 type Parts = Map<string, StudioParts>;
 /** For a preview, which draws what was worked out and stops asking when the values have moved on. It's filled in as far as the run gets. */
-export interface Watch { signal: AbortSignal; was: Parts; now: Parts; assemblies: Map<string, AssemblyData> }
+export interface Watch { signal: AbortSignal; was: Parts; now: Parts; assemblies: Map<string, AssemblyData>; /** Engines to go on with from one run to the next, so that only what's different is built. */ kept?: Kept }
+/** They're made when they're first needed, and whoever keeps them lets go of them. Stopping a run ends them too. */
+export class Kept {
+  private bench: Bench | null = null;
+  of(texts: string[]) { return (this.bench ??= new Bench(enginesFor(texts))); }
+  dispose() { this.bench?.dispose(); this.bench = null; }
+}
 /** What a mate's, pattern's or replicate's place was found to be made of, for another copy of the same assembly. */
 export function withPlaces(from: AssemblyData, to: AssemblyData) {
   for (const m of to.mates) { const x = from.mates.find((y) => y.id === m.id); if (x) { m.ca = x.ca; m.cb = x.cb; } }
@@ -205,17 +211,17 @@ const importBytes = (text: string) => [...text.matchAll(/"bytes"\s*:\s*(\d+)/g)]
 export const enginesFor = (texts: string[]) => (texts.some((t) => importBytes(t) > LARGE) ? 1 : Math.min(WORKERS, texts.length, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2))));
 
 /** Builds texts in a few engines of their own at once, the longest first, and draws the drawings of each while it's open there. */
-async function buildAll(jobs: { text: string; drawings: DrawingData[]; done: (r: Seen | Error) => void }[], signal?: AbortSignal) {
+async function buildAll(jobs: { key: string; text: string; drawings: DrawingData[]; done: (r: Seen | Error) => void }[], signal?: AbortSignal, kept?: Kept) {
   if (!jobs.length) return;
   signal?.throwIfAborted();
-  const bench = new Bench(enginesFor(jobs.map((j) => j.text)));
+  const texts = jobs.map((j) => j.text), bench = kept?.of(texts) ?? new Bench(enginesFor(texts));
   // Stopping ends the engines at once, and what was waiting for one comes back as a crash.
-  const stop = () => bench.dispose();
+  const stop = () => (kept ?? bench).dispose();
   signal?.addEventListener('abort', stop);
   try {
-    await Promise.all([...jobs].sort((a, b) => b.text.length - a.text.length).map(async ({ text, drawings, done }, n) => {
+    await Promise.all([...jobs].sort((a, b) => b.text.length - a.text.length).map(async ({ key: of, text, drawings, done }) => {
       try {
-        done(await bench.use(String(n), async (p) => {
+        done(await bench.use(of, async (p) => {
           const seen: Seen = { text, built: await build(p.engine, text), drawn: new Map() };
           for (const d of drawings) {
             const key = JSON.stringify(d);
@@ -236,12 +242,12 @@ async function buildAll(jobs: { text: string; drawings: DrawingData[]; done: (r:
     }));
   } finally {
     signal?.removeEventListener('abort', stop);
-    bench.dispose();
+    if (!kept) bench.dispose();
   }
 }
 
 /** Builds each Part Studio as it is on two sides, but for what's known already. `ready` hears of each second side once it's built. */
-export async function seeBoth(list: { id: string; sides: { text: string; drawings: DrawingData[] }[] }[], signal?: AbortSignal, ready?: (id: string, seen: Seen) => void) {
+export async function seeBoth(list: { id: string; sides: { text: string; drawings: DrawingData[] }[] }[], signal?: AbortSignal, ready?: (id: string, seen: Seen) => void, kept?: Kept) {
   const jobs: Parameters<typeof buildAll>[0] = [], results = new Map<string, (Seen | Error)[]>();
   for (const id of asItIs.keys()) if (!tabById(id)) asItIs.delete(id);
   for (const { id, sides } of list) {
@@ -249,10 +255,10 @@ export async function seeBoth(list: { id: string; sides: { text: string; drawing
     results.set(id, got);
     for (const [n, { text, drawings }] of sides.entries()) {
       if (known?.text === text && drawings.every((d) => known.drawn.has(JSON.stringify(d)))) got[n] = known;
-      else jobs.push({ text, drawings, done: (r) => { got[n] = r; if (n === 1 && !(r instanceof Error)) ready?.(id, r); if (text === here && !(r instanceof Error)) asItIs.set(id, r); } });
+      else jobs.push({ key: `${id} ${n}`, text, drawings, done: (r) => { got[n] = r; if (n === 1 && !(r instanceof Error)) ready?.(id, r); if (text === here && !(r instanceof Error)) asItIs.set(id, r); } });
     }
   }
-  await buildAll(jobs, signal);
+  await buildAll(jobs, signal, kept);
   return results;
 }
 
@@ -340,7 +346,7 @@ async function whatWould(values: Record<string, Value>, of: Tab | undefined, ker
   const results = await seeBoth(found.filter((x) => !x.wrong).map(({ t, before, after }) => {
     const drawings = ofKind('drawing').flatMap((x) => { const d = drawingOf(x); return d?.source.tab === t.id ? [d] : []; });
     return { id: t.id, sides: [{ text: before, drawings }, { text: after, drawings }] };
-  }), watch?.signal, (id, s) => now.set(id, s.built.studio));
+  }), watch?.signal, (id, s) => now.set(id, s.built.studio), watch?.kept);
   for (const { t, before, after, wrong } of found) {
     const [a, b] = results.get(t.id) ?? [], failed = [a, b].find((x) => x instanceof Error) as Error | undefined;
     if (wrong || failed) {
@@ -382,12 +388,12 @@ async function whatWould(values: Record<string, Value>, of: Tab | undefined, ker
     else drawings.push(compareDrawing(t, d, a as Drawn, b as Drawn));
   }
   // What has to hold, in the document as it would be. Its kernel is a new one, as nothing else is asked of this one.
-  let promises: { would_break?: object[]; would_not_be_known?: object[]; would_hold_again?: string[] } | null = null;
+  let promises: { would_break?: object[]; would_not_be_known?: object[]; would_hold_again?: string[]; would_hold_but_not_checked_as_it_is?: string[] } | null = null;
   const touched = checksReached(new Set([...texts.keys(), ...unknown]), new Set(Object.keys(took)));
   if (touched.length) {
     const until = performance.now() + 20_000;
     const after = supposedWorld(next, (id) => texts.get(id)?.[1] ?? carried.get(id), now, () => performance.now() > until || !!watch?.signal.aborted, kernel);
-    const breaks: object[] = [], doubts: object[] = [], mends: string[] = [];
+    const breaks: object[] = [], doubts: object[] = [], mends: string[] = [], holds: string[] = [];
     for (const c of touched) {
       watch?.signal.throwIfAborted();
       const name = `${c.key} ${c.check.name}`;
@@ -398,12 +404,13 @@ async function whatWould(values: Record<string, Value>, of: Tab | undefined, ker
         else if (v.state === 'broken') breaks.push({ check: name, why: v.why, before: 'broken already' });
         else if (v.state === 'unsure') doubts.push({ check: name, why: v.why });
         else if (was === 'broken') mends.push(name);
+        else if (was === 'stale') holds.push(name);
       } catch (x) {
         watch?.signal.throwIfAborted();
         not.push(`check ${name}, ${x instanceof NotNow ? 'as a travel can’t be looked at beforehand' : 'as there wasn’t time'}`);
       }
     }
-    promises = { ...(breaks.length ? { would_break: breaks } : {}), ...(doubts.length ? { would_not_be_known: doubts } : {}), ...(mends.length ? { would_hold_again: mends } : {}) };
+    promises = { ...(breaks.length ? { would_break: breaks } : {}), ...(doubts.length ? { would_not_be_known: doubts } : {}), ...(mends.length ? { would_hold_again: mends } : {}), ...(holds.length ? { would_hold_but_not_checked_as_it_is: holds } : {}) };
   }
   const broken = (promises?.would_break ?? []).filter((x: any) => x.before !== 'broken already').length + [...studios, ...assemblies, ...drawings].reduce((n: number, x: any) => n + (x.breaks?.length ?? 0), 0);
   const hits = assemblies.reduce((n: number, x: any) => n + (x.would_run_into_each_other?.length ?? 0) + (x.more_would_run_into_each_other ?? 0), 0), behind = assemblies.reduce((n: number, x: any) => n + (x.standard_parts_left_behind?.length ?? 0) + (x.more_standard_parts_left_behind ?? 0), 0);

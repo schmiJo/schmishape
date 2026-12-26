@@ -728,11 +728,13 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .preview-end:hover { border-color: var(--alloy-3); }
 .preview-end:focus, .preview-value:focus { background: var(--panel); border-color: var(--accent); color: var(--text); }
 .preview-rail { position: relative; height: 24px; margin: 0 6px; }
-.preview-line, .preview-bad { position: absolute; top: 10px; height: 4px; border-radius: 2px; }
-.preview-line { left: 0; right: 0; background: var(--alloy-3); }
-.preview-bad { background: var(--oxide); opacity: .5; }
-.preview-rail i { position: absolute; top: 18px; width: 1px; height: 4px; margin-left: -.5px; background: var(--ring); }
-.preview-rail i.bad { top: 9px; width: 2px; height: 13px; margin-left: -1px; background: var(--oxide); }
+/* Not known is a broken line, and what's broken is hatched, so the three tell apart without their colors. */
+.preview-line { position: absolute; top: 11.5px; left: 0; right: 0; height: 1px; background: repeating-linear-gradient(90deg, var(--ring) 0 3px, transparent 3px 6px); }
+.preview-works, .preview-bad { position: absolute; top: 10px; height: 4px; }
+.preview-works { background: light-dark(#5f9a70, #4f8f64); }
+.preview-bad { background: repeating-linear-gradient(135deg, var(--oxide) 0 2px, light-dark(#f0cfc8, #4a2a23) 2px 4px); }
+.preview-rail i { position: absolute; top: 17px; width: 1px; height: 5px; margin-left: -.5px; background: light-dark(#2f7d43, #63b87b); }
+.preview-rail i.bad { top: 8px; width: 2px; height: 14px; margin-left: -1px; background: var(--oxide); }
 .preview-rail i.open { background: var(--marker); width: 2px; margin-left: -1px; }
 .preview-now { position: absolute; top: 4px; width: 1.5px; height: 13px; margin-left: -.75px; background: var(--text-2); }
 .preview-thumb { position: absolute; top: 6px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--panel); border: 1.5px solid var(--accent); box-shadow: 0 1px 2px rgba(28, 34, 39, .2); }
@@ -741,9 +743,17 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .preview-rail:has(input:focus-visible) .preview-thumb { outline: 1.5px solid var(--accent); outline-offset: 2px; }
 .preview-was { color: var(--text-2); text-align: right; white-space: nowrap; }
 .preview-value { width: 100%; height: 20px; padding: 0 5px; font-weight: 500; text-align: right; background: var(--panel); border: 1px solid var(--alloy-3); border-radius: var(--radius); outline: none; }
-.preview-verdict { overflow: hidden; color: var(--text-2); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.preview-verdict { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-2); font-size: 11px; white-space: nowrap; }
+.preview-verdict > span { overflow: hidden; text-overflow: ellipsis; }
+.preview-ends { display: flex; flex-wrap: wrap; gap: 0 10px; margin: -1px 26px 5px 80px; color: var(--text-2); font-size: 11px; line-height: 15px; }
+.preview-ends .bad { color: var(--oxide); }
+.preview-ends .open { padding-left: 5px; border-left: 2px solid var(--marker); }
+/* A square to stop it, in a ring that turns while it's at work. */
+.preview-going { position: relative; flex: none; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; }
+.preview-going::before { content: ''; position: absolute; inset: 0; border: 1.5px solid var(--alloy-3); border-top-color: var(--text-2); border-radius: 50%; animation: spin .9s linear infinite; }
+.preview-going i { width: 4px; height: 4px; background: currentColor; }
 .preview-verdict.bad { color: var(--oxide); }
-.preview-ask { justify-self: start; margin: 0; font-size: 11px; color: var(--text-2); }
+.preview-ask { flex: none; margin: 0; font-size: 11px; color: var(--text-2); }
 .preview-add { position: relative; display: flex; align-items: center; gap: 2px; width: max-content; margin-left: -3px; color: var(--text-2); }
 .preview-add .select { appearance: none; height: 22px; max-width: 200px; padding: 0 2px; background: none; border: 0; border-radius: var(--radius); outline: none; cursor: pointer; }
 .preview-add:hover, .preview-add:focus-within { color: var(--text); }

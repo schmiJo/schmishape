@@ -3,6 +3,7 @@ import { checks } from '../checks/store';
 import { fmtNum } from '../features/words';
 import { tabs, type Tab } from '../store/tabs';
 import type { V3 } from '../viewport/math';
+import type { State } from './range';
 import { same, type Item, type Scene, type Seen } from './scene';
 
 /** What `whatIf` answers, put into words for a person, with where in the view each belongs. */
@@ -30,7 +31,7 @@ function checkNamed(s: string) {
 }
 const UNSEEN = /^check (\S+ .*), (as .*)$/s;
 /** Checks nobody can say hold with these values: they weren't looked at, or it couldn't be told. */
-export const openChecks = (r: any): { name: string; where: string; why: string }[] => [
+export const openChecks = (r: any): { id: string; name: string; where: string; why: string }[] => [
   ...(r?.checks?.would_not_be_known ?? []).map((c: any) => ({ ...checkNamed(c.check), why: sentence(c.why ?? 'It can’t be told.') })),
   ...(r?.not_looked_at ?? []).flatMap((x: string) => { const m = UNSEEN.exec(x); return m ? [{ ...checkNamed(m[1]), why: sentence(`not looked at, ${m[2]}`) }] : []; }),
 ];
@@ -51,6 +52,51 @@ export function breaksOf(r: any): Broken[] {
     if (kind === 'variables') return { kind, id: '', name: x.tab, why: sentence(b.variables), where: x.tab };
     return { kind: kind ?? 'studio', ...named(kind ? b[kind] : x.tab), why: sentence(b.why ?? ''), where: x.tab };
   }))];
+}
+
+/** Whether a check is known by now to be broken as it is. It may have been looked at only after the values were. */
+const brokenNow = (b: { id: string }) => checks().some((c) => c.key === b.id && c.state === 'broken');
+/** What's broken with these values, but was before. It's told apart, as it needn't be this variable's doing. */
+const alreadyOf = (r: any): Broken[] => [
+  ...[r?.checks?.would_break ?? []].flat().filter((c: any) => c.before === 'broken already' || (c.before === 'not checked' && brokenNow(checkNamed(c.check)))).map((c: any): Broken => ({ kind: 'check', ...checkNamed(c.check), why: sentence(c.why ?? '') })),
+  ...(r?.part_studios ?? []).flatMap((x: any) => (x.failing_already ?? []).map((f: string): Broken => ({ kind: 'feature', ...named(f), why: 'It’s broken as it is.', where: x.tab }))),
+];
+const keyOf = (b: Pick<Broken, 'kind' | 'id' | 'where'>) => `${b.kind} ${b.where} ${b.id}`;
+/** What's broken now and wouldn't be with these values. */
+const mendedOf = (r: any): Broken[] => [
+  ...[...(r?.checks?.would_hold_again ?? []), ...(r?.checks?.would_hold_but_not_checked_as_it_is ?? []).filter((c: string) => brokenNow(checkNamed(c)))].map((c: string): Broken => ({ kind: 'check', ...checkNamed(c), why: '' })),
+  ...(r?.part_studios ?? []).flatMap((x: any) => (x.mended ?? []).map((f: string): Broken => ({ kind: 'feature', ...named(f), why: '', where: x.tab }))),
+];
+/** A Part Studio that takes minutes to build is left out, and then nobody knows. */
+const LEFT_OUT = /its large import takes minutes/;
+
+/** A value that was worked out, for its variable's range: what breaks at it, and what can't be told. */
+export interface Judged { at: number; state: State; broken: Broken[]; unsure: string[] }
+/**
+ * What became of values that were worked out, together, as one says something of another: what's broken already counts as
+ * broken only if some value mends it. Then it depends on the variable, and the value there is now is among those that
+ * break. `here` has the document's checks as they stand, or is null if how it is isn't one of these values.
+ */
+export function judge(now: number, here: { key: string; state: string }[] | null, tried: { at: number; result: any; error?: string }[]): { all: Judged[]; already: Broken[] } {
+  const mended = new Map(tried.flatMap((t) => mendedOf(t.result).map((b) => [keyOf(b), b] as const))), was = new Map(tried.flatMap((t) => alreadyOf(t.result).map((b) => [keyOf(b), b] as const)));
+  const already = [...was].filter(([k]) => !mended.has(k)).map(([, b]) => b), failing = already.some((b) => b.kind === 'feature');
+  const FAILS = 'something is broken already, so what comes after it isn’t built';
+  const all = tried.map(({ at, result, error }): Judged => {
+    const broken = error ? [{ kind: 'studio', id: '', name: 'It', why: sentence(error), where: '' }] : [...breaksOf(result).filter((b) => b.kind !== 'check' || !was.has(keyOf(b))), ...alreadyOf(result).filter((b) => mended.has(keyOf(b)))];
+    const unsure = [...openChecks(result).map((c) => `${c.name}: ${c.why}`), ...(result?.not_looked_at ?? []).filter((x: string) => LEFT_OUT.test(x)), ...(failing ? [FAILS] : [])];
+    return { at, state: broken.length ? 'breaks' : unsure.length ? 'unsure' : 'works', broken, unsure };
+  });
+  // One that can only be looked at in the open assembly, and is broken there, isn't known of the other values.
+  const unseen = new Set(tried.flatMap((t) => openChecks(t.result).map((c) => c.id))), open = (here ?? []).filter((c) => c.state === 'stale' || c.state === 'unsure' || (c.state === 'broken' && unseen.has(c.key))).length;
+  const own = [...mended].map(([k, b]) => was.get(k) ?? { ...b, why: 'It’s broken as it is.' }), doubt = [...(open ? [`${open} ${open === 1 ? 'check isn’t' : 'checks aren’t'} known to hold as it is`] : []), ...(failing ? [FAILS] : [])];
+  if (here && !all.some((x) => x.at === now)) all.push({ at: now, state: own.length ? 'breaks' : doubt.length ? 'unsure' : 'works', broken: own, unsure: doubt });
+  return { all: all.sort((a, b) => a.at - b.at), already };
+}
+/** What breaks, by name, the first two of them. */
+export function breaksWords(list: Broken[]): string {
+  const one = (b: Broken) => (b.kind === 'feature' ? `${b.name} fails` : b.kind === 'check' ? `the check ${b.name} breaks` : ['mate', 'relation', 'pattern'].includes(b.kind) ? `${b.name} can’t hold` : `${b.name} breaks`);
+  const all = [...new Set(list.map(one))];
+  return `${all.slice(0, 2).join(' and ')}${all.length > 2 ? ` and ${all.length - 2} more` : ''}`;
 }
 
 /** What keeps the size typed for it. */

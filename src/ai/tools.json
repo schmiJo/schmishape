@@ -137,6 +137,21 @@
       }
     },
     {
+      "name": "variable_range",
+      "description": "Between which values a variable works, and what breaks at each end: features that fail, mates that can't hold, dimensions a drawing loses and checks that break. It works values out on a copy as what_if does, outward from the one there is now, and halves the way to the first that breaks on each side; nothing in the document changes. The other variables stay as they are. Only the values in tried were worked out: one between two that work isn't proven to, and nothing at all is known beyond the least and most looked at. What's broken already, whatever the variable is, isn't counted and is told apart, and a check that can't be told is never said to hold. Parts that would run into each other aren't looked for unless a check asks for it. If the time runs out, ask again the same way and it goes on, as long as the document is the same.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "The variable: the Part Studio's own one if it has one by that name, and otherwise the shared one." },
+          "least": { "type": "number", "description": "How far down to look. A quarter of the value if left out, or half of it for one that counts something." },
+          "most": { "type": "number", "description": "How far up to look. Two and a half times the value if left out, or twice for one that counts something." },
+          "seconds": { "type": "number", "minimum": 1, "maximum": 40, "description": "How long to look, 30 by default." },
+          "tab": { "type": "string", "description": "The Part Studio whose own variable is meant, by its id or name. The open one, if left out." }
+        },
+        "required": ["name"]
+      }
+    },
+    {
       "name": "variants_find",
       "description": "Looks for values of some variables that make one number least or most while the document's checks hold, and answers with three to five clearly different variants, each with its values, the number, how that compares with now, and its checks. It works on copies: nothing in the document changes. Say what has to hold with check_set first, limits such as a largest size included, as there's no other way to give them here. It changes values only, never shapes, and tries some 70 to 200 of them, so a large model takes several calls with go_on. Something that can't be built or a mate that couldn't hold rules values out, and a check that can't be told is never said to hold. If nothing holds, in_the_way says which check was broken and how close it came. It knows nothing of strength: made as light as possible, walls go to the thinnest that the checks and ranges allow, so choose those with that in mind and tell the person. To apply one, set its values: shared ones with shared_variables, all in one call, and a Part Studio's own with parameter_set and values, each one step to undo. what_if with them says beforehand what else would change, drawings included.",
       "inputSchema": {

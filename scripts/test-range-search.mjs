@@ -1,4 +1,4 @@
-// The working range of a variable, on functions whose limits are known, without a browser or kernel. Usage: node scripts/test-range.mjs
+// The working range of a variable, on functions whose limits are known, without a browser or kernel. Usage: node scripts/test-range-search.mjs
 import { registerHooks } from 'node:module';
 
 registerHooks({ resolve: (s, c, next) => next(/^\.\.?\//.test(s) && !/\.\w+$/.test(s) ? `${s}.ts` : s, c) });

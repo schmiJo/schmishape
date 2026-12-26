@@ -1,6 +1,6 @@
 /**
  * Between which values a variable works: which value to work out next, and what those worked out so far say. It's plain
- * arithmetic that knows nothing of the model, and is tested alone by scripts/test-range.mjs. Only values that were tried
+ * arithmetic that knows nothing of the model, and is tested alone by scripts/test-range-search.mjs. Only values that were tried
  * count. Nothing is known of one between two of them, whatever those two did.
  */
 
