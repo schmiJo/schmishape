@@ -1,3 +1,5 @@
+import { chainThrough, pathCurves } from '../sketch/ends';
+import type { Ent } from '../sketch/geometry';
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
@@ -5,9 +7,9 @@ import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, i
 import type { MeshData } from '../engine/client';
 import { clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
-import { failureWords, pointsForHoles, defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
-import { oneEdge, canonical } from './refs';
+import { oneEdge, canonical, isSketchPath, type SketchPath } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
 import { midUnit, unitProblem, type UnitKind } from '../store/units';
 
@@ -472,15 +474,38 @@ export function pickRef(ref: unknown): boolean {
   return true;
 }
 
+const entitiesOf = (sketch: number) => (doc.features.find((f) => f.id === sketch)?.sketch?.entities ?? []) as Ent[];
+/** The curves of a sketch that a path goes along. */
+export const curvesOfPath = (path: SketchPath) => path.curves ?? pathCurves(entitiesOf(path.sketch));
+/** What a click on a sketch's curve adds to a path or takes out of it: it alone once it's in, and otherwise with all that goes on from it. */
+export function curvesClicked(sketch: number, entity: number): number[] {
+  if (activeField()?.sketchOnly) return pathCurves(entitiesOf(sketch));
+  const now = ((values[pickKey()!] ?? []) as unknown[]).find((x) => isSketchPath(x) && x.sketch === sketch) as SketchPath | undefined;
+  return now && curvesOfPath(now).includes(entity) ? [entity] : chainThrough(entitiesOf(sketch), entity);
+}
+/** Puts a sketch's curve into the path, with those that go on from it, or takes it out. */
+export function togglePathCurve(sketch: number, entity: number) {
+  const key = pickKey();
+  if (!key) return;
+  if (activeField()?.sketchOnly) return void pickRef({ sketch });
+  const now = ((values[key] ?? []) as unknown[]).find((x) => isSketchPath(x) && x.sketch === sketch) as SketchPath | undefined;
+  const had = now ? curvesOfPath(now) : [];
+  const curves = had.includes(entity) ? had.filter((x) => x !== entity) : [...had, ...chainThrough(entitiesOf(sketch), entity).filter((x) => !had.includes(x))];
+  // All of a sketch is just the sketch, so it keeps up as curves come and go.
+  const all = pathCurves(entitiesOf(sketch));
+  const whole = curves.length === all.length && chainThrough(entitiesOf(sketch), entity).length === all.length;
+  setValue(key, !curves.length ? [] : [whole ? { sketch } : { sketch, curves }]);
+}
+
 /**
- * A sweep path, as Onshape's takes it: a click on a sketch's curve takes all of that sketch's curves, end to end, and
- * clicks on a part's edges add them up. It's one or the other, so a sketch replaces edges and edges replace a sketch.
+ * A sweep path, as Onshape's takes it: a sketch in the list gives all of its curves, end to end, and clicks on a part's
+ * edges add them up. It's one or the other, so a sketch replaces edges and edges replace a sketch.
  */
 function pickPath(key: string, ref: unknown): boolean {
   const list: unknown[] = JSON.parse(JSON.stringify(values[key] ?? []));
   if (ref && typeof ref === 'object' && typeof (ref as any).sketch === 'number') {
     const sketch = (ref as any).sketch as number;
-    const again = list.length === 1 && isSketchPath(list[0]) && list[0].sketch === sketch;
+    const again = list.length === 1 && isSketchPath(list[0]) && list[0].sketch === sketch && !list[0].curves;
     setValue(key, again ? [] : [{ sketch }]);
     return true;
   }
@@ -557,10 +582,15 @@ const same = (a: RegionPick, b: RegionPick) => a.sketch === b.sketch && a.id ===
 const regionPicks = () => ((values.regions ?? []) as RegionPick[]).map((p) => ({ ...p }));
 
 /** A click on a region adds it, or drops it if it's in. Regions of several sketches can go into one extrude. */
+/** Whether the regions box takes just one. */
+const takesOne = () => !!activeField()?.single;
+/** Whether a sketch's open curves can be picked for it too: for a surface or a thin wall, or a dialog that always takes them. */
+export const takesOpenCurves = () => !!activeDef() && (!!regionField(activeDef()!)?.takesOpen || values.body === 'surface' || !!values.thinOn);
 export function toggleRegion(sketch: number, id: string) {
   const list = regionPicks();
   const i = list.findIndex((p) => same(p, { sketch, id }));
-  if (i >= 0) list.splice(i, 1);
+  if (i >= 0 && !(takesOne() && list.length > 1)) list.splice(i, 1);
+  else if (takesOne()) list.splice(0, list.length, { sketch, id });
   else list.push({ sketch, id });
   setValues({ sketch: list[0]?.sketch ?? sketch, regions: list });
   void applyPreview();
@@ -570,6 +600,7 @@ export function toggleRegion(sketch: number, id: string) {
 export function addRegions(found: { sketch: number; id: string }[]) {
   if (!found.length) return;
   const list = regionPicks();
+  if (takesOne()) return toggleRegion(found[0].sketch, found[0].id);
   for (const r of found) if (!list.some((p) => same(p, r))) list.push({ sketch: r.sketch, id: r.id });
   setValues({ sketch: list[0].sketch, regions: list });
   void applyPreview();
@@ -602,8 +633,13 @@ export function removeSection(at: number) {
 /** A sketch chosen in the list brings all of it, or takes it all out again if it's all in. A loft takes it as one profile. */
 export function pickWholeSketch(sketch: number) {
   if (activeDef()?.fields.some((f) => f.kind === 'sections')) return toggleSection({ sketch });
+  if (pickKind() === 'path') return void pickRef({ sketch });
   const all = wholeSketch(sketchRegions().get(sketch)).map((id) => ({ sketch, id }));
-  const list = regionPicks();
+  const list = takesOne() ? regionPicks().filter((p) => p.sketch === sketch) : regionPicks();
+  if (!all.length && takesOpenCurves()) {
+    setValues({ sketch, regions: [], faces: [] });
+    return void applyPreview();
+  }
   const allIn = all.length > 0 && all.every((r) => list.some((p) => same(p, r)));
   const next = allIn ? list.filter((p) => p.sketch !== sketch) : [...list, ...all.filter((r) => !list.some((p) => same(p, r)))];
   setValues({ sketch: next[0]?.sketch ?? sketch, regions: next });

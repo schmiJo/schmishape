@@ -4,7 +4,7 @@ import { engine } from '../engine/client';
 import { doc, isHidden, numberOr, serial, sketchRegions, tidyError } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
 import { isSheetMetalFeature, sheetParts } from '../store/sheetmetal';
-import { canonical, edgesPicked } from './refs';
+import { canonical, edgesPicked, isSketchPath } from './refs';
 import type { EdgeInfo, FaceInfo } from '../store/doc';
 import type { V2 } from '../sketch/geometry';
 
@@ -45,6 +45,10 @@ export interface FieldDef {
   bare?: boolean;
   /** For regions: a part's flat faces can go in too, as extrude takes them. */
   takesFaces?: boolean;
+  /** For regions: only one at a time, so another takes its place. */
+  single?: boolean;
+  /** For regions: a sketch's open curves will do too, whatever the dialog makes. */
+  takesOpen?: boolean;
   /** For a face: a plane can stand in for one, as Up to face takes them. */
   takesPlanes?: boolean;
   /** For a list of points or planes: how many it takes. */
@@ -220,15 +224,13 @@ export const lastSketchId = (closed = false) => {
   return null;
 };
 
-/** A sweep path picked in the view: one sketch's curves, or a part's edges, never both. */
-export const isSketchPath = (x: unknown): x is { sketch: number } => !!x && typeof x === 'object' && typeof (x as any).sketch === 'number' && Object.keys(x).length === 1;
 function pathJson(picked: unknown[]) {
   const sketch = picked.find(isSketchPath);
-  return sketch ? { sketch: sketch.sketch } : { edges: edgeField(picked) };
+  return sketch ? { ...sketch } : { edges: edgeField(picked) };
 }
 function readPath(path: any): Values {
   if (Array.isArray(path)) return { pathBy: 'steps', pathPick: [], path: path.map(readStep) };
-  const pathPick = path && typeof path.sketch === 'number' ? [{ sketch: path.sketch }] : path?.edges ? edgeList(path.edges) : [];
+  const pathPick = path && typeof path.sketch === 'number' ? [{ sketch: path.sketch, ...(Array.isArray(path.curves) ? { curves: [...path.curves] } : {}) }] : path?.edges ? edgeList(path.edges) : [];
   return { pathBy: 'curves', pathPick, path: [newStep('line'), newStep('bend')] };
 }
 
@@ -263,6 +265,9 @@ function regionsJson(v: Values): { sketch?: number; regions?: unknown[] } {
   if (list.every((p) => p.sketch === first) && sameRegions(list.map((p) => p.id), wholeSketch(sketchRegions().get(first)))) return { sketch: first };
   return { sketch: first, regions: list.map((p) => (p.sketch === first ? p.id : { sketch: p.sketch, region: p.id })) };
 }
+
+/** All of a sketch, as a dialog taking regions starts with it. */
+const allOf = (sketch: number | null): Values => ({ sketch, regions: sketch === null ? [] : wholeSketch(sketchRegions().get(sketch)).map((id) => ({ sketch, id })), faces: [] });
 
 /** What an extrude takes, as the dialog picks it. Regions that have gone from their sketch are left for picking again. */
 function readRegions(f: any): { sketch: number | null; regions: RegionPick[]; faces: string[] } {
@@ -812,29 +817,29 @@ const readSheet = (f: any): Values => ({
  * walls as deep as Depth, with a bend at each corner and arc. The part keeps its thickness, bend radius and K factor for
  * the flanges and the flat pattern after it.
  */
-const chainSketch = (v: Values) => has(v.sketch) && !sketchRegions().get(Number(v.sketch))?.length;
+const chainSketch = (v: Values) => has(v.sketch) && !picks(v).length && !sketchRegions().get(Number(v.sketch))?.length;
 const SHEET_METAL_DEF: FeatureDef = {
   id: 'sheet-metal',
   title: 'Sheet metal model',
   icon: 'sheet-metal',
   namePrefix: 'Sheet metal',
   fields: [
-    { key: 'sketch', label: 'Sketch', kind: 'sketch', hint: 'A closed outline makes a flat plate. A chain of lines and arcs makes walls, with a bend at each corner and arc.' },
+    { key: 'regions', label: 'Sketch region or chain of lines', kind: 'regions', single: true, takesOpen: true, hint: 'A closed outline makes a flat plate. A chain of lines and arcs makes walls, with a bend at each corner and arc.' },
     { ...dim('depth', 'Depth'), when: chainSketch },
     ...SHEET_FIELDS,
   ],
-  defaults: () => ({ sketch: lastSketchId(), depth: '30', ...sheetDefaults() }),
-  missing: (v) => (has(v.sketch) ? null : 'Choose a sketch'),
+  defaults: () => ({ ...allOf(lastSketchId()), depth: '30', ...sheetDefaults() }),
+  missing: (v) => (regionsChosen(v) ? null : 'Click a region or a chain of lines'),
   make(v) {
     if (this.missing!(v)) return null;
     return {
       type: 'sheet_metal',
-      sketch: Number(v.sketch),
+      ...regionsJson(v),
       ...(chainSketch(v) ? { depth: num(v.depth) } : {}),
       ...sheetJson(v),
     };
   },
-  read: (f) => ({ sketch: f.sketch, depth: str(f.depth ?? 30), ...readSheet(f) }),
+  read: (f) => ({ ...readRegions(f), depth: str(f.depth ?? 30), ...readSheet(f) }),
 };
 
 /**
@@ -1601,20 +1606,20 @@ export const DEFS: FeatureDef[] = ([
     fields: [
       CREATION,
       MODE,
-      { key: 'sketch', label: 'Profile', kind: 'sketch' },
+      { key: 'regions', label: 'Sketch regions to sweep', kind: 'regions' },
       { key: 'pathPick', label: 'Sweep path', kind: 'path', when: (v) => v.pathBy !== 'steps', hint: 'A sketch’s curves, or a part’s edges, end to end: lines, arcs, splines and corners. It starts in the profile’s plane.' },
       { key: 'path', label: 'Path', kind: 'steps', when: (v) => v.pathBy === 'steps', hint: 'The path starts at the sketch, heading straight out of it, and each step carries on from the last.' },
       ...TURNING,
       THIN,
     ],
     // The profile is a closed outline, and the path is usually the open sketch drawn for it.
-    defaults: () => ({ sketch: lastSketchId(true) ?? lastSketchId(), pathBy: 'curves', pathPick: [], path: [newStep('line'), newStep('bend')], ...TURN_DEFAULTS, mode: 'add', body: 'solid', ...THIN_DEFAULTS }),
-    missing: (v) => (!has(v.sketch) ? 'Choose a sketch' : v.pathBy === 'steps' ? (!v.path?.length ? 'Add a step to the path' : null) : !v.pathPick?.length ? 'Click the path: a sketch’s curves or a part’s edges' : turnMissing(v)),
+    defaults: () => ({ ...allOf(lastSketchId(true) ?? lastSketchId()), pathBy: 'curves', pathPick: [], path: [newStep('line'), newStep('bend')], ...TURN_DEFAULTS, mode: 'add', body: 'solid', ...THIN_DEFAULTS }),
+    missing: (v) => (!regionsChosen(v) ? 'Click regions in the view' : v.pathBy === 'steps' ? (!v.path?.length ? 'Add a step to the path' : null) : !v.pathPick?.length ? 'Click the path: a sketch’s curves or a part’s edges' : turnMissing(v)),
     make(v) {
       if (this.missing!(v)) return null;
-      return { type: 'sweep', sketch: Number(v.sketch), path: v.pathBy === 'steps' ? (v.path as PathStep[]).map(stepJson) : pathJson(v.pathPick), ...turnJson(v), mode: modeOf(v), ...thinJson(v) };
+      return { type: 'sweep', ...regionsJson(v), path: v.pathBy === 'steps' ? (v.path as PathStep[]).map(stepJson) : pathJson(v.pathPick), ...turnJson(v), mode: modeOf(v), ...thinJson(v) };
     },
-    read: (f) => ({ sketch: f.sketch, ...readPath(f.path), ...readTurn(f), ...readMode(f), ...readThin(f) }),
+    read: (f) => ({ ...readRegions(f), ...readPath(f.path), ...readTurn(f), ...readMode(f), ...readThin(f) }),
   },
   {
     id: 'helix',
@@ -1624,7 +1629,7 @@ export const DEFS: FeatureDef[] = ([
     fields: [
       CREATION,
       MODE,
-      { key: 'sketch', label: 'Profile', kind: 'sketch', hint: 'Sweeps the sketch around the axis, like a spring or a thread.' },
+      { key: 'regions', label: 'Sketch regions to sweep', kind: 'regions', hint: 'They go round the axis, like a spring or a thread.' },
       { key: 'axis', label: 'Axis', kind: 'segment', options: DIRECTION_OPTIONS },
       { key: 'axisLine', label: 'Axis line', kind: 'line', when: (v) => v.axis === 'line', hint: 'An edge, a sketch line or something round. The helix follows it.' },
       dim('pitch', 'Pitch'),
@@ -1632,14 +1637,14 @@ export const DEFS: FeatureDef[] = ([
       { key: 'left', label: 'Left-handed', kind: 'check' },
       { key: 'moved', label: 'Axis position', kind: 'group', when: (v) => v.axis !== 'line', fields: [dim('px', 'X'), dim('py', 'Y'), dim('pz', 'Z')] },
     ],
-    defaults: () => ({ sketch: lastSketchId(), axis: 'z', axisLine: null, pitch: '10', turns: '4', left: false, px: '0', py: '0', pz: '0', mode: 'add', body: 'solid' }),
-    missing: (v) => (v.sketch === null || v.sketch === undefined ? 'Choose a sketch' : v.axis === 'line' && !has(v.axisLine) ? 'Click a line for the axis' : null),
+    defaults: () => ({ ...allOf(lastSketchId()), axis: 'z', axisLine: null, pitch: '10', turns: '4', left: false, px: '0', py: '0', pz: '0', mode: 'add', body: 'solid' }),
+    missing: (v) => (!regionsChosen(v) ? 'Click regions in the view' : v.axis === 'line' && !has(v.axisLine) ? 'Click a line for the axis' : null),
     make(v) {
       if (this.missing!(v)) return null;
       const at = point(v, ['px', 'py', 'pz']);
       // A line gives where the axis is too, so there's no point with one.
       const around = v.axis === 'line' ? { axis: v.axisLine } : { axis: AXES[v.axis as AxisName], ...(isOrigin(at) ? {} : { point: at }) };
-      return { type: 'helix', sketch: Number(v.sketch), pitch: num(v.pitch), turns: num(v.turns), ...around, left_handed: !!v.left, mode: modeOf(v) };
+      return { type: 'helix', ...regionsJson(v), pitch: num(v.pitch), turns: num(v.turns), ...around, left_handed: !!v.left, mode: modeOf(v) };
     },
     read: (f) => ({
       sketch: f.sketch, ...(isVector(f.axis) || !has(f.axis) ? { axis: axisName(f.axis), axisLine: null } : { axis: 'line', axisLine: f.axis }),
@@ -2053,11 +2058,11 @@ export const DEFS: FeatureDef[] = ([
     title: 'Fill',
     icon: 'fill',
     namePrefix: 'Fill',
-    fields: [{ key: 'sketch', label: 'Sketch', kind: 'sketch', hint: 'A flat surface in each closed area of the sketch.' }],
-    defaults: () => ({ sketch: lastSketchId() }),
-    missing: (v) => (v.sketch === null || v.sketch === undefined ? 'Choose a sketch' : null),
-    make: (v) => (v.sketch === null || v.sketch === undefined ? null : { type: 'fill', sketch: Number(v.sketch) }),
-    read: (f) => ({ sketch: f.sketch }),
+    fields: [{ key: 'regions', label: 'Sketch regions to fill', kind: 'regions', hint: 'Each becomes a flat surface.' }],
+    defaults: () => allOf(lastSketchId()),
+    missing: (v) => (regionsChosen(v) ? null : 'Click regions in the view'),
+    make: (v) => (regionsChosen(v) ? { type: 'fill', ...regionsJson(v) } : null),
+    read: (f) => readRegions(f),
   },
   {
     id: 'copy-faces',

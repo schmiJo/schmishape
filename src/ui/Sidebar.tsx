@@ -205,7 +205,22 @@ export function Features() {
     const rows = shown();
     return !!d && index === rows[rows.length - 1]?.index && d.to === index + 1 && d.to !== d.from + 1;
   };
-  const visible = createMemo(() => doc.features.map((f, index) => ({ f, index })).filter(({ f }) => !isHidden(f)));
+  // Each row stays while its feature is there, and reads what it shows anew. Made afresh with every rebuild, a row would be gone
+  // from under a mouse button held down on it, and the click with it.
+  type Row = { f: (typeof doc.features)[number]; index: number };
+  const places = createMemo(() => new Map<number, Row>(doc.features.map((f, index) => [f.id, { f, index }])));
+  let keptRows = new Map<number, Row>();
+  const visible = createMemo(() => {
+    const next = new Map<number, Row>();
+    for (const f of doc.features) {
+      if (isHidden(f)) continue;
+      let last = { f, index: 0 };
+      const now = () => (last = places().get(f.id) ?? last);
+      next.set(f.id, keptRows.get(f.id) ?? { get f() { return now().f; }, get index() { return now().index; } });
+    }
+    keptRows = next;
+    return [...next.values()];
+  });
   const shown = createMemo(() => {
     const q = filter().trim().toLowerCase();
     return q ? visible().filter(({ f }) => `${f.name} ${f.type} ${f.shape ?? ''}`.toLowerCase().includes(q)) : visible();

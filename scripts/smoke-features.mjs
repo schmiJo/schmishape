@@ -82,8 +82,11 @@ await page.goto(url, { waitUntil: 'networkidle0' });
 await page.waitForFunction(() => window.schmishape?.engine);
 await settle(800);
 
+/** PART=1/2 runs only the first half of the sections, so that two can run side by side. */
+const [half, halves] = (process.env.PART ?? '1/1').split('/').map(Number);
+const part = (n) => Math.ceil((n / 20) * halves) === half;
 console.log('Older documents with hidden sketch copies');
-{
+if (part(1)) {
   const ents = [...rect(1, 0, 0, 40, 30), circle(5, 70, 15, 8)];
   const base = sketch(ents);
   const arr = await page.evaluate((s) => window.schmishape.engine.call('sketch_arrangement', { sketch: s }).then((r) => JSON.parse(r.text)), base.sketch);
@@ -118,7 +121,7 @@ const edit = async (id) => { await page.$eval(`[data-feature="${id}"]`, (e) => e
 const regionId = (s, sketchId, area) => page.evaluate((id, a) => window.schmishape.sketchRegions().get(id).find((r) => Math.abs(r.area - a) < 1).id, sketchId, area);
 
 console.log('Extrude: regions of two sketches, and where it ends');
-{
+if (part(2)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 100, dy: 60, dz: 10, at: { origin: [0, 0, 30] }, mode: 'new_body' }, name: 'Ceiling' });
   await mutate('feature_add', { feature: sketch([...rect(1, 0, 0, 40, 30), circle(5, 70, 15, 8)]), name: 'Sketch 1' });
@@ -189,7 +192,7 @@ console.log('Extrude: regions of two sketches, and where it ends');
 }
 
 console.log('Revolve about a line of the sketch');
-{
+if (part(3)) {
   await fresh();
   const ents = [...rect(1, 10, 0, 20, 30), { id: 9, type: 'line', start: [-5, 0], end: [-5, 30], construction: true }];
   await mutate('feature_add', { feature: sketch(ents), name: 'Profile' });
@@ -231,7 +234,7 @@ console.log('Revolve about a line of the sketch');
 }
 
 console.log('Sweep and helix');
-{
+if (part(4)) {
   await fresh();
   // As in Onshape: a profile, and a path picked in the view, here a sketch's line and arc on Front, from the profile.
   await mutate('feature_add', { feature: sketch([circle(1, 0, 0, 3)]), name: 'Profile' });
@@ -241,7 +244,7 @@ console.log('Sweep and helix');
   await fit();
   await page.$eval('[data-feature="1"]', (e) => e.click());
   await cmd('sweep');
-  check('Sweep takes the selected sketch as its profile, and waits for the path', (await page.$eval('[data-field=sketch]', (e) => e.value)) === '1' && (await activeBox()) === 'pathPick');
+  check('Sweep takes the selected sketch as its profile, and waits for the path', JSON.stringify(await rows('regions')) === '["All of Profile"]' && (await activeBox()) === 'pathPick');
   await clickWorld(0, 0, 15);
   let s = await state();
   const length = 30 + 20 * Math.PI / 2;
@@ -284,7 +287,7 @@ console.log('Sweep and helix');
 }
 
 console.log('Surfaces');
-{
+if (part(5)) {
   await fresh();
   await mutate('feature_add', { feature: sketch(rect(1, 0, 0, 20, 20)), name: 'Bottom' });
   await mutate('feature_add', { feature: sketch(rect(1, 0, 0, 20, 20), [0, 0, 10]), name: 'Top' });
@@ -304,8 +307,12 @@ console.log('Surfaces');
   check('which the parts list calls Surface 1', (await page.$$eval('.parts .geo-row .feature-name', (n) => n.map((x) => x.textContent))).includes('Surface 1'));
   for (const name of ['Bottom', 'Top']) {
     await cmd('fill');
+    await page.waitForSelector('[data-pick=regions] .pick-row');
     const id = s.features.find((f) => f.name === name).id;
-    await page.select('.dialog .select', String(id));
+    if (!(await rows('regions')).includes(`All of ${name}`)) {
+      await page.$eval('[data-pick=regions] button.link', (e) => e.click()).catch(() => {});
+      await page.$eval(`[data-feature="${id}"]`, (e) => e.click());
+    }
     await settle(400);
     await accept();
   }
@@ -322,7 +329,7 @@ console.log('Surfaces');
 }
 
 console.log('Transform, boolean and delete part');
-{
+if (part(6)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 20, dy: 20, dz: 20, mode: 'new_body' }, name: 'Block' });
   await settle(300);
@@ -370,7 +377,7 @@ console.log('Transform, boolean and delete part');
 }
 
 console.log('Variable fillet');
-{
+if (part(7)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 20, dz: 20 }, name: 'Block' });
   await settle(300);
@@ -389,7 +396,7 @@ console.log('Variable fillet');
 }
 
 console.log('Extrude a part’s flat faces');
-{
+if (part(8)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 30, dz: 10 }, name: 'Block' });
   await mutate('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 5, height: 10, at: { origin: [60, 15, 0] }, mode: 'new_body' }, name: 'Peg' });
@@ -442,7 +449,7 @@ console.log('Extrude a part’s flat faces');
 }
 
 console.log('A part’s corners and edges while sketching');
-{
+if (part(9)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 30, dz: 10 }, name: 'Block' });
   await settle(300);
@@ -548,7 +555,7 @@ console.log('A part’s corners and edges while sketching');
 }
 
 console.log('Renaming and coloring parts');
-{
+if (part(10)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 30, dz: 10 }, name: 'Block' });
   await mutate('feature_add', { feature: { type: 'solid', shape: 'sphere', radius: 8, at: { origin: [60, 15, 8] }, mode: 'new_body' }, name: 'Ball' });
@@ -624,7 +631,7 @@ console.log('Renaming and coloring parts');
 }
 
 console.log('Revolve and loft take regions');
-{
+if (part(11)) {
   await fresh();
   await mutate('feature_add', { feature: sketch([...rect(1, 10, 0, 10, 30), ...rect(5, 30, 0, 10, 30)]), name: 'Sketch 1' });
   await settle(300);
@@ -681,7 +688,7 @@ console.log('Revolve and loft take regions');
 }
 
 console.log('A fillet round a whole rim, 2 to 4 and back');
-{
+if (part(12)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 20, height: 20 } });
   await settle(400);
@@ -707,7 +714,7 @@ console.log('A fillet round a whole rim, 2 to 4 and back');
 }
 
 console.log('A surface split by a surface');
-{
+if (part(13)) {
   await fresh();
   await mutate('feature_add', { feature: sketch(rect(1, 0, 0, 20, 20)), name: 'Square' });
   await mutate('feature_add', { feature: { type: 'fill', sketch: 1 } });
@@ -721,7 +728,7 @@ console.log('A surface split by a surface');
 }
 
 console.log('Loft to a point, closed, along guides, with set ends');
-{
+if (part(14)) {
   await fresh();
   await mutate('feature_add', { feature: sketch([circle(1, 0, 0, 10)]), name: 'Base' });
   await mutate('feature_add', { feature: sketch([{ id: 1, type: 'point', at: [0, 0] }], [0, 0, 30]), name: 'Tip' });
@@ -804,7 +811,7 @@ console.log('Loft to a point, closed, along guides, with set ends');
 }
 
 console.log('Constraint tools wait for their picks');
-{
+if (part(15)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 30, dz: 10 }, name: 'Block' });
   await settle(300);
@@ -865,7 +872,7 @@ console.log('Constraint tools wait for their picks');
 }
 
 console.log('Merge scope: which parts an Add or a Remove acts on');
-{
+if (part(16)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 20, dy: 20, dz: 10, mode: 'new_body' }, name: 'Left' });
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 20, dy: 20, dz: 10, at: { origin: [30, 0, 0] }, mode: 'new_body' }, name: 'Right' });
@@ -935,7 +942,7 @@ console.log('Merge scope: which parts an Add or a Remove acts on');
 }
 
 console.log('Mirror and pattern: of parts or of features');
-{
+if (part(17)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 20, dy: 20, dz: 10, mode: 'new_body' }, name: 'Block' });
   await mutate('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 3, height: 10, at: { origin: [10, 10, 0] }, mode: 'remove' }, name: 'Hole' });
@@ -1001,7 +1008,7 @@ console.log('Mirror and pattern: of parts or of features');
 }
 
 console.log('Planes, as Onshape’s Plane feature');
-{
+if (part(18)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 30, dz: 20, mode: 'new_body' }, name: 'Block' });
   // A sketch in front of the block: a closed outline, whose ends and line planes can use, and a point of its own.
@@ -1235,7 +1242,7 @@ console.log('Planes, as Onshape’s Plane feature');
 }
 
 console.log('Sheet metal, as Onshape’s');
-{
+if (part(19)) {
   await fresh();
   await mutate('feature_add', { feature: sketch(rect(1, 0, 0, 60, 40)), name: 'Sketch 1' });
   await settle(300);
@@ -1249,7 +1256,7 @@ console.log('Sheet metal, as Onshape’s');
 
   check('Flange and Flat pattern wait for a sheet metal part', (await disabled('flange')) && (await disabled('flat-pattern')) && !(await disabled('sheet-metal')));
   await cmd('sheet-metal');
-  check('Sheet metal model opens on the last sketch', await dialogOpen() && (await page.$eval('[data-field=sketch]', (e) => e.value)) === '1');
+  check('Sheet metal model opens on the last sketch', await dialogOpen() && (await rows('regions')).length === 1);
   check('a closed outline has no Depth', !(await shown('depth')) && (await shown('thickness')) && (await shown('bendRadius')) && (await shown('kFactor')));
   let s = await state();
   let made = last(s);
@@ -1359,7 +1366,9 @@ console.log('Sheet metal, as Onshape’s');
   const chain = last(s).id;
   check('a sketch of open lines builds', s.steps.find((x) => x.id === chain)?.state !== 'failed', JSON.stringify(s.steps.find((x) => x.id === chain)));
   await cmd('sheet-metal');
-  await select('sketch', String(chain));
+  await page.waitForSelector('[data-pick=regions]');
+  if (!(await rows('regions')).includes(`All of ${last(s).name}`)) await page.$eval(`[data-feature="${chain}"]`, (e) => e.click());
+  await settle(300);
   check('a chain of lines has a Depth', await shown('depth'));
   await typeInto('depth', '30');
   s = await state();
@@ -1400,7 +1409,7 @@ console.log('Sheet metal, as Onshape’s');
 
 for (const p of problems) console.log(`  problem: ${p}`);
 console.log('Hole, rib, split, thin walls, scale and stretch');
-{
+if (part(20)) {
   await fresh();
   await mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 40, dy: 30, dz: 20, mode: 'new_body' }, name: 'Block' });
   await mutate('feature_add', { feature: sketch([{ id: 1, type: 'point', at: [10, 10] }, { id: 2, type: 'point', at: [30, 20] }], [0, 0, 20]), name: 'Hole points' });

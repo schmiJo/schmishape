@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from 'solid-js';
 import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, axisJson, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
@@ -232,15 +232,15 @@ function PickBox(props: { field: FieldDef; prompt: string; rows: PickRow[]; wait
         </div>
         <Show when={props.rows.length > 0} fallback={<div class="pick-prompt">{props.prompt}</div>}>
           <div class="pick-rows">
-            <For each={props.rows}>
+            <Index each={props.rows}>
               {(r) => (
                 <div class="pick-row">
-                  <span class="pick-name">{r.name}</span>
-                  <Show when={r.size}><span class="pick-size">{r.size}</span></Show>
-                  <button class="pick-remove" aria-label={`Remove ${r.name}`} data-tip="Remove" onClick={() => r.remove()}><Icon name="close" /></button>
+                  <span class="pick-name">{r().name}</span>
+                  <Show when={r().size}><span class="pick-size">{r().size}</span></Show>
+                  <button class="pick-remove" aria-label={`Remove ${r().name}`} data-tip="Remove" onClick={() => r().remove()}><Icon name="close" /></button>
                 </div>
               )}
-            </For>
+            </Index>
           </div>
         </Show>
       </div>

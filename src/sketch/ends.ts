@@ -65,3 +65,18 @@ export function nearlyClosed(entities: Ent[]): NearlyClosed[] {
 
 /** The nearly closed outline around a point. */
 export const openAround = (entities: Ent[], p: V2) => nearlyClosed(entities).find((o) => inside(o.loop, p)) ?? null;
+
+/** The curves a path through a sketch can go along. */
+export const pathCurves = (entities: Ent[]) => lined(entities).map((e) => e.id);
+/** The curves that go on from one, end to end, both ways: as far as there's just one way to go. */
+export function chainThrough(entities: Ent[], id: number): number[] {
+  const all = lined(entities).map((e) => ({ id: e.id, ends: endsOf(e) }));
+  const chain = [id];
+  for (let i = 0; i < chain.length; i++) {
+    for (const p of all.find((e) => e.id === chain[i])?.ends ?? []) {
+      const on = all.filter((e) => e.id !== chain[i] && e.ends.some((q) => dist2(p, q) < MEET));
+      if (on.length === 1 && !chain.includes(on[0].id)) chain.push(on[0].id);
+    }
+  }
+  return chain;
+}

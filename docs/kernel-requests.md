@@ -75,8 +75,7 @@ What still builds everything, and what a later change could take on:
   ("picks 2 edges, where a projection takes one"), and `ends` and `nth` don't help, as both are one chain. Wished for: pieces of
   one curve that meet end to end project as one arc (a whole circle when they close). Until then the app adds
   `{"near": midpoint, "tolerance": 0.45 of the way to the other piece}`.
-- **Parts of a sketch everywhere.** Extrude, revolve and loft take single regions; sweep, helix and fill only whole sketches. Asked for:
-  `regions` on those as revolve writes them, and `"path": {"sketch": 5, "curves": [3, 7]}` for a sweep along some of a sketch's curves.
+- **Parts of a sketch everywhere:** done in efbce21, for sweep, helix, fill and sheet metal, and `curves` for a sweep's path. Not built, and not urgent: curves for thin walls and ribs.
 - **Fillets one after the other as if at once.** Two edges that meet, rounded by 3 in one fillet, build. Rounded in two fillets, the second is refused
   ("a fillet of radius 3 doesn't fit on this edge"), as it runs on over the first one's round end, where a ball of the same radius just fits. The
   second should join the first and give the same solid as both at once, in either order.

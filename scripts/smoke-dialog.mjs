@@ -589,6 +589,8 @@ await settle(400);
 check('Esc still cancels with a checkbox focused', !(await page.$('[data-testid=dialog]')));
 
 console.log('the preview slider');
+// Esc took the selection away too.
+await clickRow('Sketch 1');
 await cmd('extrude');
 await settle(500);
 const opacity = () => page.evaluate(() => window.schmishape.view.renderer.previewOpacity);

@@ -46,23 +46,27 @@ export function sketchLineSpots(sketches: any[]): LineSpot[] {
 }
 
 /** A sketch's curves in the part, as pieces of line, each with the curve it's from: what a sweep path takes. */
-export function sketchCurveSegments(f: any): { entity: number; a: V3; b: V3 }[] {
+export function sketchCurveSegments(f: any, only?: number[]): { entity: number; a: V3; b: V3 }[] {
   const plane = sketchPlane(f);
   const out: { entity: number; a: V3; b: V3 }[] = [];
   for (const e of f.sketch?.entities ?? []) {
-    if (e.construction || e.type === 'point') continue;
+    if (e.type === 'point' || (only ? !only.includes(e.id) : e.construction)) continue;
     const pts = polyline(e);
     for (let i = 0; i + 1 < pts.length; i++) out.push({ entity: e.id, a: toWorld(plane, pts[i]), b: toWorld(plane, pts[i + 1]) });
   }
   return out;
 }
 
+/** A sketch's curves as a sweep's path: all of them, or those with these ids. */
+export type SketchPath = { sketch: number; curves?: number[] };
+export const isSketchPath = (x: unknown): x is SketchPath => !!x && typeof x === 'object' && typeof (x as any).sketch === 'number' && Object.keys(x).every((k) => k === 'sketch' || k === 'curves');
+
 /** A sweep path in words: a sketch's curves, or an edge. */
 export function pathWords(ref: any, edges?: EdgeInfo[]): { name: string; size: string } {
-  if (ref && typeof ref.sketch === 'number' && Object.keys(ref).length === 1) {
+  if (isSketchPath(ref)) {
     const f = doc.features.find((x) => x.id === ref.sketch);
-    const length = f ? sketchCurveSegments(f).reduce((t, s) => t + Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1], s.b[2] - s.a[2]), 0) : 0;
-    return { name: `Curves of ${sketchName(ref.sketch)}`, size: length ? `${fmtNum(length)} mm` : '' };
+    const length = f ? sketchCurveSegments(f, ref.curves).reduce((t, s) => t + Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1], s.b[2] - s.a[2]), 0) : 0;
+    return { name: `${!ref.curves ? 'Curves' : ref.curves.length === 1 ? 'Curve' : `${ref.curves.length} curves`} of ${sketchName(ref.sketch)}`, size: length ? `${fmtNum(length)} mm` : '' };
   }
   return edgeWords(ref, edges);
 }
@@ -231,7 +235,7 @@ export function sketchesIn(value: unknown): number[] {
   const walk = (v: any) => {
     if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') {
-      if (typeof v.sketch === 'number' && ('point' in v || 'line' in v || Object.keys(v).length === 1)) out.push(v.sketch);
+      if (typeof v.sketch === 'number' && ('point' in v || 'line' in v || isSketchPath(v))) out.push(v.sketch);
     }
   };
   walk(value);

@@ -4,7 +4,7 @@ import { beginSketch, fitView, setView } from '../commands';
 import { importStep } from '../files';
 import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
-import { activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
+import { curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
@@ -762,7 +762,7 @@ export function Viewport() {
         const list = [values[key]].flat().filter((x: any) => x && typeof x.sketch === 'number' && (kind === 'path' || openSketch(x.sketch)));
         const segs = list.flatMap((x: any) => {
           const f = doc.features.find((y) => y.id === x.sketch);
-          return f ? sketchCurveSegments(f).map((g) => [g.a, g.b] as [V3, V3]) : [];
+          return f ? sketchCurveSegments(f, x.curves).map((g) => [g.a, g.b] as [V3, V3]) : [];
         });
         marks = { points: [], numbered: false, lines: segs, hoverPoint: null, hoverLine: null, hoverLines: hover?.lines ?? [] };
       } else if (!activeDef() || cornerStartsPlane()) {
@@ -1267,9 +1267,9 @@ export function Viewport() {
     return null;
   };
 
-  /** A sketch curve under the pointer, for a sweep path: it stands for all of its sketch's curves. */
-  const pathSpotAt = (x: number, y: number): { sketch: number; lines: [V3, V3][] } | null => {
-    let best: number | null = null;
+  /** A sketch curve under the pointer, for a sweep path, and all of its sketch's curves. */
+  const pathSpotAt = (x: number, y: number): { sketch: number; entity: number; lines: [V3, V3][] } | null => {
+    let best: { sketch: number; entity: number } | null = null;
     let bestGap = 7;
     const all = new Map<number, [V3, V3][]>();
     for (const f of sketchesToPick()) {
@@ -1283,11 +1283,11 @@ export function Viewport() {
         const gap = Math.hypot(x - (ax + dx * t), y - (ay + dy * t));
         if (gap < bestGap) {
           bestGap = gap;
-          best = f.id;
+          best = { sketch: f.id, entity: g.entity };
         }
       }
     }
-    return best === null ? null : { sketch: best, lines: all.get(best)! };
+    return best && { ...(best as { sketch: number; entity: number }), lines: all.get((best as { sketch: number }).sketch)! };
   };
 
   /** A sketch with nothing closed in it, whose curves are what a surface or thin loft goes between. */
@@ -1356,13 +1356,15 @@ export function Viewport() {
     }
     if (activeDef() && kind === 'path') {
       const spot = pathSpotAt(x, y);
+      const sketch = spot && doc.features.find((f) => f.id === spot.sketch);
+      const curves = spot ? curvesClicked(spot.sketch, spot.entity) : [];
       const hit = spot ? null : renderer.pick(x, y);
       const edge = hit?.kind === 'edge' && !pickField()?.sketchOnly ? hit : null;
-      setHoverRef(spot ? { lines: spot.lines } : null);
+      setHoverRef(spot ? { lines: sketchCurveSegments(sketch, curves).map((g) => [g.a, g.b]) } : null);
       setHoverHit(edge);
       setHoverPlane(null);
       const base = pickBase();
-      const w = spot ? pathWords({ sketch: spot.sketch }) : edge && base ? pathWords(base.edges[edge.id]?.select, base.edges) : null;
+      const w = spot ? pathWords({ sketch: spot.sketch, curves }) : edge && base ? pathWords(base.edges[edge.id]?.select, base.edges) : null;
       setHoverText(w ? `${w.name}${w.size ? `  ${w.size}` : ''}` : '');
       return;
     }
@@ -1445,7 +1447,9 @@ export function Viewport() {
     }
     if (pickKind() === 'regions') {
       const r = hit?.kind === 'region' ? shownRegions()[hit.id] : null;
+      const open = r || !takesOpenCurves() ? null : openProfileAt(x, y);
       if (r) toggleRegion(r.sketch, r.region.id);
+      else if (open) pickWholeSketch(open.sketch);
       else {
         sayOpen(x, y);
         if (hit?.kind === 'face') togglePick(hit);
@@ -1475,8 +1479,9 @@ export function Viewport() {
       else if (kind === 'line') ref = lineSpotAt(x, y)?.ref ?? null;
       else if (kind === 'path') {
         const spot = pathSpotAt(x, y);
+        if (spot) return togglePathCurve(spot.sketch, spot.entity);
         const base = pickBase();
-        ref = spot ? { sketch: spot.sketch } : hit?.kind === 'edge' && base && !pickField()?.sketchOnly ? base.edges[hit.id]?.select ?? null : null;
+        ref = hit?.kind === 'edge' && base && !pickField()?.sketchOnly ? base.edges[hit.id]?.select ?? null : null;
       }
       else if (kind === 'edge') {
         const base = pickBase();
