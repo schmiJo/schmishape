@@ -71,6 +71,29 @@ void main(){
   o = vec4(c, uAlpha);
 }`;
 
+/** A preview of other values: tints what of the new model has come out in front of the old one, whose depth is in uWas. */
+const CHANGED_FS = `#version 300 es
+precision highp float;
+in vec3 vN;
+in vec3 vW;
+flat in uint vState;
+uniform vec3 uBack;
+uniform vec4 uClip;
+uniform float uClipOn;
+uniform highp sampler2D uWas;
+uniform float uNear;
+out vec4 o;
+void main(){
+  if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
+  // A part that's new all over has the colour already.
+  if (vState == 3u) discard;
+  // What lies behind the old surface was only uncovered, and isn't new.
+  float was = texelFetch(uWas, ivec2(gl_FragCoord.xy), 0).r;
+  if (was - gl_FragCoord.z < uNear + fwidth(gl_FragCoord.z) * 0.75) discard;
+  vec3 N = normalize(vN);
+  o = vec4(vec3(0.97, 0.68, 0.16) * (0.62 + 0.25 * abs(dot(N, uBack)) + 0.16 * abs(N.z)), 0.88);
+}`;
+
 /**
  * Counts, for a section view, how many of a part's faces are left behind the cut, those facing the camera and those
  * facing away apart. Where they differ the cut goes through the part, and the stencil keeps where that is.
@@ -323,7 +346,7 @@ export interface PickHit { kind: 'face' | 'edge' | 'plane' | 'region'; id: numbe
 export class Renderer {
   gl: WebGL2RenderingContext;
   camera = new Camera();
-  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked;
+  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked; private changed;
   private marks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; thin: number; over: number } | null = null;
   private regions: GpuRegions | null = null;
   private quad: WebGLBuffer;
@@ -367,6 +390,7 @@ export class Renderer {
     this.count = program(gl, SOLID_VS, COUNT_FS);
     this.line = program(gl, LINE_VS, LINE_FS);
     this.pickSolid = program(gl, SOLID_VS, PICK_FS);
+    this.changed = program(gl, SOLID_VS, CHANGED_FS);
     this.pickLine = program(gl, LINE_VS, PICK_FS);
     this.fill = program(gl, FILL_VS, FILL_FS);
     this.region = program(gl, REGION_VS, REGION_FS);
@@ -460,6 +484,78 @@ export class Renderer {
     this.freeLines(m.cut?.lines ?? null);
   }
 
+  /** Other values being previewed: `now` is drawn in place of the model, with `outline`, what differs of the old one, as thin lines. */
+  private other: { now: GpuMesh | null; was: GpuMesh | null; outline: GpuMesh | null } | null = null;
+  private wasFbo: WebGLFramebuffer | null = null;
+  private wasDepth: WebGLTexture | null = null;
+  private wasSize = '';
+  /** The radius of the model itself, for when the preview ends. */
+  private ownRadius = this.camera.sceneRadius;
+  private otherRadius = 0;
+  get previewing() {
+    return !!this.other;
+  }
+  setOther(m: { now: MeshData; was: MeshData; outline: MeshData; colors: Map<number, [number, number, number]>; marked: number[] } | null) {
+    if (this.other) for (const x of Object.values(this.other)) this.freeMesh(x);
+    const make = (x: MeshData) => (x.indices.length ? this.makeMesh(x) : null);
+    this.other = m && { now: make(m.now), was: make(m.was), outline: make(m.outline) };
+    this.other?.now?.faceColors.set(m!.colors);
+    this.other?.now?.faceStates.set(new Map(m!.marked.map((f) => [f, 3])));
+    // How deep the view reaches goes by it, so a larger model isn't cut off.
+    const { min, max } = m?.now ?? { min: [0, 0, 0], max: [0, 0, 0] };
+    this.otherRadius = m?.now.indices.length ? Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 + Math.hypot(...min) : 0;
+    this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius);
+    this.invalidate();
+  }
+  /** The old model's depth, from here, into a texture of its own. */
+  private drawWas(vp: Float32Array) {
+    const gl = this.gl, w = this.canvas.width, h = this.canvas.height;
+    this.wasFbo ??= gl.createFramebuffer();
+    this.wasDepth ??= gl.createTexture();
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.wasDepth);
+    if (this.wasSize !== `${w} ${h}`) {
+      this.wasSize = `${w} ${h}`;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    }
+    // While it's drawn into it can't be bound for reading.
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.wasFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.wasDepth, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    if (this.other?.was) {
+      gl.useProgram(this.pickSolid.p);
+      this.drawMeshSolid(this.pickSolid, this.other.was, vp);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  /** What's new tinted, and what was there before in outline. */
+  private drawChanged(vp: Float32Array, back: V3, opaque: boolean) {
+    const gl = this.gl;
+    if (opaque && this.other?.now) {
+      gl.useProgram(this.changed.p);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.wasDepth);
+      gl.uniform1i(this.changed.u.uWas, 2);
+      gl.uniform3fv(this.changed.u.uBack, back);
+      // Two hundredths of a millimetre, in the depth buffer's terms.
+      gl.uniform1f(this.changed.u.uNear, 0.01 * Math.hypot(vp[2], vp[6], vp[10]));
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(0.5, 0.5);
+      this.drawMeshSolid(this.changed, this.other.now, vp);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    if (this.other?.outline) {
+      gl.useProgram(this.line.p);
+      const c = [0.3, 0.34, 0.38, 0.55];
+      this.drawLines(this.line, this.other.outline.lines, vp, [1, 1, 1], [c, c, c]);
+    }
+  }
+
   setMesh(m: MeshData | null) {
     this.freeMesh(this.mesh);
     this.mesh = m && m.indices.length ? this.makeMesh(m) : null;
@@ -467,7 +563,8 @@ export class Renderer {
     if (m && m.indices.length) {
       const r = Math.hypot(m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]) / 2;
       this.meshSize = r * 2;
-      this.camera.sceneRadius = Math.max(r + Math.hypot(...m.min, 0), 10);
+      this.ownRadius = Math.max(r + Math.hypot(...m.min, 0), 10);
+      this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius);
     }
     this.invalidate();
   }
@@ -675,7 +772,7 @@ export class Renderer {
     const gl = this.gl, cam = this.camera;
     const k = Math.min(1, longest / Math.max(this.canvas.width, this.canvas.height));
     const [w, h] = o.size ?? [Math.max(1, Math.round(this.canvas.width * k)), Math.max(1, Math.round(this.canvas.height * k))];
-    const { dpr, section, displayMode, ghostPreview } = this;
+    const { dpr, section, displayMode, ghostPreview, other } = this;
     const fbos = [gl.createFramebuffer()!, gl.createFramebuffer()!], buffers = [gl.createRenderbuffer()!, gl.createRenderbuffer()!, gl.createRenderbuffer()!];
     const [drawn, flat] = fbos, [color, depth, plain] = buffers;
     const pixels = new Uint8ClampedArray(w * h * 4);
@@ -692,6 +789,8 @@ export class Renderer {
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, plain);
       this.aside = { fbo: drawn, w, h };
+      // It's of the document as it is, whatever values are being previewed.
+      this.other = null;
       if (o.section !== undefined) this.section = o.section;
       if (o.section) {
         // Only what's drawn solid is filled in where it's cut.
@@ -717,7 +816,7 @@ export class Renderer {
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     } finally {
       this.aside = null;
-      Object.assign(this, { dpr, section, displayMode, ghostPreview });
+      Object.assign(this, { dpr, section, displayMode, ghostPreview, other });
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       fbos.forEach((f) => gl.deleteFramebuffer(f));
       buffers.forEach((b) => gl.deleteRenderbuffer(b));
@@ -903,6 +1002,18 @@ export class Renderer {
   }
 
   private draw() {
+    if (!this.other) return this.drawModel();
+    const own = this.mesh, sketches = this.sketchLines, regions = this.regions;
+    // Sketches are where the model as it is has them, and would lie across the other.
+    this.mesh = this.other.now;
+    this.sketchLines = this.regions = null;
+    this.drawModel();
+    this.mesh = own;
+    this.sketchLines = sketches;
+    this.regions = regions;
+  }
+
+  private drawModel() {
     const gl = this.gl, cam = this.camera;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.aside?.fbo ?? null);
     gl.viewport(0, 0, this.outW, this.outH);
@@ -915,14 +1026,15 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     const vp = cam.viewProj();
     const r = cam.right(), u = cam.up(), b = cam.back();
+    const display = this.displayMode;
+    const opaque = display !== 'translucent' && display !== 'wireframe';
+    if (this.other && opaque) this.drawWas(vp);
 
     if (this.ghostPreview && this.mesh) {
       this.drawGlass(vp, r, u, b);
       return;
     }
 
-    const display = this.displayMode;
-    const opaque = display !== 'translucent' && display !== 'wireframe';
     if (this.mesh && opaque) {
       gl.useProgram(this.solid.p);
       gl.uniform3fv(this.solid.u.uRight, r);
@@ -941,6 +1053,8 @@ export class Renderer {
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
+
+    if (this.other) this.drawChanged(vp, b, opaque);
 
     if (this.mesh && display === 'translucent') {
       // Glass: every face shows, the near ones over the far, and the edges show through.

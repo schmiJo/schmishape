@@ -1,12 +1,14 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
 import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, partPicked, pickFeature, pickKind, pickLimit, pickPart, pickRef, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions } from '../features/dialog';
+import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
 import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, setPartLook, setRollback, setSuppressed, type ToolError } from '../store/doc';
 import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
+import { openPreview } from '../preview/store';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { exportFlatDxf } from '../files';
@@ -507,6 +509,16 @@ const shortNumber = (n: number) => Number(n.toFixed(3));
 /** A dialog or a sketch has names and values in it that a change of names would pass by. */
 const midway = () => !!activeDef() || !!session();
 
+/** Right-clicking a variable, for what its row has no room to name. */
+function variableMenu(items: () => (MenuItem | null)[]) {
+  const [menu, setMenu] = createSignal<Menu | null>(null);
+  return {
+    open: (e: MouseEvent) => { e.preventDefault(); if (!menu()) setMenu({ x: e.clientX, y: e.clientY, items: items() }); },
+    view: () => <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>,
+  };
+}
+const previewItem = (name: string, disabled = false): MenuItem => ({ label: 'Preview other values', command: 'preview', disabled: disabled || inDrawing(), run: () => openPreview(name) });
+
 /** A variable of the whole document's. Its name is changed with a double-click, as a feature's is. */
 function SharedRow(props: { v: Shared }) {
   const [renaming, setRenaming] = createSignal(false);
@@ -525,8 +537,17 @@ function SharedRow(props: { v: Shared }) {
     const to = text.trim();
     if (to && to !== props.v.name) changeShared({ rename: { from: props.v.name, to } }).catch(fail);
   };
+  const remove = () => void changeShared({ remove: [props.v.name] }).catch(fail);
+  const menu = variableMenu(() => [
+    // Where a Part Studio has its own one of this name, this one changes nothing there.
+    previewItem(props.v.name, !notStudio() && !isShared(props.v.name)),
+    null,
+    { label: 'Rename', disabled: midway(), run: () => setRenaming(true) },
+    { label: 'Remove', run: remove },
+  ]);
   return (
-    <div class="variable-row" data-shared={props.v.name}>
+    <div class="variable-row" data-shared={props.v.name} onContextMenu={menu.open}>
+      {menu.view()}
       <Show
         when={renaming()}
         fallback={
@@ -565,7 +586,7 @@ function SharedRow(props: { v: Shared }) {
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }}
       />
       <Show when={typeof props.v.value === 'string'}><span class="variable-computed">{shortNumber(props.v.now)}</span></Show>
-      <button class="row-more" aria-label={`Remove the shared ${props.v.name}`} data-tip="Remove" onClick={() => changeShared({ remove: [props.v.name] }).catch(fail)}><Icon name="minus" size={13} /></button>
+      <button class="row-more" aria-label={`Remove the shared ${props.v.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>
   );
 }
@@ -599,21 +620,30 @@ function VariableRow(props: { name: string; value: number | string }) {
     if (value === '' || value === props.value) return;
     commit('parameter_set', { name: props.name, value }).catch(fail);
   };
+  const share = () => void (sharedByName(props.name) ? useSharedFor(props.name) : changeShared({ share: [props.name] })).catch(fail);
+  const remove = () => void commit('parameter_remove', { name: props.name }).catch(fail);
+  const menu = variableMenu(() => [
+    previewItem(props.name),
+    null,
+    { label: sharedByName(props.name) ? 'Use the shared one instead' : 'Share with every Part Studio', disabled: midway(), run: share },
+    { label: 'Remove', run: remove },
+  ]);
   return (
-    <div class="variable-row" data-variable={props.name}>
+    <div class="variable-row" data-variable={props.name} onContextMenu={menu.open}>
+      {menu.view()}
       <span class="variable-name">{props.name}</span>
       <Show when={sharedByName(props.name)}>
         {(v) => <span class="variable-own" data-testid="variable-own" data-tip={`This Part Studio’s own ${props.name}, used here in place of the shared one, which is ${shortNumber(v().now)}`}><Icon name="note" size={14} /></span>}
       </Show>
       <Show
         when={sharedByName(props.name)}
-        fallback={<button class="row-more" aria-label={`Share ${props.name}`} data-tip="Share with every Part Studio" disabled={midway()} onClick={() => changeShared({ share: [props.name] }).catch(fail)}><Icon name="share" size={14} /></button>}
+        fallback={<button class="row-more" aria-label={`Share ${props.name}`} data-tip="Share with every Part Studio" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>}
       >
-        <button class="row-more" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={() => useSharedFor(props.name).catch(fail)}><Icon name="share" size={14} /></button>
+        <button class="row-more" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>
       </Show>
       <input class="variable-value" value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
       <Show when={typeof props.value === 'string' && computed() !== undefined}><span class="variable-computed">{shortNumber(computed())}</span></Show>
-      <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={() => commit('parameter_remove', { name: props.name }).catch(fail)}><Icon name="minus" size={13} /></button>
+      <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>
   );
 }
@@ -646,6 +676,7 @@ export function Variables() {
       <h2>
         Variables ({ownParameters().length})
         <span class="panel-tools">
+          <Show when={ownParameters().length}><button class="mini" aria-label="Preview other values" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-own"><Icon name="preview" size={13} /></button></Show>
           <button class="mini" aria-label="Configurations" data-tip="Configurations" onClick={more} data-testid="configurations"><Icon name="caret" size={13} /></button>
           <button class="mini" aria-label="Add a variable" data-tip="Add a variable" onClick={() => setAdding(true)}><Icon name="plus" size={13} /></button>
         </span>
@@ -700,6 +731,7 @@ function SharedList(props: { folds?: boolean }) {
         Shared ({shared().length})
         <span class="panel-tools">
           <Show when={props.folds}><button class="mini" aria-label={open() ? 'Hide shared variables' : 'Show shared variables'} data-tip={open() ? 'Hide' : 'Show'} data-testid="shared-toggle" onClick={() => setSharedOpen(!open())}><Icon name="caret" size={13} /></button></Show>
+          <Show when={shared().length && !inDrawing()}><button class="mini" aria-label="Preview other values of shared variables" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-shared"><Icon name="preview" size={13} /></button></Show>
           <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => { setSharedOpen(true); setAdding(true); }}><Icon name="plus" size={13} /></button>
         </span>
       </h2>

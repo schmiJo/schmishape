@@ -16,6 +16,7 @@ import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
 import { SectionBar } from './SectionBar';
 import { PatternBar } from './PatternBar';
+import { PreviewMarks, PreviewPanel } from '../preview/ui';
 import { ImportCard } from './ImportCard';
 import { MassPanel, massOpen } from './MassPanel';
 import { printOpen } from '../print/check';
@@ -66,6 +67,7 @@ export function App() {
     <div class="app stage">
       <Viewport />
       <Show when={inDrawing()}><DrawingSheet /></Show>
+      <PreviewMarks />
       <div class="ui" classList={{ drawing: inDrawing() }}>
         <TopBar />
         <div class="left">
@@ -107,6 +109,7 @@ export function App() {
             </div>
           </Show>
           <Show when={booted() && inAssembly() && !glProblem()}><AssemblyEmpty /></Show>
+          <PreviewPanel />
         </div>
         <ToolBar />
         <div class="right">
