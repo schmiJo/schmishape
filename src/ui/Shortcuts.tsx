@@ -87,6 +87,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['Shift D', 'Documents'],
       ['Ctrl O', 'Open file'],
       ['Ctrl ,', 'Settings'],
+      ['Mouse back, forward', 'Go back to the tab shown before, and forward again'],
       ['?', 'This list'],
     ],
   },

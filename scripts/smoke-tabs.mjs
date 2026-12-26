@@ -390,6 +390,47 @@ await page.waitForFunction((k) => window.schmishape.tabs.activeTabId() !== k, { 
 await settle(500);
 check('the assembly still has its parts', JSON.parse(await page.evaluate((k) => localStorage.getItem(k), asmKey)).instances.length === 1);
 
+console.log('the mouse’s back and forward buttons');
+{
+  const now = () => page.evaluate(() => window.schmishape.tabs.activeTabId());
+  const press = async (button, at = [720, 450]) => { await page.mouse.move(...at); await page.mouse.down({ button }); await page.mouse.up({ button }); await settle(350); };
+  const [a, b, c] = await page.evaluate(async () => {
+    const t = window.schmishape.tabs;
+    for (const kind of ['part-studio', 'assembly', 'drawing']) await t.createTab(kind);
+    return t.tabs().filter((x) => x.kind !== 'folder').map((x) => x.id).sort((x, y) => x.slice(1) - y.slice(1)).slice(-3);
+  });
+  const go = async (id) => { await page.evaluate((id) => window.schmishape.tabs.activateTab(id), id); await settle(350); };
+  await go(a); await go(b); await go(c);
+  const camera = () => page.evaluate(() => JSON.stringify(window.schmishape.view.renderer.camera.rot));
+  await press('back');
+  check('back shows the assembly before the drawing', (await now()) === b);
+  await press('back');
+  check('and again the Part Studio before that', (await now()) === a);
+  const turned = await camera();
+  await press('forward');
+  check('forward goes on again', (await now()) === b);
+  await press('forward'); await press('forward');
+  check('and stops at the last', (await now()) === c);
+  await page.mouse.move(720, 450);
+  for (const button of ['back', 'back']) { await page.mouse.down({ button }); await page.mouse.up({ button }); }
+  await settle(600);
+  check('two quick presses go back two', (await now()) === a);
+  check('and the view hasn’t turned', (await camera()) === turned);
+  await go(c);
+  await press('forward');
+  check('showing another tab leaves nothing ahead', (await now()) === c);
+  await press('back');
+  check('and back is where that was from', (await now()) === a);
+  await go(b); await go(c);
+  await page.evaluate((id) => window.schmishape.tabs.deleteTab(id, true), b);
+  await settle(350);
+  await press('back');
+  check('a deleted tab is passed over', (await now()) === a);
+  await page.evaluate(async (ids) => { for (const id of ids) await window.schmishape.tabs.deleteTab(id, true); }, [a, c]);
+  await settle(350);
+  check('the page is still the same one', page.url() === url, page.url());
+}
+
 console.log('the last tab can’t go');
 await page.evaluate(() => {
   const t = window.schmishape.tabs;
