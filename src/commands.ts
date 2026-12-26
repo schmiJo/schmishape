@@ -21,6 +21,7 @@ import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/
 import { section, SECTION_PLANES, setSection } from './store/section';
 import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
+import { buttonHas } from './ui/focus';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
 
@@ -268,6 +269,7 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (typing(e.target)) return;
+  if (key === 'enter' && !ctrl && buttonHas(e.target)) return;
   if (ctrl && key === 'z') {
     e.preventDefault();
     runIfAllowed(e.shiftKey ? 'redo' : 'undo');
@@ -338,6 +340,7 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (key === 'enter' && activeDef()) {
+    e.preventDefault();
     void acceptDialog();
     return;
   }

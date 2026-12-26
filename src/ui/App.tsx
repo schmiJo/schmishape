@@ -1,5 +1,6 @@
 import { For, onCleanup, onMount, Show } from 'solid-js';
 import { handleKey, command } from '../commands';
+import { letGo, watchPointer } from './focus';
 import { takeOpened } from '../files';
 import { AssemblyDialogs, AssemblyEmpty } from '../assembly/ui';
 import { report } from '../assembly/report';
@@ -56,8 +57,18 @@ export function App() {
   const showFlat = () => flatOpen() && !notStudio();
   onMount(() => {
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('pointerdown', watchPointer, true);
+    window.addEventListener('keydown', watchPointer, true);
+    window.addEventListener('click', letGo);
+    window.addEventListener('change', letGo);
     bootTabs().then(bootBridge).then(takeOpened).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
-    onCleanup(() => window.removeEventListener('keydown', handleKey));
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('pointerdown', watchPointer, true);
+      window.removeEventListener('keydown', watchPointer, true);
+      window.removeEventListener('click', letGo);
+      window.removeEventListener('change', letGo);
+    });
   });
   return (
     <div class="app stage">

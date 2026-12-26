@@ -506,7 +506,11 @@ export function DrawingSheet() {
 
 /** The forms for the views that need more than a name, breaks and dimensions. They sit with the app's other dialogs. */
 export function DrawingForms() {
-  const escape = (e: KeyboardEvent) => { if (e.key === 'Escape' && drawingForm()) setDrawingForm(null); };
+  const escape = (e: KeyboardEvent) => {
+    if (!drawingForm()) return;
+    if (e.key === 'Escape') setDrawingForm(null);
+    if (e.key === 'Enter' && !(e.target as HTMLElement).closest?.('button, a, select')) document.querySelector<HTMLElement>('.dock .dialog-action.ok')?.click();
+  };
   onMount(() => window.addEventListener('keydown', escape));
   onCleanup(() => window.removeEventListener('keydown', escape));
   // What's waiting for a click is the form's that asked.

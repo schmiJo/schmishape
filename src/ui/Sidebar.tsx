@@ -324,7 +324,8 @@ export function Features() {
                     if (!(takesRegions() && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') { e.stopPropagation(); void open(item.f); }
+                    // With a dialog open, it does what a click would.
+                    if (e.key === 'Enter') { e.stopPropagation(); if (activeDef()) e.currentTarget.click(); else void open(item.f); }
                     if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
                       e.preventDefault();
                       const b = e.currentTarget.getBoundingClientRect();

@@ -173,7 +173,7 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
       onDblClick={() => { if (!coupling()) editMate(props.mate.id); }}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') { e.stopPropagation(); if (coupling()) pickRelationMate(props.mate.id); else editMate(props.mate.id); }
+        if (e.key === 'Enter') { e.stopPropagation(); if (coupling()) pickRelationMate(props.mate.id); else if (!mateDraft() && !extraDraft()) editMate(props.mate.id); }
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
           const b = e.currentTarget.getBoundingClientRect();
