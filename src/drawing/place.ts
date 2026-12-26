@@ -139,17 +139,21 @@ export function arcPoints(a: V2, r: number, large: boolean, sweep: boolean, b: V
   return points;
 }
 
+/** The sheet's circles and arcs, which the kernel writes as such, as points on them, from the sheet's top left. */
+export const roundLines = (svg: string) => [...svg.matchAll(/<(?:circle cx="([^"]*)" cy="([^"]*)" r="([^"]*)"|path d="M (\S+) (\S+) A (\S+) \S+ 0 ([01]) ([01]) (\S+) ([^" ]+)") stroke-width="([\d.]+)"(?: stroke-dasharray="([^"]*)")?/g)].map((m) => ({
+  whole: m[1] !== undefined, width: m[11], dashed: !!m[12],
+  points: m[1] !== undefined ? round([+m[1], +m[2]], +m[3], 0, 2 * Math.PI) : arcPoints([+m[4], +m[5]], +m[6], m[7] === '1', m[8] === '1', [+m[9], +m[10]]),
+}));
+
 /** Reads them out of the kernel's SVG, by its pens: 0.5 thick for seen edges, dashed 0.35 for hidden, dash-dot for centers. */
 export function sheetLines(svg: string, height: number): SheetLines {
   const segments: [V2, V2][] = [], places: V2[] = [], mids: V2[] = [];
   const up = ([x, y]: V2): V2 => [x, height - y];
-  for (const m of svg.matchAll(/<(?:circle cx="([^"]*)" cy="([^"]*)" r="([^"]*)"|path d="M (\S+) (\S+) A (\S+) \S+ 0 ([01]) ([01]) (\S+) ([^" ]+)") stroke-width="([\d.]+)"(?: stroke-dasharray="([^"]*)")?/g)) {
-    if (!(m[11] === '0.5' && !m[12]) && !(m[11] === '0.35' && m[12])) continue;
-    const p = (m[1] !== undefined
-      ? round([+m[1], +m[2]], +m[3], 0, 2 * Math.PI)
-      : arcPoints([+m[4], +m[5]], +m[6], m[7] === '1', m[8] === '1', [+m[9], +m[10]])).map(up);
+  for (const { points, width, dashed, whole } of roundLines(svg)) {
+    if (!(width === '0.5' && !dashed) && !(width === '0.35' && dashed)) continue;
+    const p = points.map(up);
     for (let i = 1; i < p.length; i++) segments.push([p[i - 1], p[i]]);
-    if (m[1] === undefined) places.push(p[0], p[p.length - 1]);
+    if (!whole) places.push(p[0], p[p.length - 1]);
   }
   for (const m of svg.matchAll(/<polyline points="([^"]*)" stroke-width="([\d.]+)"(?: stroke-dasharray="([^"]*)")?/g)) {
     const p = m[1].split(' ').map((q) => { const [x, y] = q.split(',').map(Number); return [x, height - y] as V2; });

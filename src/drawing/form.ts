@@ -39,7 +39,7 @@ const others = (x: Record<string, unknown>, known: string[], what: string) => {
   return k === undefined ? null : `.${k} isn't something ${what} has. It has ${known.join(', ')}`;
 };
 
-const VIEW_KEYS: Record<string, string[]> = { section: ['point', 'normal', 'letter'], detail: ['of', 'center', 'radius', 'letter'], auxiliary: ['of', 'normal', 'letter'] };
+const VIEW_KEYS: Record<string, string[]> = { section: ['point', 'normal', 'letter', 'whole'], detail: ['of', 'center', 'radius', 'letter'], auxiliary: ['of', 'normal', 'letter'] };
 /** What's wrong with a view, starting with the field it's in, or nothing. */
 export function wrongView(v: unknown, views: unknown[]): string | null {
   if (!thing(v)) return ' has to be a view, like {"type": "front"}';
@@ -63,6 +63,7 @@ export function wrongView(v: unknown, views: unknown[]): string | null {
   if (v.at !== undefined && v.at !== null && !(Array.isArray(v.at) && v.at.length === 2 && v.at.every(number))) return `.at is ${said(v.at)}, and has to be [x, y], in millimetres from the sheet's bottom left`;
   if (v.scale !== undefined && v.scale !== null && !(number(v.scale) && v.scale > 0)) return `.scale is ${said(v.scale)}, and has to be a number above 0 that the sheet's scale is multiplied by: 2 for twice as large as the sheet's`;
   if (v.hidden !== undefined && v.hidden !== null && typeof v.hidden !== 'boolean') return `.hidden is ${said(v.hidden)}, and has to be true or false`;
+  if (v.whole !== undefined && !(Array.isArray(v.whole) && v.whole.every((x) => typeof x === 'string'))) return `.whole is ${said(v.whole)}, and has to be a list of the instances it doesn't cut, like ["screws", "i3"], where "screws" is all standard screws, nuts and washers`;
   if (v.breaks !== undefined) {
     if (!Array.isArray(v.breaks)) return `.breaks is ${said(v.breaks)}, and has to be a list`;
     const i = v.breaks.findIndex((b) => !thing(b) || (b.along !== 'horizontal' && b.along !== 'vertical') || wrongSpot(b.from) !== null || wrongSpot(b.to) !== null);

@@ -858,8 +858,8 @@ check('the list stands on the title block', ex.list.length === 1 && Math.abs(ex.
 const files = async () => page.evaluate(async () => { const o = {}; for (const f of ['svg', 'pdf', 'dxf', 'png']) o[f] = await window.schmishape.drawing.drawingFile(f); o.pdf = atob(o.pdf); o.png = o.png.length; return o; });
 await tool('drawing_edit', { language: 'de' });
 const inAll = await files();
-check('the SVG has them', texts(inAll.svg).includes('BENENNUNG') && texts(inAll.svg).includes('Stahl') && texts(inAll.svg).some((x) => /Paßstift/.test(x)) && (inAll.svg.match(/<circle/g) ?? []).length === 4, texts(inAll.svg).slice(-24).join('|'));
-check('the DXF has them', /\nBENENNUNG\n/.test(inAll.dxf) && (inAll.dxf.match(/^CIRCLE$/gm) ?? []).length === 2 && inAll.dxf.trimEnd().endsWith('EOF') && /^SOLID$/m.test(inAll.dxf));
+check('the SVG has them', texts(inAll.svg).includes('BENENNUNG') && texts(inAll.svg).includes('Stahl') && texts(inAll.svg).some((x) => /Paßstift/.test(x)) && (inAll.svg.slice(inAll.svg.lastIndexOf('<g fill="none"')).match(/<circle/g) ?? []).length === 4, texts(inAll.svg).slice(-24).join('|'));
+check('the DXF has them', /\nBENENNUNG\n/.test(inAll.dxf) && (inAll.dxf.match(/^CIRCLE\n8\nTHIN$/gm) ?? []).length === 2 && inAll.dxf.trimEnd().endsWith('EOF') && /^SOLID$/m.test(inAll.dxf));
 const xref = Number(/startxref\s+(\d+)/.exec(inAll.pdf)?.[1]), length = Number(/\/Length (\d+)/.exec(inAll.pdf)?.[1]);
 check('the PDF has them, and its table of places is right', inAll.pdf.includes('(BENENNUNG) Tj') && inAll.pdf.slice(xref, xref + 4) === 'xref' && inAll.pdf.slice(inAll.pdf.indexOf('stream\n') + 7 + length).trimStart().startsWith('endstream'), `${xref} ${length}`);
 check('and it has a PNG', inAll.png > 10000, String(inAll.png));
@@ -906,6 +906,22 @@ const inCut = async (y) => (await tool('drawing_edit', { views: [{ id: 1, type: 
 const through = await inCut(106), beside = [await inCut(104), await inCut(108)];
 check('a part that\'s cut in a section is seen there', !through.notes.some((n) => /^balloon/.test(n)), through.notes.join(' | '));
 check('one inside what\'s cut isn\'t', beside.every((b) => b.notes.some((n) => /^balloon \d+: Part 1 isn't seen in its view/.test(n))), beside.map((b) => b.notes.join(' | ')).join(' / '));
+// Parts left whole: the pin isn't cut then, so it has no hatching, hides the one inside it, and is what's seen.
+const inSection = async (whole, on = pin) => { const r = await tool('drawing_edit', { views: [{ id: 1, type: 'top', at: [260, 280] }, { id: 50, type: 'section', point: [0, 106, 0], normal: [0, -1, 0], letter: 'B', at: [260, 150], ...(whole ? { whole } : {}) }], balloons: [{ view: 50, instance: on }] }); await drawn(); return { ...r, lines: (await svg()).match(/<polyline/g).length }; };
+const cutThrough = await inSection(null), around = await inSection([pin]), inside = await inSection([pin], core);
+check('a part left whole in a section isn\'t cut', cutThrough.ok && around.ok && around.lines < cutThrough.lines - 5 && !around.json.notes.some((n) => /^balloon|whole/.test(n)), `${cutThrough.lines} then ${around.lines} lines, ${around.ok ? around.json.notes.join(' | ') : around.text}`);
+check('and hides what\'s in it', inside.ok && inside.json.notes.some((n) => /isn't seen in its view/.test(n)), inside.ok ? inside.json.notes.join(' | ') : inside.text);
+check('a list that isn\'t one is refused', /\.whole is "i1"/.test((await inSection('i1')).text));
+await inSection(null);
+await page.$eval('[data-view="50"]', (e) => e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 300 })));
+await page.waitForSelector('.menu [data-item]');
+await page.$$eval('.menu [data-item]', (l) => l.find((x) => /^Parts left whole/.test(x.textContent)).click());
+await page.waitForSelector('[data-testid=whole-form] input[data-whole]');
+await page.$$eval('[data-testid=whole-form] input[data-whole]', (l) => l.find((x) => /^Paßstift/.test(x.dataset.whole)).click());
+await drawn();
+check('ticked in the form it\'s left whole at once', JSON.stringify((await data()).drawing.views[1].whole?.includes(pin)) === 'true' && (await svg()).match(/<polyline/g).length <= around.lines, JSON.stringify((await data()).drawing.views[1].whole));
+await shot('d15-whole');
+await press('[data-testid=whole-ok]');
 await tool('drawing_edit', { number_all: false, balloons: [] });
 check('the balloons can go', !(await data()).drawing.balloons);
 

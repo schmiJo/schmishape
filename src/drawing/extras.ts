@@ -6,9 +6,10 @@ import { tabById } from '../store/tabs';
 import { ends, drawBalloons, look, radiusOf, spread, useAt, type Seen, type Use, type Wanted } from './balloons';
 import { noInk, type Ink } from './ink';
 import { drawList, listDoubt } from './partslist';
-import { toModel, type PlacedView, type V2 } from './place';
+import { roundLines, toModel, type PlacedView, type V2 } from './place';
 import { boxOf, depth, FRAME, rect, type SheetText } from './sheet';
 import type { DrawingData, DrawingView } from './store';
+import { leavesWhole } from './uncut';
 
 /** What the app puts on an assembly's sheet itself: its parts list and balloons, from the assembly as it is now. */
 export interface Extras { ink: Ink; list: V2[][]; rows: PartsRow[]; balloons: Map<number, { item: number; name: string; at?: V2; end?: V2; radius: number; why?: string }>; notes: string[]; doubts: string[] }
@@ -21,11 +22,11 @@ const isAssembly = (d: DrawingData) => tabById(d.source.tab)?.kind === 'assembly
 async function partsOf(d: DrawingData) {
   const a = parseAssembly(storage.get(`schmishape.assembly.${d.source.tab}`)), placed = await placedParts(a, true);
   const hidden = new Set(a.instances.filter((i) => i.hidden).map((i) => i.id));
-  const all = placed.uses.map((u): Use => ({ id: u.id, item: u.part, mesh: placed.parts[u.part].mesh, at: u.at }));
+  const all = placed.uses.map((u): Use => ({ id: u.id, item: u.part, mesh: placed.parts[u.part].mesh, at: u.at, wholeIn: d.drawing.views.filter((v) => leavesWhole(v, u, placed)).map((v) => v.id) }));
   return { placed, all, uses: all.filter((_, i) => !hidden.has(placed.uses[i].instance)) };
 }
 const looked = new WeakMap<PlacedView, { uses: Use[]; seen: Seen | null }>();
-const same = (a: Use[], b: Use[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id && x.mesh === b[i].mesh && JSON.stringify(x.at) === JSON.stringify(b[i].at));
+const same = (a: Use[], b: Use[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id && x.mesh === b[i].mesh && JSON.stringify([x.at, x.wholeIn]) === JSON.stringify([b[i].at, b[i].wholeIn]));
 function seenIn(v: PlacedView, views: DrawingView[], placed: PlacedView[], uses: Use[]) {
   const kept = looked.get(v);
   if (kept && same(kept.uses, uses)) return kept.seen;
@@ -35,10 +36,10 @@ function seenIn(v: PlacedView, views: DrawingView[], placed: PlacedView[], uses:
 }
 
 /** Where the sheet's lines are, for a balloon to keep off them. */
-const segmentsOf = (svg: string, height: number) => [...svg.matchAll(/<polyline points="([^"]*)"/g)].flatMap((m) => {
+const segmentsOf = (svg: string, height: number) => [...roundLines(svg).map(({ points }) => points.map(([x, y]) => [x, height - y] as V2)).flatMap((p) => p.slice(1).map((q, i) => [p[i], q] as [V2, V2])), ...[...svg.matchAll(/<polyline points="([^"]*)"/g)].flatMap((m) => {
   const p = m[1].split(' ').map((q) => { const [x, y] = q.split(',').map(Number); return [x, height - y] as V2; });
   return p.slice(1).map((q, i) => [p[i], q] as [V2, V2]);
-});
+})];
 
 export async function extrasOf(d: DrawingData, sheet: Laying): Promise<Extras> {
   const out = noExtras(), { parts_list, views } = d.drawing, balloons = d.drawing.balloons ?? [];

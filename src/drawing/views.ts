@@ -125,7 +125,7 @@ const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(
 
 /** A view as the kernel takes it, its points as places, and how it stands. Throws if one can't be placed at all. */
 export function placeView(v: DrawingView, views: DrawingView[], m: Model | null): { view: DrawingView; state: ViewState } {
-  const { made, ...view } = v, state: ViewState = {};
+  const { made, whole: _, ...view } = v, state: ViewState = {};
   const at = (s: Spot, was?: V3): V3 => {
     const p = Array.isArray(s) ? s : m ? knownPlace(m, s) : undefined;
     if (p) return p;

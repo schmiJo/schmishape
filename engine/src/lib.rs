@@ -902,13 +902,13 @@ impl Drawn {
 /// Of a Part Studio: `{"drawing": {...}, "doc": "<.coreshape text>", "body": "f2"}`, without `body` for all its parts,
 /// and without `doc` for the one open in the session, which is left as it is. Of an assembly: `{"drawing": {...}, "parts":
 /// [{"doc": "<.coreshape text>", "body": "f2", "instance": 3, "at": {"origin", "x", "y", "z"}}]}`, whose dimensions say which
-/// `instance` a name is on. Answers `{"ok": true, "data", "scale", "notes", "warnings", "width", "height", "views"}`, with a
+/// `instance` a name is on. A section's `whole` lists parts it doesn't cut, by their places in `parts`, from 1. Answers `{"ok": true, "data", "scale", "notes", "warnings", "width", "height", "views"}`, with a
 /// PDF's or PNG's bytes in base64, `warnings` as `[{"dimension", "text"}]` on what was drawn all the same,
 /// `values` as what each dimension measures, unrounded, and `views` saying
 /// where each view went on the sheet, or `{"ok": false, "error"}`.
 fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
     use coreshape::Error::InvalidInput;
-    use coreshape_drawing::{out, page_of, threads_of, Drawing, Names, Shown};
+    use coreshape_drawing::{out, page_of_parts, threads_of, Drawing, Names, PlacedPart, Shown};
     let spec = args.get("drawing").ok_or("\"drawing\" is needed")?;
     let d = Drawing::from_json(spec).map_err(|x| x.to_string())?;
     let format = args.get("format").and_then(Value::as_str).unwrap_or("svg");
@@ -948,9 +948,11 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
             return Err(args.get("body").and_then(Value::as_str).map_or("there are no parts to draw".to_string(), |name| format!("part {name} isn't there now")));
         }
     }
+    // Each part by its place in the list, from 1, which is what a section's "whole" names, for it to leave some uncut.
+    let mut placed: Vec<PlacedPart> = Vec::new();
     let body = if assembly.is_some() {
-        let moved: Vec<Body> = parts.iter().filter_map(|p| Some(p.body()?.transformed(&p.at))).collect();
-        Body::side_by_side(&moved.iter().collect::<Vec<_>>())
+        placed.extend(parts.iter().enumerate().filter_map(|(n, p)| Some((vec![n as u32 + 1], Arc::new(p.body()?.transformed(&p.at))))));
+        Body::side_by_side(&placed.iter().map(|(_, b)| b.as_ref()).collect::<Vec<_>>())
     } else {
         parts[0].body().cloned().ok_or("there are no parts to draw")?
     };
@@ -1012,7 +1014,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         }
         Some(value)
     };
-    let made = page_of(&d, &Shown { body: &body, find: &find, name: &name, threads: &threads }).map_err(|x| x.to_string())?;
+    let made = page_of_parts(&d, &Shown { body: &body, find: &find, name: &name, threads: &threads }, &placed).map_err(|x| x.to_string())?;
     let data = match format {
         "svg" => Value::str(out::svg(&made)),
         "dxf" => Value::str(out::dxf(&made)),

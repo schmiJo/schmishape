@@ -18,6 +18,7 @@ import { anyInk, svgWith } from './ink';
 import { materialOn, partOn } from './partslist';
 import type { PlacedView, V2 } from './place';
 import { clashing, crossing, crowded, fileAs, pictureOf, readSheet, says, WRITTEN, type SheetText } from './sheet';
+import { kernelWhole, SCREWS } from './uncut';
 import { breakSame, tieView, viewSame, type ViewState } from './views';
 
 /**
@@ -50,6 +51,8 @@ export interface DrawingView {
   point?: Spot;
   normal?: V3;
   letter?: string;
+  /** The instances a section of an assembly doesn't cut, and `"screws"` for all standard screws, nuts and washers. */
+  whole?: string[];
   at?: [number, number];
   scale?: number;
   hidden?: boolean;
@@ -162,7 +165,9 @@ export const [drawingBusy, setDrawingBusy] = createSignal(false);
 export const [drawingCanUndo, setDrawingCanUndo] = createSignal(false);
 export const [drawingCanRedo, setDrawingCanRedo] = createSignal(false);
 /** The form open over the sheet: adding a view that needs more than its name, a break or a dimension, or none. */
-export type DrawingFormName = 'section' | 'detail' | 'auxiliary' | 'break' | 'dimension' | 'balloon';
+export type DrawingFormName = 'section' | 'detail' | 'auxiliary' | 'break' | 'dimension' | 'balloon' | 'whole';
+/** The section whose uncut parts are being chosen. */
+export const [wholeIn, setWholeIn] = createSignal(0);
 export const [drawingForm, setDrawingForm] = createSignal<DrawingFormName | null>(null);
 
 let here = '';
@@ -227,7 +232,9 @@ async function argsFor(d: DrawingData, drawing: object): Promise<object> {
     const placed = await placedParts(a);
     const parts = placed.uses.map((u) => ({ doc: placed.docs[placed.parts[u.part].doc], body: placed.parts[u.part].body, instance: numbered(u.instance), at: u.at }));
     if (!parts.length) throw new Error(`${t.name} has no parts shown to draw yet.`);
-    return { drawing: withInstances(drawing), parts };
+    const laid = withInstances(drawing) as { views?: DrawingView[] };
+    const views = laid.views?.map((v) => { const whole = kernelWhole(d.drawing.views.find((x) => x.id === v.id), placed); return whole.length ? { ...v, whole } : v; });
+    return { drawing: { ...laid, ...(views ? { views } : {}) }, parts };
   }
   throw new Error(`${t.name} can't be drawn.`);
 }
@@ -516,7 +523,16 @@ export function nextLetter(d: DrawingData | null) {
   return [...'ABCDEFGHJKLMNPQRSTUVWXYZ'].find((l) => !used.has(l)) ?? 'Z';
 }
 
-export const addSection = (point: Spot, normal: V3, letter: string) => insertView({ type: 'section', point, normal, letter });
+/** A section. An assembly's leaves its screws, nuts and washers whole, as they're drawn. */
+export const addSection = (point: Spot, normal: V3, letter: string) => insertView({ type: 'section', point, normal, letter, ...(tabById(drawingData()?.source.tab ?? null)?.kind === 'assembly' ? { whole: [SCREWS] } : {}) });
+/** Leaves parts whole in a section, or cuts them again. */
+export const leaveWhole = (id: number, ids: string[], on: boolean) => changeDrawing((d) => {
+  const v = d.drawing.views.find((x) => x.id === id);
+  if (!v) return;
+  const left = (v.whole ?? []).filter((x) => !ids.includes(x));
+  v.whole = on ? [...left, ...ids] : left;
+  if (!v.whole.length) delete v.whole;
+});
 /** What's within a circle on another view, larger: twice that view's scale, unless it's given one, times the sheet's. */
 export const addDetail = (of: number, center: Spot, radius: number, letter: string, scale?: number) => insertView({ type: 'detail', of, center, radius, letter, ...(scale ? { scale } : {}) });
 /** The part seen against a direction that goes across another view, such as a slanted face's. */

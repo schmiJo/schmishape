@@ -663,7 +663,7 @@ const BASICS = ['The CoreShape document format', 'Dimensions', 'Names', 'Feature
 const NOT_HERE = ['Projects and assemblies', 'Drawings', 'Rules a reader enforces'];
 let guide: { title: string; text: string }[] | null = null;
 async function formatGuide(section?: string) {
-  guide ??= (await serial(() => engine.call('format_guide'))).text.split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves });
+  guide ??= (await serial(() => engine.call('format_guide'))).text.replace(/\[([^\]\n]+)\]\(#[^)\n]*\)/g, '$1').split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves });
   // The app's own is named in the tool's description, as this is as long as it may be.
   const others = guide.filter((x) => !BASICS.includes(x.title) && x.text !== defs.kernel.curves).map((x) => x.title);
   if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${others.join(', ')}.`;

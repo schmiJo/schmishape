@@ -12,11 +12,13 @@ import { across, breakAxis, segmentAt, sheetLines, snapTo, toModel, toSheet, vie
 import { instanceAt } from './extras';
 import { wrongDimension, wrongView } from './form';
 import {
+  leaveWhole, setWholeIn, wholeIn,
   addAuxiliary, addBalloon, addBreak, addDetail, addDimension, addSection, addView, changeDrawing, cornerAt, drawingBusy, drawingData, drawingError, drawingForm,
   exactPlaces, exportDrawing, nextLetter, numberParts, placeBalloon, placePartsList, placeView, removeBreak, removeItem, rendered, SCALES, setDrawingForm, SHEETS, showPartsList, showsHidden, sketchPoints,
   sourceBounds, sourceName, TITLE_FIELDS, VIEW_NAMES, viewName, withoutHidden, type DrawingBalloon, type DrawingDim, type DrawingFormat, type DrawingFormName, type DrawingView, type PlainView,
   type Rendered, type Spot, type TitleField, type ViewBreak,
 } from './store';
+import { partsToCut, SCREWS } from './uncut';
 import './drawing.css';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
@@ -117,7 +119,7 @@ export function DrawingPanels() {
   const rowMenu = (e: MouseEvent, id: number) => {
     e.preventDefault();
     const placed = d()?.drawing.views.find((v) => v.id === id)?.at, free = d()?.drawing.balloons?.find((b) => b.id === id)?.at;
-    setMenu({ x: e.clientX, y: e.clientY, items: [...(placed ? [{ label: 'Put back in the layout', command: 'drawing.view.unplace', run: () => placeView(id, null) }] : []), ...(free ? [{ label: 'Find it a place', command: 'drawing.balloon.unplace', run: () => void placeBalloon(id, null) }] : []), { label: 'Delete', danger: true, run: () => removeItem(id) }] });
+    setMenu({ x: e.clientX, y: e.clientY, items: [...(ofAssembly() && d()?.drawing.views.find((v) => v.id === id)?.type === 'section' ? [{ label: 'Parts left whole…', command: 'drawing.view.whole', run: () => { setWholeIn(id); setDrawingForm('whole'); } }] : []), ...(placed ? [{ label: 'Put back in the layout', command: 'drawing.view.unplace', run: () => placeView(id, null) }] : []), ...(free ? [{ label: 'Find it a place', command: 'drawing.balloon.unplace', run: () => void placeBalloon(id, null) }] : []), { label: 'Delete', danger: true, run: () => removeItem(id) }] });
   };
   return (
     <Show when={d()}>
@@ -595,6 +597,7 @@ export function DrawingForms() {
       <Show when={drawingForm() === 'break'}><BreakForm /></Show>
       <Show when={drawingForm() === 'dimension'}><DimensionForm /></Show>
       <Show when={drawingForm() === 'balloon' && ofAssembly()}><BalloonForm /></Show>
+      <Show when={drawingForm() === 'whole' && ofAssembly()}><WholeForm /></Show>
     </>
   );
 }
@@ -1014,6 +1017,41 @@ function DimensionForm() {
 }
 
 /** Balloons: a click on a part gives it one, and the check mark gives one to every part that has none. */
+/** The parts a section goes round rather than through, as shafts and screws are drawn. Each tick is drawn at once, and undone alone. */
+function WholeForm() {
+  const v = () => drawingData()?.drawing.views.find((x) => x.id === wholeIn() && x.type === 'section');
+  const [parts] = createResource(() => drawingData()?.source, partsToCut);
+  const screws = () => !!v()?.whole?.includes(SCREWS);
+  const on = (ids: string[]) => ids.every((id) => v()?.whole?.includes(id));
+  return (
+    <Show when={v()}>
+      {(view) => (
+        <DialogFrame
+          label="Parts left whole"
+          testid="whole-form"
+          icon="section-view"
+          title={`Parts left whole in ${viewLabel(view())}`}
+          actions={<button class="dialog-action ok" aria-label="Done" data-tip="Done" data-keys="Enter" data-testid="whole-ok" onClick={() => setDrawingForm(null)}><Icon name="check" /></button>}
+        >
+          <label class="check">
+            <input type="checkbox" data-testid="whole-screws" checked={screws()} onChange={(e) => void leaveWhole(view().id, [SCREWS], e.currentTarget.checked)} />
+            Standard screws, nuts and washers
+          </label>
+          <For each={(parts() ?? []).filter((p) => !(p.fastener && screws()))}>
+            {(p) => (
+              <label class="check">
+                <input type="checkbox" data-whole={p.name} checked={on(p.ids)} onChange={(e) => void leaveWhole(view().id, p.ids, e.currentTarget.checked)} />
+                {p.name}
+              </label>
+            )}
+          </For>
+          <p class="field-hint">A section goes round these, as shafts, screws and pins are drawn. Those wholly on the side taken away aren't shown.</p>
+        </DialogFrame>
+      )}
+    </Show>
+  );
+}
+
 function BalloonForm() {
   const views = () => drawingData()?.drawing.views ?? [];
   const [view, setView] = createSignal(0);

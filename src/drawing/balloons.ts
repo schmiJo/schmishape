@@ -11,7 +11,7 @@ import type { DrawingView } from './store';
  */
 
 /** A part where it is in the assembly. `id` is its instance's, or a copy's own, and `item` its row in the parts list. */
-export interface Use { id: string; item: number; mesh: PartMesh; at: { origin: V3; x: V3; y: V3; z: V3 } }
+export interface Use { id: string; item: number; mesh: PartMesh; at: { origin: V3; x: V3; y: V3; z: V3 }; /** The sections that don't cut it. */ wholeIn?: number[] }
 
 /** Which use a view shows at each place of a grid over it, or -1, in the model's units along its right and up. */
 export interface Seen { x: number; y: number; step: number; cols: number; rows: number; who: Int32Array }
@@ -26,7 +26,7 @@ export function look(v: PlacedView, views: DrawingView[], placed: PlacedView[], 
     if (!next) break;
     from = next;
   }
-  const { right, up, toward } = v, cut = from.type === 'section' ? dot(from.center, toward) + 1e-6 : Infinity;
+  const { right, up, toward } = v, plane = from.type === 'section' ? dot(from.center, toward) + 1e-6 : Infinity;
   const half = [0, 1].map((k) => (v.box[1][k] - v.box[0][k]) / 2 / v.scale), mid = [dot(v.center, right), dot(v.center, up)];
   const lo = [v.across?.from ?? mid[0] - half[0], v.upward?.from ?? mid[1] - half[1]], hi = [v.across?.to ?? mid[0] + half[0], v.upward?.to ?? mid[1] + half[1]];
   const step = Math.max(hi[0] - lo[0], hi[1] - lo[1]) / FINE;
@@ -35,18 +35,20 @@ export function look(v: PlacedView, views: DrawingView[], placed: PlacedView[], 
   const who = new Int32Array(cols * rows).fill(-1), near = new Float32Array(cols * rows).fill(-Infinity);
   // One part's own nearest surface, and whether it's seen from inside, which is where the plane cuts through the part.
   const own = new Float32Array(cols * rows), inside = new Uint8Array(cols * rows), solid = new Uint8Array(cols * rows);
-  uses.forEach(({ mesh, at: { origin: o, x, y, z } }, n) => {
+  uses.forEach(({ mesh, at: { origin: o, x, y, z }, wholeIn }, n) => {
     const { positions: p, indices } = mesh, count = p.length / 3, a = new Float64Array(count), b = new Float64Array(count), c = new Float64Array(count);
     // Along the view's own directions at once.
     for (const [out, d, shift, k] of [[a, right, lo[0], step], [b, up, lo[1], step], [c, toward, 0, 1]] as const) {
       const [i, j, l, m] = [dot(x, d), dot(y, d), dot(z, d), dot(o, d) - shift];
       for (let q = 0; q < count; q++) out[q] = (p[q * 3] * i + p[q * 3 + 1] * j + p[q * 3 + 2] * l + m) / k;
     }
+    // One left whole is seen whole, unless all of it is in the half taken away, and stands in front of what's cut round it.
+    const uncut = !!wholeIn?.includes(from.id) && c.some((q) => q <= plane), cut = uncut ? Infinity : plane;
     own.fill(-Infinity);
     for (let t = 0; t < indices.length; t += 3) {
       const [i, j, k] = [indices[t], indices[t + 1], indices[t + 2]], area = (a[j] - a[i]) * (b[k] - b[i]) - (a[k] - a[i]) * (b[j] - b[i]);
       if (Math.abs(area) < 1e-9 || Math.min(c[i], c[j], c[k]) > cut) continue;
-      const back = area < 0 && cut < Infinity && !mesh.sheet ? 1 : 0;
+      const back = uncut ? 2 : area < 0 && cut < Infinity && !mesh.sheet ? 1 : 0;
       const c0 = Math.max(0, Math.ceil(Math.min(a[i], a[j], a[k]) - 0.5)), c1 = Math.min(cols - 1, Math.floor(Math.max(a[i], a[j], a[k]) - 0.5));
       const r0 = Math.max(0, Math.ceil(Math.min(b[i], b[j], b[k]) - 0.5)), r1 = Math.min(rows - 1, Math.floor(Math.max(b[i], b[j], b[k]) - 0.5));
       for (let r = r0; r <= r1; r++) {
