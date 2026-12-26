@@ -12,6 +12,7 @@ const AS: Record<string, (feature: number) => { op: string; a: number; b: number
   'step-offer': () => ({ op: 'saved-offer', a: 1, b: 0 }),
   'step-drop': () => ({ op: 'mesh-reset', a: 1, b: 0 }),
   'earlier-limit': (megabytes) => ({ op: 'saved-version', a: megabytes, b: 1 }),
+  measuring: (quick) => ({ op: 'saved-version', a: quick, b: 2 }),
 };
 
 /** What an engine needs of a kernel, wherever that runs. */
@@ -96,7 +97,8 @@ function read(op: string | undefined, n: number, bytes: any): unknown {
     }
     case 'mesh-reset':
     case 'step-drop':
-    case 'earlier-limit': return null;
+    case 'earlier-limit':
+    case 'measuring': return null;
     case 'saved-version': return n;
     case 'stl': return bytes;
     case 'saved-take':

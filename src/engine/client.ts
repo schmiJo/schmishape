@@ -3,6 +3,7 @@ import type { V3 } from '../viewport/math';
 import { BIG_TEXT, blobHashes, blobsFor, wholeHashes } from './blobs';
 import { dropBuilt, findBuilt, keepBuilt } from './built';
 import { coresToTell, onCores } from './cores';
+import { fasterVolumes } from './measuring';
 import wasmUrl from './engine.wasm?url';
 import { NativeKernel, type Kernel } from './native';
 import { ENGINE_BUILD, giveUpNative, nativePort, type Reply } from './place';
@@ -131,6 +132,8 @@ export class Engine {
   /** The steps last kept, to tell when there's nothing new. */
   private keptSteps = '';
   private earlier: number | null = null;
+  /** Whether it measures the faster way, as a new kernel does until it's told otherwise. */
+  private measuresFaster = true;
   /** Goes up with everything asked of it, but for what it does of its own accord. */
   private turn = 0;
   /** What it's asked of its own accord, which shows nowhere as being busy. */
@@ -155,6 +158,7 @@ export class Engine {
     this.prints = this.line = null;
     this.handedIn.clear();
     this.keptSteps = '';
+    this.measuresFaster = true;
     if (this.earlier !== null) this.keepEarlier(this.earlier);
   }
 
@@ -217,6 +221,7 @@ export class Engine {
     return this.ready.then(
       () =>
         new Promise<T>((resolve, reject) => {
+          this.tellMeasuring();
           const id = this.next++;
           if (aside) this.aside.add(id);
           else if (!this.busy) this.onBusyChange?.(true);
@@ -224,6 +229,17 @@ export class Engine {
           this.worker.postMessage({ id, op, cores: coresToTell(), ...extra }, transfer);
         }),
     );
+  }
+
+  /** Says how to measure ahead of the next thing it's asked, if that's been changed since. */
+  private tellMeasuring() {
+    const faster = fasterVolumes();
+    if (faster === this.measuresFaster) return;
+    this.measuresFaster = faster;
+    const id = this.next++;
+    this.aside.add(id);
+    this.pending.set(id, { resolve: () => {}, reject: () => {} });
+    this.worker.postMessage({ id, op: 'measuring', feature: faster ? 1 : 0, cores: coresToTell() });
   }
 
   /** Calls a tool from the CoreShape tool layer: the same call an AI makes. */

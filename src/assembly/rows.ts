@@ -1,4 +1,5 @@
 import { engine } from '../engine/client';
+import { onMeasuring } from '../engine/measuring';
 import { gramsOf, outgrown, type Weighed } from '../features/mass';
 import { tabById } from '../store/tabs';
 import type { Placed } from './placed';
@@ -8,6 +9,7 @@ export interface PartsRow { name: string; studio: string; count: number; materia
 
 /** Each part's exact volume, by its Part Studio's text and its body, as working it out builds the part. */
 const volumes = new Map<string, Map<string, number>>();
+onMeasuring(() => volumes.clear());
 async function volumesOf(placed: Pick<Placed, 'docs' | 'parts'>): Promise<number[]> {
   const known = (p: Placed['parts'][number]) => volumes.get(placed.docs[p.doc])?.get(p.body);
   const wanted = placed.parts.filter((p) => !p.mesh.sheet && known(p) === undefined);

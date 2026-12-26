@@ -1,3 +1,4 @@
+import { onMeasuring } from '../engine/measuring';
 import { desktop } from '../desktop';
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
@@ -420,6 +421,13 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   if (m.error) toast(`The solid couldn't be meshed: ${m.error}`, 'error');
   saveSoon();
 }
+// Nothing is built again, but what's on show was measured the other way. With an assembly or a drawing open there's nothing
+// of a Part Studio on show, and coming back to one asks for it all.
+onMeasuring(() => {
+  void serial(async () => {
+    if (!studios.outside() && lastGood && !opens()) await syncFrom(null, performance.now());
+  }).catch(() => { /* A crash is told and put right by itself. */ });
+});
 function saveSoon() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(write, 400);

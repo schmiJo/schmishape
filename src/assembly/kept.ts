@@ -2,6 +2,7 @@
 // which for a gearbox's housing takes longer than all the rest of its assembly, and their shape as it was last on show
 // (src/store/last.ts). They're found by the whole text they were made from, and only by the same build of the app.
 // They're a shortcut and never the only copy, so whatever is missing is made again.
+import { fasterVolumes } from '../engine/measuring';
 import type { StudioParts } from './parts';
 
 const DB = 'schmishape-parts';
@@ -53,8 +54,12 @@ async function keyOf(text: string): Promise<string | null> {
   }
 }
 
+/** What was measured the slower way is kept beside what was measured the faster one, as they differ in the last digits. */
+const ofWay = (kind: string) => (fasterVolumes() ? kind : `${kind}before:`);
+
 /** What's kept of a text. `kind` tells apart what's made from the same one. */
 export async function find<T>(kind: string, text: string): Promise<{ kept: T; note: unknown } | null> {
+  kind = ofWay(kind);
   const sum = BUILD && (await keyOf(text));
   if (!sum) return null;
   const get = (key: string) => change<About | undefined>('readonly', (a) => a.get(key));
@@ -73,6 +78,7 @@ export async function find<T>(kind: string, text: string): Promise<{ kept: T; no
  * and what was used longest ago goes first.
  */
 export async function keep(kind: string, text: string, what: object, size: number, { room = ROOM, note, also }: { room?: number; note?: unknown; also?: string } = {}) {
+  kind = ofWay(kind);
   const sum = BUILD && (await keyOf(text)), other = also !== undefined && also !== text ? await keyOf(also) : null;
   if (!sum || size > room / 2) return;
   const key = kind + sum, mine = kind.split(':')[0];
@@ -96,6 +102,7 @@ export async function keep(kind: string, text: string, what: object, size: numbe
 
 /** Changes the note of what's kept of a text, if anything is. */
 export async function setNote(kind: string, text: string, note: unknown) {
+  kind = ofWay(kind);
   const sum = BUILD && (await keyOf(text));
   if (sum) await change('readwrite', (a) => { const r = a.get(kind + sum); r.onsuccess = () => { if (r.result?.build === BUILD && !r.result.of) a.put({ ...r.result, note }); }; });
 }

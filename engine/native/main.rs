@@ -117,6 +117,10 @@ fn serve(what: u32, a: i32, b: i32, bytes: Vec<u8>) {
             engine::sx_earlier_limit(a.max(0) as u32);
             say(ANSWER, 0, &[]);
         }
+        8 if b == 2 => {
+            engine::sx_measuring(a.max(0) as u32);
+            say(ANSWER, 0, &[]);
+        }
         9 if a == 1 => give(engine::sx_steps_sources()),
         10 if b == 1 => {
             give(engine::sx_steps_take(a as u32));

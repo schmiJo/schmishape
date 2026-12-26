@@ -8,6 +8,7 @@ use coreshape::export::step::{write_step_assembly_parts, write_step_parts, StepP
 use coreshape::{export, tessellate, v3, Aabb, Body, Frame, Mesh, TessParams, Vec3};
 use coreshape_document::json::{self, Value};
 use coreshape_document::Outcome;
+use coreshape::measuring::{depends_on_measuring, measured, Measuring};
 use coreshape::saved::{self, SavedError};
 use coreshape_document::{FeatureId, FlatEdge, FlatPattern};
 use coreshape_drawing::{find_on, Found, Thing};
@@ -182,6 +183,7 @@ impl Engine {
         // assembly is, takes that one's mesh, moved. A 711-part assembly is 2,218 bodies of 273 shapes: meshed as one,
         // it ran a browser out of memory. Meshes are kept between calls while their body stays the same, so an edit
         // elsewhere meshes only what it changed.
+        let way = self.session.measuring();
         let cache = if draft { &mut self.draft_meshes } else { &mut self.meshes };
         let mut kept: HashMap<usize, Meshed> = HashMap::new();
         for (source, at, first_face, first_edge) in parts {
@@ -189,7 +191,7 @@ impl Engine {
             let meshed = match kept.get(&key).or_else(|| cache.get(&key).filter(|m| m.chord == params.chord && Arc::ptr_eq(&m.body, &source))) {
                 Some(m) => m.clone(),
                 None => {
-                    let mesh = tessellate(&source, &params).map_err(|e| e.to_string())?;
+                    let mesh = measured(way, || tessellate(&source, &params)).map_err(|e| e.to_string())?;
                     Meshed::new(source.clone(), params.chord, Arc::new(mesh))
                 }
             };
@@ -466,13 +468,15 @@ pub extern "C" fn sx_saved_take(feature: u32) -> *const u8 {
     ENGINE.with(|e| {
         let e = &mut *e.borrow_mut();
         let meshes = &e.meshes;
+        let quick = e.session.measuring() == Measuring::Quick;
         // Asked for each shape in the order they're written, which is the order they come back in.
         let boxes: RefCell<Vec<Boxed>> = RefCell::new(Vec::new());
         let mesh_of = |b: &Arc<Body>| {
             let key = Arc::as_ptr(b) as usize;
             let known = e.boxes.get(&key).filter(|(k, _)| Arc::ptr_eq(k, b)).map(|(_, a)| *a);
             boxes.borrow_mut().push((b.faces.len() as u32, b.edges.len() as u32, known));
-            meshes.get(&key).filter(|m| Arc::ptr_eq(&m.body, b)).map(|m| (m.chord, m.mesh.clone()))
+            // What's kept is always as it was before there were two ways. Without a mesh, one is made when it's shown.
+            meshes.get(&key).filter(|m| Arc::ptr_eq(&m.body, b) && !(quick && depends_on_measuring(b))).map(|m| (m.chord, m.mesh.clone()))
         };
         let made = e.session.saved_import(FeatureId(feature), &mesh_of).and_then(|bytes| Ok((saved::header(&bytes)?, bytes)));
         let (info, bytes) = match made {
@@ -604,6 +608,28 @@ pub extern "C" fn sx_earlier_limit(megabytes: u32) {
     ENGINE.with(|e| e.borrow_mut().session.set_earlier_limit((megabytes as usize) << 20));
 }
 
+/// How volumes, areas, meshes and STL files are worked out: the quick way, which a new engine takes, or as before there
+/// was one. Nothing is built again for it. What was made the other way is let go of.
+#[no_mangle]
+pub extern "C" fn sx_measuring(quick: u32) {
+    ENGINE.with(|e| {
+        let e = &mut *e.borrow_mut();
+        let way = if quick != 0 { Measuring::Quick } else { Measuring::AsBefore };
+        if e.session.measuring() == way {
+            return;
+        }
+        e.session.set_measuring(way);
+        e.meshes.retain(|_, m| !depends_on_measuring(&m.body));
+        e.draft_meshes.retain(|_, m| !depends_on_measuring(&m.body));
+        e.filled = None;
+    })
+}
+
+/// The way chosen, where the engine isn't at hand.
+fn way_now() -> Measuring {
+    ENGINE.with(|e| e.borrow().session.measuring())
+}
+
 /// Lets go of the last answer, as after a large one has been copied out.
 #[no_mangle]
 pub extern "C" fn sx_out_free() {
@@ -704,8 +730,9 @@ pub extern "C" fn sx_mesh_reset() {
 pub extern "C" fn sx_stl() -> *const u8 {
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
+        let way = e.session.measuring();
         let bytes = match e.body(None) {
-            Some(body) => tessellate(&body, &TessParams::for_size(body.aabb().diagonal())).map(|m| export::stl::write_binary(&m, "model")).unwrap_or_default(),
+            Some(body) => measured(way, || tessellate(&body, &TessParams::for_size(body.aabb().diagonal()))).map(|m| export::stl::write_binary(&m, "model")).unwrap_or_default(),
             _ => Vec::new(),
         };
         answer(&mut e, bytes)
@@ -880,7 +907,7 @@ fn assembly(args: &Value) -> Result<Value, String> {
         "stl" => {
             let moved: Vec<Body> = uses.iter().map(|(p, _, at)| parts[*p].1.transformed(at)).collect();
             let whole = Body::side_by_side(&moved.iter().collect::<Vec<_>>());
-            let mesh = tessellate(&whole, &TessParams::for_size(whole.aabb().diagonal())).map_err(|x| x.to_string())?;
+            let mesh = measured(way_now(), || tessellate(&whole, &TessParams::for_size(whole.aabb().diagonal()))).map_err(|x| x.to_string())?;
             ok("data", Value::str(base64(&export::stl::write_binary(&mesh, "assembly"))))
         }
         "interference" => {
@@ -923,7 +950,7 @@ fn assembly(args: &Value) -> Result<Value, String> {
         }
         "parts" => {
             let rows = parts.iter().map(|(_, b)| {
-                let m = coreshape::mass_properties(b);
+                let m = measured(way_now(), || coreshape::mass_properties(b));
                 Value::obj(vec![("volume", Value::Num(m.volume)), ("area", Value::Num(m.area))])
             });
             ok("parts", Value::Arr(rows.collect()))

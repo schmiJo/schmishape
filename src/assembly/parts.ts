@@ -1,3 +1,4 @@
+import { onMeasuring } from '../engine/measuring';
 import { Engine, engine, engineTab, type MeshData } from '../engine/client';
 import { doc, documentText, engineUpToDate } from '../store/doc';
 import { readOwnMass, type OwnMass } from '../features/mass';
@@ -133,14 +134,17 @@ export async function readStudio(from: Engine, text: string): Promise<StudioPart
 let reader: Engine | null = null;
 let tail: Promise<unknown> = Promise.resolve();
 const cache = new Map<string, StudioParts>();
+/** Measured the other way than is chosen now. They stay in use until they're read again. */
+const stale = new WeakSet<StudioParts>();
+onMeasuring(() => { for (const s of cache.values()) stale.add(s); });
 
 /** A Part Studio's parts. Reading is slow compared with drawing, so a studio is only read again if its document changed. */
 export function loadStudio(tab: string, text: string | null): Promise<StudioParts> {
   const known = cache.get(tab);
-  if (known && known.text === text) return Promise.resolve(known);
+  if (known && known.text === text && !stale.has(known)) return Promise.resolve(known);
   const run = tail.then(async (): Promise<StudioParts> => {
     const again = cache.get(tab);
-    if (again && again.text === text) return again;
+    if (again && again.text === text && !stale.has(again)) return again;
     if (!text) {
       const none = { text, parts: [] };
       cache.set(tab, none);
@@ -180,7 +184,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
 /** A Part Studio's parts if they've been read already, now or on an earlier visit. Nothing is built for it. */
 export async function readAlready(tab: string, text: string | null): Promise<StudioParts | null> {
   const known = cache.get(tab);
-  if (known && known.text === text) return known;
+  if (known && known.text === text && !stale.has(known)) return known;
   const kept = text ? await findParts(text) : null;
   // It may have been read meanwhile, and from a newer text.
   if (kept && cache.get(tab) === known) cache.set(tab, kept);

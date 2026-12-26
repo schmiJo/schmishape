@@ -26,6 +26,7 @@ interface Exports {
   sx_steps_offer(p: number, n: number): number;
   sx_steps_drop(): void;
   sx_earlier_limit(megabytes: number): void;
+  sx_measuring(quick: number): void;
 }
 
 const dec = new TextDecoder();
@@ -165,6 +166,10 @@ self.onmessage = (e: MessageEvent) => {
         break;
       case 'earlier-limit':
         x.sx_earlier_limit(feature);
+        self.postMessage({ id, ok: true, result: null });
+        break;
+      case 'measuring':
+        x.sx_measuring(feature);
         self.postMessage({ id, ok: true, result: null });
         break;
       case 'saved-offer':

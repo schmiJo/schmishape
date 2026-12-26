@@ -1,7 +1,8 @@
-import { For, onCleanup, Show, type JSX } from 'solid-js';
+import { createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
 import { bridgeState, setClaudeOpen, turnBridge } from '../ai/bridge';
 import { command } from '../commands';
 import { CORES, cores, setCores } from '../engine/cores';
+import { fasterVolumes, setFasterVolumes } from '../engine/measuring';
 import { mayBeNative, notNative } from '../engine/place';
 import { displayMode, geometryHidden, setDefaultPlanesHidden, setDisplayMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, settingsOpen, snapsOn, toggleGeometry, toggleSnaps, type DisplayMode } from '../store/ui';
 import { Icon } from './icons';
@@ -63,6 +64,7 @@ function Sheet() {
     if (before?.isConnected && before !== document.body) before.focus();
     before = null;
   });
+  const [explained, explain] = createSignal(false);
   const planes = () => [1, 2, 3].some((p) => !geometryHidden().has(p));
   const goTo = (open: (v: boolean) => void) => { before = null; show(false); open(true); };
   return (
@@ -96,6 +98,17 @@ function Sheet() {
               <For each={Array.from({ length: CORES }, (_, i) => i + 1)}>{(n) => <option value={n} selected={cores() === n}>{n === 1 ? '1 core' : n === CORES ? `All ${n} cores` : `Up to ${n} cores`}</option>}</For>
             </select>
             <Show when={mayBeNative}><span class="setting-note" data-testid="setting-kernel">{notNative() === null ? 'Native kernel' : `Kernel in WebAssembly. The native one isn’t used: ${notNative()}`}</span></Show>
+          </Line>
+          <Line label="Volumes">
+            <label class="check"><input type="checkbox" data-testid="setting-volumes" checked={fasterVolumes()} onChange={(e) => setFasterVolumes(e.currentTarget.checked)} />Faster volumes of hollowed free-form parts</label>
+            <button class="link" data-testid="setting-volumes-more" aria-expanded={explained()} onClick={() => explain(!explained())}>{explained() ? 'Hide the difference' : 'What’s the difference?'}</button>
+            <Show when={explained()}>
+              <div class="setting-explained" data-testid="setting-volumes-explained">
+                <p>For a hollowed loft, such as a handle with a wall, the volume can take far longer than the part. The faster way took 23 seconds instead of 3 minutes for a whole handle.</p>
+                <p>The results differ from about the ninth digit on: by 0.0003 of 76,504 mm³ for that handle. On five parts whose volume is known, both were equally close.</p>
+                <p>It counts for volumes, areas, masses, the 3D view and STL files. The parts themselves, STEP files and the views of drawings are the same either way, and nothing is built again when you change it.</p>
+              </div>
+            </Show>
           </Line>
           <Line label="Claude Code">
             <label class="check"><input type="checkbox" data-testid="setting-claude" checked={bridgeState() !== 'off'} onChange={(e) => turnBridge(e.currentTarget.checked)} /><span>Let it work in this app<Show when={bridgeState() !== 'off'}><span class="setting-note">{bridgeState() === 'connected' ? ', connected' : ', waiting for it'}</span></Show></span></label>
