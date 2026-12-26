@@ -1,6 +1,7 @@
 import { readExpression, type Amount } from './expression';
 import { readQuery, type Packed } from './query';
 import { convertSketch, param, type Json, type SketchResult } from './sketch';
+import { scopeOfCopies } from '../features/copies';
 
 export interface Note { feature: string; what: string }
 export interface Converted {
@@ -300,16 +301,17 @@ export async function convertStudio(answer: string): Promise<Converted> {
           const ids: string[] = param(f, 'instanceFunction')?.featureIds ?? [];
           const of = ids.map((x) => made.get(x)?.id);
           if (word('patternType') !== 'FEATURE' || !of.length || of.some((x) => !x)) cannot('only copies of features are carried over so far');
-          if (f.featureType === 'mirror') push('mirror', { of, plane: (await every('mirrorPlane', 'plane', plane))[0] });
+          const kept = scopeOfCopies(of as number[], features), scope = kept ? { bodies: kept } : {};
+          if (f.featureType === 'mirror') push('mirror', { of, ...scope, plane: (await every('mirrorPlane', 'plane', plane))[0] });
           else if (f.featureType === 'linearPattern') {
             if (on('hasSecondDir') || on('isCentered')) cannot('it goes in two directions, or from the middle');
             const [direction] = await every('directionOne', 'direction', (p) => ({ top: [0, 0, 1], front: [0, -1, 0], right: [1, 0, 0] } as Json)[planeOf(p) as string] ?? lineOf(p));
             const d = value('distance');
-            push('pattern', { of, direction, count: value('instanceCount').text, spacing: on('oppositeDirection') ? minus(d) : d.text });
+            push('pattern', { of, ...scope, direction, count: value('instanceCount').text, spacing: on('oppositeDirection') ? minus(d) : d.text });
           } else {
             const [count, angle] = [value('instanceCount'), value('angle', 360)];
             if (Math.abs((on('equalSpace') ? angle.value : angle.value * count.value) - 360) > 1e-6) cannot('it doesn’t go all the way round');
-            push('pattern', { of, axis: (await every('axis', 'axis', lineOf))[0], count: count.text });
+            push('pattern', { of, ...scope, axis: (await every('axis', 'axis', lineOf))[0], count: count.text });
           }
           break;
         }

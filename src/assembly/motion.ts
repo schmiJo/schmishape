@@ -6,7 +6,7 @@ import { lerp3, quatSlerp, sub } from '../viewport/math';
 import { step, type Drive, type Motion } from './dynamics';
 import { followed, partsAt, type Joint, type Mechanism } from './mechanism';
 import type { Pose } from './solver';
-import { asm, changeable, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPoses, posesNow, showPoses } from './store';
+import { asm, changeable, goToPosition, heldPoses, keepPoses, mechanism, motionHooks, positionPlaces, positionPoses, posesNow, showPoses } from './store';
 import { urdfFiles, zip, type UrdfOptions } from './urdf';
 
 // Parts moving on their own: from one named position to another, and in the simulator. Either way they're only shown
@@ -24,7 +24,7 @@ function toward(j: Joint, from: number, to: number) {
   return (allowed.length ? allowed : [to]).sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0];
 }
 /** The joints that relations couple, whose turns are told apart already. */
-const coupled = (m: Mechanism) => new Set(m.follows.flatMap((f) => [f.joint, ...f.of.map((x) => x.joint)]));
+const coupled = (m: Mechanism) => new Set(m.follows.filter((f) => f.like === undefined).flatMap((f) => [f.joint, ...f.of.map((x) => x.joint)]));
 /** The joints' values as they are, each within its limits where a full turn more or less would put it there. */
 const values = (m: Mechanism, from?: ArrayLike<number>, whole = coupled(m)) => m.joints.map((j, i) => (whole.has(i) ? j.value : toward(j, from?.[i] ?? Math.max(j.limits[0] ?? -Infinity, Math.min(j.limits[1] ?? Infinity, j.value)), j.value)));
 
@@ -41,10 +41,10 @@ let before: Map<string, Pose> | null = null;
 
 /** How the parts get from where they are to other places: each joint by its own turn, or straight there with the mates held. */
 export function wayTo(to: Map<string, Pose>, from = posesNow()): { at: (t: number) => Map<string, Pose>; seconds: number } {
-  const m = mechanism(from), a = followed(m, values(m));
+  const m = mechanism(from, false), a = followed(m, values(m));
   // Joints that are coupled have to get there together, so it's to where the relations have the position.
   if (m.follows.length) to = heldPoses(to);
-  const b = followed(m, values(mechanism(to), a, coupled(m)));
+  const b = followed(m, values(mechanism(to, false), a, coupled(m)));
   const ends = partsAt(m, b);
   const off = Math.max(0, ...[...to].map(([id, p]) => { const e = ends.get(id); return e ? Math.hypot(...sub(e.p, p.p)) : 0; }));
   // A joint at 120° a second, or 150 mm, and never so short that it's a jump or so long that it's a wait.
@@ -104,7 +104,8 @@ function arrive() {
   if (!from) return;
   const pos = touring() ? undefined : asm().positions?.find((x) => x.id === id);
   setTouring(false);
-  keepPoses(from, pos ? positionPoses(pos) : posesNow());
+  const at = pos && positionPlaces(pos);
+  keepPoses(from, at ? at.poses : posesNow(), at?.turned);
 }
 
 /** Plays every named position in turn, over and over, until it's stopped. */
@@ -155,7 +156,8 @@ function read(at: number) {
   sim.told = at;
   const goals = followed(sim.m, sim.plan.map((p) => p.to));
   setReadings(sim.m.joints.flatMap((j, i): Reading[] => {
-    if (j.type === 'fixed') return [];
+    const copied = sim!.m.follows.some((f) => f.joint === i && f.like !== undefined);
+    if (j.type === 'fixed' || copied) return [];
     const u = unit(j), wide = j.type === 'revolute' ? Math.PI : 0.1;
     const f = sim!.m.follows.find((x) => x.joint === i);
     return [{ name: j.name, joint: i, ...(f ? { by: f.of.map((x) => sim!.m.joints[x.joint].name).join(' and ') } : {}), type: j.type, value: sim!.s.q[i] * u, goal: goals[i] * u, load: sim!.load[i], peak: sim!.peak[i], least: (j.limits[0] ?? Math.min(-wide, sim!.s.q[i])) * u, most: (j.limits[1] ?? Math.max(wide, sim!.s.q[i])) * u }];

@@ -95,16 +95,18 @@ export function urdfFiles(m: Mechanism, o: UrdfOptions): { files: ZipFile[]; not
       body.push(`    <limit ${type === 'continuous' ? '' : `lower="${n(least ?? Math.min(-1, (most ?? 0) - 1))}" upper="${n(most ?? Math.max(1, (least ?? 0) + 1))}" `}effort="${n(o.effort)}" velocity="${n(o.speed)}"/>`);
     }
     const f = follows.get(i);
-    if (f?.of.length === 1) {
+    // One a copy moves by goes where the one it's like goes, whatever that goes by.
+    const by = f?.of.length === 1 ? { ...f.of[0], offset: f.offset } : f?.like !== undefined ? { joint: f.like, ratio: 1, offset: 0 } : null;
+    if (by) {
       // A joint that turns without end is in the same place a whole turn on.
-      const offset = type === 'continuous' ? f.offset - 2 * Math.PI * Math.round(f.offset / (2 * Math.PI)) : f.offset;
-      body.push(`    <mimic joint="${joints[f.of[0].joint]}" multiplier="${n(f.of[0].ratio)}" offset="${n(offset)}"/>`);
+      const offset = type === 'continuous' ? by.offset - 2 * Math.PI * Math.round(by.offset / (2 * Math.PI)) : by.offset;
+      body.push(`    <mimic joint="${joints[by.joint]}" multiplier="${n(by.ratio)}" offset="${n(offset)}"/>`);
     }
     body.push('  </joint>');
   });
   if (endless.length) notes.push(`${endless.join(', ')} ${endless.length === 1 ? 'has' : 'have'} no limits at both ends, which URDF needs: a slide is given a metre, and a turn goes all the way round. Set limits in the mate to change that.`);
 
-  const names = (which: (many: number) => boolean) => m.follows.filter((f) => which(f.of.length)).map((f) => m.joints[f.joint].name).join(', ');
+  const names = (which: (many: number) => boolean) => m.follows.filter((f) => which(f.like !== undefined ? 1 : f.of.length)).map((f) => m.joints[f.joint].name).join(', ');
   const one = names((k) => k === 1), several = names((k) => k > 1), none = names((k) => k === 0);
   if (one) notes.push(`${one} ${one.includes(', ') ? 'follow' : 'follows'} by URDF's mimic. Not every simulator acts on it: in PyBullet each needs a gear constraint of its own.`);
   if (several) notes.push(`${several} ${several.includes(', ') ? 'go' : 'goes'} by more than one other joint, which URDF's mimic can't say, so nothing ties ${several.includes(', ') ? 'them' : 'it'} there.`);

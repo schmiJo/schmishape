@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
-import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, pickFeature, pickKind, pickLimit, pickRef, pickSketchPoints, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
+import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, partPicked, pickFeature, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
 import { failureWords } from '../features/defs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
@@ -19,9 +19,9 @@ const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  * What a feature row says on hover: why it failed, or what a drawing would say of each hole it made (alike ones once,
  * counted) and anything the kernel noted, such as a blind hole that went right through.
  */
-function rowTip(id: number, step: { state: string; error?: string; notes?: string[] } | undefined): string | undefined {
+function rowTip(id: number, step: { state: string; error?: string; notes?: string[]; idle?: string } | undefined): string | undefined {
   if (step?.state === 'failed') return failureWords(step.error ?? '', doc.features.find((f) => f.id === id));
-  const lines: string[] = [];
+  const lines: string[] = step?.idle ? [step.idle] : [];
   const counts = new Map<string, number>();
   for (const h of holes().get(id) ?? []) counts.set(h.callout, (counts.get(h.callout) ?? 0) + 1);
   for (const [callout, n] of counts) lines.push(n > 1 ? `${n} × ${callout}` : callout);
@@ -359,7 +359,8 @@ export function Features() {
                     />
                   </Show>
                   <Show when={step()?.state === 'failed'}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
-                  <Show when={step()?.state !== 'failed' && step()?.notes?.length}><span class="feature-note" aria-label="Has notes" data-testid="feature-note"><Icon name="note" size={14} /></span></Show>
+                  <Show when={step()?.idle}><span class="feature-note" aria-label="Changes nothing" data-testid="feature-idle"><Icon name="warn" size={14} /></span></Show>
+                  <Show when={step()?.state !== 'failed' && !step()?.idle && step()?.notes?.length}><span class="feature-note" aria-label="Has notes" data-testid="feature-note"><Icon name="note" size={14} /></span></Show>
                   <Show when={isPlaneFeature(item.f)}><Eye hidden={hiddenPlanes().includes(item.f.id)} name={item.f.name} toggle={() => void setPlanesHidden([item.f.id], !hiddenPlanes().includes(item.f.id)).catch(fail)} /></Show>
                   <Show when={isSketchFeature(item.f) && !item.f.suppressed}><Eye hidden={!sketchShown(item.f.id)} quiet={!hiddenSketchIds().includes(item.f.id)} name={item.f.name} toggle={() => void setSketchShown(item.f.id, !sketchShown(item.f.id)).catch(fail)} /></Show>
                 </div>
@@ -430,15 +431,15 @@ export function Parts() {
     return (
       <div
         class="geo-row"
-        classList={{ selected: selectedPart() === item.i, off: hidden() }}
+        classList={{ selected: pickTakesParts() ? partPicked(item.p.name) : selectedPart() === item.i, off: hidden() }}
         data-part={item.i}
         data-body={item.p.name}
         tabIndex={0}
-        onClick={() => selectPart(item.i)}
+        onClick={() => (pickTakesParts() ? pickPart(item.p.name) : selectPart(item.i))}
         onDblClick={() => { if (!busy()) setRenamingPart(item.p.name); }}
         onContextMenu={(e) => {
           e.preventDefault();
-          selectPart(item.i);
+          if (!activeDef()) selectPart(item.i);
           setMenu({
             x: e.clientX,
             y: e.clientY,

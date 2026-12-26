@@ -11,10 +11,11 @@ import {
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
-  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInRelation, reading, unreadable, type RelationDraft,
+  updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft,
 } from './store';
 import { activeTab } from '../store/tabs';
-import { replicatePlaces } from './extras';
+import { refind } from './connectors';
+import { replicateFrom } from './extras';
 import { StandardDialog } from '../standard/Dialog';
 import { openResize, openStandard } from '../standard/store';
 import { standardOf } from '../standard/parts';
@@ -283,6 +284,12 @@ function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => voi
   );
 }
 
+/** What a pattern or replicate says when the face or edge it was given isn't on the part any more. */
+function placeGone(instance: string, c: ConnectorRef, so: string) {
+  const i = instanceById(instance), part = i && partOf(i);
+  return part && !refind(part, c) ? `Its ${c.kind === 'edge' ? 'edge' : 'face'} is gone from ${instanceName(i!)}. ${so} Edit it to pick another.` : null;
+}
+
 type ExtraKind = 'pattern' | 'replicate' | 'explode' | 'position';
 const EXTRA_WORDS: Record<ExtraKind, string> = { pattern: 'pattern', replicate: 'replicate', explode: 'exploded view', position: 'position' };
 
@@ -335,10 +342,10 @@ export function AssemblyPanels() {
           <For each={asm().relations ?? []}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
           <For each={asm().groups ?? []}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
           <For each={asm().patterns ?? []}>
-            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
+            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} problem={patternProblem(p) ?? (typeof p.axis === 'string' ? null : placeGone(p.axis.instance, p.axis.connector, 'It keeps the direction it had.'))} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
           </For>
           <For each={asm().replicates ?? []}>
-            {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
+            {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} problem={placeGone(r.target, r.connector, 'It makes no copies.')} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
           </For>
         </div>
       </section>
@@ -669,10 +676,10 @@ function ExtraDialog() {
               <Show when={typeof p().axis !== 'string' || d().picking}>
                 <p class="field-hint" data-testid="pattern-axis-pick">{d().picking ? 'Click a face or edge in the view: the pattern goes along its connector’s Z.' : `Along ${connectorWords(p().axis as { instance: string; connector: ConnectorRef })}, following it.`}</p>
               </Show>
-              <Show when={p().type === 'linear'} fallback={<NumberField label="Angle" unit="°" value={p().degrees} testid="pattern-degrees" set={(v) => updateExtra({ degrees: v })} />}>
-                <NumberField label="Distance" unit="mm" value={p().spacing} testid="pattern-spacing" set={(v) => updateExtra({ spacing: v })} />
+              <Show when={p().type === 'linear'} fallback={<TypedField label="Angle" unit="°" value={p().degrees} typed={p().typed?.degrees} testid="pattern-degrees" set={(t) => typeInPattern('degrees', t)} />}>
+                <TypedField label="Distance" unit="mm" value={p().spacing} typed={p().typed?.spacing} testid="pattern-spacing" set={(t) => typeInPattern('spacing', t)} />
               </Show>
-              <NumberField label="Instances" value={p().count} testid="pattern-count" set={(v) => updateExtra({ count: Math.max(1, Math.round(v)) })} />
+              <TypedField label="Instances" unit="" value={p().count} typed={p().typed?.count} testid="pattern-count" set={(t) => typeInPattern('count', t)} />
               <p class="field-hint">Copies follow the parts as their mates move them. They can't be mated themselves.</p>
             </>
           )}
@@ -682,8 +689,9 @@ function ExtraDialog() {
             const places = () => {
               const t = r().target && instanceById(r().target);
               const part = t && partOf(t);
-              return part && r().connector ? replicatePlaces(part, r().connector!, r().whole).length : 0;
+              return part ? replicateFrom(asm(), r(), part) : null;
             };
+            const count = () => places()?.to.length ?? 0;
             return (
               <>
                 <PartsWell of={r().of} prompt="Click the parts to copy, such as a screw" />
@@ -693,7 +701,8 @@ function ExtraDialog() {
                     <div class="pick-rows"><div class="pick-row"><span class="pick-name">{connectorWords({ instance: r().target, connector: r().connector! })}</span></div></div>
                   </Show>
                 </div>
-                <Show when={r().connector}><p class="field-hint" data-testid="replicate-count">{places() ? `${places()} more ${places() === 1 ? 'place' : 'places'} like it, so ${places()} ${places() === 1 ? 'copy' : 'copies'} of each part.` : 'No other face of that part is like this one.'}</p></Show>
+                <Show when={r().connector}><p class="field-hint" data-testid="replicate-count">{count() ? `${count()} more ${count() === 1 ? 'place' : 'places'} like it, so ${count()} ${count() === 1 ? 'copy' : 'copies'} of each part.` : 'No other face of that part is like this one.'}</p></Show>
+                <Show when={r().of.length && count() && !places()?.mated}><p class="field-hint" data-testid="replicate-loose">No mate holds the parts to that one, so the copies are placed as if the parts were at the face you clicked.</p></Show>
               </>
             );
           }}

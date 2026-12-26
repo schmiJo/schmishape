@@ -132,6 +132,7 @@ export function snapSecond(m: SolverMate, poseA: Pose): Pose {
 
 // Cyclic Jacobi, which is short, accurate and fine at the sizes one group of mated parts reaches.
 export function symEig(input: Float64Array, n: number): { values: Float64Array; vectors: Float64Array } {
+  if (n > 24) return symEigLarge(input, n);
   const a = input.slice();
   const v = new Float64Array(n * n);
   for (let i = 0; i < n; i++) v[i * n + i] = 1;
@@ -170,6 +171,111 @@ export function symEig(input: Float64Array, n: number): { values: Float64Array; 
   const values = new Float64Array(n);
   for (let i = 0; i < n; i++) values[i] = a[i * n + i];
   return { values, vectors: v };
+}
+
+/**
+ * The same for many unknowns, as a gearbox has: made tridiagonal by reflections and solved from there, which takes a
+ * fraction of the time that turning pairs of them does. After Householder, and Bowdler, Martin, Reinsch and Wilkinson.
+ */
+function symEigLarge(input: Float64Array, n: number): { values: Float64Array; vectors: Float64Array } {
+  const V = Float64Array.from(input), d = new Float64Array(n), e = new Float64Array(n);
+  for (let j = 0; j < n; j++) d[j] = V[(n - 1) * n + j];
+  for (let i = n - 1; i > 0; i--) {
+    let size = 0, h = 0;
+    for (let k = 0; k < i; k++) size += Math.abs(d[k]);
+    if (size === 0) {
+      e[i] = d[i - 1];
+      for (let j = 0; j < i; j++) { d[j] = V[(i - 1) * n + j]; V[i * n + j] = 0; V[j * n + i] = 0; }
+    } else {
+      for (let k = 0; k < i; k++) { d[k] /= size; h += d[k] * d[k]; }
+      let f = d[i - 1], g = f > 0 ? -Math.sqrt(h) : Math.sqrt(h);
+      e[i] = size * g;
+      h -= f * g;
+      d[i - 1] = f - g;
+      e.fill(0, 0, i);
+      for (let j = 0; j < i; j++) {
+        f = d[j];
+        V[j * n + i] = f;
+        g = e[j] + V[j * n + j] * f;
+        for (let k = j + 1; k < i; k++) { const v = V[k * n + j]; g += v * d[k]; e[k] += v * f; }
+        e[j] = g;
+      }
+      f = 0;
+      for (let j = 0; j < i; j++) { e[j] /= h; f += e[j] * d[j]; }
+      const hh = f / (h + h);
+      for (let j = 0; j < i; j++) e[j] -= hh * d[j];
+      for (let j = 0; j < i; j++) {
+        f = d[j];
+        g = e[j];
+        for (let k = j; k < i; k++) V[k * n + j] -= f * e[k] + g * d[k];
+        d[j] = V[(i - 1) * n + j];
+        V[i * n + j] = 0;
+      }
+    }
+    d[i] = h;
+  }
+  // The reflections put together, row by row, as the rows lie side by side in memory.
+  const g = new Float64Array(n);
+  for (let i = 0; i < n - 1; i++) {
+    V[(n - 1) * n + i] = V[i * n + i];
+    V[i * n + i] = 1;
+    const h = d[i + 1];
+    if (h !== 0) {
+      for (let k = 0; k <= i; k++) d[k] = V[k * n + i + 1] / h;
+      g.fill(0, 0, i + 1);
+      for (let k = 0; k <= i; k++) { const v = V[k * n + i + 1]; if (v) for (let j = 0; j <= i; j++) g[j] += v * V[k * n + j]; }
+      for (let k = 0; k <= i; k++) { const v = d[k]; if (v) for (let j = 0; j <= i; j++) V[k * n + j] -= g[j] * v; }
+    }
+    for (let k = 0; k <= i; k++) V[k * n + i + 1] = 0;
+  }
+  for (let j = 0; j < n; j++) { d[j] = V[(n - 1) * n + j]; V[(n - 1) * n + j] = 0; }
+  V[n * n - 1] = 1;
+  // From here on the vectors are kept as rows, which are turned two at a time.
+  const W = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) W[j * n + i] = V[i * n + j];
+  e.copyWithin(0, 1);
+  e[n - 1] = 0;
+  let f = 0, most = 0;
+  for (let l = 0; l < n; l++) {
+    most = Math.max(most, Math.abs(d[l]) + Math.abs(e[l]));
+    let m = l;
+    while (m < n - 1 && Math.abs(e[m]) > 2.220446049250313e-16 * most) m++;
+    if (m > l) for (let tries = 0; tries < 60; tries++) {
+      let q = d[l], p = (d[l + 1] - q) / (2 * e[l]), r = p < 0 ? -Math.hypot(p, 1) : Math.hypot(p, 1);
+      d[l] = e[l] / (p + r);
+      d[l + 1] = e[l] * (p + r);
+      const next = d[l + 1], shift = q - d[l];
+      for (let i = l + 2; i < n; i++) d[i] -= shift;
+      f += shift;
+      p = d[m];
+      let c = 1, c2 = 1, c3 = 1, s = 0, s2 = 0;
+      const after = e[l + 1];
+      for (let i = m - 1; i >= l; i--) {
+        c3 = c2;
+        c2 = c;
+        s2 = s;
+        q = c * e[i];
+        const h = c * p;
+        r = Math.hypot(p, e[i]);
+        e[i + 1] = s * r;
+        s = e[i] / r;
+        c = p / r;
+        p = c * d[i] - s * q;
+        d[i + 1] = h + s * (c * q + s * d[i]);
+        const a = i * n, b = a + n;
+        for (let k = 0; k < n; k++) { const v = W[b + k], u = W[a + k]; W[b + k] = s * u + c * v; W[a + k] = c * u - s * v; }
+      }
+      p = (-s * s2 * c3 * after * e[l]) / next;
+      e[l] = s * p;
+      d[l] = c * p;
+      if (Math.abs(e[l]) <= 2.220446049250313e-16 * most) break;
+    }
+    d[l] += f;
+    e[l] = 0;
+  }
+  const vectors = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) vectors[i * n + j] = W[j * n + i];
+  return { values: d, vectors };
 }
 
 /** One equation: its error, and how it changes with each variable. */
@@ -769,7 +875,7 @@ export function freedom(bodyList: SolverBody[], mates: SolverMate[], relations: 
  * the earlier ones hold and each one that can't is named with why. Relations go after the mates they're between. `light`
  * parts are the ones to move first.
  */
-export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: { light?: string[]; relations?: SolverRelation[] } = {}): SolveResult {
+export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: { light?: string[]; relations?: SolverRelation[]; /** Leaves out how much can still move, which takes as long as the rest. */ quick?: boolean } = {}): SolveResult {
   const bodies = new Map(bodyList.map((b) => [b.id, b]));
   const poses = new Map(bodyList.map((b) => [b.id, b.pose]));
   const failed: MateFailure[] = [];
@@ -827,7 +933,7 @@ export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: {
   const finalSys = makeSystem(bodies, poses, [], undefined, keptRelations, turned);
   residual = worst(allRows(finalSys, kept));
   const settled = bodyList.map((b) => ({ ...b, pose: poses.get(b.id)! }));
-  return { poses, failed, dof: freedom(settled, kept, keptRelations), residual, turned };
+  return { poses, failed, dof: options.quick ? 0 : freedom(settled, kept, keptRelations), residual, turned };
 }
 
 /** Something a drag is trying to do to one part. */

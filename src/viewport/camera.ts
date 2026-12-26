@@ -160,14 +160,41 @@ export class Camera {
     return quatFromBasis(v.right, v.up, v.back);
   }
 
-  /** Frames a box with a margin, in the part of the view no panel covers. A picture, which has no panels, uses all of it. */
+  /** Runs something with the view set some other way, and puts it back just as it was, on its way somewhere or not. */
+  aside(run: () => void) {
+    const { target, rot, halfH, width, height, anim, jumped } = this;
+    this.anim = null;
+    try {
+      run();
+    } finally {
+      Object.assign(this, { target, rot, halfH, width, height, anim, jumped });
+    }
+  }
+
+  /** Fills the view with points, x, y and z one after the other, but for a narrow margin. */
+  fitPoints(points: Float32Array, rot: Quat = this.rot) {
+    const axes = [quatRotate(rot, [1, 0, 0]), quatRotate(rot, [0, 1, 0]), quatRotate(rot, [0, 0, 1])];
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < points.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        const a = axes[k], d = points[i] * a[0] + points[i + 1] * a[1] + points[i + 2] * a[2];
+        if (d < lo[k]) lo[k] = d;
+        if (d > hi[k]) hi[k] = d;
+      }
+    }
+    this.rot = rot;
+    this.target = axes.reduce<V3>((sum, a, k) => add(sum, scale(a, (lo[k] + hi[k]) / 2)), [0, 0, 0]);
+    this.halfH = Math.max((hi[1] - lo[1]) / 2, (hi[0] - lo[0]) / 2 / (this.width / this.height), 1e-2) * 1.08;
+  }
+
+  /** Frames a box with a margin, in the part of the view no panel covers. */
   fitBox(min: V3, max: V3, ms = 320, rot?: Quat) {
     const q = rot ?? this.anim?.to.rot ?? this.rot;
     const r = quatRotate(q, [1, 0, 0]), u = quatRotate(q, [0, 1, 0]);
     const c = scale(add(min, max), 0.5);
     const half = scale(sub(max, min), 0.5);
     const extent = (axis: V3) => Math.abs(axis[0]) * half[0] + Math.abs(axis[1]) * half[1] + Math.abs(axis[2]) * half[2];
-    let [left, top, right, bottom] = ms === 0 && rot ? [0, 0, 0, 0] : this.margins();
+    let [left, top, right, bottom] = this.margins();
     if (this.width - left - right < 120 || this.height - top - bottom < 120) left = top = right = bottom = 0;
     const w = this.width - left - right, h = Math.max(1, this.height - top - bottom);
     const halfH = Math.max(extent(u), extent(r) / (w / h), 1) * 1.45 * (this.height / h);

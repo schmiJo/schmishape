@@ -1,6 +1,6 @@
 import { meshMass, MATERIALS } from '../features/mass';
 import type { MeshData } from '../engine/client';
-import { add, dot, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
+import { add, cross, dot, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
 import type { PartMesh } from './parts';
 import { jointValue, secondFrame, type Pose, type SolverMate, type SolverRelation } from './solver';
 
@@ -29,10 +29,12 @@ export interface Joint {
   value: number;
 }
 /** A joint that relations have follow others: it's at `offset` plus each of theirs times its ratio, in radians and metres. */
-export interface Follow { joint: number; of: { joint: number; ratio: number }[]; offset: number }
+export interface Follow { joint: number; of: { joint: number; ratio: number }[]; offset: number; /** It moves a pattern's copy, and this is the joint it's like, which moves what's copied. */ like?: number }
 /** Joint i moves link i + 1, and comes after the joint that moves its parent. */
-export interface Mechanism { links: Link[]; joints: Joint[]; follows: Follow[]; /** The root's place in the assembly, in metres. */ root: V3; notes: string[]; /** False if the mates tie parts in ways the tree leaves out. */ exact: boolean }
-export interface MechanismPart { id: string; name: string; part: PartMesh; pose: Pose; fixed: boolean; /** Another part it moves with, for a pattern's copies. */ with?: string }
+export interface Mechanism { links: Link[]; joints: Joint[]; follows: Follow[]; /** Each mate's turn and travel, as `m4:turn`, by the joints' values, with those that close a loop of parallel turns. */ ways: Map<string, Sum>; /** The root's place in the assembly, in metres. */ root: V3; notes: string[]; /** False if the mates tie parts in ways the tree leaves out. */ exact: boolean }
+export interface MechanismPart { id: string; name: string; part: PartMesh; pose: Pose; fixed: boolean }
+/** A part a pattern or replicate places: what it's a copy of, the part whose turns its place follows, if any, and which place. */
+export interface MechanismCopy { id: string; of: string; pose: Pose; by: string | null; place: string }
 
 const MOVES: Partial<Record<SolverMate['type'], ('turn' | 'travel')[]>> = { revolute: ['turn'], slider: ['travel'], cylindrical: ['travel', 'turn'] };
 const RAD = Math.PI / 180;
@@ -72,7 +74,7 @@ function partMass(p: PartMesh) {
 }
 
 /** Builds the tree from the parts where they are now and the mates that hold, groups among them as fastened ones. */
-export function mechanismOf(parts: MechanismPart[], mates: SolverMate[], relations: SolverRelation[] = []): Mechanism {
+export function mechanismOf(parts: MechanismPart[], mates: SolverMate[], relations: SolverRelation[] = [], copies: MechanismCopy[] = []): Mechanism {
   const notes: string[] = [];
   let exact = true;
   const by = new Map(parts.map((p) => [p.id, p]));
@@ -84,13 +86,12 @@ export function mechanismOf(parts: MechanismPart[], mates: SolverMate[], relatio
   const join = (a: string, b: string) => { up.set(find(a), find(b)); };
   const still = parts.filter((p) => p.fixed);
   for (const p of still) join(p.id, still[0].id);
-  for (const p of parts) if (p.with && by.has(p.with)) join(p.id, p.with);
   const live = mates.filter((m) => by.has(m.a) && by.has(m.b));
   for (const m of live) if (m.type === 'fastened') join(m.a, m.b);
   const groups = new Map<string, MechanismPart[]>();
   for (const p of parts) groups.set(find(p.id), [...(groups.get(find(p.id)) ?? []), p]);
   const weight = (ps: MechanismPart[]) => ps.reduce((t, p) => t + (partMass(p.part)?.mass ?? 0), 0);
-  if (!parts.length) return { links: [], joints: [], follows: [], root: [0, 0, 0], notes, exact };
+  if (!parts.length) return { links: [], joints: [], follows: [], ways: new Map(), root: [0, 0, 0], notes, exact };
 
   let rootKey = still.length ? find(still[0].id) : '';
   if (!rootKey) {
@@ -172,7 +173,7 @@ export function mechanismOf(parts: MechanismPart[], mates: SolverMate[], relatio
   const loops = new Map<string, Sum>();
   for (const m of live) {
     if (m.type === 'fastened' || used.has(m.id) || find(m.a) === find(m.b)) continue;
-    const around = m.type === 'revolute' ? turnAround(joints, origins[0], index.get(find(m.a))!, index.get(find(m.b))!, m, poses) : null;
+    const around = m.type === 'revolute' || m.type === 'cylindrical' ? turnAround(joints, origins[0], index.get(find(m.a))!, index.get(find(m.b))!, m, poses) : null;
     if (around) loops.set(m.id, around.sum);
     // One about the very axis the parts turn on already ties nothing more, such as a sun gear's on its carrier.
     if (around?.same) continue;
@@ -188,13 +189,58 @@ export function mechanismOf(parts: MechanismPart[], mates: SolverMate[], relatio
     return [];
   }));
 
-  // Each link's parts and mass, in its frame.
-  const bare = new Set<string>();
-  const links = order.map((key, i): Link => {
-    if (between.has(key)) return { name: unique(`${joints[i - 1].name} carrier`), parts: [], mass: 1e-3, com: [0, 0, 0], inertia: [[1e-7, 0, 0], [0, 1e-7, 0], [0, 0, 1e-7]] };
-    const ps = groups.get(key)!;
+  const ways = new Map<string, Sum>([...[...jointOf].map(([k, i]) => [k, { of: new Map([[i, 1]]), offset: 0 }] as const), ...[...loops].map(([id, x]) => [`${id}:turn`, x] as const)]);
+
+  // Each link's parts, in its frame.
+  const inLink = order.map((key, i): LinkPart[] => {
+    if (between.has(key)) return [];
     const o = scale(origins[i], 1e3), back = after(rest.get(key)!, undo(now.get(key)!));
-    const mine = ps.map((p): LinkPart => { const at = after(back, p.pose); return { id: p.id, name: p.name, part: p.part, at: { p: sub(at.p, o), q: at.q } }; });
+    return groups.get(key)!.map((p) => { const at = after(back, p.pose); return { id: p.id, name: p.name, part: p.part, at: { p: sub(at.p, o), q: at.q } }; });
+  });
+  const linkOf = new Map(parts.map((p) => [p.id, index.get(find(p.id))!]));
+
+  // A copy is where its place has what it's of, moved. So it goes by copies of the joints between what its place follows
+  // and what it's of, moved as well, each at the same value. Those a move leaves as they are it shares: a planet's copy
+  // hangs on the same carrier and turns on a pin of its own.
+  const chains = new Map<string, number>();
+  for (const c of copies) {
+    const of = linkOf.get(c.of), base = c.by === null ? 0 : linkOf.get(c.by), seed = by.get(c.of);
+    if (of === undefined || base === undefined || !seed) continue;
+    const there = (i: number): Pose => { const key = order[i]; return after(rest.get(key)!, undo(now.get(key)!)); };
+    // The move in the assembly as it is, and with every joint at zero.
+    const moved = after(c.pose, undo(seed.pose)), zero = c.by === null ? moved : after(after(there(base), moved), undo(there(base)));
+    const up: number[] = [], down: number[] = [];
+    for (let a = base, b = of; a !== b;) { if (a > b) { up.push(a - 1); a = joints[a - 1].parent; } else { down.unshift(b - 1); b = joints[b - 1].parent; } }
+    let at = base, shared = true, chain = c.place;
+    for (const [i, way] of [...up.map((i) => [i, -1] as const), ...down.map((i) => [i, 1] as const)]) {
+      const j = joints[i], next = way > 0 ? i + 1 : j.parent;
+      const o = scale(origins[i + 1], 1e3), to = add(zero.p, quatRotate(zero.q, o)), axis = quatRotate(zero.q, j.axis);
+      const across = cross(sub(to, o), j.axis);
+      if (shared && (j.type === 'fixed' || (dot(axis, j.axis) > 1 - 1e-9 && (j.type === 'prismatic' || Math.hypot(...across) < 1e-5)))) { at = next; continue; }
+      shared = false;
+      if (j.type === 'fixed') continue;
+      chain += ` ${way * (i + 1)}`;
+      let link = chains.get(chain);
+      if (link === undefined) {
+        const origin = scale(to, 1e-3);
+        joints.push({ ...j, name: unique(`${j.name} copy`), parent: at, child: order.length, origin: sub(origin, origins[at]), axis: scale(axis, way) });
+        const leads = follows.find((f) => f.joint === i);
+        follows.push({ joint: joints.length - 1, of: leads ? leads.of : [{ joint: i, ratio: 1 }], offset: leads?.offset ?? 0, like: i });
+        link = order.push(chain) - 1;
+        origins.push(origin);
+        inLink.push([]);
+        chains.set(chain, link);
+      }
+      at = link;
+    }
+    const zeroSeed = after(there(of), seed.pose), pose = after(zero, zeroSeed);
+    inLink[at].push({ id: c.id, name: `${seed.name} copy`, part: seed.part, at: { p: sub(pose.p, scale(origins[at], 1e3)), q: pose.q } });
+  }
+
+  // And its mass.
+  const bare = new Set<string>();
+  const links = inLink.map((mine, i): Link => {
+    if (!mine.length) return { name: unique(`${joints[i - 1].name} carrier`), parts: [], mass: 1e-3, com: [0, 0, 0], inertia: [[1e-7, 0, 0], [0, 1e-7, 0], [0, 0, 1e-7]] };
     let mass = 0, com: V3 = [0, 0, 0], inertia = zeros();
     const each = mine.flatMap((p) => {
       const m = partMass(p.part);
@@ -205,11 +251,44 @@ export function mechanismOf(parts: MechanismPart[], mates: SolverMate[], relatio
     for (const m of each) { mass += m.mass; com = add(com, scale(m.com, m.mass)); }
     if (mass) com = scale(com, 1 / mass);
     for (const m of each) inertia = plus(inertia, plus(m.inertia, steiner(m.mass, sub(m.com, com))));
-    const heaviest = [...ps].sort((a, b) => weight([b]) - weight([a]))[0];
+    const heaviest = [...mine].sort((a, b) => (partMass(b.part)?.mass ?? 0) - (partMass(a.part)?.mass ?? 0))[0];
     return { name: unique(heaviest.name), parts: mine, mass, com, inertia };
   });
   if (bare.size) notes.push(`${[...bare].join(', ')} ${bare.size === 1 ? 'has' : 'have'} no material, so ${bare.size === 1 ? 'it weighs' : 'they weigh'} what water would, 1 g/cm³.`);
-  return { links, joints, follows, root: origins[0], notes, exact };
+  return { links, joints, follows, ways, root: origins[0], notes, exact };
+}
+
+/**
+ * What a loop of parts couples on top of relations, as more of them: with a planetary gearbox's sun mated to the housing
+ * and to the carrier, and one of those geared, the other goes along as well, though no relation says so. Turns that a
+ * whole one more or less doesn't tell apart are taken as zero together, within half a turn.
+ */
+export function loopTies(m: Mechanism, relations: SolverRelation[], name: string): SolverRelation[] {
+  const by = new Map(m.follows.map((f) => [f.joint, f]));
+  const related = new Set(relations.flatMap((r) => [`${r.first.mate}:${r.first.key}`, `${r.second.mate}:${r.second.key}`]));
+  /** By the one joint they go by, each way to move with how far it goes for that, in degrees or millimetres. */
+  const sets = new Map<number, { mate: string; key: 'turn' | 'travel'; ratio: number; offset: number; known: boolean }[]>();
+  for (const [way, sum] of m.ways) {
+    const of = new Map<number, number>();
+    let offset = sum.offset;
+    for (const [i, k] of sum.of) {
+      const f = by.get(i);
+      for (const x of f ? f.of : [{ joint: i, ratio: 1 }]) of.set(x.joint, (of.get(x.joint) ?? 0) + k * x.ratio);
+      offset += k * (f?.offset ?? 0);
+    }
+    const left = [...of].filter(([, k]) => Math.abs(k) > 1e-9);
+    if (left.length !== 1) continue;
+    const [mate, key] = way.split(':') as [string, 'turn' | 'travel'], unit = key === 'turn' ? 1 / RAD : 1e3;
+    sets.set(left[0][0], [...(sets.get(left[0][0]) ?? []), { mate, key, ratio: left[0][1] * unit, offset: offset * unit, known: related.has(way) }]);
+  }
+  return [...sets.values()].flatMap((set) => {
+    const first = relations.map((r) => set.find((x) => x.mate === r.first.mate && x.key === r.first.key)).find((x) => x);
+    if (!first) return [];
+    return set.filter((x) => !x.known).map((x): SolverRelation => {
+      const ratio = x.ratio / first.ratio, phase = x.offset - ratio * first.offset;
+      return { id: `${x.mate}:loop`, name, first: { mate: first.mate, key: first.key }, second: { mate: x.mate, key: x.key }, ratio, phase: x.key === 'turn' ? phase - 360 * Math.ceil((phase - 180) / 360 - 1e-6) : phase };
+    });
+  });
 }
 
 /** A number of joints' values, each times something, and something added. */

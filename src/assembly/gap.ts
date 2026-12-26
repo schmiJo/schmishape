@@ -36,7 +36,111 @@ export function treeOf(m: MeshOf): Tree {
   return t;
 }
 
-function build(m: MeshOf): Tree {
+/** How far off a finer mesh may be, in mm, and how often its triangles are halved for that at most. */
+const FINE = 1e-3, HALVED = 6, MOST = 300_000;
+const fineTrees = new WeakMap<object, Tree>();
+/**
+ * The same of a finer mesh, for parts that are too close for the one that's drawn. Its corners are on the surface with the
+ * surface's normals, so the middle of an arc between two of them is known: an arc stands Lθ/8 off its chord. On a curve that
+ * isn't round the two ends stand unevenly off the chord, and by as much of that height the middle is taken to be unsure.
+ */
+export function fineTreeOf(m: MeshOf): Tree {
+  let t = fineTrees.get(m);
+  if (!t) {
+    const { mesh, unsure } = finer(m);
+    fineTrees.set(m, (t = build(mesh, unsure)));
+  }
+  return t;
+}
+
+interface Edge { a: V3; b: V3; /** Its ends' normals on each face it's in, from `a` to `b`. */ sides: [V3, V3][]; middle?: V3; unsure: number }
+const unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const plus = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+function finer(m: MeshOf): { mesh: MeshOf; unsure: Float64Array } {
+  type Corner = { p: V3; n: V3; key: number };
+  const keys = new Map<string, number>();
+  const corner = (p: V3, n: V3): Corner => { const k = p.join(); if (!keys.has(k)) keys.set(k, keys.size); return { p, n, key: keys.get(k)! }; };
+  const at = (list: Float32Array, v: number): V3 => [list[v * 3], list[v * 3 + 1], list[v * 3 + 2]];
+  let all: { c: [Corner, Corner, Corner]; unsure: number }[] = [];
+  for (let t = 0; t < m.indices.length; t += 3) all.push({ c: [0, 1, 2].map((k) => corner(at(m.positions, m.indices[t + k]), at(m.normals, m.indices[t + k]))) as [Corner, Corner, Corner], unsure: 0 });
+  for (let n = 0; n < HALVED && all.length < MOST; n++) {
+    // Both faces at an edge have to put its middle in the same place, or a gap would open between them.
+    const edges = new Map<string, Edge>();
+    const edgeOf = (a: Corner, b: Corner) => { const k = a.key < b.key ? `${a.key} ${b.key}` : `${b.key} ${a.key}`; let e = edges.get(k); if (!e) edges.set(k, (e = a.key < b.key ? { a: a.p, b: b.p, sides: [], unsure: 0 } : { a: b.p, b: a.p, sides: [], unsure: 0 })); return e; };
+    for (const { c } of all) for (let k = 0; k < 3; k++) { const a = c[k], b = c[(k + 1) % 3]; edgeOf(a, b).sides.push(a.key < b.key ? [a.n, b.n] : [b.n, a.n]); }
+    let some = false;
+    for (const e of edges.values()) {
+      const along = sub(e.b, e.a);
+      const stands = e.sides.map(([a, b]) => { const turn = sub(b, a), s = Math.hypot(...turn) > 1e-4 ? dot(along, turn) / 8 : 0; return { s, n: unit(plus(a, b)), uneven: s ? Math.min(1, Math.abs(dot(along, plus(a, b)) / (8 * s))) : 0 }; });
+      if (!stands.some((x) => Math.abs(x.s) > FINE)) continue;
+      some = true;
+      const [x, y] = [stands[0], stands.find((o) => dot(o.n, stands[0].n) < 0.98)];
+      let move: V3;
+      if (!y) move = x.n.map((v) => v * stands.reduce((t, o) => t + o.s, 0) / stands.length) as V3;
+      else {
+        // Where two faces meet, it's in both.
+        const c = dot(x.n, y.n), d = Math.max(0.04, 1 - c * c), i = (x.s - c * y.s) / d, j = (y.s - c * x.s) / d;
+        move = [0, 1, 2].map((k) => x.n[k] * i + y.n[k] * j) as V3;
+      }
+      e.middle = [0, 1, 2].map((k) => (e.a[k] + e.b[k]) / 2 + move[k]) as V3;
+      e.unsure = Math.max(...stands.map((o) => Math.abs(o.s) * (0.01 + o.uneven)));
+    }
+    if (!some) break;
+    const next: typeof all = [];
+    for (const t of all) {
+      const e = [0, 1, 2].map((k) => edgeOf(t.c[k], t.c[(k + 1) % 3]));
+      const split = e.map((x, k) => (x.middle ? corner(x.middle, unit(plus(t.c[k].n, t.c[(k + 1) % 3].n))) : null));
+      const unsure = t.unsure + Math.max(...e.map((x) => x.unsure)), put = (...c: [Corner, Corner, Corner]) => next.push({ c, unsure });
+      const many = split.filter((x) => x).length;
+      if (!many) { next.push(t); continue; }
+      // Turned so that the edges that are halved come first, or with two of them the whole one last.
+      const from = many === 3 ? 0 : many === 1 ? split.findIndex((x) => x) : (split.findIndex((x) => !x) + 1) % 3;
+      const [a, b, c] = [0, 1, 2].map((k) => t.c[(from + k) % 3]), [ab, bc, ca] = [0, 1, 2].map((k) => split[(from + k) % 3]);
+      if (many === 1) { put(a, ab!, c); put(ab!, b, c); }
+      else if (many === 2) { put(ab!, b, bc!); put(a, ab!, bc!); put(a, bc!, c); }
+      else { put(a, ab!, ca!); put(ab!, b, bc!); put(ca!, bc!, c); put(ab!, bc!, ca!); }
+    }
+    all = next;
+  }
+  const positions = new Float32Array(all.length * 9), normals = new Float32Array(all.length * 9);
+  all.forEach((t, i) => t.c.forEach((c, k) => { positions.set(c.p, i * 9 + k * 3); normals.set(c.n, i * 9 + k * 3); }));
+  return { mesh: { positions, normals, indices: Uint32Array.from({ length: all.length * 3 }, (_, i) => i) }, unsure: Float64Array.from(all, (t) => t.unsure) };
+}
+
+/** A line parts turn about: a point on it, and its direction. */
+export interface Axis { o: V3; z: V3 }
+/** How far a mesh reaches from an axis, and between where along it. */
+export function reachOf(m: MeshOf, { o, z }: Axis): { r: number; from: number; to: number } {
+  const off = treeOf(m).nodeUnder[0] ?? 0;
+  let r = 0, from = Infinity, to = -Infinity;
+  for (let v = 0; v < m.positions.length; v += 3) {
+    const p: V3 = [m.positions[v] - o[0], m.positions[v + 1] - o[1], m.positions[v + 2] - o[2]], h = dot(p, z);
+    r = Math.max(r, Math.sqrt(Math.max(0, dot(p, p) - h * h)));
+    from = Math.min(from, h);
+    to = Math.max(to, h);
+  }
+  return { r: r + off, from: from - off, to: to + off };
+}
+/** Whether a part is round about an axis wherever another that turns about it could get, so that its turning changes nothing there. */
+export function roundWithin(m: MeshOf, { o, z }: Axis, reach: { r: number; from: number; to: number }): boolean {
+  for (let t = 0; t < m.indices.length; t += 3) {
+    const p = [0, 1, 2].map((k) => { const v = m.indices[t + k] * 3; return [m.positions[v] - o[0], m.positions[v + 1] - o[1], m.positions[v + 2] - o[2]] as V3; });
+    const h = p.map((x) => dot(x, z));
+    if (Math.min(...h) > reach.to || Math.max(...h) < reach.from) continue;
+    // Seen along the axis, how near it comes: 0 if the axis goes through it, and otherwise at one of its edges.
+    const flat = p.map((x, k) => [x[0] - z[0] * h[k], x[1] - z[1] * h[k], x[2] - z[2] * h[k]] as V3), side = [0, 1, 2].map((k) => dot(cross(flat[k], flat[(k + 1) % 3]), z));
+    const nearest = side.every((x) => x > 0) || side.every((x) => x < 0) ? 0 : Math.min(...[0, 1, 2].map((k) => { const e = sub(flat[(k + 1) % 3], flat[k]), l = dot(e, e), s = l ? Math.max(0, Math.min(1, -dot(flat[k], e) / l)) : 0; return Math.hypot(flat[k][0] + e[0] * s, flat[k][1] + e[1] * s, flat[k][2] + e[2] * s); }));
+    if (nearest > reach.r) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = m.indices[t + k] * 3;
+      if (Math.abs(dot(cross(z, p[k]), [m.normals[v], m.normals[v + 1], m.normals[v + 2]])) > 1e-3 * Math.max(Math.hypot(...flat[k]), 1e-2)) return false;
+    }
+  }
+  return true;
+}
+
+function build(m: MeshOf, unsure?: Float64Array): Tree {
   const n = m.indices.length / 3;
   const at = new Float64Array(n * 9), off = new Float64Array(n);
   // Corners in the same place are the same corner, whichever face's they are.
@@ -67,7 +171,7 @@ function build(m: MeshOf): Tree {
       up[find(cornerOf[a])] = find(cornerOf[b]);
     }
     // With an edge that doesn't turn, it's round one way only, as a cylinder is.
-    off[t] = fewest > most * 0.05 ? most * 1.5 : most;
+    off[t] = (fewest > most * 0.05 ? most * 1.5 : most) + (unsure?.[t] ?? 0);
     for (const c of v) cornerOff[cornerOf[c]] = Math.max(cornerOff[cornerOf[c]], off[t]);
   }
   // A flat face's rim is as far off as the round face beside it.
@@ -187,6 +291,9 @@ export function gapBetween(a: Tree, b: Tree, from: Pose, below = Infinity): Gap 
       for (let y = b.first[j]; y < b.first[j] + b.count[j]; y++) {
         place(y);
         for (let x = a.first[i]; x < a.first[i] + a.count[i]; x++) {
+          // Most are told to be too far by the boxes round the two alone.
+          const far = boxedApart(a.at, x * 9, moved, y * 9);
+          if (far >= most * most && far >= (least + a.under[x] + b.under[y]) ** 2) continue;
           const d = Math.sqrt(trianglesApart(a.at, x * 9, moved, y * 9));
           least = Math.min(least, Math.max(0, d - a.under[x] - b.under[y]));
           most = Math.min(most, d + a.over[x] + b.over[y]);
@@ -245,6 +352,16 @@ function through(t: Tree, p: V3, d: V3): number {
     }
   }
   return hits;
+}
+
+function boxedApart(a: Float64Array, i: number, b: Float64Array, j: number): number {
+  let sum = 0;
+  for (let k = 0; k < 3; k++) {
+    const a0 = a[i + k], a1 = a[i + 3 + k], a2 = a[i + 6 + k], b0 = b[j + k], b1 = b[j + 3 + k], b2 = b[j + 6 + k];
+    const d = Math.max(Math.min(a0, a1, a2) - Math.max(b0, b1, b2), Math.min(b0, b1, b2) - Math.max(a0, a1, a2), 0);
+    sum += d * d;
+  }
+  return sum;
 }
 
 /** How far apart two triangles are, squared: 0 if they cross, and otherwise between two edges, or a corner and the other's inside. */

@@ -408,10 +408,16 @@ function readAxis(f: any): { axis: string; customAxis?: unknown } {
 }
 
 /** One profile of a loft: a whole sketch holding one outline, or one region of a sketch. */
-export interface Section { sketch: number; id?: string }
+export interface Section { sketch: number; id?: string; /** Where on its outline it starts, for a profile past those the dialog has fields for. */ start?: unknown }
 /** A region that's all of its sketch is written as the sketch, as lofts always were. */
-const sectionJson = (s: Section) => (!s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? s.sketch : { sketch: s.sketch, region: s.id });
-const readSection = (s: any): Section => (typeof s === 'number' ? { sketch: s } : { sketch: s.sketch, id: s.region });
+const sectionJson = (s: Section, start: unknown = s.start) => {
+  const region = !s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? {} : { region: s.id };
+  return 'region' in region || has(start) ? { sketch: s.sketch, ...region, ...(has(start) ? { start } : {}) } : s.sketch;
+};
+const readSection = (s: any): Section => (typeof s === 'number' ? { sketch: s } : { sketch: s.sketch, id: s.region, ...(s.start !== undefined ? { start: s.start } : {}) });
+/** How many of a loft's profiles have a field for where they start. */
+export const LOFT_STARTS = 6;
+const loftStarts = Array.from({ length: LOFT_STARTS }, (_, i) => `at${i}`);
 
 /** How a loft leaves its first profile or comes into its last, as Onshape's end conditions: free, square to it, or round over a point. */
 const loftEnds = (point: 'startPoint' | 'endPoint') => [
@@ -1718,13 +1724,15 @@ export const DEFS: FeatureDef[] = ([
       { key: 'endPoint', label: 'End at a point', kind: 'check', when: (v) => !v.closed },
       { key: 'to', label: 'End point', kind: 'point', when: (v) => !v.closed && v.endPoint, hint: 'After the last profile.' },
       { key: 'guides', label: 'Guides', kind: 'sketches', hint: 'Sketches of curves, each running through every profile and any point, or all the way round a closed loft. The sides follow them.' },
+      { key: 'align', label: 'Set where profiles start', kind: 'check', when: (v) => !v.guides?.length, hint: 'Corners are matched by themselves. To turn the loft, pick the point on each profile that should meet the others’.' },
+      ...loftStarts.map((key, i): FieldDef => ({ key, label: `Profile ${i + 1} from`, kind: 'point', when: (v) => v.align && !v.guides?.length && v.sections.length > i, hint: 'A point on its outer outline, such as a corner. Nothing picked leaves it to match by itself.' })),
       { key: 'start', label: 'Start', kind: 'segment', options: loftEnds('startPoint'), when: (v) => !v.closed },
       { key: 'startPull', label: 'Start pull', kind: 'expr', scrub: 0.1, when: (v) => !v.closed && v.start !== 'free', hint: 'How hard the end pulls: at 1, as fast as going straight from end to end.' },
       { key: 'end', label: 'End', kind: 'segment', options: loftEnds('endPoint'), when: (v) => !v.closed },
       { key: 'endPull', label: 'End pull', kind: 'expr', scrub: 0.1, when: (v) => !v.closed && v.end !== 'free' },
       THIN,
     ],
-    defaults: () => ({ sections: [], mode: 'add', body: 'solid', closed: false, startPoint: false, from: null, endPoint: false, to: null, guides: [], start: 'free', startPull: '1', end: 'free', endPull: '1', ...THIN_DEFAULTS }),
+    defaults: () => ({ sections: [], mode: 'add', body: 'solid', closed: false, startPoint: false, from: null, endPoint: false, to: null, guides: [], align: false, ...Object.fromEntries(loftStarts.map((k) => [k, null])), start: 'free', startPull: '1', end: 'free', endPull: '1', ...THIN_DEFAULTS }),
     missing(v) {
       const ends = v.closed ? 0 : (v.startPoint ? 1 : 0) + (v.endPoint ? 1 : 0);
       if (!v.closed && v.startPoint && !has(v.from)) return 'Click the point to start at';
@@ -1739,7 +1747,7 @@ export const DEFS: FeatureDef[] = ([
     },
     make(v) {
       if (this.missing!(v)) return null;
-      const out: any = { type: 'loft', sections: (v.sections as Section[]).map(sectionJson), mode: modeOf(v), ...thinJson(v) };
+      const out: any = { type: 'loft', sections: (v.sections as Section[]).map((s, i) => sectionJson(s, !v.align || v.guides?.length ? null : i < LOFT_STARTS ? v[loftStarts[i]] : s.start)), mode: modeOf(v), ...thinJson(v) };
       if (v.guides?.length) out.guides = v.guides;
       if (v.closed) return { ...out, closed: true };
       if (v.startPoint) out.from = v.from;
@@ -1756,7 +1764,7 @@ export const DEFS: FeatureDef[] = ([
       return {
         sections: (f.sections ?? []).map(readSection), ...readMode(f), ...readThin(f),
         closed: !!f.closed, startPoint: f.from !== undefined, from: f.from ?? null, endPoint: f.to !== undefined, to: f.to ?? null,
-        guides: f.guides ?? [], start, startPull, end: stop, endPull,
+        guides: f.guides ?? [], align: (f.sections ?? []).some((s: any) => s?.start !== undefined), ...Object.fromEntries(loftStarts.map((k, i) => [k, f.sections?.[i]?.start ?? null])), start, startPull, end: stop, endPull,
       };
     },
   },

@@ -2,7 +2,7 @@
  * Where a standard part goes: the hole or shaft a face belongs to, what it's made for, and which face of it takes the
  * mate. All of it in the part's own coordinates, and worked out from its faces, so it's the same for an imported part.
  */
-import { faceSpots } from '../assembly/connectors';
+import { adjacentFaces, connectorAt, faceSpots } from '../assembly/connectors';
 import type { ConnectorRef } from '../assembly/model';
 import type { EdgeData, FaceData, PartMesh } from '../assembly/parts';
 import type { HoleInfo } from '../store/doc';
@@ -25,11 +25,7 @@ export interface Chain {
 }
 
 const EPS = 1e-4;
-const edgesOf = (part: PartMesh, f: FaceData): EdgeData[] => part.edges.filter((e) => e && facesAt(part, e).includes(f));
-function facesAt(part: PartMesh, e: EdgeData): FaceData[] {
-  const between = (e.select as { between?: string[] } | undefined)?.between, names = e.name.split('|');
-  return part.faces.filter((f) => f && (between ? between.includes(f.key) : names.includes(f.name)));
-}
+const edgesOf = (part: PartMesh, f: FaceData): EdgeData[] => part.edges.filter((e) => e && adjacentFaces(part, e).includes(f));
 
 const known = new WeakMap<PartMesh, Chain[]>();
 /** Every hole and shaft a part has. */
@@ -57,7 +53,7 @@ export function chainsOf(part: PartMesh): Chain[] {
     if (ends.length < 2) return;
     ends.sort((a, b) => a.t - b.t);
     /** A flat face square to the axis that faces back along it from an end: a floor, or a shoulder. */
-    const stopped = (t: number, way: number) => edgesOf(part, f).some((e) => e.center && Math.abs(along(e.center) - t) < EPS && facesAt(part, e).some((x) => x.surface === 'plane' && dot(x.normal, axis) * way < -0.9));
+    const stopped = (t: number, way: number) => edgesOf(part, f).some((e) => e.center && Math.abs(along(e.center) - t) < EPS && adjacentFaces(part, e).some((x) => x.surface === 'plane' && dot(x.normal, axis) * way < -0.9));
     pieces.push({
       hollow: dot(f.normal, out) < 0, origin, axis,
       segment: { face: f.key, surface: f.surface, from: ends[0].t, to: ends[1].t, r: [ends[0].r, ends[1].r] },
@@ -117,13 +113,16 @@ export function mouthsOn(part: PartMesh, face: number): { mouth: Mouth; center: 
   const out: { mouth: Mouth; center: V3; radius: number }[] = [];
   for (const e of edgesOf(part, f)) {
     if (!e.center || !e.radius || out.some((o) => Math.hypot(...sub(o.center, e.center!)) < EPS)) continue;
-    for (const round of facesAt(part, e)) {
+    for (const round of adjacentFaces(part, e)) {
       const mouth = round.surface === 'plane' ? null : mouthOf(part, round.key, f.normal);
       if (mouth) { out.push({ mouth: { chain: mouth.chain, way: dot(mouth.chain.axis, f.normal) > 0 ? 1 : -1 }, center: e.center, radius: e.radius }); break; }
     }
   }
   return out;
 }
+
+/** Whether a round face is a hole's, or null if it's neither a hole's nor a shaft's. */
+export const isHollow = (part: PartMesh, face: string) => chainsOf(part).find((x) => x.segments.some((s) => s.face === face))?.hollow ?? null;
 
 /** What a hole is like from a place on it outward, to tell a counterbored or countersunk one, or one that ends there, from a plain one. */
 export function outerShape(part: PartMesh, face: string, spot: V3): string {
@@ -204,7 +203,7 @@ export function seatFor(part: PartMesh, m: Mouth, spec: StandardSpec): Seat | st
   const on = (s: ReturnType<typeof inward>[number], deep: number): ConnectorRef => {
     const spots = faceSpots(part, part.faces.findIndex((f) => f?.key === s.face)).filter((x) => x.how !== 'axis-mid'), p = at(m, deep);
     const spot = spots.reduce((a, b) => (Math.hypot(...sub(b.frame.o, p)) < Math.hypot(...sub(a.frame.o, p)) ? b : a));
-    return { kind: 'face', ref: spot.ref, how: spot.how, frame: spot.frame };
+    return connectorAt(spot);
   };
   if (spec.kind === 'bearing') {
     const row = TABLES.bearing[spec.size], want = m.chain.hollow ? row.D : row.d, ring = m.chain.hollow ? 'outer' as const : 'inner' as const;

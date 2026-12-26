@@ -90,7 +90,7 @@ export function eachExpression(node: any, fn: (e: string) => string) {
     // What the app keeps is no concern of the kernel's.
     if (k === 'app') continue;
     if (typeof v === 'string') {
-      const word = WORDS.has(k) || (k === 'size' && node.type === 'hole') || (k === 'start' && node.type === 'loft');
+      const word = WORDS.has(k) || (k === 'size' && node.type === 'hole') || (k === 'start' && (node.type === 'loft' || (node.type === undefined && 'sketch' in node)));
       if (!word) node[k] = fn(v);
     } else if (Array.isArray(v)) eachInList(v, LISTS.has(k), fn);
     else if (v && typeof v === 'object') eachExpression(v, fn);
@@ -113,12 +113,23 @@ export function namesUsed(args: object, into = new Set<string>()) {
   });
   return into;
 }
-/** Every name a document's features and own variables use. */
+/** Goes through the expressions in a promise the model is checked for, its limits and where a travel goes from and to, as `eachExpression` does. */
+export function eachLimit(c: any, fn: (e: string) => string) {
+  for (const k of ['least', 'most']) if (typeof c?.[k] === 'string') c[k] = fn(c[k]);
+  if (Array.isArray(c?.box)) c.box = c.box.map((v: unknown) => (typeof v === 'string' ? fn(v) : v));
+  if (c?.over?.mate) for (const k of ['from', 'to']) if (typeof c.over[k] === 'string') c.over[k] = fn(c.over[k]);
+}
+export function limitNames(checks: unknown, into = new Set<string>()) {
+  // On a copy, as these may be the page's own.
+  if (Array.isArray(checks)) for (const c of JSON.parse(JSON.stringify(checks))) eachLimit(c, (e) => { for (const n of namesIn(e)) into.add(n); return e; });
+  return into;
+}
+/** Every name a document's features, own variables and promises use. */
 function namesUsedBy(d: any) {
   const used = new Set<string>();
   for (const f of d.features ?? []) namesUsed(f, used);
   for (const p of d.parameters ?? []) for (const n of namesIn(p.value)) used.add(n);
-  return used;
+  return limitNames(d.app?.checks, used);
 }
 
 /** The parameters of a document that are copies of shared variables. */
@@ -217,6 +228,7 @@ function renamedOne(text: string, from: string, to: string): string {
     if (f.app?.dialog) eachExpression(f.app.dialog, fn);
   }
   for (const p of d.parameters) if (typeof p.value === 'string') p.value = fn(p.value);
+  for (const c of d.app.checks ?? []) eachLimit(c, fn);
   for (const c of d.app.configurations ?? []) for (const [k, v] of Object.entries(c.values ?? {})) if (typeof v === 'string') c.values[k] = fn(v);
   // It goes last, where the kernel puts a new one.
   const { value } = d.parameters.find((p: any) => p.name === from);

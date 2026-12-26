@@ -40,6 +40,21 @@ console.log('rounding');
 }
 
 console.log('eigenvalues');
+for (const [n, rank] of [[30, 30], [108, 90], [108, 3], [60, 0]]) {
+  // Of a sum of rank squares, as the solver's are, with many that are nothing.
+  let seed = 11;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  const A = new Float64Array(n * n), rows = Array.from({ length: rank }, () => Array.from({ length: n }, () => (random() > 0.3 ? 0 : random() * 10)));
+  for (const r of rows) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) A[i * n + j] += r[i] * r[j];
+  const { values, vectors } = symEig(A, n);
+  let off = 0, square = 0;
+  for (let e = 0; e < n; e++) {
+    for (let i = 0; i < n; i++) { let t = 0; for (let j = 0; j < n; j++) t += A[i * n + j] * vectors[j * n + e]; off = Math.max(off, Math.abs(t - values[e] * vectors[i * n + e])); }
+    for (let f = 0; f < n; f++) { let t = 0; for (let i = 0; i < n; i++) t += vectors[i * n + e] * vectors[i * n + f]; square = Math.max(square, Math.abs(t - (e === f ? 1 : 0))); }
+  }
+  const most = Math.max(...values.map(Math.abs));
+  check(`those of ${n} unknowns with ${rank} ties`, off <= 1e-12 * (most + 1) && square < 1e-12 && values.filter((v) => v > most * 1e-10).length === rank, `${off.toExponential(1)}, ${square.toExponential(1)}`);
+}
 {
   const { values, vectors } = symEig(new Float64Array([2, 1, 1, 2]), 2);
   check('a 2 by 2 by hand', near(Math.min(...values), 1) && near(Math.max(...values), 3));
@@ -381,7 +396,8 @@ console.log('speed');
   const placed = solve(bodies, mates);
   check('nine revolutes in a chain have nine freedoms', placed.dof === 9 && placed.failed.length === 0, `${placed.dof}`);
   const current = withPoses(bodies, placed.poses);
-  const t0 = performance.now();
+  // The processor's own time, which other programs running don't add to.
+  const t0 = process.cpuUsage();
   let n = 0;
   let last = current;
   for (let a = 0; a < 30; a++) {
@@ -389,7 +405,7 @@ console.log('speed');
     last = withPoses(last, p);
     n++;
   }
-  const ms = (performance.now() - t0) / n;
+  const spent = process.cpuUsage(t0), ms = (spent.user + spent.system) / 1000 / n;
   check('dragging it is quick enough for a pointer', ms < 40, `${ms.toFixed(1)} ms per move`);
   const res = solve(last, mates);
   check('and it’s still together', res.residual < 1e-5, `${res.residual}`);

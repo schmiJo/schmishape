@@ -1506,8 +1506,9 @@ console.log('Hole, rib, split, thin walls, scale and stretch');
   await mutate('feature_add', { feature: { type: 'offset', distance: 0.25 } });
   await settle(300);
   const vol = await page.$eval('[data-testid=volume]', (e) => e.textContent);
+  // Its lofts go straight out from corners since 2026-12-26: 82,268.76 mm³ before, and a quarter of a millimetre on 13,465 to 13,840 mm² makes the rest.
   // The kernel couldn't measure this one closely until 2026-12-23. No shape is known now that it can't, to show the ± on.
-  check('taken out a quarter, its volume is measured closely, so it has no ± either', !vol.includes('±') && /83,201\.65/.test(vol), vol);
+  check('taken out a quarter, its volume is measured closely, so it has no ± either', !vol.includes('±') && /85,681\.73/.test(vol), vol);
 
   await fresh();
   const L = [[0, 0], [40, 0], [40, 4], [4, 4], [4, 40], [0, 40]].map((p, i, a) => ({ id: i + 1, type: 'line', start: p, end: a[(i + 1) % a.length] }));

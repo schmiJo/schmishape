@@ -1,11 +1,11 @@
 import { createSignal } from 'solid-js';
-import { faceSpots } from '../assembly/connectors';
+import { adjacentFaces, connectorAt, faceSpots } from '../assembly/connectors';
 import { replicatePlaces } from '../assembly/extras';
 import type { AssemblyData, ConnectorRef, InstanceData, MateData } from '../assembly/model';
 import { knownStudio, type PartMesh } from '../assembly/parts';
 import { apply, IDENTITY, poseOnto, snapFirst, type SolverMate } from '../assembly/solver';
 import {
-  asm, change, extraDraft, firstFreeMateName, instanceById, instanceName, instanceProblem, mateFailures, openExtra, ownerOfHit, partOf, selectInstances, standardHooks, updateExtra,
+  asm, assemblyRead, change, changeable, extraDraft, firstFreeMateName, instanceById, instanceName, instanceProblem, LEFT, mateFailures, openAssembly, openExtra, ownerOfHit, partOf, selectInstances, standardHooks, updateExtra,
 } from '../assembly/store';
 import { toast } from '../store/ui';
 import { dot, quatRotate, type Quat, type V3 } from '../viewport/math';
@@ -66,7 +66,7 @@ export function placeWords(place: Place): string {
 
 const middleOf = (part: PartMesh, key: string): ConnectorRef => {
   const s = faceSpots(part, part.faces.findIndex((f) => f?.key === key))[0];
-  return { kind: 'face', ref: s.ref, how: s.how, frame: s.frame };
+  return connectorAt(s);
 };
 /** The next of a part's numbers that's free. */
 function nextNumber(data: AssemblyData, tab: string, body: string) {
@@ -163,8 +163,12 @@ async function show(item: StandardItem, editing: boolean) {
   wanted = item.spec;
   if (item.spec.kind !== 'bearing') lastThread = item.spec.size;
   lengthPicked = false;
+  const into = openAssembly();
+  turn++;
   try {
     const { tab } = await loadStandard(item.spec);
+    // With another tab opened meanwhile, it's no longer wanted.
+    if (into !== openAssembly()) return;
     selectInstances([]);
     openExtra({ kind: 'standard', item: { ...item, id: editing ? item.id : `i${asm().next}`, tab }, editing, before: JSON.stringify(asm()), picking: !editing });
   } catch (e) {
@@ -177,7 +181,7 @@ let turn = 0;
 export async function updateStandard(to: { kind?: StandardKind; size?: string; length?: number; every?: boolean; place?: Place | null; of?: string[] }) {
   const item = itemOf();
   if (!item) return;
-  const mine = ++turn, place = to.place === undefined ? item.place : to.place;
+  const mine = ++turn, into = openAssembly(), place = to.place === undefined ? item.place : to.place;
   let { kind, size, length } = { ...wanted, ...to };
   if (!sizesOf(kind).includes(size)) size = kind === 'bearing' ? '608' : sizesOf(kind).includes(lastThread) ? lastThread : 'M5';
   if (kind !== 'bearing') lastThread = size;
@@ -197,7 +201,7 @@ export async function updateStandard(to: { kind?: StandardKind; size?: string; l
   const spec: StandardSpec = { kind, size, ...(length === undefined ? {} : { length }) };
   try {
     const { tab } = await loadStandard(spec);
-    if (mine === turn && itemOf()) updateExtra({ spec, tab, place, every: to.every ?? itemOf()!.every, of: to.of ?? itemOf()!.of }, !item.of);
+    if (mine === turn && into === openAssembly() && itemOf()) updateExtra({ spec, tab, place, every: to.every ?? itemOf()!.every, of: to.of ?? itemOf()!.of }, !item.of);
   } catch (e) {
     if (mine === turn) toast(`It couldn’t be made. ${(e as Error).message}`, 'error');
   }
@@ -227,8 +231,7 @@ export function placeFrom(hit: { kind: string; id: number } | null, toward: V3, 
   const { instance, part, local } = owner, back = conj(instance.pose.q);
   let face = local;
   if (hit!.kind === 'edge') {
-    const e = part.edges[local], names = (e?.select as { between?: string[] } | undefined)?.between ?? e?.name.split('|') ?? [];
-    const beside = part.faces.map((f, i) => ({ f, i })).filter(({ f }) => f && (names.includes(f.key) || names.includes(f.name)));
+    const e = part.edges[local], beside = (e ? adjacentFaces(part, e) : []).map((f) => ({ f, i: part.faces.indexOf(f) }));
     face = (beside.find(({ f }) => f.surface === 'cylinder' || f.surface === 'cone') ?? beside[0])?.i ?? -1;
     const plane = beside.find(({ f }) => f.surface === 'plane');
     if (face >= 0 && plane && e?.center) return outOf(instance, mouthOf(part, part.faces[face].key, plane.f.normal), part.faces[face].key);
@@ -277,7 +280,12 @@ export async function insertStandard(spec: StandardSpec, place: Place | null, ev
   const why = specProblem(spec), seat = seatOf({ spec, place });
   if (why || typeof seat === 'string') return why ?? (seat as string);
   if (every && !placesLike({ spec, place })) return 'There’s no other hole like that one.';
+  const into = openAssembly();
   await loadStandard(spec);
+  await assemblyRead();
+  // A tab for it is only made once it's sure to be put in.
+  if (into !== openAssembly()) return LEFT;
+  if (!changeable()) return 'The assembly can’t be changed now.';
   const tab = keepStandard(spec);
   let made: ReturnType<typeof placeStandard> = { instances: [], mates: [] };
   change((data) => { made = placeStandard(data, { id: '', name: '', spec, tab, place, every, of: null }); });
@@ -292,7 +300,11 @@ export async function resizeStandard(id: string, to: { size?: string; length?: n
   if (why) return why;
   const ids = all ? allLike(id) : wholeOf(id);
   if (sameSpec(was, spec)) return ids;
+  const into = openAssembly();
   await loadStandard(spec);
+  await assemblyRead();
+  if (into !== openAssembly()) return LEFT;
+  if (!changeable()) return 'The assembly can’t be changed now.';
   const tab = keepStandard(spec);
   change((data) => resize(data, ids, spec, tab));
   return ids;

@@ -626,6 +626,11 @@ fn vec3_of(v: Option<&Value>) -> Result<Vec3, String> {
     }
 }
 
+/// So many Part Studios are kept whatever their size, and up to six times as many while their files are together no longer
+/// than this, in bytes: an assembly of more than are kept would build every one again each time it's asked about.
+const STUDIOS_KEPT: usize = 8;
+const STUDIOS_TEXT: usize = 8 << 20;
+
 // Part Studios an assembly drawing reads its parts from, by their file's text, rebuilt once and kept while it's the same.
 thread_local! {
     static STUDIOS: RefCell<Vec<(String, coreshape_document::Document)>> = const { RefCell::new(Vec::new()) };
@@ -636,17 +641,18 @@ thread_local! {
 fn with_studio<T>(text: &str, f: impl FnOnce(&mut coreshape_document::Document) -> Result<T, String>) -> Result<T, String> {
     STUDIOS.with(|s| {
         let mut s = s.borrow_mut();
-        let i = match s.iter().position(|(t, _)| t == text) {
-            Some(i) => i,
+        // The one asked for goes last, so what goes first is what wasn't asked for longest.
+        match s.iter().position(|(t, _)| t == text) {
+            Some(i) => s[i..].rotate_left(1),
             None => {
-                if s.len() >= 8 {
+                let doc = coreshape_document::Document::load_text(text).map_err(|x| x.to_string())?;
+                while s.len() >= STUDIOS_KEPT && (s.len() >= 6 * STUDIOS_KEPT || text.len() + s.iter().map(|(t, _)| t.len()).sum::<usize>() > STUDIOS_TEXT) {
                     s.remove(0);
                 }
-                s.push((text.to_string(), coreshape_document::Document::load_text(text).map_err(|x| x.to_string())?));
-                s.len() - 1
+                s.push((text.to_string(), doc));
             }
-        };
-        f(&mut s[i].1)
+        }
+        f(&mut s.last_mut().expect("it was just put there").1)
     })
 }
 
@@ -848,7 +854,8 @@ impl Drawn {
 /// and without `doc` for the one open in the session, which is left as it is. Of an assembly: `{"drawing": {...}, "parts":
 /// [{"doc": "<.coreshape text>", "body": "f2", "instance": 3, "at": {"origin", "x", "y", "z"}}]}`, whose dimensions say which
 /// `instance` a name is on. Answers `{"ok": true, "data", "scale", "notes", "warnings", "width", "height", "views"}`, with a
-/// PDF's or PNG's bytes in base64, `warnings` as `[{"dimension", "text"}]` on what was drawn all the same, and `views` saying
+/// PDF's or PNG's bytes in base64, `warnings` as `[{"dimension", "text"}]` on what was drawn all the same,
+/// `values` as what each dimension measures, unrounded, and `views` saying
 /// where each view went on the sheet, or `{"ok": false, "error"}`.
 fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
     use coreshape::Error::InvalidInput;
@@ -974,6 +981,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         ("width", Value::Num(made.width)),
         ("height", Value::Num(made.height)),
         ("notes", Value::Arr(made.notes.iter().map(Value::str).collect())),
+        ("values", Value::Arr(made.values.iter().map(|v| Value::obj(vec![("dimension", Value::Num(v.dimension as f64)), ("values", Value::Arr(v.values.iter().map(|x| Value::Num(*x)).collect()))])).collect())),
         ("warnings", Value::Arr(made.warnings.iter().map(|w| Value::obj(vec![("dimension", Value::Num(w.dimension as f64)), ("text", Value::str(&w.text))])).collect())),
         ("views", made.views_json()),
     ]))

@@ -128,9 +128,15 @@ check('and it’s one step to undo', !(await show()).relations.some((r) => r.nam
 await undo();
 
 console.log('named positions and a drag');
-const watch = page.evaluate(() => new Promise((done) => { const A = window.schmishape.assembly, seen = [], go = performance.now(); const tick = () => { const v = A.jointValues(), by = Object.fromEntries(A.asm().mates.map((m) => [m.name, v.get(m.id)])); seen.push([by['Gear A'].turn, by['Gear B'].turn, by['Slide A'].travel, by['Slide B'].travel]); if (performance.now() - go < 2600) requestAnimationFrame(tick); else done(seen); }; tick(); }));
-await call('position_go', { name: 'Shut' });
-const seen = await watch;
+const watch = () => page.evaluate(() => new Promise((done) => { const A = window.schmishape.assembly, seen = [], go = performance.now(); const tick = () => { const v = A.jointValues(), by = Object.fromEntries(A.asm().mates.map((m) => [m.name, v.get(m.id)])); seen.push([by['Gear A'].turn, by['Gear B'].turn, by['Slide A'].travel, by['Slide B'].travel]); if (performance.now() - go < 2600) requestAnimationFrame(tick); else done(seen); }; tick(); }));
+// A busy computer may show only a few places on the way, so it goes there again until there are some to look at.
+let seen = [];
+for (let n = 0; n < 6 && new Set(seen.map((x) => Math.round(x[0]))).size <= 2; n++) {
+  if (n) await undo();
+  const watching = watch();
+  await call('position_go', { name: 'Shut' });
+  seen = await watching;
+}
 const steady = seen.every(([p, q, u, v]) => near(p + q, seen[0][0] + seen[0][1], 1e-3) && near(u - mm * p, seen[0][2] - mm * seen[0][0], 1e-3) && near(v - mm * q, seen[0][3] - mm * seen[0][1], 1e-3));
 check('on the way between positions they stay coupled', steady && new Set(seen.map((x) => Math.round(x[0]))).size > 2, `${seen.length} looks, ${new Set(seen.map((x) => Math.round(x[0]))).size} places`);
 a = await show();
@@ -204,6 +210,44 @@ const from = Object.fromEntries(['Sun', 'Carrier', 'Planet 1', 'Planet 2'].map((
 check('it has one way to move', a.ways_to_move === 1 && a.relations.length === 4 && !a.relations.some((r) => r.problem), String(a.ways_to_move));
 a = await must('joints_set', { joints: [{ mate: 'Sun', turn: from.Sun + 600 }] });
 check('the carrier turns at 12/60 of the sun, and the planets at -48/18 of that', near(now(a, 'Carrier').turn - from.Carrier, 120, 1e-2) && ['Planet 1', 'Planet 2'].every((p) => near(now(a, p).turn - from[p], -320, 1e-2)), JSON.stringify([from, a.mates.map((m) => [m.name, m.now.turn])]));
+
+console.log('positions of a gearbox whose teeth change');
+await must('shared_variables', { set: { z_r: 48 } });
+for (const r of (await show()).relations.filter((x) => x.teeth?.[0] === 48)) await must('relation_set', { id: r.id, teeth: ['z_r', 18] });
+await must('joints_set', { joints: [{ mate: 'Carrier', turn: 0 }] });
+a = await show();
+check('a joint a loop couples is told whole, as the others are', near(now(a, 'Sun').turn - now(a, 'Sun on carrier').turn, now(a, 'Carrier').turn) || near(now(a, 'Sun').turn + now(a, 'Sun on carrier').turn, now(a, 'Carrier').turn), JSON.stringify(a.mates.map((m) => [m.name, m.now.turn])));
+const zero = now(a, 'Sun').turn;
+await must('position_save', { name: 'Quarter', joints: [{ mate: 'Sun', turn: `${zero} + 90 * (1 + z_r / 12)` }] });
+await must('position_save', { name: 'Torn', joints: [{ mate: 'Sun', turn: `${zero} + 90 * (1 + z_r / 12)` }, { mate: 'Carrier', turn: 'z_r * 90 / 48' }] });
+const place = async (n) => { const p = (await show()).positions.find((x) => x.name === n), of = (m) => p.joints.find((j) => j.mate === a.mates.find((x) => x.name === m).id)?.turn; return { Carrier: of('Carrier'), Sun: of('Sun'), wrong: p.no_longer_fits }; };
+check('a position by the sun has the carrier at a quarter', near((await place('Quarter')).Carrier, 90), JSON.stringify(await place('Quarter')));
+await must('shared_variables', { set: { z_r: 60 } });
+const later = await place('Quarter');
+check('and still has when the ring gets more teeth, by the expression', near(later.Carrier, 90) && !later.wrong, JSON.stringify(later));
+a = await must('position_go', { name: 'Quarter' });
+check('it goes there, whole turns and all', near(now(a, 'Carrier').turn, 90, 1e-2) && near(now(a, 'Sun').turn, zero + 540, 1e-2), JSON.stringify(a.mates.map((m) => [m.name, m.now.turn])));
+const torn = await place('Torn');
+check('one with two expressions that can’t both be is said to be', /Carrier can’t get to “z_r \* 90 \/ 48”, 112.5°, with Sun at/.test(torn.wrong ?? ''), JSON.stringify(torn));
+const both2 = await call('joints_set', { joints: [{ mate: 'Sun', turn: 0 }, { mate: 'Carrier', turn: 50 }] });
+check('and the loop couples them in joints_set too', !both2.ok && /couples/.test(both2.text), both2.text);
+
+console.log('planets by a pattern, as a robot');
+await must('instance_delete', { instance: 'i5' });
+await must('pattern_set', { instances: ['i4'], type: 'circular', axis: { instance: 'i1', face: 'f2:bore.0' }, count: 3 });
+const robot = await page.evaluate(() => {
+  const { assembly: A, robot: R } = window.schmishape, m = A.mechanism(), f = R.urdfFiles(m, { name: 'g', paths: 'relative', effort: 1, speed: 1 });
+  const id = A.asm().mates.find((x) => x.name === 'Carrier').id, was = A.jointValues().get(id).turn;
+  // Where the app has the copies after the drive has turned, against where the robot's joints have them.
+  A.setJoints(new Map([[id, { turn: was + 77 }]]));
+  const there = new Map(A.copies().map((c) => [c.id, c.pose.p])), now = A.jointValues(), q = m.joints.map((j) => (j.mate && now.get(j.mate) ? (now.get(j.mate).turn * Math.PI) / 180 : j.value));
+  const links = R.linksAt(m, m.follows.reduce((v, x) => { v[x.joint] = x.offset + x.of.reduce((t, y) => t + y.ratio * v[y.joint], 0); return v; }, [...q]));
+  const off = m.links.flatMap((l, i) => l.parts.filter((p) => there.has(p.id)).map((p) => { const [x, y, z, w] = links[i].q, [a, b, c] = p.at.p, t = [2 * (y * c - z * b), 2 * (z * a - x * c), 2 * (x * b - y * a)]; const r = [a + w * t[0] + y * t[2] - z * t[1], b + w * t[1] + z * t[0] - x * t[2], c + w * t[2] + x * t[1] - y * t[0]]; return Math.hypot(...r.map((v, k) => v + links[i].p[k] * 1e3 - there.get(p.id)[k])); }));
+  return { links: m.links.length, copies: m.links.filter((l) => l.parts.length === 1 && there.has(l.parts[0].id)).length, off, mimics: (new TextDecoder().decode(f.files[0].data).match(/<mimic/g) ?? []).length };
+});
+check('each planet is a link of its own, geared as the first is', robot.links === 6 && robot.copies === 2 && robot.mimics === 4, JSON.stringify(robot));
+check('and goes where the app has it as the gearbox turns', robot.off.length === 2 && robot.off.every((x) => x < 1e-3), JSON.stringify(robot.off));
+await shot('planets');
 await must('tab_open', { tab: tabId });
 
 console.log('the dialog');

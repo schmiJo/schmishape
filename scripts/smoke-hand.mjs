@@ -5,7 +5,20 @@ import { box, circle, last, open, rect, sketch } from './harness.mjs';
 const t = await open('hand');
 const { page, check, settle, wait, mutate, state } = t;
 const only = process.env.ONLY?.split(',');
-const section = async (name, run) => { if (only && !only.includes(name)) return; console.log(name); await run(); };
+const start = await page.evaluate(() => { const c = window.schmishape.view.renderer.camera; return JSON.parse(JSON.stringify({ rot: c.rot, target: c.target, halfH: c.halfH })); });
+/** Runs one part of the suite, from the first tab and the view the app opens with. */
+const section = async (name, run) => {
+  if (only && !only.includes(name)) return;
+  console.log(name);
+  await page.evaluate(async (start) => {
+    const s = window.schmishape;
+    await s.tabs.activateTab(s.tabs.tabs().find((x) => x.kind !== 'assembly').id);
+    Object.assign(s.view.renderer.camera, start);
+    s.view.renderer.invalidate();
+  }, start);
+  await settle(500);
+  await run();
+};
 /** Presses something with the mouse, where it is on the screen. */
 const press = async (selector) => { await page.locator(selector).click(); await settle(300); };
 const key = async (k, ms = 300) => { await page.keyboard.press(k); await settle(ms); };

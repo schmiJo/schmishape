@@ -1,13 +1,13 @@
-import { createEffect, createSignal, For, on, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js';
 import { fmtNum } from '../features/words';
 import { Icon } from '../ui/icons';
 import type { JointValue } from './model';
 import { MATE_LIMITS } from './solver';
-import { asm, jointValues, mateFailures, keepPoses, posesNow, selectInstances } from './store';
-import { checkTravel, jointWay, positionWay, stopTravel, travel, travelling, travelStale, type Way } from './travel';
+import { asm, jointValues, mateFailures, keepPoses, posesNow, reading, instanceName, selectedInstances, selectInstances } from './store';
+import { canGoOn, checkTravel, goOn, jointWay, positionWay, stopTravel, touching, travel, travelling, travelStale, type Close, type Only, type Way } from './travel';
 import { NumberField } from './ui';
 import { toast } from '../store/ui';
-import { checkInterference, clashes, clashesStale, partsRows, readPartsList, report, reportBusy, savePartsCsv, setReport, unchecked } from './report';
+import { checkInterference, clashes, clashesStale, partsMass, partsRows, readPartsList, report, reportBusy, savePartsCsv, setReport, unchecked } from './report';
 
 const grams = (g: number) => (g >= 1000 ? `${fmtNum(g / 1000)} kg` : `${fmtNum(g)} g`);
 
@@ -15,8 +15,7 @@ const grams = (g: number) => (g >= 1000 ? `${fmtNum(g / 1000)} kg` : `${fmtNum(g
 function PartsList() {
   // Only what it's made of matters here, so dragging a part about doesn't ask the kernel again.
   createEffect(on(() => JSON.stringify([asm().instances.map((i) => [i.tab, i.body]), asm().patterns, asm().replicates]), () => void readPartsList()));
-  const known = () => partsRows().filter((r) => r.mass !== null);
-  const total = () => known().reduce((t, r) => t + r.mass! * r.count, 0);
+  const mass = createMemo(partsMass);
   return (
     <div class="mass-body">
       <Show when={partsRows().length} fallback={<p class="flat-empty">Insert parts and they’re listed here.</p>}>
@@ -37,12 +36,12 @@ function PartsList() {
           <tfoot>
             <tr>
               <td>Total</td><td>{partsRows().reduce((t, r) => t + r.count, 0)}</td><td />
-              <td data-testid="parts-mass">{known().length ? grams(total()) : '–'}</td>
+              <td data-testid="parts-mass">{mass().grams === null ? '–' : grams(mass().grams!)}</td>
             </tr>
           </tfoot>
         </table>
-        <Show when={known().length < partsRows().length}>
-          <p class="report-note">{known().length ? 'The total leaves out parts with no material.' : 'Give parts a material in their Part Studio, under Mass properties, to see what they weigh.'}</p>
+        <Show when={mass().without.length}>
+          <p class="report-note" data-testid="parts-without">{mass().grams !== null ? `The total leaves out ${mass().without.map((r) => r.name).join(', ')}, which ${mass().without.length === 1 ? 'has' : 'have'} no ${mass().without.every((r) => !r.material) ? 'material' : 'mass'}.` : 'Give parts a material in their Part Studio, under Mass properties, to see what they weigh.'}</p>
         </Show>
         <button class="btn" data-testid="parts-csv" onClick={() => void savePartsCsv()}>Save as CSV</button>
       </Show>
@@ -122,9 +121,20 @@ function TravelCheck() {
   const check = async () => {
     const j = joint();
     const way = j ? await jointWay(j.mate, j.key, end(0), end(1), places()) : await positionWay(position(0), position(1), places());
-    const why = typeof way === 'string' ? way : await checkTravel(way);
+    const why = typeof way === 'string' ? way : await checkTravel(way, Infinity, only());
     if (why) toast(why, 'error');
   };
+  const more = async () => { const why = await goOn(); if (why) toast(why, 'error'); };
+  const [of, setOf] = createSignal<'all' | 'any' | 'between'>('all');
+  const chosen = () => selectedInstances().filter((id) => asm().instances.some((i) => i.id === id));
+  /** With nothing selected it's of all, whatever was picked before. */
+  const which = () => (chosen().length < (of() === 'between' ? 2 : 1) ? 'all' : of());
+  const only = (): Only => {
+    const ids = chosen();
+    return which() === 'any' ? { parts: ids } : which() === 'between' ? { pairs: ids.flatMap((a, n) => ids.slice(n + 1).map((b): [string, string] => [a, b])) } : {};
+  };
+  const names = () => chosen().map((id) => instanceName(asm().instances.find((i) => i.id === id)!)).join(', ');
+  const gapWords = (c: Close) => (c.gap + c.offBy < 1e-3 ? 'Touching' : touching(c) ? <>Touching or nearly<br />under {(c.gap + c.offBy).toFixed(3)} mm</> : <>{c.gap.toFixed(3)} mm<Show when={c.offBy >= 5e-4}><br />± {c.offBy.toFixed(3)}</Show></>);
   /** Takes the parts to a place on the way, as a change that can be undone, and selects the pair. */
   const show = (instances: string[], place: number) => {
     const t = travel();
@@ -160,6 +170,14 @@ function TravelCheck() {
         >
           {(j) => <For each={[0, 1] as const}>{(n) => <NumberField label={n ? 'To' : 'From'} value={end(n)} unit={j().key === 'turn' ? '°' : 'mm'} testid={`travel-${n ? 'to' : 'from'}`} set={(v) => setEnds(setOne(ends(), n, v))} />}</For>}
         </Show>
+        <label class="field">
+          <span class="field-label">Pairs</span>
+          <select class="select" data-testid="travel-of" value={which()} data-tip={chosen().length ? names() : 'Select parts first to check only those.'} onChange={(e) => setOf(e.currentTarget.value as 'all')}>
+            <option value="all" selected={which() === 'all'}>All parts</option>
+            <option value="any" disabled={!chosen().length} selected={which() === 'any'}>With a selected part</option>
+            <option value="between" disabled={chosen().length < 2} selected={which() === 'between'}>Between the selected parts</option>
+          </select>
+        </label>
         <NumberField label="Places" value={places()} testid="travel-places" set={(v) => setPlaces(Math.max(2, Math.min(200, Math.round(v))))} />
         <Show when={travelling() === null} fallback={<div class="travel-run"><progress max="1" value={travelling()!} aria-label="How far the check has got" /><button class="btn" data-testid="travel-stop" onClick={stopTravel}>Stop</button></div>}>
           <button class="btn" data-testid="travel-check" onClick={() => void check()}>Check the travel</button>
@@ -167,7 +185,8 @@ function TravelCheck() {
         <Show when={travelling() === null && travel()}>
           {(t) => (
             <div data-testid="travel-found">
-              <p class="report-note">{t().way.what}, {t().checked < t().way.places.length ? `stopped after ${t().checked} of ${t().way.places.length} places` : `${t().checked} places`}.</p>
+              <p class="report-note">{t().way.what}, {t().checked < t().way.places.length ? `stopped after ${t().checked} of ${t().way.places.length} places` : `${t().checked} places`}{t().only.parts || t().only.pairs ? `, ${t().pairs === 1 ? 'one pair' : `${t().pairs} pairs`} only` : ''}.</p>
+              <Show when={canGoOn()}><button class="btn" data-testid="travel-go-on" data-tip="Check the places that are left" onClick={() => void more()}>Go on</button></Show>
               <Show when={t().unsure.length}><p class="report-warn" role="status">{t().unsure.length === 1 ? 'One pair' : `${t().unsure.length} pairs`} couldn’t be checked everywhere, so {t().unsure.length === 1 ? 'it' : 'they'} may run into each other.</p></Show>
               <Show when={t().clashes.length || t().unsure.length} fallback={<p class="report-note" data-testid="travel-clear">{t().checked ? 'No parts run into each other at the places checked.' : 'Nothing was checked.'}</p>}>
                 <table class="report-table" data-testid="travel-clashes">
@@ -193,13 +212,14 @@ function TravelCheck() {
                       {(x) => (
                         <tr>
                           <td><button class="report-pair" data-tip="Take the parts there. Ctrl Z brings them back." onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
-                          <td data-tip="Measured on the parts as they’re drawn, which is off by up to this much on round faces.">{x.gap + x.offBy < 1e-3 ? 'Touching' : <>{x.gap.toFixed(3)} mm<Show when={x.offBy >= 5e-4}><br />± {x.offBy.toFixed(3)}</Show></>}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
+                          <td data-tip="Measured on the parts as they’re drawn, which is off by up to this much on round faces.">{gapWords(x)}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
                         </tr>
                       )}
                     </For>
                   </tbody>
                 </table>
               </Show>
+              <Show when={t().inPlace.length}><p class="report-note" data-testid="travel-in-place" data-tip={t().inPlace.map((x) => `${x.a} in ${x.b}`).join(', ')}>{t().inPlace.length === 1 ? 'One close pair turns' : `${t().inPlace.length} close pairs turn`} in place with the same gap all the way, as a pin in its bearing does.</p></Show>
               <Show when={travelStale()}><p class="report-note">The assembly has changed since this was checked.</p></Show>
             </div>
           )}
@@ -218,7 +238,9 @@ export function ReportPanel() {
         <h2>{title()}</h2>
         <button class="mini" aria-label={`Close ${title().toLowerCase()}`} data-tip="Close" onClick={() => setReport(null)}><Icon name="close" /></button>
       </header>
-      <Show when={report() === 'parts'} fallback={<Interference />}><PartsList /></Show>
+      <Show when={!reading()?.opening} fallback={<div class="mass-body"><p class="report-note" data-testid="report-waits">Once the assembly is open, it’s here.</p></div>}>
+        <Show when={report() === 'parts'} fallback={<Interference />}><PartsList /></Show>
+      </Show>
     </section>
   );
 }

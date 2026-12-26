@@ -3,6 +3,7 @@ import { createStore, reconcile } from 'solid-js/store';
 import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regions';
 import { engine, EngineCrash, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
+import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
@@ -10,7 +11,11 @@ import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './u
 import { plainUnits, withoutUnits } from './units';
 import { eachExpression, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
-export interface Step { id: number; name: string; type: string; state: string; error?: string; notes?: string[] }
+export interface Step {
+  id: number; name: string; type: string; state: string; error?: string; notes?: string[];
+  /** It left the parts as they were, such as a cut into the air, and this says so. */
+  idle?: string;
+}
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
 export interface HoleInfo { feature: number; number: number; start: V3; direction: V3; callout: string; bore: string; thread?: { size: string; major: number; pitch: number; depth: number | string } }
 export interface SolidInfo {
@@ -52,6 +57,9 @@ const TITLE_KEY = 'schmishape.title';
 export const UNTITLED = 'Untitled document';
 
 let warnedFull = false;
+/** Goes up when anything the document is made of may have changed, whichever tab it's in. */
+export const [edition, setEdition] = createSignal(0);
+const OF_THE_DOCUMENT = /^schmishape\.(tabs|variables|(document|assembly)\.[^.]+)$/;
 export const storage = {
   get(key: string) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -66,6 +74,7 @@ export const storage = {
       if (!warnedFull) toast(mb > 2 ? `This Part Studio is ${mb.toFixed(0)} MB, too big for the browser to keep between visits. Save it to a file.` : 'This browser’s storage is full, so changes aren’t being kept. Save your Part Studios to files.', 'error');
       warnedFull = true;
     }
+    if (OF_THE_DOCUMENT.test(key)) setEdition((n) => n + 1);
   },
   remove(key: string) {
     try { localStorage.removeItem(key); } catch { /* Then there's nothing to remove. */ }
@@ -244,6 +253,32 @@ function plainRegionErrors(features: any[], summary: any) {
   }
 }
 
+const known = new Map<number, { from: string; idle: boolean }>();
+const IDLE_WORDS: Record<string, string> = { remove: 'It cuts nothing', add: 'It adds nothing', intersect: 'It takes nothing away' };
+/**
+ * Says on its step when a feature has changed nothing. The kernel notes which left no faces of their own, but such a one
+ * may still have cut a boss off flush, and it doesn't look at copies. So for those the parts before and after are compared.
+ */
+async function noteIdle(parsed: any, summary: any) {
+  const features: any[] = parsed.features ?? [], steps: any[] = summary?.features ?? [];
+  const noted = new Set((summary?.notes ?? []).map((n: string) => Number(/^f(\d+) .*left no faces/.exec(n)?.[1])));
+  let looked = false;
+  const parts = async (upto: number) => {
+    looked = true;
+    const r = readSummary((await engine.call('rebuild', { upto })).text);
+    return JSON.stringify([r?.solid, r?.bodies]);
+  };
+  for (const [i, f] of features.entries()) {
+    const step = steps.find((x) => x.id === f.id);
+    if (!i || !step || f.suppressed || !['rebuilt', 'reused'].includes(step.state) || !(noted.has(f.id) || copiesFeatures(f))) continue;
+    const from = JSON.stringify([parsed.parameters, features.slice(0, i + 1)]);
+    if (known.get(f.id)?.from !== from) known.set(f.id, { from, idle: (await parts(i - 1)) === (await parts(i)) });
+    if (known.get(f.id)!.idle) step.idle = `${IDLE_WORDS[f.mode] ?? 'It changes nothing'}: the parts are the same with and without it.`;
+  }
+  // What's listed next follows the last rebuild.
+  if (looked) await engine.call('rebuild', rollbackArgs());
+}
+
 /** Top, Front and Right, as the kernel places them. */
 let basePlanes: PlaneInfo[] | null = null;
 
@@ -260,6 +295,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   let summary = r && rollback === null ? readSummary(r.text) : null;
   if (!summary) summary = readSummary((await engine.call('rebuild', rollbackArgs())).text);
   plainRegionErrors(parsed.features ?? [], summary);
+  await noteIdle(parsed, summary);
   const env = await engine.env();
   const regions = await loadRegions(parsed.features ?? [], env);
   // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the
@@ -293,6 +329,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
     setSheetParts(sheets);
     // The engine hands back the mesh the page has when nothing in it changed, so the view isn't sent it again.
     if (m !== mesh()) setMesh(m);
+    setEdition((n) => n + 1);
   });
   if (m.error) toast(`The solid couldn't be meshed: ${m.error}`, 'error');
   clearTimeout(saveTimer);
@@ -396,6 +433,9 @@ export function tidyError(text: string) {
   const t = plainUnits(text).replace(/^invalid (input|profile): /i, '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
+
+/** A note of the kernel's, but for open curves, which it words like something gone wrong: a rib or a path is made of them. */
+export const tidyNote = (n: string) => n.replace(/: all or part of entities ([\d, ]+) enclose nothing and were left out$/, (_, ids: string) => `: ${ids.includes(',') ? 'entities' : 'entity'} ${ids} ${ids.includes(',') ? 'have' : 'has'} an open end, so no area. That's right for a rib, a thin wall or a path to sweep along, and an extrude of closed areas goes without`);
 
 /**
  * Runs a tool that changes the document, then brings the UI up to date. `called` sees the kernel's answer before that:
@@ -729,6 +769,18 @@ export function useSharedFor(name: string): Promise<void> {
     pushUndo(before);
   });
 }
+/** Keeps the promises the open Part Studio is checked for, in its app data, as one step to undo. */
+export function keepChecks(list: object[]): Promise<void> {
+  return serial(async () => {
+    const before = lastGood, d = JSON.parse(before);
+    const { checks: _, ...app } = d.app ?? {};
+    if (list.length) app.checks = list;
+    if (Object.keys(app).length) d.app = app;
+    else delete d.app;
+    await returnNow(upToDate(JSON.stringify(d, null, 2)), true);
+    pushUndo(before);
+  });
+}
 export const sharedUsers = (name: string) => usersOf(name, lastGood);
 
 const staysWords = (why: string) => `The shared variables stay as they are. ${why}`;
@@ -761,6 +813,16 @@ function plainArgs(tool: string, args: object): object {
   return out;
 }
 
+/** These parts as they are now: one that has been joined to another since goes by that one. */
+async function presentParts(names: string[]): Promise<string[]> {
+  const parts = mesh()?.parts ?? [];
+  if (names.every((n) => parts.some((p) => p.name === n))) return names;
+  const r = await engine.call('faces_list');
+  const faces: FaceInfo[] = r.ok ? JSON.parse(r.text) : [];
+  const now = names.flatMap((n) => (parts.some((p) => p.name === n) ? [n] : parts.filter((p) => p.faces.some((i) => faces[i]?.name.startsWith(`${n.split('.')[0]}:`))).map((p) => p.name)));
+  return now.length ? [...new Set(now)] : names;
+}
+
 async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
   {
     args = plainArgs(tool, args);
@@ -784,6 +846,10 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
       }
       let r: ToolResult;
       const takeOut = await bringShared(tool, args);
+      const given = args as { id?: number; feature?: any };
+      const scope = (tool === 'feature_add' || tool === 'feature_edit') && given.feature ? scopeToGive(given.feature, tool === 'feature_edit' ? doc.features.find((f) => f.id === given.id) : null, doc.features) : undefined;
+      if (scope) args = { ...args, feature: { ...given.feature, bodies: await presentParts(scope) } };
+      let followed = false;
       try {
         try {
           r = await engine.call(tool, args);
@@ -794,6 +860,13 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         }
         if (!r.ok) throw new ToolError(tidyError(r.text));
         await called?.(r);
+        if (tool === 'feature_edit' && doc.features.some(copiesFeatures)) {
+          const now = JSON.parse((await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text).features ?? [];
+          for (const c of copiesToFollow(doc.features, now)) {
+            const { bodies: _, ...copy } = opOf(now.find((f: any) => f.id === c.id));
+            followed = (await engine.call('feature_edit', { id: c.id, feature: { ...copy, bodies: c.bodies } })).ok || followed;
+          }
+        }
       } catch (e) {
         if (!(e instanceof EngineCrash)) await takeOut?.();
         throw e;
@@ -806,7 +879,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         setSelectedRegions(null);
       }
       const upgraded = tool === 'document_open' && [await upgradeHiddenCopies(), await upgradeAxes()].some(Boolean);
-      await syncFrom(upgraded ? null : r, t0, await dropShared(tool));
+      await syncFrom(upgraded || followed ? null : r, t0, await dropShared(tool));
       return r;
     } catch (e) {
       // Stopped while opening, which a large import makes slow: open it again with the feature it was on suppressed.

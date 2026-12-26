@@ -1,3 +1,4 @@
+import type { CheckData } from '../checks/model';
 import type { Frame, Limits, MateType, Offset, Pose } from './solver';
 
 /**
@@ -9,6 +10,8 @@ export interface ConnectorRef {
   kind: 'face' | 'edge' | 'between';
   /** A face's key or an edge's name, or for `between` the two faces' keys as `a|b`. */
   ref: string;
+  /** For an edge, the kernel's own selection of it, which tells it from others with its name. Older ones have none. */
+  select?: unknown;
   /** Which of that entity's inference points. */
   how: string;
   /** Where it was last, in the part's own coordinates. */
@@ -99,6 +102,8 @@ export interface PatternData {
   degrees: number;
   /** How many in all, the instances first. */
   count: number;
+  /** Which of `count`, `spacing` and `degrees` were typed as expressions of the shared variables. */
+  typed?: Record<string, string>;
   suppressed: boolean;
 }
 
@@ -134,6 +139,8 @@ export interface AssemblyData {
   replicates?: ReplicateData[];
   explodes?: ExplodeData[];
   positions?: PositionData[];
+  /** What has to hold, as src/checks/model.ts has it. */
+  checks?: CheckData[];
 }
 
 export const emptyAssembly = (): AssemblyData => ({ format: 'schmishape-assembly', version: 1, instances: [], mates: [], next: 1 });

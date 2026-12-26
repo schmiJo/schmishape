@@ -3,13 +3,21 @@
     "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "bends_list", "render"],
     "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move", "bend_edit"],
     "without": ["path", "explode", "omit_texts_over"],
-    "guide": "## In this app\n\n- **A sketch on a part's face:** `\"plane\": {\"on_plane\": \"f4:start\"}` takes the face's own outward normal, origin and x, so an extrude grows out of the part, and one with `\"opposite\": true` goes into it. `{\"on_face\": \"f4:start\"}` lies in the face's plane too, but its normal is on the side its own `\"z\"` points to, up by default, so into the part on an underside, and an upright face should be given `\"z\"`. planes_list has each sketch's `normal`, `x` and `y`.\n- **A hole's `size`** is a name such as `\"M4\"`, with no expression inside it: `\"M{d}\"` is refused. If the section Holes has `\"size\": {\"metric\": ...}`, that takes an expression, for a size that follows a variable. A hole's `diameter` can always be an expression, without a size or beside one, but a tapped hole needs a size.\n- **A feature that can't be built** is still added, marked as failed with the reason, and those after it aren't built. Put it right with feature_edit, or undo, rather than adding another.",
+    "fields": {
+      "render": {
+        "part_colors": "A color for each part named, {\"f20\": \"#c04020\"}, by its body's name. The others keep their tints. Not together with colors."
+      }
+    },
+    "curves": "## Curves by a formula\n\nA `constrained_sketch` can hold a curve by a formula, such as an involute, and follow variables: as a spline whose four control points have dimensions, which take expressions. The plain `sketch` type takes expressions as coordinates, but the person can't open one.\n\nFor P(t) from t0 to t1, with h = (t1 - t0) / 3, the control points are P(t0), P(t0) + h P'(t0), P(t1) - h P'(t1) and P(t1). Over 45 degrees of a turn it's off by about a thousandth of the radius, and over half that by 16 times less, so join several, with coincident ends, for more.\n\n- The spline's `points` are numbers near there: `{\"id\": 1, \"type\": \"spline\", \"points\": [[10.4, 0.1], [11, 0.4], [12, 1.5], [13.8, 3]]}`.\n- Each has two dimensions: `{\"id\": 1, \"type\": \"horizontal_distance\", \"a\": \"origin\", \"b\": \"1.p0\", \"value\": \"r * cos(20)\"}` and a `vertical_distance`, on to `1.p3`.\n- sin and cos take degrees, but P' is by t in radians: for an angle u in radians, write `cos(u * 180 / pi)`.\n- Other entities join its ends by `coincident`, with `1.start` and `1.end`.",
+    "unsaid": ["With path, "],
+    "guide": "## In this app\n\n- **A sketch on a part's face:** `\"plane\": {\"on_plane\": \"f4:start\"}` takes the face's own outward normal, origin and x: an extrude grows out of the part, or into it with `\"opposite\": true`. `{\"on_face\": \"f4:start\"}` lies there too, but its normal is on the side its own `\"z\"` points to: up by default, so into the part on an underside. Give an upright face its `\"z\"`. planes_list has each sketch's `normal`, `x` and `y`.\n- **A hole's `size`** that follows a variable is `{\"metric\": \"screw_d\"}`; `\"M{d}\"` is refused. A tapped hole needs a size, not only a `diameter`.\n- **A feature that can't be built** is still added, marked failed with the reason, and those after it aren't built. Mend it with feature_edit, or undo.",
     "notes": {
       "feature_add": "To draw on a part's face, use \"plane\": {\"on_plane\": \"f4:start\"}, which takes the face's own outward normal, origin and x. With on_face the normal is on the side its own \"z\" points to, up by default, so into the part on an underside. A hole's size is a name like \"M4\", with no expression inside it: see Holes in format_guide. A feature that can't be built is added all the same, as failed: put it right with feature_edit or undo.",
+      "flat_pattern": "export_file with a path that ends in .dxf saves it for cutting and bending.",
       "parameter_set": "However many it sets, it's one step to undo.",
       "document_show": "It's the open Part Studio only: tabs_list gives the other tabs, and document_save saves them all.",
       "sketch_solve": "The open Part Studio's variables are known by themselves. parameters adds to them, and wins where both have one, but others worked out from it keep their values.",
-      "render": "Parts have the colors part_look gave them, unless colors or part_colors says otherwise."
+      "render": "It draws the open Part Studio: for an assembly, or a section, use look. Parts have the colors part_look gave them, unless colors or part_colors says otherwise."
     }
   },
   "app": [
@@ -20,7 +28,7 @@
     },
     {
       "name": "format_guide",
-      "description": "How features, sketches and edge selections are written. Read it once, without a section, before adding features: that's what most parts need. It ends with the other sections there are, such as Holes, Planes and Sheet metal.",
+      "description": "How features, sketches and edge selections are written. Read it once, without a section, before adding features: that's what most parts need. It ends with the other sections there are, such as Holes, Planes and Sheet metal. The section Curves by a formula is about involutes, cams and the like.",
       "inputSchema": { "type": "object", "properties": { "section": { "type": "string", "description": "One section, by its name." } } }
     },
     {
@@ -69,8 +77,30 @@
     },
     {
       "name": "look",
-      "description": "A picture of the open tab as the app shows it, with part colors. For a Part Studio, render can also label faces and pick things out.",
-      "inputSchema": { "type": "object", "properties": { "view": { "type": "string", "enum": ["as-is", "iso", "front", "back", "left", "right", "top", "bottom"], "description": "as-is is what the person sees. The rest fit the model in, and leave the person's view alone." } } }
+      "description": "A picture of the open Part Studio, assembly or drawing as the app shows it, with part colors. It can cut the model open with a section, fit in only some of the parts, and draw in more detail with a size. What's selected is marked amber, as they see it. The person's own view, section and selection stay as they are. For a Part Studio, render can also label faces and pick things out.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": { "type": "string", "enum": ["as-is", "iso", "front", "back", "left", "right", "top", "bottom"], "description": "as-is is what the person sees. The rest fit the model in. iso, if left out, or square onto the cut with a section." },
+          "azimuth": { "type": "number", "description": "In place of view: degrees round Z from the front, as in render. 90 is from the right." },
+          "elevation": { "type": "number", "description": "With azimuth: degrees up from the XY plane." },
+          "size": { "type": "array", "items": { "type": "integer" }, "description": "[width, height] in pixels, up to [1600, 1200]. [1000, 750] if left out." },
+          "focus": { "type": "array", "items": { "type": "string" }, "description": "Fits these in instead of the whole model: parts such as f2, or in an assembly instances such as i4, by id or name. The others still show, and can be in front of them, so cut them away with a section." },
+          "section": {
+            "type": "object",
+            "properties": {
+              "plane": { "type": "string", "enum": ["top", "front", "right"], "description": "Cuts parallel to this plane, through the origin, and takes away what's above it, in front of it or right of it." },
+              "face": { "type": "string", "description": "In place of plane: cuts along this flat face, by its key, and takes away what's on its outer side. An offset below zero goes into the part." },
+              "instance": { "type": "string", "description": "In an assembly: the instance the face is on." },
+              "normal": { "type": "array", "items": { "type": "number" }, "description": "In place of plane: the side that's taken away, as [x, y, z]." },
+              "point": { "type": "array", "items": { "type": "number" }, "description": "A place the cut goes through, such as a hole's middle, as [x, y, z]." },
+              "offset": { "type": "number", "description": "Moves the cut this far toward the side that's taken away, in mm: up for top, toward -Y for front, toward +X for right." },
+              "flip": { "type": "boolean", "description": "Takes away the other side instead." }
+            },
+            "description": "Cuts the model open, as the app's section view does, like {\"plane\": \"front\"}. The cut is filled in with each part's color and outlined."
+          }
+        }
+      }
     },
     {
       "name": "shared_variables",
@@ -95,6 +125,16 @@
         },
         "required": ["values"]
       }
+    },
+    {
+      "name": "version_save",
+      "description": "Keeps the whole document as it is now as a version, by name, as Create version in the app's Versions panel does. The person can go back to it there. Good before a change that reaches far, and diff then says what the change did.",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "V1, V2 and so on, if left out." }, "description": { "type": "string" } } }
+    },
+    {
+      "name": "diff",
+      "description": "What's different between a version and now, or between two versions, as a list. Without from, it lists the versions there are. Each change is [then, now], with null for what isn't there. It has the tabs, the shared variables, and by tab: a Part Studio's variables, features, checks, part looks, and its parts' volumes and sizes; an assembly's instances, where they are, mates, relations, patterns, named positions, exploded views and checks; and what was edited in a drawing and what its dimensions measure. breaks is what can't be built or can't hold now and could before. Nothing changes.",
+      "inputSchema": { "type": "object", "properties": { "from": { "type": "string", "description": "The earlier version's name." }, "to": { "type": "string", "description": "The later version's name. The document as it is now, if left out." } } }
     },
     {
       "name": "batch",
@@ -321,7 +361,7 @@
           "instances": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The ids of the instances to copy." },
           "at": {
             "type": "object",
-            "description": "The face they're at, on the part the copies go on: the wall of the hole a screw is in.",
+            "description": "The kind of face they're at, on the part the copies go on, such as the wall of a hole. Any hole like the screw's own does, as the mate says which one the screw is in.",
             "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A face's key, from connectors_list." }, "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } },
             "required": ["instance", "face"]
           },
@@ -344,9 +384,9 @@
             "description": "Which way it goes, or what it goes round: x, y or z through the origin, or a connector, whose Z it takes, following its part. x for a linear one if left out, and z for a circular one.",
             "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A face's key, from connectors_list." }, "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } }
           },
-          "spacing": { "type": "number", "description": "For a linear one, mm from one copy to the next. Negative goes the other way." },
-          "degrees": { "type": "number", "description": "For a circular one, the angle from one copy to the next. Evenly all round, if left out." },
-          "count": { "type": "integer", "minimum": 2, "description": "How many in all, the instances themselves with them." },
+          "spacing": { "type": ["number", "string"], "description": "For a linear one, mm from one copy to the next, or an expression of the shared variables like \"width / 2\". Negative goes the other way." },
+          "degrees": { "type": ["number", "string"], "description": "For a circular one, the angle from one copy to the next, or an expression. Evenly all round, if left out, and with a count that's an expression it stays so." },
+          "count": { "type": ["integer", "string"], "minimum": 2, "description": "How many in all, the instances themselves with them, or an expression of the shared variables, like \"planets\"." },
           "suppressed": { "type": "boolean" }
         }
       }
@@ -386,7 +426,7 @@
     },
     {
       "name": "assembly_check",
-      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, how much they share at worst and where, and how close the others come, as measured on their display meshes, so give or take off_by_up_to. No part moves for it.",
+      "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, how much they share at worst and where, and how close the closest others come, give or take off_by_up_to, or touching_or_nearly where it can't be told from none. Pairs that turn in place, as a pin in its bearing, are listed apart from those. It may stop before all places are checked: go_on goes on from there. parts or pairs hold it to what you want to know, which is quicker. No part moves for it. total_grams leaves out what's listed in without_a_mass.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -394,9 +434,59 @@
           "along": { "type": "string", "enum": ["turn", "travel"], "description": "For a mate that both turns and slides, which of them." },
           "from": { "type": ["number", "string"], "description": "Where it starts, in degrees or mm, its least limit if left out. Without a joint, a named position." },
           "to": { "type": ["number", "string"], "description": "Where it ends, its most limit if left out. Without a joint, a named position." },
-          "steps": { "type": "integer", "minimum": 2, "maximum": 200, "description": "How many places on the way are checked, both ends with them. 25 if left out. Between two places nothing is known, so take more for small teeth or thin walls." }
+          "steps": { "type": "integer", "minimum": 2, "maximum": 200, "description": "How many places on the way are checked, both ends with them. 25 if left out. Between two places nothing is known, so take more for small teeth or thin walls." },
+          "parts": { "type": "array", "items": { "type": "string" }, "description": "Only pairs with one of these, over a travel: instances by id or name, or a part's name for all of it. A pattern's copies go with what they're of." },
+          "pairs": { "type": "array", "items": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 }, "description": "Only these pairs, over a travel, like [[\"Planet\", \"Ring\"]], named the same way." },
+          "go_on": { "type": "boolean", "description": "Goes on with the last check over a travel where it ended early, and adds to what it found. Give nothing else with it." }
         }
       }
+    },
+    {
+      "name": "checks_list",
+      "description": "The document's checks: what has been said has to hold, which the app looks at again after every change, in whichever tab. Each has its state: holds, broken, can't tell, which is never as good as holding and says why, or not checked since the last change. Gaps, collisions and travels are looked at only once it's been quiet for a moment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "now": { "type": "boolean", "description": "Look now at all that aren't checked yet, and wait for it, up to 45 seconds." },
+          "tab": { "type": "string", "description": "Only those that concern this tab, by its id or name." }
+        }
+      }
+    },
+    {
+      "name": "check_set",
+      "description": "Adds something that has to hold in the open tab, or changes one with check, and says whether it holds. Use it for what must stay true whatever changes later, such as the play between gears or a wall's thickness: every answer after a change says when one has broken. In a Part Studio the kinds are measure (between two faces or edges, or of one, as the Measure tool says it), size (the outer box), volume in mm³ and mass in grams. In an assembly they're gap (the smallest between some instances and others), collisions (no two parts in the same place, but for screws in their threads, which it counts in a note) and mass. Numbers can be expressions of the variables. A gap is measured on the parts' display meshes, so on round faces it's known only to a few hundredths of a millimetre, and one too close to its limit says can't tell.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check": { "type": "string", "description": "The one to change, like t2.c1. What isn't given stays." },
+          "name": { "type": "string", "description": "What the person reads, such as Play between the gears." },
+          "kind": { "type": "string", "enum": ["measure", "size", "volume", "mass", "gap", "collisions"] },
+          "least": { "type": ["number", "string", "null"] },
+          "most": { "type": ["number", "string", "null"] },
+          "most_size": { "type": "array", "description": "For size: the most along X, Y and Z, with null for any, such as [100, 60, null]." },
+          "of": { "type": "array", "items": { "type": "object" }, "description": "For measure: one or two of {\"face\": key in faces_list} or {\"edge\": select in edges_list}." },
+          "what": { "type": "string", "description": "For measure: which measurement, as the Measure tool calls it, such as Distance, Diameter or Angle. The diameter of something round and otherwise the first if left out." },
+          "body": { "type": ["string", "null"], "description": "For size, volume and mass in a Part Studio: one part, by its body in bodies_list. All of them if left out." },
+          "between": { "type": "array", "description": "For gap: two lists of instances, such as [[\"i1\"], [\"i2\", \"i3\"]]. A pattern's copies count with what they're copies of." },
+          "except": { "type": "array", "description": "For collisions: pairs of instances that may be in the same place, such as a pin pressed into its hole." },
+          "over": {
+            "type": ["object", "null"],
+            "description": "For gap and collisions: a travel to look at instead of where the parts are, as assembly_check takes it. null for where they are.",
+            "properties": {
+              "joint": { "type": "string" },
+              "along": { "type": "string", "enum": ["turn", "travel"] },
+              "from": { "type": ["number", "string"], "description": "Where it starts, or a named position without a joint. The joint's least limit if left out." },
+              "to": { "type": ["number", "string"] },
+              "steps": { "type": "integer", "minimum": 2, "maximum": 200, "description": "How many places on the way are looked at, 25 if left out. Between two of them nothing is known." }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "check_delete",
+      "description": "Takes a check away.",
+      "inputSchema": { "type": "object", "properties": { "check": { "type": "string", "description": "Like t2.c1." } }, "required": ["check"] }
     },
     {
       "name": "drawing_show",
@@ -405,7 +495,7 @@
     },
     {
       "name": "drawing_edit",
-      "description": "Changes the open drawing. Give only what changes, in the form drawing_show gives it, with views and dimensions as whole lists. A new view or dimension needs no id. A view is {\"type\": \"front\"}, or another side, iso, or {\"type\": \"section\", \"point\": [x, y, z], \"normal\": [x, y, z], \"letter\": \"A\"}, or {\"type\": \"detail\", \"of\": view id, \"center\": [x, y, z], \"radius\": 5, \"letter\": \"B\"}, twice its view's scale unless it has a \"scale\", or {\"type\": \"auxiliary\", \"of\": view id, \"normal\": [x, y, z], \"letter\": \"C\"}, seen against a slanted face's normal, which has to go across the view it's of. A view's \"scale\" is what the sheet's scale is multiplied by, not its own ratio: on a sheet at 1:2, 2 draws it at 1:1 and 0.5 at 1:4, and placed in the answer has what came out. Any view can have \"at\": [x, y], its middle in millimetres from the sheet's bottom left, and all but a detail \"breaks\": [{\"along\": \"horizontal\" or \"vertical\", \"from\": [x, y, z], \"to\": [x, y, z]}], stretches left out. placed says where each view went. A dimension is {\"view\": id, \"type\": \"distance\", \"a\": [x, y, z], \"b\": [x, y, z], \"along\": \"horizontal\", \"vertical\" or \"aligned\"}, or \"diameter\" or \"radius\" with \"near\": {\"face\": \"f3:side.1\"}, a round face by its key in faces_list, in any view, sections too, or [x, y, z], a point on a circle the view sees face on, or \"angle\" with \"vertex\", \"a\" and \"b\", or its two lines as \"a\", \"a2\" and \"b\", \"b2\", or \"chamfer\" with \"a\", \"b\" and maybe \"edge\", another point on the edge that runs into a, or \"ordinate\" with \"origin\", \"points\": [...] and \"along\". \"offset\" is millimetres on the sheet and \"text\" replaces the value, <> standing for it. Without a text, a diameter on a hole feature's tapped or clearance hole says how many there are and its thread, as 4× M5, and \"<>\" alone gives the plain diameter. In a drawing of a part, a point can also be a corner, {\"faces\": [...], \"near\": [x, y, z]}, or a sketch's point, {\"sketch\": 2, \"point\": \"1\"}, or a whole face, {\"face\": key}, or edge, {\"edge\": its select in edges_list}, which follow the part. A section's \"point\", a detail's \"center\" and a break's ends take the same, a round face standing for its axis and an edge for its middle, and a section's place through the middle of a hole is tied to that hole. In a distance, an ordinate dimension or an angle's two lines a flat one is measured square to and a round one from its middle. In an assembly's drawing these also say \"instance\": id. A new view of an assembly has its hidden lines off unless it has \"hidden\": true, which can take the kernel half a minute. A place, [x, y, z], on one of those is tied to it by itself, any other stays where it is and is marked, and one far from everything is refused. A dimension given back as it was stays tied to what it was: to measure afresh, give it without its id.",
+      "description": "Changes the open drawing. Give only what changes, in the form drawing_show gives it, with views and dimensions as whole lists. A new view or dimension needs no id. A view is {\"type\": \"front\"}, or another side, iso, or {\"type\": \"section\", \"point\": [x, y, z], \"normal\": [x, y, z], \"letter\": \"A\"}, or {\"type\": \"detail\", \"of\": view id, \"center\": [x, y, z], \"radius\": 5, \"letter\": \"B\"}, twice its view's scale unless it has a \"scale\", or {\"type\": \"auxiliary\", \"of\": view id, \"normal\": [x, y, z], \"letter\": \"C\"}, seen against a slanted face's normal, which has to go across the view it's of. A view's \"scale\" is what the sheet's scale is multiplied by, not its own ratio: on a sheet at 1:2, 2 draws it at 1:1 and 0.5 at 1:4, and placed in the answer has what came out. Any view can have \"at\": [x, y], its middle in millimetres from the sheet's bottom left, and all but a detail \"breaks\": [{\"along\": \"horizontal\" or \"vertical\", \"from\": [x, y, z], \"to\": [x, y, z]}], stretches left out. placed says where each view went. A dimension is {\"view\": id, \"type\": \"distance\", \"a\": [x, y, z], \"b\": [x, y, z], \"along\": \"horizontal\", \"vertical\" or \"aligned\"}, or \"diameter\" or \"radius\" with \"near\": {\"face\": \"f3:side.1\"}, a round face by its key in faces_list, in any view, sections too, or [x, y, z], a point on a circle the view sees face on, or \"angle\" with \"vertex\", \"a\" and \"b\", or its two lines as \"a\", \"a2\" and \"b\", \"b2\", or \"chamfer\" with \"a\", \"b\" and maybe \"edge\", another point on the edge that runs into a, or \"ordinate\" with \"origin\", \"points\": [...] and \"along\". \"offset\" is millimetres on the sheet and \"text\" replaces the value, <> standing for it. Without a text, a diameter on a hole feature's tapped or clearance hole says how many there are and its thread, as 4× M5, and \"<>\" alone gives the plain diameter. In a drawing of a part, a point can also be a corner, {\"faces\": [...], \"near\": [x, y, z]}, or a sketch's point, {\"sketch\": 2, \"point\": \"1\"}, or a whole face, {\"face\": key}, or edge, {\"edge\": its select in edges_list}, which follow the part. A section's \"point\", a detail's \"center\" and a break's ends take the same, a round face standing for its axis and an edge for its middle, and a section's place through the middle of a hole is tied to that hole. In a distance, an ordinate dimension or an angle's two lines a flat one is measured square to and a round one from its middle. In an assembly's drawing these also say \"instance\": id. A new view of an assembly has its hidden lines off unless it has \"hidden\": true, which can take the kernel half a minute. A place, [x, y, z], on one of those is tied to it by itself, any other stays where it is and is marked, and one far from everything is refused. A dimension given back as it was stays tied to what it was: to measure afresh, give it without its id. An assembly's drawing can also have a parts list and balloons, the item numbers in circles: {\"parts_list\": true, \"number_all\": true} is all it takes, and both follow the assembly. A section shows the parts inside, so add one first, and not_numbered in the answer has the parts no view shows.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -416,6 +506,9 @@
           "auto_dimensions": { "type": "boolean" },
           "views": { "type": "array", "items": { "type": "object" } },
           "dimensions": { "type": "array", "items": { "type": "object" } },
+          "parts_list": { "type": ["boolean", "object"], "description": "Only for an assembly: its parts list with item, count, name, material and mass, over the title block. {\"at\": [x, y]} puts its top left corner there, in millimetres from the sheet's bottom left. It's 180 wide." },
+          "balloons": { "type": "array", "items": { "type": "object" }, "description": "The whole list. {\"view\": id, \"instance\": \"i3\"} numbers that part in that view, and the balloon finds a place round the view by itself, unless it has \"at\": [x, y], from its view's middle in millimetres on the sheet." },
+          "number_all": { "type": ["boolean", "array"], "items": { "type": "integer" }, "description": "true gives each part of the list that has no balloon one, in the views that show it, or a list of views' ids to use only those." },
           "title": { "type": "object", "description": "title, number, part, material, author, date, company and revision. Part and material fill themselves in where they're empty." }
         }
       }
@@ -427,8 +520,8 @@
     },
     {
       "name": "export_file",
-      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, a Part Studio as a .coreshape file with its history, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
-      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." } }, "required": ["path"] }
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, a Part Studio as a .coreshape file with its history, a sheet metal part's flat pattern as DXF, with OUTLINE, HOLES, BEND_UP, BEND_DOWN and BEND_NOTES as its layers, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." }, "body": { "type": "string", "description": "Only for a flat pattern: which part, like f2, where the Part Studio has several sheet metal parts." } }, "required": ["path"] }
     }
   ]
 }
