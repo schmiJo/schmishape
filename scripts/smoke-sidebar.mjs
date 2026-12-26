@@ -16,20 +16,20 @@ const click = async (name) => { await grab(name); await page.mouse.up(); await s
 const menu = async (name, item) => { const b = await at(name, ' > h2'); await page.mouse.click(b.x + 40, b.y + 12, { button: 'right' }); await page.waitForSelector('[data-testid=context-menu]'); await page.click(`.menu [data-command="section.${item}"]`); await settle(150); };
 
 console.log('within the sidebar');
-const START = 'Features,Parts,Variables,Checks';
+const START = 'Features,Parts,Variables,Shared variables,Checks';
 check('they start as they always were', (await list()) === START, await list());
 let f = await at('Features');
 await drag('Variables', 60, f.y + 10, false);
 check('a line shows where it goes', await page.$eval('.panel[aria-label=Features]', (e) => e.classList.contains('drop-above')));
 await shot('dragging');
 await page.mouse.up(); await settle(150);
-check('a heading dragged up puts its section there', (await list()) === 'Variables,Features,Parts,Checks', await list());
+check('a heading dragged up puts its section there', (await list()) === 'Variables,Features,Parts,Shared variables,Checks', await list());
 check('and nothing was folded by it', !(await at('Variables')).folded);
 const clear = await page.evaluate(() => { const a = document.querySelector('.panel[aria-label=Variables] .panel-tools').getBoundingClientRect(), b = document.querySelector('.panel-toggle').getBoundingClientRect(); return a.right <= b.left; });
 check('its buttons keep clear of the one that hides the panel', clear);
 await drag('Features', 60, 60, false);
 await page.keyboard.press('Escape'); await page.mouse.up(); await settle(100);
-check('Escape leaves it where it was', (await list()) === 'Variables,Features,Parts,Checks', await list());
+check('Escape leaves it where it was', (await list()) === 'Variables,Features,Parts,Shared variables,Checks', await list());
 await click('Parts');
 check('a click folds a section to its heading', (await at('Parts')).folded && (await at('Parts')).h < 40, JSON.stringify(await at('Parts')));
 await shot('folded');
@@ -70,9 +70,9 @@ check('in a smaller window what floats is still within reach', q.x >= 0 && q.x +
 await page.setViewport({ width: 1280, height: 800 }); await settle(200);
 f = await at('Features');
 await drag('Parts', 60, f.y + 6);
-check('dragged back it’s in the sidebar, where the line was', !(await at('Parts')).floating && (await list()) === 'Variables,Parts,Features,Checks', await list());
+check('dragged back it’s in the sidebar, where the line was', !(await at('Parts')).floating && (await list()) === 'Variables,Parts,Features,Shared variables,Checks', await list());
 await menu('Parts', 'up');
-check('the menu moves it too', (await list()) === 'Parts,Variables,Features,Checks', await list());
+check('the menu moves it too', (await list()) === 'Parts,Variables,Features,Shared variables,Checks', await list());
 await menu('Parts', 'float');
 check('and has it float', (await at('Parts')).floating && (await at('Parts')).x > (await side()).right);
 await page.evaluate(() => window.schmishape.runTool('tab_new', { kind: 'assembly', name: 'A' })); await settle(500);
@@ -82,7 +82,7 @@ check('which changes the same way', (await list()).startsWith('Mates,Instances')
 await page.keyboard.press('Escape');
 await shot('assembly');
 await page.evaluate(() => { document.querySelector('.tab, [data-tab]')?.click(); }); await settle(600);
-check('and the Part Studio’s is as it was', (await at('Parts'))?.floating && (await list()) === 'Variables,Features,Checks', await list());
+check('and the Part Studio’s is as it was', (await at('Parts'))?.floating && (await list()) === 'Variables,Features,Shared variables,Checks', await list());
 await menu('Variables', 'reset');
 check('Reset the sidebar puts it all back', (await list()) === START && (await side()).w === wide.w, `${await list()} ${(await side()).w}`);
 await t.done();

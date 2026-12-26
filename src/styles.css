@@ -155,6 +155,7 @@ kbd { font: inherit; font-size: 11px; color: var(--text-2); }
 .sidebar > .panel.moving { opacity: .6; }
 .sidebar > .panel.drop-above::before, .sidebar > .panel.drop-below::after { content: ''; position: absolute; left: 6px; right: 6px; height: 2px; background: var(--icon-accent); border-radius: 1px; pointer-events: none; }
 .sidebar > .panel.drop-above::before { top: -1px; }
+.sidebar > .panel.first.drop-above::before { top: 1px; }
 .sidebar > .panel.drop-below::after { bottom: 0; }
 .sidebar { min-height: 30px; }
 .sidebar.drop-here { box-shadow: inset 0 0 0 2px var(--icon-accent); }

@@ -740,7 +740,6 @@ export function Variables() {
       </Show>
       <VariableTree scope="own" locked={midway} row={(name) => <VariableRow name={name} value={doc.parameters.find((p) => p.name === name)?.value ?? ''} />} />
       <Show when={adding()}><NewVariable what="variable" add={(name, value) => addVariable('own', name, value)} close={() => setAdding(false)} /></Show>
-      <SharedList />
       <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
     </section>
   );
@@ -757,7 +756,7 @@ function SharedList(props: { folds?: boolean }) {
   const [adding, setAdding] = createSignal(false);
   return (
     <>
-      <h2 class="subhead">
+      <h2 classList={{ subhead: !!props.folds }}>
         Shared ({shared().length})
         <span class="panel-tools">
           <Show when={props.folds}><button class="mini" aria-label={open() ? 'Hide shared variables' : 'Show shared variables'} data-tip={open() ? 'Hide' : 'Show'} data-testid="shared-toggle" onClick={() => setSharedOpen(!open())}><Icon name="caret" size={13} /></button></Show>
@@ -772,5 +771,5 @@ function SharedList(props: { folds?: boolean }) {
   );
 }
 
-/** The shared variables beside an assembly or a drawing, which have none of their own. */
-export const SharedVariables = () => <section class="panel variables" aria-label="Shared variables"><SharedList folds /></section>;
+/** The shared variables. Beside an assembly or a drawing, which have none of their own, they're folded away at first. */
+export const SharedVariables = (props: { folds?: boolean }) => <section class="panel variables" aria-label="Shared variables"><SharedList folds={props.folds} /></section>;

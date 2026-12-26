@@ -93,10 +93,11 @@ export function App() {
           <div class="left-panel" classList={{ away: !panelOpen() }}>
             <Show when={tabManagerOpen()}><TabManager /></Show>
             <Sections kind={() => (inDrawing() ? 'drawing' : notStudio() ? 'assembly' : 'studio')}>
-              <Show when={!notStudio()} fallback={<>{inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}<SharedVariables /></>}>
+              <Show when={!notStudio()} fallback={<>{inDrawing() ? <DrawingPanels /> : <AssemblyPanels />}<SharedVariables folds /></>}>
                 <Features />
                 <Parts />
                 <Variables />
+                <SharedVariables />
               </Show>
               <Checks />
             </Sections>
