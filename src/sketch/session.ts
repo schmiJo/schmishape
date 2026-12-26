@@ -84,7 +84,7 @@ export const CONSTRAINT_NEEDS: Record<string, string> = {
   perpendicular: 'Perpendicular takes two lines',
   equal: 'Equal takes two lines, or two circles or arcs',
   tangent: 'Tangent takes a line and a curve, or two curves',
-  concentric: 'Concentric takes two circles or arcs',
+  concentric: 'Concentric takes two circles or arcs, or one and a point',
   midpoint: 'Midpoint takes a point and a line',
   symmetric: 'Symmetric takes two points, then the line they mirror about',
   fix: 'Fix takes a point, a line, a circle or an arc',
@@ -440,7 +440,9 @@ export class SketchSession {
     for (const c of d.constraints) {
       for (const k of Object.keys(c) as (keyof Con)[]) {
         const v = c[k];
-        if (typeof v === 'string' && isPartRef(v)) (c as any)[k] = this.linkTo(v, d) ?? v;
+        // An edge itself, or the center of a round one.
+        const [ref, spot] = typeof v === 'string' ? v.split('.') : [''];
+        if (isPartRef(ref)) { const id = this.linkTo(ref, d); if (id) (c as any)[k] = spot ? `${id}.${spot}` : id; }
       }
     }
   }
@@ -2022,7 +2024,14 @@ export class SketchSession {
   }
 
   /** One step back: the drawing in progress, then the tool, then the selection. False when there's nothing left to step back from. */
+  /** Stops what's going on, and leaves nothing selected either way. False when there was nothing to stop or clear. */
   escape(): boolean {
+    const had = this.selection[0]().length > 0, did = this.stopOne();
+    if (had) this.selection[1]([]);
+    return did || had;
+  }
+
+  private stopOne(): boolean {
     this.sizing[1](null);
     if (this.clash[0]()) {
       this.clash[1](null);
@@ -2235,8 +2244,13 @@ export class SketchSession {
         if (count === 2 && realLines.length === 1 && curves.length === 1) return [{ type, a: realLines[0], b: curves[0] }];
         if (count === 2 && curves.length === 2) return [{ type, a: curves[0], b: curves[1] }];
         return null;
-      case 'concentric':
-        return count === 2 && curves.length === 2 ? [{ type, a: curves[0], b: curves[1] }] : null;
+      case 'concentric': {
+        // A part's round edge counts as well, and a point goes to the center, as in Onshape.
+        const round = edges.filter((k) => curves.includes(k) || (isPartEdge(k) && this.part?.edges[partIndex(k)]?.curve === 'circle'));
+        if (count !== 2 || !round.length) return null;
+        if (round.length === 2) return [{ type, a: round[0], b: round[1] }];
+        return points.length === 1 && points[0] !== `${round[0]}.center` ? [{ type: 'coincident', a: points[0], b: `${round[0]}.center` }] : null;
+      }
       case 'midpoint':
         return count === 2 && points.length === 1 && realLines.length === 1 ? [{ type, point: points[0], line: realLines[0] }] : null;
       case 'symmetric':
@@ -2280,7 +2294,8 @@ export class SketchSession {
     const made = list.map((c) => ({ ...c, id: this.nextConstraint++ }) as Con);
     // Two points that are level already, as centers snapped to the origin are, only have to be above each other too: the
     // solver takes that for half said already, and would refuse all of it.
-    const [one] = list, ends = list.length !== 1 ? null : type === 'concentric' ? [`${one.a}.center`, `${one.b}.center`] : type === 'coincident' && this.picks().points.length === 2 ? [String(one.a), String(one.b)] : null;
+    const isPoint = (r: unknown) => !!this.pointAt(String(r));
+    const [one] = list, ends = list.length !== 1 ? null : one.type === 'concentric' ? [`${one.a}.center`, `${one.b}.center`] : one.type === 'coincident' && isPoint(one.a) && isPoint(one.b) ? [String(one.a), String(one.b)] : null;
     const at = ends?.map((r) => this.pointAt(r));
     if (at?.[0] && at[1] && dist2(at[0], at[1]) > 1e-9) {
       void (async () => {

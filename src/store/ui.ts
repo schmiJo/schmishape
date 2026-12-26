@@ -31,7 +31,10 @@ export const [documentsOpen, setDocumentsOpen] = createSignal<'documents' | 'tab
 /** `points` are corners of parts, and points of the sketches on show, in the order they were clicked. */
 export interface Selection { faces: number[]; edges: number[]; points?: PointSpot[] }
 export const [selection, setSelection] = createSignal<Selection>({ faces: [], edges: [] });
-export const [selectedFeature, setSelectedFeature] = createSignal<number | null>(null);
+/** The features selected in the list, the one clicked last at the end, which is the one a tool or the view goes by. */
+export const [selectedFeatures, setSelectedFeatures] = createSignal<number[]>([], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+export const selectedFeature = (): number | null => selectedFeatures().at(-1) ?? null;
+export const setSelectedFeature = (id: number | null) => setSelectedFeatures(id === null ? [] : [id]);
 /** The feature under the pointer in the list, whose faces light up in the view. */
 export const [hoveredFeature, setHoveredFeature] = createSignal<number | null>(null);
 /** What uses a variable, lit while that's being looked at: features and sketches, a sketch's dimensions, and an assembly's instances. */
@@ -42,7 +45,10 @@ export const [selectedRegions, setSelectedRegions] = createSignal<{ sketch: numb
 export const [hoverPlane, setHoverPlane] = createSignal<number | null>(null);
 /** The selected row of default geometry: the origin, or a plane by its id. */
 export const [selectedGeometry, setSelectedGeometry] = createSignal<'origin' | number | null>(null);
-export const [selectedPart, setSelectedPart] = createSignal<number | null>(null);
+/** The parts selected in the list, and the one if it's a single one. */
+export const [selectedParts, setSelectedParts] = createSignal<number[]>([], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+export const selectedPart = (): number | null => (selectedParts().length === 1 ? selectedParts()[0] : null);
+export const setSelectedPart = (i: number | null) => setSelectedParts(i === null ? [] : [i]);
 export const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [sketchesHidden, setSketchesHidden] = createSignal(false);

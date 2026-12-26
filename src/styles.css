@@ -369,7 +369,6 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .pick-box.idle { background: light-dark(#f6f7f8, #272c30); border-color: var(--alloy-3); cursor: pointer; }
 .pick-box.idle .pick-prompt { color: var(--text-2); }
 .pick-box.idle .pick-row:hover { background: var(--alloy-2); }
-.axis-box .select { margin: 2px 6px 6px; width: calc(100% - 12px); background: transparent; }
 .steps { display: flex; flex: none; flex-direction: column; gap: 2px; }
 .step-row { display: flex; align-items: flex-end; gap: 6px; min-height: 34px; padding: 2px 2px 3px; border-radius: 2px; }
 .step-row:hover { background: var(--alloy-2); }

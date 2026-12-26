@@ -30,7 +30,7 @@ import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, na
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
-import { lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
@@ -495,7 +495,7 @@ export function Viewport() {
   let dimInput: HTMLInputElement | undefined;
   const [hoverHit, setHoverHit] = createSignal<PickHit | null>(null);
   /** The line of a revolve's sketch under the pointer, while the axis box takes clicks. */
-  const [hoverLine, setHoverLine] = createSignal<number | null>(null);
+  const [hoverLine, setHoverLine] = createSignal<string | null>(null);
   const [cursor, setCursor] = createSignal('');
   const [box, setBox] = createSignal<{ x: number; y: number; w: number; h: number } | null>(null);
   const [context, setContext] = createSignal<{ x: number; y: number; items: (MenuItem | null)[] } | null>(null);
@@ -513,7 +513,7 @@ export function Viewport() {
   /** The faces the feature selected in the list made, by the mesh's numbers. */
   const [featureFaces, setFeatureFaces] = createSignal<number[]>([]);
   createEffect(() => {
-    const id = hoveredFeature(), ids = id !== null ? [id] : lit()?.features ?? [selectedFeature()];
+    const id = hoveredFeature(), ids = id !== null ? [id] : lit()?.features ?? selectedFeatures();
     mesh();
     const made = doc.features.filter((x) => ids.includes(x.id) && !['constrained_sketch', 'sketch', 'plane'].includes(x.type)).map((x) => `f${x.id}:`);
     if (!made.length) {
@@ -741,7 +741,7 @@ export function Viewport() {
           if (!f || f.suppressed || (off.has(info.id) && !picking && over !== id && !used.includes(info.id) && info.id !== making)) continue;
           // Its own display size if it has one, and otherwise a size that goes with the model's.
           const own = Number(f.app?.size);
-          quads.push({ id, name: f.name, plane: { ...frame, origin: planeCenter(f, frame, center) }, half: own > 0 ? own / 2 : size * 0.6, pickable: quadPickable(id) || !activeDef(), lit: over === id || used.includes(info.id) || selectedFeature() === info.id || picked.has(id) || info.id === making });
+          quads.push({ id, name: f.name, plane: { ...frame, origin: planeCenter(f, frame, center) }, half: own > 0 ? own / 2 : size * 0.6, pickable: quadPickable(id) || !activeDef(), lit: over === id || used.includes(info.id) || selectedFeatures().includes(info.id) || picked.has(id) || info.id === making });
         }
       }
       renderer.setPlanes(quads.map((q) => ({ id: q.id, origin: q.plane.origin, u: q.plane.x, v: q.plane.y, half: q.half, lit: q.lit, pickable: q.pickable })));
@@ -1000,22 +1000,25 @@ export function Viewport() {
       if (f) {
         sketchRegions();
         const plane = sketchPlane(f);
-        const axis = axisLine(sketchId, values.axis, values.customAxis);
-        if (axis) {
-          const m = mesh();
-          const reach = m && m.indices.length ? Math.hypot(m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]) : 100;
+        const m = mesh();
+        const reach = m && m.indices.length ? Math.hypot(m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]) : 100;
+        const draw = (axis: ReturnType<typeof axisLine>, state: number) => {
+          if (!axis) return;
           const len = Math.hypot(axis.direction[0], axis.direction[1]) || 1;
-          const d: V2 = [axis.direction[0] / len, axis.direction[1] / len];
-          const at = (t: number): V2 => [axis.point[0] + d[0] * t, axis.point[1] + d[1] * t];
+          const at = (t: number): V2 => [axis.point[0] + (axis.direction[0] / len) * t, axis.point[1] + (axis.direction[1] / len) * t];
+          states.set(ids.length, state);
+          ids.push(ids.length);
           seg.push(...toWorld(plane, at(-reach)), ...toWorld(plane, at(reach)));
-          ids.push(0);
-        }
-        const hover = hoverLine();
-        const line = hover !== null && pickKind() === 'axis' ? sketchLines(sketchId).find((l) => l.id === hover) : null;
-        if (line && values.axis !== `line:${line.id}`) {
+        };
+        const hover = pickKind() === 'axis' ? hoverLine() : null;
+        // The sketch's own axes can be clicked too, so they show while the box takes clicks.
+        if (pickKind() === 'axis') for (const own of ['x_axis', 'y_axis']) if (values.axis !== own) draw(axisLine(sketchId, own), hover === own ? 1 : 0);
+        draw(axisLine(sketchId, values.axis, values.customAxis), 2);
+        const line = hover ? sketchLines(sketchId).find((l) => `line:${l.id}` === hover) : null;
+        if (line && values.axis !== hover) {
+          states.set(ids.length, 1);
+          ids.push(ids.length);
           seg.push(...toWorld(plane, line.start), ...toWorld(plane, line.end));
-          ids.push(1);
-          states.set(1, 1);
         }
       }
       renderer.setAxisLines(new Float32Array(seg), new Uint32Array(ids), states);
@@ -1085,6 +1088,26 @@ export function Viewport() {
   const rel = (e: PointerEvent | MouseEvent) => {
     const b = host.getBoundingClientRect();
     return [e.clientX - b.left, e.clientY - b.top] as [number, number];
+  };
+
+  /**
+   * What a revolve would turn around under the pointer: a line of its sketch, else any other line or edge, else one of the
+   * sketch's own axes, which run through everything, and last the middle of a round face.
+   */
+  const axisSpotAt = (x: number, y: number): { choice: string } | NonNullable<ReturnType<typeof lineSpotAt>> | null => {
+    const line = lineAt(x, y);
+    if (line !== null) return { choice: `line:${line}` };
+    const other = lineSpotAt(x, y);
+    if (other && other.hit?.kind !== 'face') return other;
+    const f = typeof values.sketch === 'number' ? doc.features.find((g) => g.id === values.sketch) : null;
+    if (f) {
+      const plane = sketchPlane(f), [ox, oy] = renderer.camera.project(toWorld(plane, [0, 0]));
+      for (const [choice, d] of [['y_axis', [0, 1]], ['x_axis', [1, 0]]] as [string, V2][]) {
+        const [px, py] = renderer.camera.project(toWorld(plane, d)), len = Math.hypot(px - ox, py - oy);
+        if (len > 1e-6 && Math.abs((x - ox) * (py - oy) - (y - oy) * (px - ox)) / len < 7) return { choice };
+      }
+    }
+    return other;
   };
 
   /** The line of the revolve's sketch nearest a point on screen, within a few pixels. */
@@ -1301,10 +1324,11 @@ export function Viewport() {
     const [x, y] = hoverQueued;
     hoverQueued = null;
     if (pickKind() === 'axis') {
-      const line = lineAt(x, y);
+      const spot = axisSpotAt(x, y);
+      const line = spot && 'choice' in spot ? spot.choice : null;
       setHoverLine(line);
       // Any other line will do too, if it's in the sketch's plane: an edge, another sketch's line or something round's axis.
-      const other = line === null ? lineSpotAt(x, y) : null;
+      const other = spot && 'ref' in spot ? spot : null;
       setHoverRef(other?.line ? { line: other.line } : null);
       setHoverHit(other?.hit ?? null);
       setHoverText(line !== null || other ? 'Line: click to turn around it' : '');
@@ -1405,12 +1429,8 @@ export function Viewport() {
       return;
     }
     if (pickKind() === 'axis') {
-      const line = lineAt(x, y);
-      if (line !== null) pickAxisLine(line);
-      else {
-        const other = lineSpotAt(x, y);
-        if (other) pickAxisRef(other.ref);
-      }
+      const spot = axisSpotAt(x, y);
+      if (spot) 'choice' in spot ? pickAxisLine(spot.choice) : pickAxisRef(spot.ref);
       return;
     }
     if (pickKind() === 'regions') {

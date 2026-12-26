@@ -718,6 +718,7 @@ export class Renderer {
   }
 
   /** Lines to stand out over everything: a revolve's axis, and in a fainter way the line under the pointer. */
+  /** Lines on top of everything, by state: 0 is there to click, 1 under the pointer and 2 taken. */
   setAxisLines(segments: Float32Array, ids: Uint32Array, states: Map<number, number>) {
     this.freeLines(this.axisLines);
     this.axisLines = segments.length ? this.makeLines(segments, ids) : null;
@@ -1302,7 +1303,7 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
     if (this.axisLines) {
       gl.disable(gl.DEPTH_TEST);
-      this.drawLines(this.line, this.axisLines, vp, [2.25, 2.25, 2.25], [MARK_RGBA, [0.91, 0.55, 0.03, 0.55], MARK_RGBA], 1e-3);
+      this.drawLines(this.line, this.axisLines, vp, [2.25, 2.25, 2.25], [[0.55, 0.6, 0.66, 0.75], [0.91, 0.55, 0.03, 0.55], MARK_RGBA], 1e-3);
       gl.enable(gl.DEPTH_TEST);
     }
   }

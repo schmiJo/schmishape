@@ -6,7 +6,7 @@ import { edgeList, faceList, mesh } from '../store/doc';
 import { distanceBetween } from '../assembly/report';
 import { asm, selectedInstances } from '../assembly/store';
 import { activeTab, notStudio } from '../store/tabs';
-import { mode, selectedPart, selection } from '../store/ui';
+import { mode, selectedParts, selection } from '../store/ui';
 
 /** The line a measured distance runs along, for the view to draw. */
 export const [measureLine, setMeasureLine] = createSignal<[V3, V3] | null>(null);
@@ -35,7 +35,7 @@ export function MeasureBox() {
     }
     const sel = selection();
     mesh();
-    if (activeDef() || mode() !== 'part' || notStudio() || selectedPart() !== null || (!sel.faces.length && !sel.edges.length && !sel.points?.length)) {
+    if (activeDef() || mode() !== 'part' || notStudio() || selectedParts().length > 0 || (!sel.faces.length && !sel.edges.length && !sel.points?.length)) {
       setRows([]);
       setMeasureLine(null);
       return;

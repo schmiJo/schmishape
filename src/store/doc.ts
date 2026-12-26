@@ -548,6 +548,9 @@ export function tidyError(text: string) {
 const place = (x: string, y: string) => `(${Number(Number(x).toFixed(3))}, ${Number(Number(y).toFixed(3))})`;
 /** What the kernel says in its own names, as a person would put it: no feature or entity numbers, no JSON, no radians. */
 const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
+  [/entity \d+ is projected from .*, and that picks 0 edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to isn’t there any more. Delete the dashed curve that followed it, and tie to another'],
+  [/entity \d+ is projected from .*, and that picks \d+ edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to is in several pieces now, so it can’t tell which to follow. Delete the dashed curve that followed it, and tie to the piece you mean'],
+  [/thickening these faces: some of them meet at a sharp edge or corner, and together: .*?(?:the walls standing on|a face would|with a thickness)[^.]*/i, 'these faces can’t be thickened together, because of how they meet. Try a Thicken for each of them'],
   [/(?:(?:outer|inner|hole \d+) wire: )?segment \d+(?: of an open curve)? is too short \([^)]*\)/i, 'two of the sketch’s curves meet so closely that the piece between them is too short to build. Move one of them a little, or trim it where they meet'],
   [/needs a closed region, and the sketch f\d+ has none: the sketch isn't closed: entity \d+ has a free end at \(([-\d.]+), ([-\d.]+)\)/, (_, x, y) => `needs a closed outline, and this sketch has an open end at ${place(x, y)}`],
   [/the sketch isn't closed: entity \d+ has a free end at \(([-\d.]+), ([-\d.]+)\)/, (_, x, y) => `the sketch has an open end at ${place(x, y)}, so it encloses nothing`],
@@ -1511,8 +1514,7 @@ export async function setPartsMass(bodies: string[], to: { material?: string; ma
   await commit('app_set', Object.keys(app).length ? { app } : {});
 }
 
-export async function deleteFeature(id: number) {
-  const before = lastGood;
+async function deleteOne(id: number) {
   const f = doc.features.find((x) => x.id === id);
   // The kernel would refuse a sketch in use too, but it says so by id.
   const takesFrom = (x: any) => x.sketch === id || (Array.isArray(x.sections) && x.sections.some((s: any) => s === id || s?.sketch === id)) || (Array.isArray(x.regions) && x.regions.some((r: any) => r?.sketch === id));
@@ -1526,8 +1528,21 @@ export async function deleteFeature(id: number) {
     const named = (e as Error).message.replace(/\b[fF](\d+)\b/g, (all, n) => doc.features.find((x) => x.id === Number(n))?.name ?? all);
     throw new ToolError(named.replace(/ while (.+) refer to it/, (_, who) => ` while ${who} ${who.includes(',') ? 'use' : 'uses'} it`) + (/\.$/.test(named) ? '' : '.'));
   }
-  pushUndo(before);
 }
+
+/** Does something to each of several features as one change to undo. If one is refused, those before it stay done. */
+async function toEach(ids: number[], one: (id: number) => Promise<unknown>) {
+  const before = lastGood;
+  try {
+    for (const id of ids) await one(id);
+  } finally {
+    if (lastGood !== before) pushUndo(before);
+  }
+}
+
+/** Deletes features, the last first, as each may be used by those after it. */
+export const deleteFeatures = (ids: number[]) => toEach(doc.features.filter((f) => ids.includes(f.id)).map((f) => f.id as number).reverse(), deleteOne);
+export const deleteFeature = (id: number) => deleteFeatures([id]);
 
 /** Deletes parts with a Delete part feature, as pressing Delete with parts selected does in Onshape. Undo takes it back. */
 export async function deleteParts(bodies: string[]) {
@@ -1559,9 +1574,9 @@ export async function moveFeature(id: number, position: number) {
   pushUndo(before);
 }
 
-/** Turns a feature off or on. */
-export async function setSuppressed(id: number, suppressed: boolean) {
-  const before = lastGood;
-  await mutate('feature_suppress', { id, suppressed });
-  pushUndo(before);
+/** Turns features off or on. */
+export function setSuppressed(ids: number[], suppressed: boolean) {
+  const those = doc.features.filter((f) => ids.includes(f.id) && !!f.suppressed !== suppressed).map((f) => f.id as number);
+  // Off from the last and on from the first, so none is built without what it uses.
+  return toEach(suppressed ? those.reverse() : those, (id) => mutate('feature_suppress', { id, suppressed }));
 }

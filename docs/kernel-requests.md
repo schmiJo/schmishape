@@ -69,3 +69,11 @@ What still builds everything, and what a later change could take on:
    nearer one and hangs in the air beside it, without an error. It should follow every face it meets. Where part of the
    profile lies on the part it goes into, a new body also runs through that part.
 2. **A fillet's smooth chain stops at a kink of a third of a degree,** as where a hand-drawn line all but touches a circle.
+
+- **A projection of an edge that's in pieces.** Where an outline leaves a circle a little beside a quadrant, the end and the round
+  side meet in a long arc and a 0.19 mm one, both named `{"between": ["f4:end", "f4:side.1"]}`. A `projected` entity from that is refused
+  ("picks 2 edges, where a projection takes one"), and `ends` and `nth` don't help, as both are one chain. Wished for: pieces of
+  one curve that meet end to end project as one arc (a whole circle when they close). Until then the app adds
+  `{"near": midpoint, "tolerance": 0.45 of the way to the other piece}`.
+- **Parts of a sketch everywhere.** Extrude, revolve and loft take single regions; sweep, helix and fill only whole sketches. Asked for:
+  `regions` on those as revolve writes them, and `"path": {"sketch": 5, "curves": [3, 7]}` for a sweep along some of a sketch's curves.

@@ -1,4 +1,5 @@
 import type { MeshData } from '../engine/client';
+import { oneEdge } from '../features/refs';
 import type { EdgeInfo, VertexRef } from '../store/doc';
 import type { V3 } from '../viewport/math';
 
@@ -32,7 +33,7 @@ export function partGeometry(edges: EdgeInfo[], mesh: MeshData | null): PartGeom
     list.push(b);
     pts.set(id, list);
   }
-  const out: PartEdge[] = edges.map((e, i) => ({ select: e.select, curve: e.curve, length: e.length, pts: pts.get(i) ?? [], start: e.start, end: e.end, closed: same(e.start, e.end) }));
+  const out: PartEdge[] = edges.map((e, i) => ({ select: oneEdge(edges, i), curve: e.curve, length: e.length, pts: pts.get(i) ?? [], start: e.start, end: e.end, closed: same(e.start, e.end) }));
   // A corner is where edges end. A whole circle's seam isn't one, so a closed edge alone doesn't make one.
   const corners: PartCorner[] = [];
   const cornerAt = new Map<string, number>();

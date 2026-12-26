@@ -3,11 +3,11 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, opens, pushUndo, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
-import { mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
+import { clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
 import { failureWords, pointsForHoles, defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
-import { canonical } from './refs';
+import { oneEdge, canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
 import { midUnit, unitProblem, type UnitKind } from '../store/units';
 
@@ -709,10 +709,10 @@ export function pickPart(name: string) {
   setValue(key, list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
 }
 
-/** A revolve's axis, from a line of its sketch clicked in the view. */
-export function pickAxisLine(lineId: number) {
+/** A revolve's axis, from a line of its sketch clicked in the view, or one of the sketch's own axes. Once more takes it off. */
+export function pickAxisLine(choice: string) {
   const key = pickKey();
-  if (key) setValue(key, `line:${lineId}`);
+  if (key) setValue(key, values[key] === choice ? '' : choice);
 }
 
 /** A revolve's axis, from any other line: a part's edge, another sketch's line, or the axis of something round. */
@@ -825,6 +825,9 @@ export async function cancelDialog() {
   setSelectedRegions(back.regions);
 }
 
+/** Escape closes the dialog and, as everywhere, leaves nothing selected. */
+export const escapeDialog = () => cancelDialog().then(clearSelection);
+
 export function editFeature(id: number) {
   const f = doc.features.find((x) => x.id === id);
   const def = f && defForFeature(f);
@@ -873,7 +876,7 @@ export async function startFeature(defId: string) {
     if (defId === 'plane' && base) {
       const flat = sel.faces.find((i) => flatFace(base, i)), edge = base.edges[sel.edges[0]];
       if (values.planeType === 'plane_point' && flat !== undefined) setValue('plane', surfaceRef(base, flat));
-      if (values.planeType === 'point_normal' && edge) setValue('line', JSON.parse(JSON.stringify(edge.select)));
+      if (values.planeType === 'point_normal' && edge) setValue('line', JSON.parse(JSON.stringify(oneEdge(base.edges, sel.edges[0]))));
     }
     const box = pickFields(def).find((f) => shown(f) && (f.kind === 'point' || f.kind === 'points' || f.kind === 'vertex'));
     if (box) {

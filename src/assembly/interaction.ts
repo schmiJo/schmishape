@@ -360,7 +360,7 @@ export function asmKey(key: string) {
     if (mateDraft()) cancelMate();
     else if (extraDraft()) cancelExtra();
     else if (insertOpen()) setInsertOpen(false);
-    else selectInstances([]);
+    selectInstances([]);
     return true;
   }
   if (key === 'enter' && mateDraft()) {

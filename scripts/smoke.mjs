@@ -369,6 +369,9 @@ await wait(250);
 await finish();
 await cmd('revolve');
 await settle(600);
+// The sketch's vertical axis, above its outline.
+await page.mouse.click(...(await page.evaluate((p) => { const b = document.querySelector('[data-testid=viewport]').getBoundingClientRect(), q = window.schmishape.view.renderer.camera.project(p); return [q[0] + b.left, q[1] + b.top]; }, [0, 0, 34])));
+await settle(600);
 s = await docState();
 const expected = Math.PI * (20 * 20 - 10 * 10) * 30;
 check('a revolve spins around the sketch axis', s.solid?.valid && near(s.solid.volume, expected), `${s.solid?.volume} vs ${expected}`);

@@ -95,6 +95,9 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
   {
     title: 'App',
     keys: [
+      ['Click, Shift click', 'In a list, select from one row to another'],
+      ['Ctrl click', 'In a list, add a row or take it away'],
+      ['Up, Down, Ctrl A', 'In a list, step through it, with Shift taking more along, or select all of it'],
       ['Ctrl K, Alt C', 'Search commands'],
       ['Ctrl Z', 'Undo'],
       ['Ctrl Shift Z', 'Redo'],

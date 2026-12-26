@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { batch, createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
 import { activeDef, editFeature, featurePickable, featurePicks, partPicked, pickFeature, leaveDialog, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
 import { failureWords } from '../features/defs';
@@ -6,9 +6,10 @@ import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
+import { clickRow, keyInList, type PickList } from './listPick';
 import { tintsOf } from '../features/tints';
-import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
-import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
+import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeatures, deleteParts, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
+import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeatures, selectedGeometry, selectedParts, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedFeatures, setSelectedPart, setSelectedParts, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { openPreview } from '../preview/store';
 import { openUses, setUsesShown } from '../store/uses';
@@ -257,7 +258,29 @@ export function Features() {
 
   const showBarAfter = (i: number) => !filter().trim() && (doc.rollback === null ? !doc.features.slice(i + 1).some((f) => !isHidden(f)) : doc.rollback === i);
 
+  /** Its rows, for selecting several as in any list. */
+  const picks: PickList = {
+    rows: '.feature-list .feature-row[data-feature]',
+    of: (row) => [row.dataset.feature!],
+    selected: () => selectedFeatures().map(String),
+    select: (ids) => batch(() => { clearSelection(); setSelectedFeatures(ids.map(Number)); }),
+  };
+
   const featureMenu = (f: any, index: number, x: number, y: number) => {
+    // On one of several selected, it's for all of them.
+    const several = selectedFeatures().includes(f.id) ? doc.features.filter((o) => selectedFeatures().includes(o.id)) : [];
+    if (several.length > 1) {
+      const ids = several.map((o) => o.id as number), off = several.every((o) => o.suppressed);
+      return setMenu({
+        x,
+        y,
+        items: [
+          { label: `Turn ${off ? 'on' : 'off'} ${ids.length} features`, disabled: !!activeDef(), run: () => setSuppressed(ids, !off) },
+          null,
+          { label: `Delete ${ids.length} features`, keys: 'Delete', danger: true, disabled: !!activeDef(), run: () => deleteFeatures(ids).then(clearSelection) },
+        ],
+      });
+    }
     setSelectedFeature(f.id);
     const frame = isPlaneFeature(f) ? planeFrame(f.id) : null;
     const planeItems: (MenuItem | null)[] = isPlaneFeature(f)
@@ -275,10 +298,10 @@ export function Features() {
         ...planeItems,
         { label: 'Edit', keys: 'Enter', run: () => open(f) },
         { label: 'Rename', run: () => setRenaming(f.id) },
-        { label: f.suppressed ? 'Turn on' : 'Turn off', run: () => setSuppressed(f.id, !f.suppressed) },
+        { label: f.suppressed ? 'Turn on' : 'Turn off', run: () => setSuppressed([f.id], !f.suppressed) },
         { label: 'Roll to here', run: () => setRollback(index) },
         null,
-        { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteFeature(f.id) },
+        { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteFeatures([f.id]) },
       ],
     });
   };
@@ -300,11 +323,11 @@ export function Features() {
                   class="feature-row"
                   data-index={item.index}
                   data-feature={item.f.id}
-                  classList={{ dragging: drag()?.id === item.f.id, 'drop-above': dropAbove(item.index), 'drop-below': dropBelow(item.index), selected: pickKind() === 'features' ? featurePicks().includes(item.f.id) : pickTakesPlanes() && isPlaneFeature(item.f) ? refPicked(item.f.id) : selectedFeature() === item.f.id || (takesRegions() && regionPicksShown().some((r) => r.sketch === item.f.id)), failed: step()?.state === 'failed', off: !!item.f.suppressed || rolledBack(item.index) }}
+                  classList={{ dragging: drag()?.id === item.f.id, 'drop-above': dropAbove(item.index), 'drop-below': dropBelow(item.index), selected: pickKind() === 'features' ? featurePicks().includes(item.f.id) : pickTakesPlanes() && isPlaneFeature(item.f) ? refPicked(item.f.id) : selectedFeatures().includes(item.f.id) || (takesRegions() && regionPicksShown().some((r) => r.sketch === item.f.id)), failed: step()?.state === 'failed', off: !!item.f.suppressed || rolledBack(item.index) }}
                   tabIndex={0}
                   data-tip={rowTip(item.f.id, step())}
                   onPointerDown={(e) => startDrag(e, item.f, item.index)}
-                  onClick={() => {
+                  onClick={(e) => {
                     if (justDragged) return;
                     // With a dialog waiting for regions, a sketch in the list brings all of its regions.
                     if (takesRegions() && isSketchFeature(item.f) && item.index < pickLimit()) return pickWholeSketch(item.f.id);
@@ -325,18 +348,19 @@ export function Features() {
                       startSketch(frame, { on_plane: item.f.id });
                       return;
                     }
-                    clearSelection();
-                    setSelectedFeature(item.f.id);
+                    clickRow(picks, e);
                   }}
                   onPointerEnter={() => { setHoveredFeature(item.f.id); if (isPlaneFeature(item.f)) setHoverPlane(FEATURE_QUAD + item.f.id); }}
                   onPointerLeave={() => { setHoveredFeature(null); if (isPlaneFeature(item.f)) setHoverPlane(null); }}
-                  onDblClick={() => {
+                  onDblClick={(e) => {
+                    if (e.shiftKey || e.ctrlKey || e.metaKey) return;
                     // The two clicks of this have already chosen the sketch for the waiting dialog.
                     if (pickKind() === 'features' && featurePickable(item.f.id)) return;
                     if (pickTakesPlanes() && isPlaneFeature(item.f)) return;
                     if (!((takesRegions() || takesSketchPoints()) && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
                   }}
                   onKeyDown={(e) => {
+                    if (!activeDef() && mode() === 'part' && keyInList(picks, e)) return;
                     // With a dialog open, it does what a click would.
                     if (e.key === 'Enter') { e.stopPropagation(); if (activeDef()) e.currentTarget.click(); else void open(item.f); }
                     if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
@@ -403,9 +427,18 @@ export function Parts() {
   const [menu, setMenu] = createSignal<Menu | null>(null);
   const parts = () => mesh()?.parts ?? [];
   const selectPart = (i: number) => {
+    selectParts([i]);
+  };
+  const selectParts = (at: number[]) => batch(() => {
     clearSelection();
-    setSelectedPart(i);
-    setSelection({ faces: [...parts()[i].faces], edges: [] });
+    setSelectedParts(at);
+    setSelection({ faces: at.flatMap((i) => parts()[i]?.faces ?? []), edges: [] });
+  });
+  const picks: PickList = {
+    rows: '.parts .geo-row[data-part]',
+    of: (row) => [row.dataset.part!],
+    selected: () => selectedParts().map(String),
+    select: (ids) => selectParts(ids.map(Number)),
   };
   // Each row stays while its part keeps its name and place, so a change to a model of thousands of parts redraws only
   // the rows that changed, not every one.
@@ -444,14 +477,31 @@ export function Parts() {
     return (
       <div
         class="geo-row"
-        classList={{ selected: pickTakesParts() ? partPicked(item.p.name) : selectedPart() === item.i, off: hidden() }}
+        classList={{ selected: pickTakesParts() ? partPicked(item.p.name) : selectedParts().includes(item.i), off: hidden() }}
         data-part={item.i}
         data-body={item.p.name}
         tabIndex={0}
-        onClick={() => (pickTakesParts() ? pickPart(item.p.name) : selectPart(item.i))}
+        onClick={(e) => (pickTakesParts() ? pickPart(item.p.name) : clickRow(picks, e))}
+        onKeyDown={(e) => { if (!pickTakesParts()) keyInList(picks, e); }}
         onDblClick={() => { if (!busy()) setRenamingPart(item.p.name); }}
         onContextMenu={(e) => {
           e.preventDefault();
+          const several = selectedParts().includes(item.i) ? [...selectedParts()] : [];
+          if (several.length > 1 && !activeDef()) {
+            const shown = several.some((i) => !hiddenParts().has(i)), n = several.length;
+            return setMenu({
+              x: e.clientX,
+              y: e.clientY,
+              items: [
+                { label: `${shown ? 'Hide' : 'Show'} ${n} parts`, run: () => setHiddenParts(new Set(shown ? [...hiddenParts(), ...several] : [...hiddenParts()].filter((i) => !several.includes(i)))) },
+                { label: 'Hide other parts', disabled: parts().length === n, run: () => setHiddenParts(new Set(parts().map((_, i) => i).filter((i) => !several.includes(i)))) },
+                { label: 'Show all parts', disabled: hiddenParts().size === 0, run: showAllParts },
+                { label: 'Material and mass…', run: () => setMassOpen(true) },
+                null,
+                { label: `Delete ${n} parts`, keys: 'Delete', danger: true, disabled: busy(), run: () => deleteParts(several.map((i) => parts()[i].name)).then(clearSelection) },
+              ],
+            });
+          }
           if (!activeDef()) selectPart(item.i);
           setMenu({
             x: e.clientX,

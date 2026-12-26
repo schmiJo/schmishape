@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
-import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
-import { AXIS_CHOICES, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
+import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { AXIS_CHOICES, axisJson, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
 import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
@@ -52,7 +52,7 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') void acceptDialog();
-              if (e.key === 'Escape') void cancelDialog();
+              if (e.key === 'Escape') void escapeDialog();
             }}
           />
           <Show when={props.field.unit}><span class="unit">{props.field.unit}</span></Show>
@@ -335,29 +335,21 @@ function SectionsField(props: { field: FieldDef }) {
   return <PickBox field={props.field} prompt="Click profiles in order, in the view or the list" rows={rows()} waiting={rows().length === 0} clear={() => setValue(props.field.key, [])} />;
 }
 
-/** A revolve's axis: a line of its sketch, clicked in the view or chosen here, or one of the sketch's own axes. */
+/** A revolve's axis: any line clicked in the view, or one of the sketch's own axes, which show there while this takes clicks. */
 function AxisField(props: { field: FieldDef }) {
   const key = props.field.key;
-  const active = () => activePick() === key;
-  const lines = createMemo(() => {
+  const rows = createMemo<PickRow[]>(() => {
     sketchRegions();
-    return values.sketch === null || values.sketch === undefined ? [] : sketchLines(Number(values.sketch));
+    const id = Number(values.sketch), choice = String(values[key] ?? '');
+    if (axisJson(id, choice, values.customAxis) === null) return [];
+    const lines = sketchLines(id), at = lines.findIndex((l) => `line:${l.id}` === choice), line = lines[at];
+    const words = line ? { name: `${line.construction ? 'Construction line' : 'Line'} ${at + 1}`, size: `${fmtNum(Math.hypot(line.end[0] - line.start[0], line.end[1] - line.start[1]))} mm` }
+      : choice === 'custom' && !values.customAxis?.point ? lineWords(values.customAxis, pickBase()?.faces, pickBase()?.edges)
+      : { name: choice === AXIS_CHOICES.y ? 'Sketch’s vertical axis' : choice === AXIS_CHOICES.x ? 'Sketch’s horizontal axis' : choice === AXIS_CHOICES.normal ? 'Straight out of the sketch' : 'As the file has it', size: '' };
+    return [{ ...words, remove: () => clearAxis() }];
   });
-  return (
-    <>
-      <div class="pick-box axis-box" classList={{ idle: !active() }} data-pick={key} data-testid="axis-well" aria-current={active() ? 'true' : undefined} onPointerDown={() => { if (!active()) activatePick(key); }}>
-        <div class="pick-head"><span class="pick-label">{props.field.label}</span></div>
-        <select class="select" data-field={key} aria-label={props.field.label} value={String(values[key] ?? '')} onChange={(e) => setValue(key, e.currentTarget.value)}>
-          <option value={AXIS_CHOICES.y} selected={values[key] === AXIS_CHOICES.y}>Sketch’s vertical axis</option>
-          <option value={AXIS_CHOICES.x} selected={values[key] === AXIS_CHOICES.x}>Sketch’s horizontal axis</option>
-          <For each={lines()}>{(l, i) => <option value={`line:${l.id}`} selected={values[key] === `line:${l.id}`}>{`${l.construction ? 'Construction line' : 'Line'} ${i() + 1}, ${fmtNum(Math.hypot(l.end[0] - l.start[0], l.end[1] - l.start[1]))} mm`}</option>}</For>
-          <Show when={values[key] === AXIS_CHOICES.normal}><option value={AXIS_CHOICES.normal} selected>Straight out of the sketch</option></Show>
-          <Show when={values[key] === 'custom'}><option value="custom" selected>{values.customAxis?.point ? 'As the file has it' : lineWords(values.customAxis, pickBase()?.faces, pickBase()?.edges).name}</option></Show>
-        </select>
-      </div>
-      <Show when={props.field.hint}><p class="field-hint">{props.field.hint}</p></Show>
-    </>
-  );
+  const clearAxis = () => { setValue(key, ''); activatePick(key); };
+  return <PickBox field={props.field} prompt="Click a line to turn around" rows={rows()} waiting={rows().length === 0} clear={clearAxis} />;
 }
 
 /** One number in a row of a list, such as a bend's radius in a sweep's path. */
@@ -379,7 +371,7 @@ function RowInput(props: { list: string; at: number; part: string; label: string
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Enter') void acceptDialog();
-          if (e.key === 'Escape') void cancelDialog();
+          if (e.key === 'Escape') void escapeDialog();
         }}
       />
       <span class="unit">{props.unit}</span>

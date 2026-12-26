@@ -1,3 +1,4 @@
+import { clickRow, keyInList, type PickList } from '../ui/listPick';
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
 import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
@@ -115,10 +116,11 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
             data-sub={s().id}
             tabIndex={0}
             data-tip={problem() ?? undefined}
-            onClick={() => selectSub(s().id)}
+            onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? clickRow(picks, e) : (clickRow(picks, e), selectSub(s().id)))}
             onDblClick={() => { if (tabById(s().tab)) void activateTab(s().tab); }}
             onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
             onKeyDown={(e) => {
+              if (keyInList(picks, e)) return;
               if (e.key === 'ArrowRight' ? !open() : e.key === 'ArrowLeft' && open()) foldSub(s().id);
               if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
                 e.preventDefault();
@@ -149,6 +151,14 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
 /** The list's rows: an instance of the assembly's own, or a subassembly where its first part is. */
 const listRows = () => [...new Set(asm().instances.map((i) => topOf(i.id) ?? i.id))];
 const own = <T extends { id: string }>(list: T[] | undefined) => (list ?? []).filter((x) => !isInner(x.id));
+
+/** The parts and subassemblies as rows to select, a subassembly standing for all its parts. */
+const picks: PickList = {
+  rows: '.asm-row[data-instance], .asm-row[data-sub]',
+  of: (row) => (row.dataset.sub ? asm().instances.filter((i) => isUnder(i.id, row.dataset.sub!)).map((i) => i.id) : [row.dataset.instance!]),
+  selected: selectedInstances,
+  select: selectInstances,
+};
 
 function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
   const inst = () => instanceById(props.id);
@@ -183,12 +193,10 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
           data-instance={i().id}
           tabIndex={0}
           data-tip={problem() ?? undefined}
-          onClick={(e) => {
-            const cur = selectedInstances();
-            selectInstances(e.shiftKey ? (cur.includes(i().id) ? cur.filter((x) => x !== i().id) : [...cur, i().id]) : [i().id]);
-          }}
+          onClick={(e) => clickRow(picks, e)}
           onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
           onKeyDown={(e) => {
+            if (keyInList(picks, e)) return;
             if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
               e.preventDefault();
               const b = e.currentTarget.getBoundingClientRect();

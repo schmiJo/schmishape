@@ -129,7 +129,7 @@ await section('sizes', async () => {
   await t.fresh();
   await mutate('parameter_set', { name: 'mark', value: 12 });
   await draw();
-  await key('r');
+  await key('g');
   await click(6, 4);
   await click(31, 19);
   await t.shot('sizes-open');
@@ -189,7 +189,7 @@ await section('sizes', async () => {
   d = await drawnNow();
   check('an arc takes its radius', dims(d).includes('radius 15') && t.near(d.ents.at(-1).radius, 15), dims(d));
 
-  await key('o');
+  await page.evaluate(() => window.schmishape.session().setTool('slot'));
   await click(-60, -40);
   await click(-35, -40);
   await click(-45, -36);
@@ -296,7 +296,7 @@ await section('holes', async () => {
 await section('clash', async () => {
   await t.fresh();
   await draw();
-  await key('r');
+  await key('g');
   await click(6, 4);
   await click(31, 19);
   await type('40');

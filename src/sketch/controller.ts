@@ -2,6 +2,7 @@ import { batch, createEffect, createRoot, createSignal, on, untrack } from 'soli
 import { partGeometry } from './parts';
 import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, tidyError, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
 import { emptyLinks, readLinks, type SketchLinks } from './links';
+import type { V3 } from '../viewport/math';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { loadPlaces, savePlaces } from './dimension';
@@ -71,8 +72,19 @@ function enter(s: SketchSession) {
   view.renderer?.invalidate();
 }
 
+/**
+ * Straight at a plane, with whichever of its four sides up takes the shortest turn from how the view is now, as Onshape
+ * does. Halfway between two, as in the isometric view, the plane's own way up wins.
+ */
 function quatFor(plane: Plane) {
-  return view.renderer!.camera.rotFromBasis(plane.x, plane.y, plane.z);
+  const cam = view.renderer!.camera, now = cam.goalRot(), { x, y, z } = plane;
+  const back = (v: V3): V3 => [-v[0], -v[1], -v[2]];
+  let best = cam.rotFromBasis(x, y, z), near = -1;
+  for (const [right, up] of [[x, y], [y, back(x)], [back(y), x], [back(x), back(y)]] as [V3, V3][]) {
+    const q = cam.rotFromBasis(right, up, z), like = Math.abs(q.reduce((s, c, i) => s + c * now[i], 0));
+    if (like > near + 1e-3) { near = like; best = q; }
+  }
+  return best;
 }
 
 /** Turns the view to look straight at a plane. */

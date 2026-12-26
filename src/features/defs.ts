@@ -364,12 +364,12 @@ function readExtent(f: any): Values {
 const edgeList = (edges: any): any[] => (edges && typeof edges === 'object' && Array.isArray(edges.any) ? edges.any : edges ? [edges] : []);
 const edgeField = (edges: any[]) => (edges.length === 1 ? edges[0] : { any: edges });
 
-/** A revolve's axis: the sketch's own axes, the old way round its normal, one of its lines, or any line the kernel can name. */
+/** A revolve's axis, or '' for none yet: the sketch's own axes, the old way round its normal, one of its lines, or any line the kernel can name. */
 export const AXIS_CHOICES = { y: 'y_axis', x: 'x_axis', normal: 'normal' } as const;
 const lineChoice = (choice: string) => Number(/^line:(\d+)$/.exec(choice)?.[1] ?? NaN);
 
 /** As the file has it: undefined is round the normal, and null is nothing to turn around. A line is named, so the revolve follows it. */
-function axisJson(sketchId: number, choice: string, custom?: unknown): unknown | null | undefined {
+export function axisJson(sketchId: number, choice: string, custom?: unknown): unknown | null | undefined {
   const line = lineChoice(choice);
   if (choice === 'custom') return custom ?? null;
   if (!Number.isNaN(line)) return sketchLines(sketchId).some((l) => l.id === line) ? { sketch: sketchId, line } : null;
@@ -1575,7 +1575,7 @@ export const DEFS: FeatureDef[] = ([
       CREATION,
       MODE,
       { key: 'regions', label: 'Sketch regions to revolve', kind: 'regions' },
-      { key: 'axis', label: 'Revolve axis', kind: 'axis', hint: 'Click a line of the first region’s sketch, or choose one.' },
+      { key: 'axis', label: 'Revolve axis', kind: 'axis', hint: 'A line, an edge, something round for its middle, or an axis of the sketch.' },
       angle('degrees', 'Angle'),
       THIN,
       THIN_SKETCH,
@@ -1583,9 +1583,9 @@ export const DEFS: FeatureDef[] = ([
     // The last sketch, all of it, as before regions could be picked: the usual revolve is of a sketch just drawn.
     defaults: () => {
       const sketch = lastSketchId();
-      return { sketch, regions: sketch === null ? [] : wholeSketch(sketchRegions().get(sketch)).map((id) => ({ sketch, id })), faces: [], axis: AXIS_CHOICES.y, degrees: '360', mode: 'add', body: 'solid', ...THIN_DEFAULTS };
+      return { sketch, regions: sketch === null ? [] : wholeSketch(sketchRegions().get(sketch)).map((id) => ({ sketch, id })), faces: [], axis: '', degrees: '360', mode: 'add', body: 'solid', ...THIN_DEFAULTS };
     },
-    missing: (v) => (!regionsChosen(v) && !thinSketchChosen(v) ? 'Click regions in the view' : axisJson(Number(v.sketch), v.axis, v.customAxis) === null ? 'Choose an axis' : null),
+    missing: (v) => (!regionsChosen(v) && !thinSketchChosen(v) ? 'Click regions in the view' : axisJson(Number(v.sketch), v.axis, v.customAxis) === null ? 'Click a line to turn around' : null),
     make(v) {
       if (this.missing!(v)) return null;
       const axis = axisJson(Number(v.sketch), v.axis, v.customAxis);

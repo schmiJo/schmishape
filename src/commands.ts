@@ -1,5 +1,5 @@
 import { canCheck, startCheck } from './checks/ui';
-import { acceptDialog, activeDef, cancelDialog, leaveDialog, startFeature } from './features/dialog';
+import { acceptDialog, activeDef, escapeDialog, leaveDialog, startFeature } from './features/dialog';
 import { checkInterference, exportAssembly, report, setReport } from './assembly/report';
 import { exportFlatDxf, exportStep, exportStl, importStep, loadExample, openFile, openWholeDocument, saveDocument, saveWholeDocument } from './files';
 import { desktop } from './desktop';
@@ -14,10 +14,10 @@ import { MATE_TYPES } from './assembly/model';
 import { selectInstances, setHidden, showAll, showOnly, asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
-import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
+import { busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -340,7 +340,11 @@ export function handleKey(e: KeyboardEvent) {
     if (notSketching()) void openFile();
     return;
   }
-  if (typing(e.target)) return;
+  if (typing(e.target)) {
+    // The box deals with its own text. What's selected goes, as with Escape anywhere.
+    if (key === 'escape' && !session() && !activeDef()) { if (inAssembly()) selectInstances([]); else clearSelection(); }
+    return;
+  }
   if (ctrl && inAssembly() && !e.shiftKey && (key === 'c' || key === 'v')) {
     // Words marked on the page are copied as anywhere.
     if (key === 'c' && (!getSelection()?.isCollapsed || !copyInstances(selectedInstances()))) return;
@@ -445,7 +449,7 @@ export function handleKey(e: KeyboardEvent) {
   }
   if (key === 'escape') {
     if (mode() === 'pick-plane') setMode('part');
-    else if (activeDef()) void cancelDialog();
+    if (activeDef()) void escapeDialog();
     else clearSelection();
     return;
   }
@@ -473,20 +477,20 @@ export function handleKey(e: KeyboardEvent) {
     if (!['h', 'd'].includes(key)) return;
   }
   if ((key === 'delete' || key === 'backspace') && !activeDef()) {
-    const id = selectedFeature();
+    const ids = selectedFeatures();
     // Whole parts, as picking them in the list selects them, go as in Onshape, with a Delete part feature. A face alone
     // isn't taken as its part, so a stray Delete can't take a whole part away.
     const picked = new Set(selection().faces);
     const parts = mesh()?.parts ?? [];
     const bodies = parts.filter((p) => p.faces.length && p.faces.every((f) => picked.has(f))).map((p) => p.name);
-    if (id === null && !bodies.length) {
+    if (!ids.length && !bodies.length) {
       if (picked.size) toast('Delete takes whole parts. Pick the part in the Parts list, or use Delete part.', 'info');
       return;
     }
     e.preventDefault();
     if (opens()) return sayOpening();
     if (busy()) toast('The model is still working. This happens once it’s done, or press Stop rebuild.', 'info');
-    const done = id !== null ? deleteFeature(id) : deleteParts(bodies);
+    const done = ids.length ? deleteFeatures(ids) : deleteParts(bodies);
     done.then(clearSelection).catch((err) => toast((err as Error).message, 'error'));
     return;
   }

@@ -152,10 +152,26 @@ export function selectText(e: EdgeInfo) {
   return text;
 }
 
+/**
+ * A selection of this edge alone, for what takes one. Two faces can meet at more than one edge, and then the names of
+ * the faces don't say which: it's also the one about here, by a distance wide enough for the part to change in size.
+ */
+const alike = new WeakMap<EdgeInfo[], Map<string, number[]>>();
+export function oneEdge(edges: EdgeInfo[], i: number): unknown {
+  let by = alike.get(edges);
+  if (!by) {
+    alike.set(edges, (by = new Map()));
+    edges.forEach((e, k) => { if (e) { const t = selectText(e), had = by!.get(t); if (had) had.push(k); else by!.set(t, [k]); } });
+  }
+  const e = edges[i];
+  const away = Math.min(...(by.get(selectText(e)) ?? []).filter((k) => k !== i).map((k) => Math.hypot(...edges[k].midpoint.map((v, a) => v - e.midpoint[a]))));
+  return away < Infinity && away > 0 ? { both: [e.select, { near: e.midpoint, tolerance: away * 0.45 }] } : e.select;
+}
+
 /** An edge selection's edge, by the selection it was picked with. */
 function edgeOf(edges: EdgeInfo[] | undefined, sel: unknown) {
   const c = canonical(sel);
-  return edges?.find((e) => e && selectText(e) === c);
+  return edges?.find((e) => e && selectText(e) === c) ?? ((sel as any)?.both && edges ? edges[edgesPicked(sel, edges)[0]] : undefined);
 }
 
 /**

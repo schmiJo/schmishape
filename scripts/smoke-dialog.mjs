@@ -544,6 +544,8 @@ await addSketch(rect(10, 0, 10, 20, 1), 'Side');
 await settle(300);
 await cmd('revolve');
 await settle(700);
+await page.mouse.click(...(await page.evaluate((p) => { const b = document.querySelector('[data-testid=viewport]').getBoundingClientRect(), q = window.schmishape.view.renderer.camera.project(p); return [q[0] + b.left, q[1] + b.top]; }, [0, 24, 0])));
+await settle(600);
 s = await state();
 check('a first revolve is New and builds', (await tabOn()) === 'New' && s.valid && !s.failed, JSON.stringify(s));
 await accept();

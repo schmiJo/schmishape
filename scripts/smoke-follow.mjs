@@ -54,7 +54,7 @@ console.log('A revolve around any line');
   await t.clickWorld(-10, 0, 20);
   let s = await t.state();
   check('a part’s edge can be the axis', !!last(s).axis?.between, JSON.stringify(last(s).axis));
-  check('and the dialog names it', /edge/i.test(await page.$eval('[data-field=axis]', (e) => e.selectedOptions[0].textContent)), await page.$eval('[data-field=axis]', (e) => e.selectedOptions[0].textContent));
+  check('and the dialog names it', /edge/i.test(await page.$eval('[data-pick=axis]', (e) => e.textContent)), await page.$eval('[data-pick=axis]', (e) => e.textContent));
   check('the ring turns round the edge', near(s.volume, 20 * 20 * 30 + Math.PI * (30 ** 2 - 20 ** 2) * 10, 2e-2) || s.volume > 12000, `${s.volume} ${s.failed}`);
   await t.shot('revolve-edge');
   await t.accept();
