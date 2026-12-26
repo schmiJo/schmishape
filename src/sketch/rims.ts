@@ -1,42 +1,5 @@
-import { dist2, drawn, isProjected, segPoints, type Con, type SketchData, type V2 } from './geometry';
+import { segPoints, type V2 } from './geometry';
 import type { PartEdge } from './parts';
-
-/** Two ends that all but meet: too far apart for the kernel to close an area there, too close together to be seen. */
-export interface Gap { a: string; b: string; size: number; /** What may be let go so that they can meet, one after the other. */ slack: number[] }
-
-const LINKED = 1e-6;
-
-/** The gaps of a sketch between ends that are on nothing else, the smallest first. */
-export function gapsOf(d: SketchData): Gap[] {
-  const ends: { ref: string; id: number; p: V2; len: number; linked: boolean }[] = [];
-  for (const raw of d.entities) {
-    const e = drawn(raw);
-    if (e.construction || !e.start || !e.end) continue;
-    const len = e.type === 'arc' ? Math.max(dist2(e.start, e.end), e.radius ?? 0) : dist2(e.start, e.end);
-    for (const side of ['start', 'end'] as const) ends.push({ ref: `${e.id}.${side}`, id: e.id, p: e[side]!, len, linked: isProjected(raw) });
-  }
-  const loose = ends.filter((x) => !ends.some((y) => y.id !== x.id && dist2(x.p, y.p) < LINKED));
-  const out: Gap[] = [];
-  loose.forEach((x, i) => {
-    for (const y of loose.slice(i + 1)) {
-      if (y.id === x.id || (x.linked && y.linked)) continue;
-      const size = dist2(x.p, y.p);
-      if (size > 0.005 * Math.min(x.len, y.len)) continue;
-      const mine = [x.ref, y.ref];
-      // Only where an end was put on a curve gives way. Sizes, directions and what's on a point stay.
-      const slack = d.constraints.filter((c) => c.type === 'coincident' && [[c.a, c.b], [c.b, c.a]].some(([p, q]) => mine.includes(String(p)) && /^\d+$/.test(String(q)))).map((c) => c.id);
-      out.push({ a: x.ref, b: y.ref, size, slack });
-    }
-  });
-  return out.sort((x, y) => x.size - y.size);
-}
-
-/** The constraint an end has with the other's curve says less than the two ends meeting, so it goes first. */
-export const saidByMeeting = (g: Gap, c: Con) => {
-  const [x, y] = [g.a, g.b].map((r) => r.split('.')[0]);
-  const is = (p: unknown, q: unknown) => (String(p) === g.a && String(q) === y) || (String(p) === g.b && String(q) === x);
-  return is(c.a, c.b) || is(c.b, c.a);
-};
 
 const inside = (loop: V2[], [x, y]: V2) => {
   let is = false;

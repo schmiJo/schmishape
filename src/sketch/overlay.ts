@@ -76,7 +76,7 @@ function strokeEntity(ctx: CanvasRenderingContext2D, s: SketchSession, e: Ent, f
   const key = String(e.id);
   const pts = polyline(e);
   if (!pts.length) return;
-  const on = selected.has(key), over = s.hover === key || s.snap?.edge === key || s.offsetHover.includes(e.id);
+  const on = selected.has(key), over = s.hover === key || s.snap?.edge === key || s.snap?.cross === key || s.offsetHover.includes(e.id);
   const shown = drawn(e);
   ctx.strokeStyle = on ? MARKER : over ? MARKER_SOFT : isProjected(e) ? LINKED : entityFree(e, free) ? LOOSE : INK;
   ctx.lineWidth = on || over ? 1.75 : 1.25;
@@ -475,7 +475,7 @@ function snapTags(n: Snap): string[] {
   if (n.para) tags.push('parallel');
   if (n.tangent) tags.push('tangent');
   if (n.mid) tags.push('midpoint');
-  if (n.ref || (n.edge && !n.tangent && !n.perp)) tags.push('coincident');
+  if (n.ref || n.cross || (n.edge && !n.tangent && !n.perp)) tags.push('coincident');
   if (n.alignX) tags.push('vertical');
   if (n.alignY) tags.push('horizontal');
   return tags;

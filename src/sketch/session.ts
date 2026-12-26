@@ -4,7 +4,7 @@ import { namedValues, numberOr, tidyError } from '../store/doc';
 import { snapsOn, toast } from '../store/ui';
 import type { Camera } from '../viewport/camera';
 import { bareExpression, defaultPlace, dimLabelText, dimName, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
-import { gapsOf, holesOf, runsThrough, saidByMeeting } from './closing';
+import { holesOf, runsThrough } from './rims';
 import { cornerOf, isPartCorner, isPartEdge, isPartRef, partIndex, type PartGeometry } from './parts';
 import { textOutlinesOf, type SketchText } from './text';
 import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dist2, drawn, isProjected, pointsOf, polyline, segPoints, toLocal, toWorld, type Con, type Ent, type Plane, type SketchData, type V2 } from './geometry';
@@ -20,6 +20,8 @@ export interface Snap {
   ref?: string;
   /** Lands on this curve. */
   edge?: string;
+  /** And on this one too, where the two cross. */
+  cross?: string;
   /** Lands on the middle of this line. */
   mid?: string;
   h?: boolean;
@@ -495,7 +497,7 @@ export class SketchSession {
       }
       this.clash[1](null);
       this.remember(before);
-      await this.neaten();
+      await this.bringRims();
       this.invalidate();
       return true;
     });
@@ -530,7 +532,7 @@ export class SketchSession {
         }
       }
       this.remember(before);
-      await this.neaten();
+      await this.bringRims();
       this.invalidate();
       return true;
     });
@@ -581,8 +583,9 @@ export class SketchSession {
   }
 
   /**
-   * Where the pointer lands, and what that implies. It pulls gently, within a few pixels, and only says so with an
-   * icon. Lands on things first, then on the angles a line can make from where it started, then lines up with points.
+   * Where the pointer lands, and what that implies. It's just where the pointer is, unless there's something to hold on
+   * to within a few pixels, and then it's exactly there: no grid, and no jump that doesn't leave a constraint. Lands on
+   * things first, then on the angles a line can make from where it started, then lines up with points.
    */
   private makeSnap(sx: number, sy: number, from?: V2, ignore?: string): Snap {
     const raw = this.local(sx, sy);
@@ -622,6 +625,33 @@ export class SketchSession {
     }
     if (best) return best;
 
+    // Where two curves cross.
+    bestD = POINT_HIT - 1;
+    const close = this.shown().filter((e) => {
+      const c = e.type === 'point' || skip(e) ? null : closestOnEntity(e, raw);
+      return !!c && away(c) < POINT_HIT;
+    });
+    close.forEach((a, i) => close.slice(i + 1).forEach((b) => {
+      for (const p of crossings(a, b)) {
+        const d = away(p);
+        if (d < bestD) { bestD = d; best = { p, edge: String(a.id), cross: String(b.id) }; }
+      }
+    }));
+    if (best) return best;
+
+    const ways = from ? this.waysFrom(from, ignore) : [];
+    /** A curve's own end, or another point, is what's meant right beside it: anything else would miss it by too little to see. */
+    const orPoint = (hit: Snap): Snap => {
+      let near = POINT_HIT, at: Snap | null = null;
+      const h = this.screen(hit.p);
+      for (const e of this.shown()) for (const { ref, p } of pointsOf(e)) {
+        if (ref === ignore) continue;
+        const q = this.screen(p), d = Math.hypot(q[0] - h[0], q[1] - h[1]);
+        if (d < near) { near = d; at = { p, ref }; }
+      }
+      return at ?? hit;
+    };
+
     if (from) {
       // The point on a curve where a line from here would just touch it.
       bestD = 9;
@@ -659,7 +689,7 @@ export class SketchSession {
         for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const q: V2 = [round.center![0] + round.radius! * x, round.center![1] + round.radius! * y];
           const on = away(q) < 9 && closestOnEntity(round, q);
-          if (on && dist2(on, q) < 1e-6) return { p: q, edge: hit.edge };
+          if (on && dist2(on, q) < 1e-6) return orPoint({ p: q, edge: hit.edge, [x ? 'alignY' : 'alignX']: `${hit.edge}.center` });
         }
       }
       // Coming off a line at a right angle to this one is what's usually meant, near its foot.
@@ -668,41 +698,43 @@ export class SketchSession {
         const u: V2 = [line.end![0] - line.start![0], line.end![1] - line.start![1]];
         const t = ((from[0] - line.start![0]) * u[0] + (from[1] - line.start![1]) * u[1]) / (u[0] * u[0] + u[1] * u[1]);
         const foot: V2 = [line.start![0] + u[0] * t, line.start![1] + u[1] * t];
-        if (t >= 0 && t <= 1 && away(foot) < 9 && dist2(foot, from) > px * 8) return { p: foot, edge: hit.edge, perp: hit.edge, corner: { at: foot, along: u } };
+        if (t >= 0 && t <= 1 && away(foot) < 9 && dist2(foot, from) > px * 8) return orPoint({ p: foot, edge: hit.edge, perp: hit.edge, corner: { at: foot, along: u } });
       }
-      return hit;
+      // Level, upright or square to where it came from, exactly where that meets the curve.
+      const curve = from && hit.edge ? this.entity(Number(hit.edge)) : undefined;
+      if (from && curve) {
+        const far = dist2(from, raw) + px * 40;
+        let nearest = 9, met: Snap | null = null;
+        for (const { dir, tag } of ways) {
+          const ray = { id: -1, type: 'line', start: from, end: [from[0] + dir[0] * far, from[1] + dir[1] * far] } as Ent;
+          const back = { ...ray, end: [from[0] - dir[0] * far, from[1] - dir[1] * far] } as Ent;
+          for (const p of [...crossings(ray, curve), ...crossings(back, curve)]) {
+            const d = away(p);
+            if (d < nearest - 1e-3 && dist2(p, from) > px * 14) { nearest = d; met = { p, edge: hit.edge, ...tag }; }
+          }
+        }
+        if (met) return orPoint(met);
+      }
+      return orPoint(hit);
     }
 
     // An edge of a part, as its corners: what's drawn there stays on it, wherever the part goes.
     const side = corner && isPartEdge(corner) ? this.onPartEdge(corner, raw) : null;
     if (side && away(side) < POINT_HIT) return { p: side, edge: corner! };
 
-    const step = this.step();
-    const round = (v: number) => Math.round(v / step) * step;
+    const others: { ref: string; p: V2 }[] = [{ ref: 'origin', p: [0, 0] }];
+    for (const e of this.shown()) if (!skip(e)) others.push(...pointsOf(e).filter((q) => q.ref !== ignore));
+    const align = 6 * px;
     if (from) {
       const lateral = (dir: V2) => {
         const t = (raw[0] - from[0]) * dir[0] + (raw[1] - from[1]) * dir[1];
         return { t, d: away([from[0] + dir[0] * t, from[1] + dir[1] * t]) };
       };
       const MAGNET = 8;
-      const links = this.connectedAt(from, ignore);
-      const axes: { dir: V2; tag: Partial<Snap> }[] = [{ dir: [1, 0], tag: { h: true } }, { dir: [0, 1], tag: { v: true } }];
-      const relative: { dir: V2; tag: Partial<Snap> }[] = [];
-      for (const e of links) {
-        if (e.type === 'line') {
-          const a = dist2(e.start!, from) < dist2(e.end!, from) ? e.end! : e.start!;
-          const len = dist2(a, from) || 1;
-          const u: V2 = [(from[0] - a[0]) / len, (from[1] - a[1]) / len];
-          relative.push({ dir: [-u[1], u[0]], tag: { perp: String(e.id), corner: { at: from, along: u } } });
-          relative.push({ dir: u, tag: { para: String(e.id) } });
-        } else if (e.type === 'arc') {
-          const a = angleOf(e.center!, from);
-          relative.push({ dir: [-Math.sin(a), Math.cos(a)], tag: { tangent: String(e.id) } });
-        }
-      }
+      const relative = ways.filter((w) => !w.tag.h && !w.tag.v);
       let pick: { dir: V2; tag: Partial<Snap>; t: number } | null = null;
       let pickD = MAGNET;
-      for (const c of [...axes, ...relative]) {
+      for (const c of ways) {
         const { t, d } = lateral(c.dir);
         if (Math.abs(t) < px * 14) continue;
         // A true right angle reads as one even when it also happens to be horizontal or vertical.
@@ -712,8 +744,19 @@ export class SketchSession {
         }
       }
       if (pick) {
-        const t = round(pick.t) || pick.t;
-        const out: Snap = { p: [from[0] + pick.dir[0] * t, from[1] + pick.dir[1] * t], ...pick.tag };
+        const out: Snap = { p: [from[0] + pick.dir[0] * pick.t, from[1] + pick.dir[1] * pick.t], ...pick.tag };
+        // A level line ends right above or below another point, and an upright one level with it.
+        const along = out.h ? 0 : out.v ? 1 : null;
+        if (along !== null) {
+          let near = align;
+          for (const o of others) {
+            const d = Math.abs(raw[along] - o.p[along]);
+            if (d >= near || Math.abs(o.p[along] - from[along]) < px * 14) continue;
+            near = d;
+            out.p[along] = o.p[along];
+            out[along ? 'alignY' : 'alignX'] = o.ref;
+          }
+        }
         if ((out.h || out.v) && !out.corner) {
           for (const r of relative) {
             if (r.tag.corner && Math.abs(r.dir[0] * pick.dir[1] - r.dir[1] * pick.dir[0]) < 1e-6) out.corner = r.tag.corner;
@@ -724,17 +767,31 @@ export class SketchSession {
     }
 
     // Lining up with other points, and with the origin, which is the same as landing on an axis.
-    const snap: Snap = { p: [round(raw[0]), round(raw[1])] };
-    const align = 6 * px;
+    const snap: Snap = { p: [...raw] as V2 };
     let dx = align, dy = align;
-    const others: { ref: string; p: V2 }[] = [{ ref: 'origin', p: [0, 0] }];
-    for (const e of this.shown()) if (!skip(e)) others.push(...pointsOf(e));
     for (const o of others) {
-      if (o.ref === ignore) continue;
       if (Math.abs(raw[0] - o.p[0]) < dx) { dx = Math.abs(raw[0] - o.p[0]); snap.p[0] = o.p[0]; snap.alignX = o.ref; }
       if (Math.abs(raw[1] - o.p[1]) < dy) { dy = Math.abs(raw[1] - o.p[1]); snap.p[1] = o.p[1]; snap.alignY = o.ref; }
     }
     return snap;
+  }
+
+  /** The ways a line can go from here that say something: level, upright, and as what it comes off lies. */
+  private waysFrom(from: V2, ignore?: string): { dir: V2; tag: Partial<Snap> }[] {
+    const ways: { dir: V2; tag: Partial<Snap> }[] = [{ dir: [1, 0], tag: { h: true } }, { dir: [0, 1], tag: { v: true } }];
+    for (const e of this.connectedAt(from, ignore)) {
+      if (e.type === 'line') {
+        const a = dist2(e.start!, from) < dist2(e.end!, from) ? e.end! : e.start!;
+        const len = dist2(a, from) || 1;
+        const u: V2 = [(from[0] - a[0]) / len, (from[1] - a[1]) / len];
+        ways.push({ dir: [-u[1], u[0]], tag: { perp: String(e.id), corner: { at: from, along: u } } });
+        ways.push({ dir: u, tag: { para: String(e.id) } });
+      } else if (e.type === 'arc') {
+        const a = angleOf(e.center!, from);
+        ways.push({ dir: [-Math.sin(a), Math.cos(a)], tag: { tangent: String(e.id) } });
+      }
+    }
+    return ways;
   }
 
   /** The point on a part's edge closest to one in the sketch, seen square to the sketch. None on an edge that only goes into it. */
@@ -770,13 +827,6 @@ export class SketchSession {
       if (this.featureId === null) return;
       // An area that already went over a hole when the sketch was opened was meant to, or its rim was deleted.
       this.taken = new Set(this.holes.filter((h) => runsThrough(this.regions, this.rim(h))).map(String));
-      // One with no closed area at all has nothing made from it yet, so what keeps it open can go.
-      if (this.regions.length || this.inUse || this.history.length) return;
-      const before = this.snapshot();
-      await this.neaten();
-      if (this.regions.length) this.remember(before);
-      else this.restore(before);
-      this.invalidate();
     });
   }
 
@@ -793,12 +843,11 @@ export class SketchSession {
   private rim = (hole: number[]): V2[] => hole.flatMap((i) => this.part!.edges[i].pts.map((p) => toLocal(this.plane, p)));
 
   /**
-   * After each change: ends that miss each other by too little to see are joined, and the rim of a hole that a closed
-   * area goes over is brought in, as Onshape does, so the area leaves the hole out and the hole can be picked by itself.
+   * After each change, the rim of a hole that a closed area goes over is brought in, as Onshape does, so the area leaves
+   * the hole out and the hole can be picked by itself.
    */
-  private async neaten() {
+  private async bringRims() {
     await this.refreshRegions();
-    await this.closeGaps();
     if (this.inUse || !this.part) return;
     for (const hole of this.holes) {
       const key = String(hole);
@@ -813,32 +862,6 @@ export class SketchSession {
       this.restore(kept);
       await this.solve();
       await this.refreshRegions();
-    }
-  }
-
-  private async closeGaps() {
-    for (const g of gapsOf(this.data)) {
-      const kept = this.snapshot(), areas = this.regions.length, known = this.analysis[0]().redundant.length;
-      const first = this.data.constraints.filter((c) => g.slack.includes(c.id) && saidByMeeting(g, c)).map((c) => c.id);
-      const others = g.slack.filter((id) => !first.includes(id));
-      let done = false;
-      for (const go of [first, ...others.map((id) => [...first, id])]) {
-        this.data.constraints = this.data.constraints.filter((c) => !go.includes(c.id));
-        this.data.constraints.push({ id: this.nextConstraint++, type: 'coincident', a: g.a, b: g.b } as Con);
-        this.stampIds();
-        const res = await this.solve();
-        if (res.ok && this.analysis[0]().redundant.length <= known) {
-          await this.refreshRegions();
-          // Only for an area that closes by it. Two ends side by side for another reason stay apart.
-          if (this.regions.length > areas) { done = true; break; }
-        }
-        this.restore(kept);
-      }
-      if (done) toast(`Joined two ends that missed each other by ${fmt(g.size)} mm, so the area is closed.`);
-      else {
-        await this.solve();
-        await this.refreshRegions();
-      }
     }
   }
 
@@ -902,6 +925,7 @@ export class SketchSession {
     if (snap.ref) out.push({ type: 'coincident', a: ref, b: snap.ref });
     else if (snap.mid) out.push({ type: 'midpoint', point: ref, line: snap.mid });
     else if (snap.edge) out.push({ type: 'coincident', a: ref, b: snap.edge });
+    if (snap.cross) out.push({ type: 'coincident', a: ref, b: snap.cross });
     if (snap.alignX) out.push({ type: 'vertical', a: ref, b: snap.alignX });
     if (snap.alignY) out.push({ type: 'horizontal', a: ref, b: snap.alignY });
     return out;
@@ -1583,12 +1607,9 @@ export class SketchSession {
     return chainsOf(like, this.camera.worldPerPixel * 0.5).filter((c) => c.links.some((l) => l.e.id === e.id));
   }
 
-  /** The offset as far out as the pointer, to a round number while snapping. */
+  /** The offset as far out as the pointer. */
   private offsetTo(chains: Chain[]) {
-    const raw = offsetAt(chains, this.cursor);
-    if (this.free || !snapsOn()) return raw;
-    const step = this.step();
-    return Math.sign(raw) * Math.max(step, Math.round(Math.abs(raw) / step) * step);
+    return offsetAt(chains, this.cursor);
   }
 
   /** The offset's copies as they'd be now, for the preview, or why there can't be any. */

@@ -1,6 +1,4 @@
-// Closed areas of a sketch on a part: ends that miss each other by too little to see are joined, and a hole the sketch goes
-// over is an area of its own. Usage: node scripts/smoke-areas.mjs <url> <screenshot folder>
-import { readFileSync } from 'node:fs';
+// Closed areas of a sketch on a part: a hole the sketch goes over is an area of its own. Usage: node scripts/smoke-areas.mjs <url> <screenshot folder>
 import { circle, open, rect, sketch } from './harness.mjs';
 
 const t = await open('areas');
@@ -8,7 +6,6 @@ const { page, check, settle, shot, near } = t;
 const line = (id, a, b) => ({ id, type: 'line', start: a, end: b });
 const now = () => page.evaluate(() => { const s = window.schmishape.session(); return { data: JSON.parse(JSON.stringify(s.data)), areas: s.regions.map((r) => [r.depth, r.area]), undo: s.canUndo[0]() }; });
 const rims = (s) => s.data.entities.filter((e) => e.type === 'projected').length;
-const said = () => page.evaluate(() => document.querySelector('.toasts, .toast')?.textContent ?? '');
 const openIt = async (id) => { await t.edit(id); await page.waitForFunction(() => window.schmishape.session?.()); await settle(900); };
 const finish = async () => { await page.evaluate(() => window.schmishape.finishSketch()); await settle(500); };
 const clickSketch = async (x, y) => { const q = await page.evaluate((p) => { const b = document.querySelector('canvas').getBoundingClientRect(), v = window.schmishape.session().screen(p); return [b.left + v[0], b.top + v[1]]; }, [x, y]); await page.mouse.move(q[0] - 2, q[1] + 1); await page.mouse.move(...q); await settle(80); await page.mouse.down(); await page.mouse.up(); await settle(400); };
@@ -31,17 +28,18 @@ const part = async () => {
   await t.mutate('feature_add', { name: 'Body', feature: { type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' } });
 };
 
-if (!process.env.AREAS_DOCUMENT) {
-console.log('a triangle whose corner misses by 0.04 mm, over a hole');
+console.log('a triangle over a hole');
 await part();
 await t.mutate('feature_add', { name: 'Triangle', feature: triangle() });
 await settle(300);
 await openIt(3);
 let s = await now();
 const A = Math.PI * hole * hole;
-check('is closed once it’s opened, with the hole by itself', s.areas.length === 2 && near(Math.min(...s.areas.map((a) => a[1])), A, 1e-3), JSON.stringify(s.areas));
-check('it’s said', /missed each other by 0\.04/.test(await said()), await said());
-check('the right angle stays', s.data.constraints.some((c) => c.type === 'perpendicular'), '');
+check('one that misses by 0.04 mm is left as it was drawn', s.areas.length === 0 && !s.undo, JSON.stringify(s.areas));
+await page.evaluate(() => { const x = window.schmishape.session(); return x.change((d) => { d.constraints = d.constraints.filter((c) => ![6, 7].includes(c.id)); d.constraints.push({ id: 40, type: 'coincident', a: '4.start', b: '1.start' }); }); });
+await settle(400);
+s = await now();
+check('once it’s closed, the hole is an area of its own', s.areas.length === 2 && near(Math.min(...s.areas.map((a) => a[1])), A, 1e-3), JSON.stringify(s.areas));
 await shot('triangle');
 await finish();
 const outer = Math.max(...s.areas.map((a) => a[1]));
@@ -56,7 +54,7 @@ const body = (Math.PI * (R + 4) ** 2 - A) * 20;
 check('extruded, the triangle leaves the hole open', v > body + 100 && near((v - body) / outer, Math.round((v - body) / outer), 1e-3), `${v - body} of ${outer}`);
 await openIt(3);
 const again = await now();
-check('opened again, it’s as it was', JSON.stringify(again.areas) === JSON.stringify(s.areas) && !again.undo && again.areas.length === 2, JSON.stringify(again.areas));
+check('opened again, it’s as it was', JSON.stringify(again.areas) === JSON.stringify(s.areas) && !again.undo, JSON.stringify(again.areas));
 await finish();
 
 console.log('drawn by hand over the hole');
@@ -96,19 +94,4 @@ await openIt(3);
 check('isn’t changed by opening it', rims(await now()) === 0 && !(await now()).undo);
 await finish();
 check('nor is what’s made from it', near((await t.state()).volume, v, 1e-9));
-} else {
-  console.log('the document given');
-  await t.fresh();
-  const d = JSON.parse(readFileSync(process.env.AREAS_DOCUMENT, 'utf8'));
-  await t.mutate('document_open', { text: JSON.stringify(d) });
-  await settle(1500);
-  await openIt(d.features.at(-1).id);
-  const s = await now();
-  check('its last sketch is closed', s.areas.length > 0, JSON.stringify(s.areas));
-  await page.evaluate(() => window.schmishape.normalTo?.(window.schmishape.session().plane)); await settle(700);
-  await shot('document');
-  await finish();
-  await page.click('.toolbar [data-command="extrude"]'); await settle(1200);
-  await shot('document-extrude');
-}
 await t.done();
