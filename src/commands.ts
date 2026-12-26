@@ -13,7 +13,7 @@ import { MATE_TYPES } from './assembly/model';
 import { asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
-import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
+import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
 import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setDocumentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
@@ -45,7 +45,9 @@ export interface Command {
 }
 
 const notSketching = () => mode() !== 'sketch' && !glProblem();
-const inPart = () => notSketching() && !notStudio();
+const inStudio = () => notSketching() && !notStudio();
+/** Not while what's on show is only the shape of last time: the document it belongs to isn't open yet. */
+const inPart = () => inStudio() && !lastTime();
 const inAsm = () => notSketching() && inAssembly();
 const hasSolid = () => doc.solid !== null;
 const canExport = () => (inAsm() ? asm().instances.some((i) => !i.hidden) : inPart() && hasSolid());
@@ -130,6 +132,7 @@ async function selectedPlane(): Promise<{ plane: Plane; placement?: unknown } | 
 export async function beginSketch() {
   const on = await selectedPlane();
   if (on) return startSketch(on.plane, on.placement ?? null);
+  if (opens()) return sayOpening();
   await cancelDialog();
   setMode('pick-plane');
 }
@@ -181,15 +184,15 @@ export const COMMANDS: Command[] = [
   { id: 'trim-surface', title: 'Trim surface', icon: 'trim-surface', group: 'Surface', enabled: () => inPart() && hasSheet(), run: () => startFeature('trim') },
   { id: 'mutual-trim', title: 'Mutual trim', icon: 'mutual-trim', group: 'Surface', enabled: () => inPart() && (mesh()?.parts.filter((p) => p.sheet).length ?? 0) >= 2, run: () => startFeature('mutual-trim') },
   { id: 'extend-surface', title: 'Extend surface', icon: 'extend-surface', group: 'Surface', enabled: () => inPart() && hasSheet(), run: () => startFeature('extend') },
-  { id: 'undo', title: 'Undo', icon: 'undo', keys: 'Ctrl Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanUndo() : inAssembly() ? asmCanUndo() : session() ? session()!.canUndo[0]() : canUndo()), run: () => (inDrawing() ? drawingUndo() : inAssembly() ? asmUndo() : session() ? session()!.undo() : undo()) },
-  { id: 'redo', title: 'Redo', icon: 'redo', keys: 'Ctrl Shift Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanRedo() : inAssembly() ? asmCanRedo() : session() ? session()!.canRedo[0]() : canRedo()), run: () => (inDrawing() ? drawingRedo() : inAssembly() ? asmRedo() : session() ? session()!.redo() : redo()) },
+  { id: 'undo', title: 'Undo', icon: 'undo', keys: 'Ctrl Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanUndo() : inAssembly() ? asmCanUndo() : session() ? session()!.canUndo[0]() : canUndo() && !lastTime()), run: () => (inDrawing() ? drawingUndo() : inAssembly() ? asmUndo() : session() ? session()!.undo() : undo()) },
+  { id: 'redo', title: 'Redo', icon: 'redo', keys: 'Ctrl Shift Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanRedo() : inAssembly() ? asmCanRedo() : session() ? session()!.canRedo[0]() : canRedo() && !lastTime()), run: () => (inDrawing() ? drawingRedo() : inAssembly() ? asmRedo() : session() ? session()!.redo() : redo()) },
   { id: 'new', title: 'Create Part Studio', icon: 'part-studio', group: 'File', enabled: notSketching, run: () => createTab('part-studio') },
   { id: 'tab.assembly', title: 'Create Assembly', icon: 'assembly', group: 'File', enabled: notSketching, run: () => createTab('assembly') },
   { id: 'tab.drawing', title: 'Create Drawing', icon: 'drawing', group: 'File', enabled: () => notSketching() && tabs().some((t) => t.kind === 'part-studio'), run: () => createTab('drawing') },
   { id: 'tab.folder', title: 'Create folder', icon: 'folder', group: 'File', enabled: notSketching, run: () => createTab('folder') },
   ...(desktop?.newWindow ? [{ id: 'window.new', title: 'New window', icon: 'plus', keys: 'Ctrl Shift N', group: 'File', run: () => desktop!.newWindow!() } satisfies Command] : []),
   { id: 'open', title: 'Open file as a Part Studio', icon: 'import', keys: 'Ctrl O', group: 'File', enabled: notSketching, run: openFile },
-  { id: 'save', title: 'Save this Part Studio to a file', icon: 'download', keys: 'Ctrl S', group: 'File', enabled: inPart, run: saveDocument },
+  { id: 'save', title: 'Save this Part Studio to a file', icon: 'download', keys: 'Ctrl S', group: 'File', enabled: inStudio, run: saveDocument },
   { id: 'save.document', title: 'Save the whole document to a file', icon: 'download', keys: 'Ctrl Shift S', group: 'File', enabled: notSketching, run: () => saveWholeDocument() },
   ...(desktop ? [{ id: 'save.document.as', title: 'Save the whole document as another file', icon: 'download', group: 'File', enabled: notSketching, run: () => saveWholeDocument(undefined, true) } satisfies Command] : []),
   { id: 'open.document', title: 'Open a document file', icon: 'import', group: 'File', enabled: notSketching, run: openWholeDocument },
@@ -263,6 +266,7 @@ function typing(target: EventTarget | null) {
 const runIfAllowed = (id: string) => {
   const c = command(id);
   if (!c.enabled || c.enabled()) void c.run();
+  else if (lastTime() && !notStudio() && ['Model', 'Edit'].includes(c.group)) sayOpening();
 };
 
 export function handleKey(e: KeyboardEvent) {
@@ -282,7 +286,7 @@ export function handleKey(e: KeyboardEvent) {
   if (ctrl && key === 's') {
     e.preventDefault();
     if (e.shiftKey) { if (notSketching()) void saveWholeDocument(); }
-    else if (inPart()) void saveDocument();
+    else if (inStudio()) void saveDocument();
     return;
   }
   if (ctrl && key === 'o') {
@@ -402,6 +406,7 @@ export function handleKey(e: KeyboardEvent) {
       return;
     }
     e.preventDefault();
+    if (opens()) return sayOpening();
     if (busy()) toast('The model is still working. This happens once it’s done, or press Stop rebuild.', 'info');
     const done = id !== null ? deleteFeature(id) : deleteParts(bodies);
     done.then(clearSelection).catch((err) => toast((err as Error).message, 'error'));

@@ -44,7 +44,7 @@ async function start(...files) {
   return { child, page, browser, stop: async () => { const gone = new Promise((r) => child.once('exit', r)); const open = (await browser.pages()).filter((x) => x.url().startsWith('app://')); if (!packaged && open.length === 1) await open[0].evaluate(() => console.log('close this window')).catch(() => {}); else for (const p of open) await p.close().catch(() => {}); await Promise.race([gone, wait(8000).then(() => child.kill())]); await browser.disconnect().catch(() => {}); } };
 }
 /** Up once it has opened what was there: what's modelled before that would be replaced by it. */
-const up = async (page) => { await page.waitForFunction(() => window.schmishape && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length), { timeout: 40000 }); await wait(1500); };
+const up = async (page) => { await page.waitForFunction(() => window.schmishape && !window.schmishape.opens?.() && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length), { timeout: 40000 }); await wait(1500); };
 const windows = async (a) => (await a.browser.pages()).filter((p) => p.url().startsWith('app://'));
 /** The window that comes up when something is done. */
 const another = async (a, make) => {

@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, opens, pushUndo, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -318,6 +318,7 @@ export function applyPickMask() {
 }
 
 export async function openDialog(defId: string, editId: number | null = null, preset?: Values) {
+  if (opens()) return sayOpening();
   await cancelDialog();
   const def = defById(defId);
   if (!def) return;

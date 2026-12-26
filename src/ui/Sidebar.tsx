@@ -6,7 +6,7 @@ import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
-import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, setPartLook, setRollback, setSuppressed, type ToolError } from '../store/doc';
+import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
 import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { openPreview } from '../preview/store';
@@ -35,7 +35,7 @@ function rowTip(id: number, step: { state: string; error?: string; notes?: strin
   return lines.length ? lines.join('\n') : undefined;
 }
 
-const fail = (e: unknown) => toast((e as ToolError).message, 'error');
+const fail = (e: unknown) => (e instanceof StillOpening ? sayOpening() : toast((e as ToolError).message, 'error'));
 
 /** Opening a feature rolls the model back to it, so whatever's open closes first: a sketch is kept and a dialog cancelled, as Esc does. */
 async function open(f: any) {
@@ -642,10 +642,13 @@ export function NewVariable(props: { what: string; add: (name: string, value: nu
 
 function VariableRow(props: { name: string; value: number | string }) {
   const computed = () => doc.env[props.name];
-  const set = (text: string) => {
-    const value = numberOr(text);
+  const set = (box: HTMLInputElement) => {
+    const value = numberOr(box.value);
     if (value === '' || value === props.value) return;
-    commit('parameter_set', { name: props.name, value }).catch(fail);
+    commit('parameter_set', { name: props.name, value }).catch((e) => {
+      if (e instanceof StillOpening) box.value = String(props.value);
+      fail(e);
+    });
   };
   const share = () => void (sharedByName(props.name) ? useSharedFor(props.name) : changeShared({ share: [props.name] })).catch(fail);
   const remove = () => void commit('parameter_remove', { name: props.name }).catch(fail);
@@ -672,7 +675,7 @@ function VariableRow(props: { name: string; value: number | string }) {
       >
         <button class="row-more" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>
       </Show>
-      <input class="variable-value" value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
+      <input class="variable-value" value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
       <Show when={typeof props.value === 'string' && computed() !== undefined}><span class="variable-computed">{shortNumber(computed())}</span></Show>
       <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>

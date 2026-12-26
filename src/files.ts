@@ -3,7 +3,7 @@ import { engine } from './engine/client';
 import { expectBlob, wholeText } from './engine/blobs';
 import { partLabel } from './features/words';
 import { fitView } from './commands';
-import { doc, documentText, insertPosition, mesh, mutate, partLooks, pushUndo, stopEngine, tidyError, ToolError, unaddInKernel, UNTITLED } from './store/doc';
+import { doc, documentText, insertPosition, lastTime, mesh, mutate, opens, openText, partLooks, pushUndo, sayOpening, stopEngine, tidyError, ToolError, unaddInKernel, UNTITLED } from './store/doc';
 import { importJob, importRunning, setImportJob, updateImport } from './store/imports';
 import { flatDxf, sheetParts, shownSheet } from './store/sheetmetal';
 import { activeTab, activeTabId, openBlankStudio, openInTab } from './store/tabs';
@@ -68,8 +68,10 @@ function pickFile(accept: string, types: { description: string; accept: Record<s
 
 export async function saveDocument() {
   // A saved file has everything in it, an imported file's text too.
-  const text = await wholeText(documentText());
-  const tab = activeTabId();
+  // While it's being opened that's the text it's opened from: neither the tab before it nor nothing goes into its file.
+  const now = openText(), tab = activeTabId();
+  if (!now) return sayOpening();
+  const text = await wholeText(now);
   const handle = handles.get(tab);
   if (handle) {
     try {
@@ -210,6 +212,7 @@ const mb = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(bytes >= 
  */
 export async function importStep() {
   if (importRunning()) return toast('A file is already being imported.');
+  if (opens()) return sayOpening();
   const f = await pickFile('.step,.stp,.p21', [{ description: 'STEP file', accept: { 'application/octet-stream': ['.step', '.stp', '.p21'] } }]);
   if (!f) return;
   stopImport = false;
@@ -321,6 +324,7 @@ export async function stepText(): Promise<string> {
 }
 
 export async function exportStep() {
+  if (lastTime()) return sayOpening();
   try {
     await saveBlob(new Blob([await stepText()], { type: 'application/step' }), `${safeName()}.step`, 'STEP file', '.step');
   } catch (e) {
@@ -330,6 +334,7 @@ export async function exportStep() {
 
 /** The flat pattern on show, or the only one, as a DXF to cut it from. */
 export async function exportFlatDxf() {
+  if (lastTime()) return sayOpening();
   const part = shownSheet();
   if (!part?.flat) return toast(part?.error ?? 'There is no sheet metal part to lay flat.', 'error');
   const label = partLabel(mesh()?.parts ?? [], part.body, partLooks()).replace(/[^\p{L}\p{N}_\- ]+/gu, '').trim();
@@ -338,6 +343,7 @@ export async function exportFlatDxf() {
 }
 
 export async function exportStl() {
+  if (lastTime()) return sayOpening();
   const bytes = await engine.stl();
   if (!bytes.length) return toast('There is no solid to export yet.', 'error');
   await saveBlob(new Blob([bytes as BlobPart], { type: 'model/stl' }), `${safeName()}.stl`, 'STL file', '.stl');

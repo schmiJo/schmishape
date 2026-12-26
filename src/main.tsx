@@ -14,7 +14,7 @@ import { ErrorBoundary } from 'solid-js';
 import { render } from 'solid-js/web';
 import { engine, EngineCrash } from './engine/client';
 import { setValue as dialogSetValue, startFeature, values as dialogValues } from './features/dialog';
-import { busy, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, stopEngine } from './store/doc';
+import { busy, doc, documentText, lastTime, mesh, mutate, opens, pushUndo, sayOpening, setRollback, sketchRegions, StillOpening, stopEngine } from './store/doc';
 import * as assembly from './assembly/store';
 import * as tabs from './store/tabs';
 import * as variables from './store/variables';
@@ -35,17 +35,22 @@ import { sheetParts } from './store/sheetmetal';
 import * as folders from './store/varfolders';
 import * as uses from './store/uses';
 import { saveWholeDocument } from './files';
-import { unsaved } from './store/versions';
+import { documentFile, openDocumentFile, unsaved, versionTexts } from './store/versions';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { unsaved, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { unsaved, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {
   if (!message.startsWith('ResizeObserver')) toast(`Something went wrong. ${message}`, 'error');
 };
 window.addEventListener('error', (e) => report(e.message));
-window.addEventListener('unhandledrejection', (e) => report(e.reason?.message ?? String(e.reason)));
+window.addEventListener('unhandledrejection', (e) => {
+  if (!(e.reason instanceof StillOpening)) return report(e.reason?.message ?? String(e.reason));
+  // Nothing went wrong: it was asked for too early.
+  e.preventDefault();
+  sayOpening();
+});
 
 render(
   () => (

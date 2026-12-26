@@ -987,6 +987,8 @@ async function exportFile(a: any): Promise<Answer> {
   const kind = activeTab()?.kind ?? 'folder';
   const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
   if (!FILES[kind]?.includes(format)) throw new Refused(`${activeTab()?.name} can be saved as ${FILES[kind]?.join(', ')}, by what the path ends in.`);
+  // It's saved from what the kernel has, and not from the shape of last time.
+  if (format !== 'coreshape' && stopped() === null) await tabsSettled();
   if (format === '3mf') {
     const made = await threeMfFor(a);
     if (typeof made === 'string') throw new Refused(made);
@@ -1006,7 +1008,7 @@ async function exportFile(a: any): Promise<Answer> {
     const data = await assemblyFile(format as 'step' | 'stl');
     return { content: [], file: format === 'step' ? { text: data } : { base64: data } };
   }
-  if (format === 'coreshape') return { content: [], file: { text: await wholeText(documentText()) } };
+  if (format === 'coreshape') return { content: [], file: { text: await wholeText(tabDocumentText(activeTabId()) ?? '') } };
   if (!doc.solid) throw new Refused('There is no part to save in this Part Studio yet.');
   if (format === 'dxf') return { content: [], file: { text: flatDxf(flatOf(body)) } };
   if (format === 'step') {
@@ -1557,6 +1559,8 @@ async function runOne(name: string, args: any): Promise<Answer> {
   }
   if (a.max_seconds !== undefined && (defs.kernel.limited.includes(name) || name === 'shared_variables')) {
     const { max_seconds, ...rest } = a;
+    // What's allowed is for the change, and stopping before that would stop a tab from opening.
+    await tabsSettled();
     try { return await within(max_seconds, () => runOne(name, rest)); } catch (e) { return { ...say((e as Error).message), isError: true }; }
   }
   try {

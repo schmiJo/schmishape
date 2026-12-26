@@ -12,7 +12,7 @@ export async function quiet(page) {
   await page.evaluate(() => { window.__quietSince = 0; });
   await page.waitForFunction(() => {
     const s = window.schmishape, now = performance.now();
-    if (document.querySelector('.spinner') || s?.busy?.() || s?.view?.renderer?.camera?.anim) window.__quietSince = 0;
+    if (document.querySelector('.spinner') || s?.busy?.() || s?.opens?.() || s?.view?.renderer?.camera?.anim) window.__quietSince = 0;
     else window.__quietSince ||= now;
     return !!window.__quietSince && now - window.__quietSince >= 100;
   }, { timeout: 180000, polling: 25 });

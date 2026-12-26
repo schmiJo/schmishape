@@ -10,7 +10,8 @@ import { ReportPanel } from '../assembly/Report';
 import { loadsOpen } from '../assembly/holding';
 import { LoadsPanel } from '../assembly/LoadsPanel';
 import { RobotPanel, SimulatorPanel } from '../assembly/Simulator';
-import { booted, doc, setAsideAutosave, setAutosaveKey } from '../store/doc';
+import { booted, doc, lastTime, opens, setAsideAutosave, setAutosaveKey } from '../store/doc';
+import { watchShape } from '../store/last';
 import { bootTabs, inAssembly, inDrawing, notStudio, tabManagerOpen } from '../store/tabs';
 import { DrawingForms, DrawingPanels, DrawingSheet } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
@@ -67,6 +68,7 @@ export function Crashed(props: { error: unknown }) {
 
 export function App() {
   watchSettingsKeys();
+  watchShape();
   const showFlat = () => flatOpen() && !notStudio();
   onMount(() => {
     window.addEventListener('keydown', handleKey);
@@ -127,7 +129,7 @@ export function App() {
               )}
             </For>
           </div>
-          <Show when={booted() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>
+          <Show when={booted() && !opens() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>
             <div class="empty" data-testid="empty">
               <p>Right-click a plane to create a sketch.</p>
               <button class="link" onClick={() => void command('example').run()}>Open the example bracket</button>
@@ -146,7 +148,7 @@ export function App() {
             <Show when={inDrawing()}><DrawingForms /></Show>
             <Show when={showFlat()}><FlatPanel /></Show>
             <Show when={massOpen() && !notStudio() && mode() === 'part'}><MassPanel /></Show>
-            <Show when={booted() && printOpen() && !inDrawing() && !glProblem() && mode() !== 'sketch'}><PrintPanel /></Show>
+            <Show when={booted() && printOpen() && !lastTime() && !inDrawing() && !glProblem() && mode() !== 'sketch'}><PrintPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && report()}><ReportPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && simulating()}><SimulatorPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && loadsOpen()}><LoadsPanel /></Show>

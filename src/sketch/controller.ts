@@ -1,6 +1,6 @@
 import { batch, createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
 import { partGeometry } from './parts';
-import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, pushUndo, returnBar, setRollback, sketchRegions, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
+import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
 import { emptyLinks, readLinks, type SketchLinks } from './links';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -40,6 +40,7 @@ export function onFace(f: FaceInfo): { plane: Plane; placement: unknown } {
 export function startSketch(plane: Plane, placement: unknown = null) {
   const r = view.renderer;
   if (!r) return;
+  if (opens()) return sayOpening();
   const name = nextName('Sketch');
   const s = new SketchSession(null, plane, name, emptySketch(), r.camera, view.redraw, loadPlaces(null));
   s.placement = placement;
@@ -91,6 +92,7 @@ let heldBar: HeldBar | null = null;
 export function editSketch(id: number) {
   const f = doc.features.find((x) => x.id === id);
   if (!f || !view.renderer) return;
+  if (opens()) return sayOpening();
   if (f.type !== 'constrained_sketch') {
     toast('This sketch was written as regions rather than drawn, so it can only be changed as data.');
     return;

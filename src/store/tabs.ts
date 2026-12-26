@@ -6,7 +6,7 @@ import { dropEngine, useEngine } from '../engine/client';
 import { isTrial, standardText, trialSpec } from '../standard/document';
 import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
-import { boot, doc, documentText, flushAutosave, mesh, rememberDoc, serial, setAutosaveKey, showDoc, storage, type DocMemory } from './doc';
+import { boot, doc, flushAutosave, mesh, NOT_OPENED, openText, rememberDoc, serial, setAutosaveKey, showDoc, standsIn, storage, whyNot, type DocMemory } from './doc';
 import { clearSelection, mode, setMode, showAllParts, toast } from './ui';
 import { adopted, sharedByName, studios, undoStacks, upToDate, type SharedOp } from './variables';
 
@@ -99,7 +99,7 @@ const engineKeyOf = (t: Tab) => (t.kind === 'part-studio' ? t.id : '');
 const docOf = (id: string): DocMemory => memory.get(id)?.doc ?? { text: tabById(id)?.kind === 'part-studio' ? storage.get(docKey(id)) : null, rollback: null, undo: [], redo: [] };
 
 /** A Part Studio's document, wherever it is just now, for an assembly to read its parts from. */
-export const tabDocumentText = (id: string) => (id === activeTabId() ? documentText() : isTrial(id) ? standardText(trialSpec(id)) : docOf(id).text);
+export const tabDocumentText = (id: string) => (id === activeTabId() ? openText() : isTrial(id) ? standardText(trialSpec(id)) : docOf(id).text);
 
 // Shared variables: the Part Studios that aren't open, whose texts change with a variable they use.
 undoStacks.push(() => [...memory].filter(([id]) => id !== activeTabId()).map(([, m]) => m.doc));
@@ -188,7 +188,9 @@ async function switchTo(id: string, opened?: string, stepping = false) {
   const left = activeTabId();
   if (tabById(left)?.kind === 'part-studio') lastStudio = left;
   const cam = view.renderer?.camera;
-  if (tabById(left)) memory.set(left, { doc: rememberDoc(), camera: left === unopened ? memory.get(left)?.camera : cam && { target: [...cam.target], rot: [...cam.rot] as Quat, halfH: cam.halfH } });
+  // One that couldn't be opened is tried again from where it's kept, and not from the empty one in its place.
+  if (standsIn() && tabById(left)?.kind === 'part-studio') memory.delete(left);
+  else if (tabById(left)) memory.set(left, { doc: rememberDoc(), camera: left === unopened ? memory.get(left)?.camera : cam && { target: [...cam.target], rot: [...cam.rot] as Quat, halfH: cam.halfH } });
   setActiveTabId(id);
   if (!stepping) rememberShown(left, id);
   setOpenFolder(t.parent);
@@ -199,29 +201,45 @@ async function switchTo(id: string, opened?: string, stepping = false) {
   showAllParts();
   // Each Part Studio works in an engine of its own while it's one of the last few open. Others share one.
   const key = engineKeyOf(t);
-  if (opened !== undefined) await showDoc({ text: opened, rollback: null, undo: [], redo: [] }, key);
-  else {
-    const mem = docOf(id);
-    try {
-      await showDoc(mem, key);
-    } catch (e) {
-      // Keep what was stored: a new document's autosave would otherwise overwrite it.
-      if (mem.text) storage.set(`${docKey(id)}.unopened`, mem.text);
-      toast(`${t.name} couldn't be opened, so it's empty for now. ${(e as Error).message}`, 'error');
-      await showDoc({ text: null, rollback: null, undo: [], redo: [] }, key);
-    }
-  }
-  await enterTab(t);
-  if (cam && t.kind !== 'drawing') {
+  const place = () => {
+    if (!cam || t.kind === 'drawing') return;
     const saved = memory.get(id)?.camera;
     const m = mesh();
     if (saved && opened === undefined) cam.animateTo(saved, 0);
     else if (m && m.indices.length) cam.fitBox(m.min, m.max, 0);
     else cam.animateTo({ target: [0, 0, 0], rot: cam.viewRot('iso'), halfH: 70 }, 0);
     view.renderer?.invalidate();
-  }
+  };
+  // Once it's placed for the shape of last time, the view is the person's to move while the rest comes.
+  let placed = false;
+  const seen = () => { place(); placed = true; };
+  if (opened !== undefined) {
+    // Kept from the start, in case the page goes away before it's open.
+    storage.set(docKey(id), opened);
+    await showDoc({ text: opened, rollback: null, undo: [], redo: [] }, key, { seen });
+  } else await openKept(t, key, seen);
+  await enterTab(t);
+  if (!placed) place();
   return true;
 }
+
+/** Opens a tab's document from where it's kept, or has an empty one stand in for it if that can't be. */
+async function openKept(t: Tab, key: string, seen?: () => void) {
+  const mem = docOf(t.id);
+  try {
+    await showDoc(mem, key, { seen });
+  } catch (e) {
+    await showDoc({ text: null, rollback: null, undo: [], redo: [] }, key, { instead: mem.text });
+    if (mem.text) toast(`${t.name} couldn't be opened. ${whyNot(e)} ${NOT_OPENED}`, 'error', { label: 'Try again', run: () => openAgain(t.id) }, true);
+  }
+}
+/** Tries once more to open the tab that's open, unless something else has been made in it since. */
+const openAgain = (id: string) => inTurn(async () => {
+  const t = tabById(id);
+  if (!t || id !== activeTabId()) return;
+  if (!standsIn()) return void toast(`Something has been made in ${t.name} since. Versions has it as it was.`, 'info');
+  await openKept(t, engineKeyOf(t));
+});
 
 /** The tab asked for last, while it's on its way. */
 let asked: { id: string; done: Promise<boolean> } | null = null;
@@ -315,6 +333,7 @@ export function openInTab(given: string, name: string) {
       say();
     } catch (e) {
       setTabs(tabs().filter((x) => x.id !== t.id));
+      storage.remove(docKey(t.id));
       memory.delete(t.id);
       await switchTo(from);
       throw e;
@@ -333,7 +352,7 @@ export function duplicateTab(id: string) {
   return inTurn(async () => {
     const t = tabById(id);
     if (!t || t.kind === 'folder') return;
-    const text = id === activeTabId() ? documentText() : docOf(id).text;
+    const text = tabDocumentText(id);
     const copy = addTab(t.kind, `Copy of ${t.name}`, t);
     copyPlaces(id, copy.id);
     hooksFor(t.kind)?.copy(id, copy.id);
@@ -475,6 +494,6 @@ export const bootTabs = () => inTurn(async () => {
   useEngine(engineKeyOf(t), null);
   setAutosaveKey(t.kind === 'part-studio' ? docKey(t.id) : null);
   setPlacesScope(t.id);
-  await boot();
+  await boot(() => openAgain(t.id));
   await enterTab(t);
 });

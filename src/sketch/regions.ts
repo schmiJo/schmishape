@@ -57,6 +57,13 @@ export const sketchTexts = (sketchId: number) => textsBySketch.get(sketchId) ?? 
 /** A sketch's straight lines, where its constraints put them. */
 export const sketchLines = (sketchId: number) => linesBySketch.get(sketchId) ?? [];
 
+/** All of that as it is now, to keep, and put back as it was kept. */
+export const solvedNow = () => ({ lines: linesBySketch, texts: textsBySketch });
+export function putSolved(s: ReturnType<typeof solvedNow>) {
+  linesBySketch = s.lines;
+  textsBySketch = s.texts;
+}
+
 /** Lines, including a part's straight edges brought into the sketch, which a revolve can turn around too. */
 const readLines = (sketch: any): SketchLine[] =>
   (sketch?.entities ?? [])

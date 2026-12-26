@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
-import { booted, busy, doc, stopEngine, volumeError, waiting, work } from '../store/doc';
+import { busy, doc, lastTime, opens, stopEngine, volumeError, waiting, work } from '../store/doc';
 import { importRunning, progressWords } from '../store/imports';
 import { glProblem, hoverText, mode } from '../store/ui';
 import { session } from '../sketch/controller';
@@ -84,20 +84,23 @@ export function Readout() {
     <footer class="readout" data-testid="status">
       <Show when={doc.failed}><span class="status-failed" title={doc.failed!}><Icon name="warn" size={13} />{doc.failed}</span></Show>
       <Show when={doc.solid && !doc.solid.valid}><span class="status-failed"><Icon name="warn" size={13} />This solid failed its checks</span></Show>
-      <Show when={slow()}>
+      <Show when={slow() || lastTime()}>
         <div class="status-busy">
+        <Show when={lastTime()}>
+          <p class="status-last" data-testid="last-time"><b>Its shape from last time.</b> You can look at it while it’s being opened, and change it after that.</p>
+        </Show>
         {/* A long rebuild says what it's on, as opening a document with a large import in it does. The import card says it for an import. */}
-        <Show when={slow() && !importRunning() && progressWords(work())}>
+        <Show when={!importRunning() && (progressWords(work()) || lastTime())}>
           <span class="status-work" data-testid="status-work">
-            <span class="status-work-bar"><span style={{ width: `${work()!.total > 0 ? (100 * work()!.done) / work()!.total : 0}%` }} /></span>
-            {booted() ? '' : 'Opening · '}{progressWords(work())}
+            <span class="status-work-bar"><span style={{ width: `${work() && work()!.total > 0 ? (100 * work()!.done) / work()!.total : 0}%` }} /></span>
+            {[opens() ? 'Opening' : '', progressWords(work())].filter(Boolean).join(' · ')}
           </span>
         </Show>
         {/* Clicks made meanwhile aren't lost: they wait their turn, and this says so. */}
         <Show when={slow() && waiting() > 0}>
           <span class="status-waiting" data-testid="status-waiting">{waiting() === 1 ? '1 change waiting' : `${waiting()} changes waiting`}</span>
         </Show>
-          <button class="btn stop" onClick={() => stopEngine()}><Icon name="stop" size={11} />Stop rebuild</button>
+          <button class="btn stop" disabled={!busy()} onClick={() => stopEngine()}><Icon name="stop" size={11} />Stop rebuild</button>
         </div>
       </Show>
       <span class="status-left">{hoverText() || hint()}</span>
@@ -112,7 +115,7 @@ export function Readout() {
           <span><b>{size()}</b> mm</span>
           <span><b>{doc.solid!.faces}</b> faces</span>
         </Show>
-        <span class="status-time">{doc.ms} ms</span>
+        <Show when={!lastTime()}><span class="status-time">{doc.ms} ms</span></Show>
         <Show when={bridgeState() !== 'off'}>
           <button class="status-claude" classList={{ on: bridgeState() === 'connected', busy: working() }} data-testid="status-claude" data-tip={bridgeState() === 'connected' ? 'Claude Code is connected' : 'Waiting for Claude Code'} onClick={() => setClaudeOpen(!claudeOpen())}>
             {working() ? `Claude: ${deedWords(deeds().find((d) => d.state === 'running')!)}` : 'Claude'}
