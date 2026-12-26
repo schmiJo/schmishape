@@ -28,8 +28,10 @@ const problems = [];
 /** Waits for something to be so, however busy the computer is. */
 const until = async (is, most = 600_000) => { for (const t = Date.now(); Date.now() - t < most;) { if (await is()) return true; await wait(50); } return false; };
 
+const started = [];
 async function start(...files) {
   const child = spawn(bin, [...args, ...flags, '--remote-debugging-port=0', ...files], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  started.push(child);
   const address = await new Promise((done, fail) => {
     let said = '';
     const late = setTimeout(() => (child.kill(), fail(new Error(`It didn't start. It said: ${said}`))), 25000);
@@ -520,6 +522,8 @@ try {
   if (!only || only === 'kernel') await theKernel();
 } catch (e) {
   check('it ran to the end', false, e.message);
+  // What it broke off in is still open.
+  for (const c of started) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL');
 }
 function near(a, b) { return Math.abs(a - b) < 1e-3 * b; }
 for (const p of new Set(problems)) console.log(`  problem: ${p}`);
