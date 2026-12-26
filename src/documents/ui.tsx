@@ -6,12 +6,17 @@ import { openWholeDocument } from '../files';
 import { documentsOpen, setDocumentsOpen, toast } from '../store/ui';
 import type { Tab } from '../store/tabs';
 import { Icon } from '../ui/icons';
+import { Toasts } from '../ui/Toasts';
 import { rotationPivot } from '../ui/Viewport';
 import { DARK, LIGHT, Renderer } from '../viewport/renderer';
 import { dark } from '../ui/theme';
 import type { V3 } from '../viewport/math';
 import { addFolder, askFolder, can, removeFolder, type Item } from './list';
 import type { Shown } from './frame';
+import { WindowHead } from './head';
+import { windowKeys, type Way } from './keys';
+import { imageOf } from './pictures';
+import { TabsLevel } from './tabs';
 import { cards, choose, closeList, dropPreview, found, listError, load, matching, openChosen, openList, pictureKey, preview, query, setQuery, setStage, showTab, source, stage, switchTo, want } from './store';
 
 const DAY = 86_400_000;
@@ -230,8 +235,9 @@ function PreviewPane() {
       <div class="documents-view" classList={{ none: !item() }}>
         <ModelView shown={shown()} />
         <Show when={sheet()}>{(s) => <SheetView sheet={s()} />}</Show>
+        <Show when={!shown() && imageOf(p()?.image, dark())}>{(src) => <img class="documents-image" src={src()} alt="" draggable={false} data-testid="documents-image" />}</Show>
         <Show when={item() && say()}><p class="documents-says" role="alert" data-testid="documents-says">{say()}</p></Show>
-        <Show when={item() && !p()!.why && (!content() || p()!.busy)}><p class="documents-says" role="status" data-testid="documents-busy"><span class="spinner" />{p()!.busy ?? 'Reading'}</p></Show>
+        <Show when={item() && !p()!.why && (!content() || p()!.busy)}><p class="documents-says" classList={{ aside: !!p()!.image }} role="status" data-testid="documents-busy"><span class="spinner" />{p()!.busy ?? 'Reading'}</p></Show>
       </div>
       <Show when={item()}>
         <div class="documents-facts" data-testid="documents-facts">
@@ -239,7 +245,7 @@ function PreviewPane() {
           <For each={model()?.notes}>{(n) => <p class="documents-note">{n}</p>}</For>
           <Show when={model()?.parts.length}>
             <ul data-testid="documents-parts">
-              <For each={model()!.parts}>{(x) => <li><span class="documents-part" title={x.name}>{x.name}</span><Show when={x.count > 1}><span>{x.count} ×</span></Show><span>{sizes(x.size)}</span></li>}</For>
+              <For each={model()!.parts}>{(x) => <li><span class="documents-part" title={x.name}>{x.name}</span><Show when={x.count > 1}><span>{x.count} ×</span></Show><span>{x.about ? 'about ' : ''}{sizes(x.size)}</span></li>}</For>
             </ul>
           </Show>
         </div>
@@ -296,85 +302,62 @@ function Nothing() {
   );
 }
 
-function DocumentsWindow() {
-  let box!: HTMLDivElement, search!: HTMLInputElement, grid: HTMLElement | undefined;
-  const before = document.activeElement as HTMLElement | null;
-  const close = () => setDocumentsOpen(false);
+function DocumentsLevel(props: { box: () => HTMLElement }) {
+  let search!: HTMLInputElement, grid: HTMLElement | undefined;
   openList();
-  onCleanup(() => { closeList(); if (before?.isConnected) before.focus(); });
-
-  const go = (by: 'row' | 'one', way: 1 | -1) => {
+  onCleanup(closeList);
+  const go = (way: Way) => {
     const list = matching(), at = list.findIndex((i) => i === preview()?.item);
     if (!list.length) return;
     let step = 1;
-    if (by === 'row' && grid) {
+    if ((way === 'up' || way === 'down') && grid) {
       const all = [...grid.children] as HTMLElement[];
       step = Math.max(1, all.filter((x) => x.offsetTop === all[0]?.offsetTop).length);
     }
-    const to = at < 0 ? 0 : at + way * step;
+    const to = at < 0 ? 0 : at + (way === 'up' || way === 'left' ? -step : step);
     if (list[to]) void choose(list[to], true);
   };
-  // Before anything of the app hears of them, as nothing there may.
-  const key = (e: KeyboardEvent) => {
-    e.stopImmediatePropagation();
-    const el = e.target as HTMLElement, typing = el === search, ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl || e.altKey) {
-      // The browser's own of these would act on the page behind.
-      if (ctrl && (!typing || ['s', 'o', 'k', 'p', 'f'].includes(e.key.toLowerCase())) && !['r', 'c', 'w', 't'].includes(e.key.toLowerCase())) e.preventDefault();
-      return;
-    }
-    if (e.key === 'Escape') { e.preventDefault(); return close(); }
-    if (e.key === 'Enter') {
-      if (el.tagName === 'BUTTON' && !el.classList.contains('document')) return;
-      e.preventDefault();
-      return void openChosen();
-    }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return go('row', e.key === 'ArrowDown' ? 1 : -1); }
-    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(typing && search.value)) { e.preventDefault(); return go('one', e.key === 'ArrowRight' ? 1 : -1); }
-    if (e.key === 'Tab') {
-      const all = [...box.querySelectorAll<HTMLElement>('button, input')].filter((x) => x.tabIndex >= 0 && !(x as HTMLButtonElement).disabled && x.offsetParent), at = all.indexOf(document.activeElement as HTMLElement);
-      e.preventDefault();
-      all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus();
-      return;
-    }
-    // Any letter goes to the search, wherever the mouse has been.
-    if (!typing && e.key.length === 1 && e.key !== ' ') search.focus();
-  };
-  onMount(() => {
-    window.addEventListener('keydown', key, true);
-    onCleanup(() => window.removeEventListener('keydown', key, true));
-    search.focus();
-  });
+  windowKeys({ box: props.box, search: () => search, enter: () => void openChosen(), move: go });
   const none = () => found()[source()] && !matching().length;
   return (
-    <div class="palette-scrim documents-scrim" onPointerDown={close} onContextMenu={(e) => e.preventDefault()}>
-      <div class="documents" ref={box} role="dialog" aria-modal="true" aria-label="Documents" data-testid="documents" onPointerDown={(e) => e.stopPropagation()}>
-        <header class="documents-head">
-          <h2>Documents</h2>
-          <div class="segment" role="group" aria-label="What to list">
-            <button classList={{ on: source() === 'files' }} aria-pressed={source() === 'files'} data-testid="documents-files" onClick={() => switchTo('files')}>Files</button>
-            <button classList={{ on: source() === 'versions' }} aria-pressed={source() === 'versions'} data-testid="documents-versions" onClick={() => switchTo('versions')}>Versions</button>
-          </div>
-          <label class="documents-search"><Icon name="search" size={14} /><input ref={search} placeholder="Search by name" aria-label="Search by name" spellcheck={false} value={query()} data-testid="documents-search" onInput={(e) => setQuery(e.currentTarget.value)} /></label>
-          <button class="mini" aria-label="Close documents" data-tip="Close" data-keys="Esc" onClick={close}><Icon name="close" /></button>
-        </header>
-        <Show when={source() === 'files' && can() !== 'folders'}>
-          <p class="documents-limits" data-testid="documents-limits">
-            <span>{can() === 'old-package' ? 'This is only the open file. Listing all your files needs the new desktop package, which has to be installed once.' : 'This browser can’t let an app look into folders, so your files can’t be listed. Chrome and Edge can, and so can the desktop app.'}</span>
-            <button class="link" onClick={() => { close(); void openWholeDocument(); }}>Open a file</button>
-          </p>
-        </Show>
-        <div class="documents-list">
-          <Show when={found()[source()]} fallback={<p class="documents-nothing"><span class="spinner" /></p>}>
-            <Show when={!none()} fallback={<Nothing />}><Cards grid={(el) => { grid = el; }} /></Show>
-          </Show>
-          <Show when={source() === 'files' && can() === 'folders' && (found().files?.folders.length || found().files?.items.length)}><Folders /></Show>
+    <>
+      <WindowHead search={(el) => { search = el; }} placeholder="Search by name" query={query()} onQuery={setQuery} testid="documents-search">
+        <div class="segment" role="group" aria-label="What to list">
+          <button classList={{ on: source() === 'files' }} aria-pressed={source() === 'files'} data-testid="documents-files" onClick={() => switchTo('files')}>Files</button>
+          <button classList={{ on: source() === 'versions' }} aria-pressed={source() === 'versions'} data-testid="documents-versions" onClick={() => switchTo('versions')}>Versions</button>
         </div>
-        <PreviewPane />
+      </WindowHead>
+      <Show when={source() === 'files' && can() !== 'folders'}>
+        <p class="documents-limits" data-testid="documents-limits">
+          <span>{can() === 'old-package' ? 'This is only the open file. Listing all your files needs the new desktop package, which has to be installed once.' : 'This browser can’t let an app look into folders, so your files can’t be listed. Chrome and Edge can, and so can the desktop app.'}</span>
+          <button class="link" onClick={() => { setDocumentsOpen(false); void openWholeDocument(); }}>Open a file</button>
+        </p>
+      </Show>
+      <div class="documents-list">
+        <Show when={found()[source()]} fallback={<p class="documents-nothing"><span class="spinner" /></p>}>
+          <Show when={!none()} fallback={<Nothing />}><Cards grid={(el) => { grid = el; }} /></Show>
+        </Show>
+        <Show when={source() === 'files' && can() === 'folders' && (found().files?.folders.length || found().files?.items.length)}><Folders /></Show>
       </div>
+      <PreviewPane />
+    </>
+  );
+}
+
+/** One window for both levels, so that going between them only changes what's in it. */
+function DocumentsWindow() {
+  let box!: HTMLDivElement;
+  const before = document.activeElement as HTMLElement | null, inTabs = () => documentsOpen() === 'tabs';
+  onCleanup(() => { if (before?.isConnected) before.focus(); });
+  return (
+    <div class="palette-scrim documents-scrim" onPointerDown={() => setDocumentsOpen(false)} onContextMenu={(e) => e.preventDefault()}>
+      <div class="documents" ref={box} role="dialog" aria-modal="true" aria-label={inTabs() ? 'Tabs of this document' : 'Documents'} data-testid={inTabs() ? 'tabs-window' : 'documents'} onPointerDown={(e) => e.stopPropagation()}>
+        <Show when={inTabs()} fallback={<DocumentsLevel box={() => box} />}><TabsLevel box={() => box} /></Show>
+      </div>
+      <div class="documents-toasts" onPointerDown={(e) => e.stopPropagation()}><Toasts /></div>
     </div>
   );
 }
 
-/** A window over the app with all the documents there are, to look at and to open. */
-export const Documents = () => <Show when={documentsOpen()}><DocumentsWindow /></Show>;
+/** A window over the app with all the documents there are, to look at and to open, and with the tabs of the open one. */
+export const Documents = () => <Show when={!!documentsOpen()}><DocumentsWindow /></Show>;

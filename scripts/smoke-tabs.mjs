@@ -256,41 +256,19 @@ check('with its work', (await features()).join() === 'Box A,Box D,Box E', (await
 await tabMenu('Copy of Part Studio 1', 'Delete');
 check('deleting the open tab opens another', (await active()) !== null && (await features()).length > 0, `${await active()}`);
 
-console.log('tab manager');
-await page.$eval('[data-testid=tab-manager-toggle]', (e) => e.click());
-await settle(150);
-check('it opens', !!(await page.$('[data-testid=tab-manager]')));
-const rows = await page.$$eval('.tab-row', (r) => r.map((x) => [x.querySelector('.tab-name')?.textContent, parseInt(x.style.paddingLeft, 10)]));
-check('it shows the folder tree', rows.some(([n, d]) => n === 'Part Studio 2' && d > 6) && rows.some(([n, d]) => n === 'Brackets' && d === 6), JSON.stringify(rows));
-await shot('t09-tab-manager');
-const row = async (name) => {
-  const h = await page.evaluateHandle((n) => [...document.querySelectorAll('.tab-row')].find((t) => t.querySelector('.tab-name')?.textContent === n), name);
-  return h.asElement().boundingBox();
-};
-const r2 = await row('Part Studio 2');
-await page.mouse.click(...middle(r2));
-await settle(400);
-check('clicking a row opens that tab', (await features()).join() === 'Box B,Box C' && (await active()) === 'Part Studio 2', `${await features()}`);
+// Its pictures and all else in it are in smoke-tab-view.mjs.
+console.log('the window with all tabs');
+const openWindow = async () => { await page.click('[data-testid=tab-manager-toggle]'); await page.waitForSelector('[data-testid=tabs-window]'); await wait(60); };
+await openWindow();
+const under = (folder) => page.evaluate((f) => { const t = window.schmishape.tabs, id = f && t.tabs().find((x) => x.name === f).id; return [...document.querySelectorAll('.tab-card')].filter((c) => (c.closest('[data-tab-level]').dataset.tabLevel || null) === id).map((c) => c.querySelector('.tab-name').textContent); }, folder);
+check('it shows the tabs of the document, and those in a folder under it', (await under(null)).includes('Gearbox') && (await under('Brackets')).includes('Part Studio 2'), JSON.stringify([await under(null), await under('Brackets')]));
+await shot('t09-all-tabs');
+const clickCard = async (name) => { const h = await page.evaluateHandle((n) => [...document.querySelectorAll('.tab-card')].find((c) => c.querySelector('.tab-name').textContent === n), name); await h.asElement().click(); await settle(400); };
+await clickCard('Part Studio 2');
+check('clicking a card opens that tab', (await features()).join() === 'Box B,Box C' && (await active()) === 'Part Studio 2', `${await features()}`);
 check('and the bar follows it into its folder', (await bar()).includes('Part Studio 2') && !(await bar()).includes('Gearbox'), (await bar()).join());
-const fb = await row('Brackets');
-await page.mouse.click(...middle(fb));
-await settle(100);
-check('a folder’s row folds it', !(await page.$$eval('.tab-row .tab-name', (n) => n.map((x) => x.textContent))).includes('Part Studio 2'));
-await page.mouse.click(...middle(fb));
-await settle(100);
-await page.$eval('.tab-manager .filter input', (e) => e.focus());
-await page.keyboard.type('gear');
-await settle(100);
-check('search finds a tab by name', (await page.$$eval('.tab-row .tab-name', (n) => n.map((x) => x.textContent))).join() === 'Gearbox');
-await page.keyboard.press('Escape');
-await settle(100);
-const rp2 = await row('Part Studio 2'), rg = await row('Gearbox');
-await drag(middle(rp2), [rg.x + rg.width / 2, rg.y + 3]);
-const parentOf = async (name) => (await stored()).tabs.find((t) => t.name === name)?.parent;
-check('dragging a row out of a folder works too', (await parentOf('Part Studio 2')) === null, `${await parentOf('Part Studio 2')}`);
-await page.$eval('[data-testid=tab-manager-toggle]', (e) => e.click());
-await settle(150);
-check('it closes', !(await page.$('[data-testid=tab-manager]')));
+check('the window is closed then', !(await page.$('[data-testid=tabs-window]')));
+await page.evaluate(() => { const t = window.schmishape.tabs; t.moveToFolder(t.tabs().find((x) => x.name === 'Part Studio 2').id, null); });
 
 console.log('leaving with something open');
 await page.$eval('[data-testid=all-tabs]', (e) => e.click()).catch(() => {});

@@ -526,9 +526,6 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .tab.drop-after { box-shadow: inset -2px 0 0 var(--marker); }
 .tab-row.drop-after { box-shadow: inset 0 -2px 0 var(--marker); }
 .tab.drop-into, .tab-row.drop-into, .tab-tool.drop-into, .tab-crumb.drop-into { background: light-dark(#fbeccb, #45371d); box-shadow: inset 0 0 0 1px #c77f0a; }
-.tab-manager { display: flex; flex-direction: column; flex: 0 0 auto; max-height: 40%; min-height: 0; padding-bottom: 4px; border-bottom: 1px solid var(--alloy-2); }
-.tab-manager h2 { display: flex; align-items: center; flex: none; height: 28px; padding: 0 6px 0 12px; font-size: 11px; font-weight: 600; color: var(--text-2); }
-.tab-tree { flex: 1; min-height: 0; overflow-y: auto; }
 .tab-row { display: flex; align-items: center; gap: 5px; height: 24px; margin: 0 4px; padding-right: 6px; border-radius: var(--radius); cursor: default; user-select: none; }
 .tab-row:hover { background: var(--alloy-1); }
 .tab-row.on { background: var(--selected); font-weight: 500; }

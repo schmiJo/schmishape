@@ -33,16 +33,18 @@ const tab = async (name) => { await page.click(`[data-testid=documents-tabs] [da
 const everything = () => page.evaluate(async () => {
   const kept = {};
   for (const { name } of await indexedDB.databases()) {
-    if (name === 'schmishape-documents') continue;
+    if (name === 'schmishape-documents' || name === 'schmishape-pictures') continue;
     const db = await new Promise((r, no) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); q.onerror = no; });
     for (const store of db.objectStoreNames) {
       const get = (what) => new Promise((r) => { const q = db.transaction(store).objectStore(store)[what](); q.onsuccess = () => r(q.result); });
-      kept[`${name} ${store}`] = [await get('getAllKeys'), (await get('getAll')).map((v) => (typeof v === 'string' ? v : JSON.stringify(v)?.length))];
+      // What a preview shows is kept beside the parts read for assemblies.
+      const keys = await get('getAllKeys'), all = await get('getAll'), rest = keys.flatMap((k, i) => (String(k).startsWith('preview:') ? [] : [i]));
+      kept[`${name} ${store}`] = [rest.map((i) => keys[i]), rest.map((i) => all[i]).map((v) => (typeof v === 'string' ? v : JSON.stringify(v)?.length))];
     }
     db.close();
   }
   const s = window.schmishape, c = s.view.renderer.camera;
-  return JSON.stringify({ local: Object.entries(localStorage).sort(), session: Object.entries(sessionStorage), kept, text: s.documentText(), title: s.doc.title, tabs: s.tabs.tabs(), active: s.tabs.activeTabId(), undo: document.querySelector('[aria-label=Undo]').disabled, faces: s.mesh()?.faces, camera: [c.target, c.rot, c.halfH], shared: s.variables.shared() });
+  return JSON.stringify({ local: Object.entries(localStorage).filter(([k]) => k !== 'schmishape.tab-pictures').sort(), session: Object.entries(sessionStorage), kept, text: s.documentText(), title: s.doc.title, tabs: s.tabs.tabs(), active: s.tabs.activeTabId(), undo: document.querySelector('[aria-label=Undo]').disabled, faces: s.mesh()?.faces, camera: [c.target, c.rot, c.halfH], shared: s.variables.shared() });
 });
 /** Counts what the open document's engine, and any other of the page itself, is asked. */
 const listen = () => page.evaluate(() => {
@@ -62,6 +64,22 @@ const put = (files, at = []) => page.evaluate(async (files, at) => {
   }
 }, files, at);
 const picker = () => page.evaluate(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('CAD', { create: true }); });
+/** Forgets what previews showed, and with `all` the tabs' pictures too, so that they're built again. */
+const forget = (all = false) => page.evaluate(async (all) => {
+  for (const [name, stores] of [['schmishape-parts', ['about', 'parts']], ...(all ? [['schmishape-pictures', null]] : [])]) {
+    const db = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); });
+    const use = stores ?? [...db.objectStoreNames];
+    if (use.length) await new Promise((r) => {
+      const c = db.transaction(use, 'readwrite');
+      c.oncomplete = r;
+      for (const x of use) { const o = c.objectStore(x), q = o.getAllKeys(); q.onsuccess = () => { for (const k of q.result) if (!stores || String(k).startsWith('preview:')) o.delete(k); }; }
+    });
+    db.close();
+  }
+}, all);
+/** Counts the frames that are made to build something in. */
+const countFrames = () => page.evaluate(() => { window.__frames = 0; window.__watch ??= new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.tagName === 'IFRAME') window.__frames++; }); window.__watch.observe(document.body, { childList: true, subtree: true }); });
+const frames = () => page.evaluate(() => window.__frames);
 
 console.log('A document to look at');
 await page.evaluate(async () => { const r = await navigator.storage.getDirectory(); for await (const n of r.keys()) await r.removeEntry(n, { recursive: true }); });
@@ -194,14 +212,56 @@ await page.waitForSelector('[data-document="bought.schmishape"]');
 s = await choose('bought.schmishape');
 check('one with an import shows it, from the file alone', s.kind === 'model' && s.size && near(s.size[0], 33), JSON.stringify(s));
 await pictures();
+await forget();
+await choose(names[0]);
+await forget();
 await page.evaluate(() => { window.schmishape.documents.patience.preview = 1; });
 s = await choose('nested one.schmishape');
 check('one that takes too long is given up, in words', /took longer/.test(s.says ?? ''), JSON.stringify(s));
 await page.evaluate(() => { window.schmishape.documents.patience.preview = 120000; });
+await forget();
 for (const n of [names[0], 'nested one.schmishape', 'old plate.coreshape', names[0]]) { await page.click(`[data-document="${n}"]`); await wait(30); }
 await page.click('[data-document="gripper.schmishape"]');
 s = await shown();
 check('choosing another ends the one before', s.name === 'gripper.schmishape' && (await page.$$('iframe')).length === 1, `${s.name} ${(await page.$$('iframe')).length}`);
+
+console.log('What’s kept');
+await choose('old plate.coreshape');
+const first = await choose('gripper.schmishape');
+await choose('old plate.coreshape');
+await countFrames();
+s = await choose('gripper.schmishape');
+check('one looked at before is there without building it', (await frames()) === 0 && JSON.stringify(s) === JSON.stringify(first), `${await frames()} frames`);
+await choose('old plate.coreshape');
+await forget();
+await countFrames();
+await page.evaluate(() => { window.__order = []; const say = () => { const p = window.schmishape.documents.preview(), now = p?.item.name !== 'gripper.schmishape' ? null : p.shown ? 'model' : document.querySelector('[data-testid=documents-image]') ? 'picture' : null; if (now && window.__order.at(-1) !== now) window.__order.push(now); if (now !== 'model') setTimeout(say, 4); }; say(); });
+await choose('gripper.schmishape');
+check('without that its picture stands there until it’s built', (await page.evaluate(() => window.__order.join())) === 'picture,model' && (await frames()) > 0, await page.evaluate(() => window.__order.join()));
+check('and then goes', !(await page.$('[data-testid=documents-image]')));
+await choose('old plate.coreshape');
+// The same file with a longer finger.
+const longer = JSON.parse(gripper);
+for (const k of Object.keys(longer.entries)) if (k.startsWith('schmishape.document.')) longer.entries[k] = longer.entries[k].replace(/(["\s:[(])50(?=[",\s\])])/g, '$170');
+check('(a changed file differs)', JSON.stringify(longer) !== JSON.stringify(parsed));
+await put([['gripper.schmishape', JSON.stringify(longer)]]);
+await press('Escape'); await press('D', 'Shift');
+await page.waitForSelector('[data-document="gripper.schmishape"]');
+await wait(200); await pictures();
+s = await choose('gripper.schmishape');
+check('one that has changed is built again', s.kind === 'model' && JSON.stringify(s.size) !== JSON.stringify(first.size), JSON.stringify([first.size, s.size]));
+await choose('old plate.coreshape');
+await put([['gripper.schmishape', gripper]]);
+// A file of the document that's open has the picture that was taken from the view.
+await press('Escape');
+await page.waitForFunction(() => { const v = window.schmishape, c = v.tabView.tabCards[v.tabs.activeTabId()]; return c?.picture && !c.old; }, { timeout: 60000, polling: 50 });
+await put([['mine.schmishape', await page.evaluate(() => window.schmishape.documentFile())]]);
+await countFrames();
+await press('D', 'Shift');
+await page.waitForSelector('[data-document="mine.schmishape"] img', { timeout: 60000 });
+await pictures();
+check('a file of what’s open has its picture without building it', (await frames()) === 0, `${await frames()} frames`);
+await page.evaluate(async () => (await (await navigator.storage.getDirectory()).getDirectoryHandle('CAD')).removeEntry('mine.schmishape'));
 
 console.log('Files that can’t be shown');
 const wrong = JSON.parse(gripper), doc = Object.keys(wrong.entries).find((k) => k.startsWith('schmishape.document.'));

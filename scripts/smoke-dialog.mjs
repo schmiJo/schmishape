@@ -189,11 +189,6 @@ const afterReload = await dlg();
 check('and it survives a reload', near(afterReload.x, kept.x, 1e-3) && near(afterReload.y, kept.y, 1e-3) && near(afterReload.w, kept.w, 1e-3) && near(afterReload.h, kept.h, 1e-3), JSON.stringify({ kept, afterReload }));
 
 console.log('stays in the view');
-await page.$eval('[data-testid=tab-manager-toggle]', (e) => e.click());
-await settle(200);
-check('with the tab manager open, it’s inside', inStage(await dlg(), await stage()), JSON.stringify(await dlg()));
-await page.$eval('[data-testid=tab-manager-toggle]', (e) => e.click());
-await settle(200);
 {
   const [hx, hy] = await headerSpot();
   await drag([hx, hy], [3000, 3000]);

@@ -8,6 +8,10 @@ import { doc, flushAutosave, setAutosaveKey, storage, UNTITLED } from './doc';
 
 /** What a version or a document file holds: the browser's keys for this document, and what's in them. */
 const WORKSPACE = /^schmishape\.(tabs|title|variables|variable-folders|(document|assembly|drawing|dimension-places)\.[^.]+)$/;
+/** Which picture each tab had last (src/documents/here.ts). It isn't part of the document, and goes with it. */
+export const TAB_PICTURES = 'schmishape.tab-pictures';
+/** Another document has been put in this one's place, and the page is about to read it. */
+export let replaced = false;
 export const FILE_FORMAT = 'schmishape-document';
 const FILE_VERSION = 1;
 
@@ -120,13 +124,14 @@ async function replaceWith(entries: Record<string, string>, before: string, blob
   await createVersion(before, '', true);
   for (const [hash, text] of Object.entries(blobs)) await storeBlob(hash, text);
   // Nothing of the old document may be written back over the new one before the page opens it.
+  replaced = true;
   setAutosaveKey(null);
   const old: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (k && WORKSPACE.test(k)) old.push(k);
   }
-  for (const k of old) storage.remove(k);
+  for (const k of [...old, TAB_PICTURES]) storage.remove(k);
   for (const [k, v] of Object.entries(entries)) if (WORKSPACE.test(k)) storage.set(k, v);
   if (from) storage.set(FROM, from);
   else storage.remove(FROM);
@@ -141,7 +146,7 @@ const SAVED = 'schmishape.saved';
  * The same whichever way it's written: opening a document may space it differently, order it differently, and note which
  * edges a mate's place is at, and which way it faces, in one from before that was kept, all without anything having changed.
  */
-function plain(v: any): any {
+export function plain(v: any): any {
   if (Array.isArray(v)) return v.map(plain);
   if (!v || typeof v !== 'object') return v;
   return Object.fromEntries(Object.keys(v).sort().filter((k) => !((k === 'at' || k === 'way') && 'frame' in v)).map((k) => [k, plain(v[k])]));

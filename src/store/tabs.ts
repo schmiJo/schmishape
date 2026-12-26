@@ -20,7 +20,6 @@ export interface Tab { id: string; kind: TabKind; name: string; parent: string |
 
 const TABS_KEY = 'schmishape.tabs';
 const LEGACY_DOC_KEY = 'schmishape.document';
-const MANAGER_KEY = 'schmishape.tab-manager';
 const docKey = (id: string) => `schmishape.document.${id}`;
 const BASE_NAME: Record<TabKind, string> = { 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing', folder: 'Folder' };
 
@@ -29,7 +28,6 @@ export const [activeTabId, setActiveTabId] = createSignal('');
 /** The folder the tab bar is showing, or null for the top level. */
 export const [openFolder, setOpenFolder] = createSignal<string | null>(null);
 export const [renamingTab, setRenamingTab] = createSignal<string | null>(null);
-export const [tabManagerOpen, setTabManagerShown] = createSignal(storage.get(MANAGER_KEY) === 'open');
 
 export const tabById = (id: string | null) => tabs().find((t) => t.id === id);
 export const activeTab = () => tabById(activeTabId());
@@ -59,11 +57,8 @@ let lastStudio = '';
 export const lastStudioTab = () => lastStudio;
 const save = () => storage.set(TABS_KEY, JSON.stringify({ tabs: tabs(), active: activeTabId(), next: nextId }));
 
-export function toggleTabManager() {
-  const next = !tabManagerOpen();
-  setTabManagerShown(next);
-  storage.set(MANAGER_KEY, next ? 'open' : 'closed');
-}
+/** Told of a tab as it's left, while all of it is still there. */
+export const leaving: ((tab: string) => void)[] = [];
 
 /** What an Assembly tab does as it opens and closes. The assembly code fills these in, so this file doesn't depend on it. */
 export const assemblyHooks = {
@@ -124,8 +119,8 @@ function firstFreeName(kind: TabKind) {
 }
 
 /** Goes right of `beside`, as a new tab goes right of the active one, or at the end of the folder on show. */
-function addTab(kind: TabKind, name?: string, beside: Tab | undefined = activeTab()): Tab {
-  const parent = beside && beside !== activeTab() ? beside.parent : openFolder();
+function addTab(kind: TabKind, name?: string, beside: Tab | undefined = activeTab(), folder = openFolder()): Tab {
+  const parent = beside && beside !== activeTab() ? beside.parent : folder;
   const t: Tab = { id: `t${nextId++}`, kind, name: name ?? firstFreeName(kind), parent };
   const list = tabs().slice();
   const at = beside && beside.parent === parent ? list.indexOf(beside) + 1 : list.length;
@@ -183,6 +178,7 @@ async function switchTo(id: string, opened?: string, stepping = false) {
   await cancelDialog();
   if (mode() === 'pick-plane') setMode('part');
   await serial(async () => {});
+  for (const tell of leaving) tell(activeTabId());
   hooksFor(activeTab()?.kind)?.leave();
   flushAutosave();
   const left = activeTabId();
@@ -286,10 +282,10 @@ export function activateTab(id: string, stepping = false): Promise<boolean> {
   return mine.done;
 }
 
-/** Makes a tab, in the folder on show. A folder waits for its name, and anything else opens. */
-export function createTab(kind: TabKind) {
+/** Makes a tab, in the folder on show if none is given. A folder waits for its name, and anything else opens. */
+export function createTab(kind: TabKind, folder = openFolder()) {
   return inTurn(async () => {
-    const t = addTab(kind);
+    const t = addTab(kind, undefined, activeTab(), folder);
     if (kind === 'folder') setRenamingTab(t.id);
     else await switchTo(t.id);
   });

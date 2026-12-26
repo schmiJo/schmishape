@@ -1,12 +1,16 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { activateTab, activeTabId, childrenOf, createTab, deleteTab, duplicateTab, folderPath, iconForTab, isInside, moveTab, moveToFolder, openFolder, renameTab, renamingTab, setOpenFolder, setRenamingTab, tabById, tabManagerOpen, tabs, toggleTabManager, unpackFolder, type Tab } from '../store/tabs';
+import { activateTab, activeTabId, childrenOf, createTab, deleteTab, duplicateTab, folderPath, iconForTab, isInside, moveTab, moveToFolder, openFolder, renameTab, renamingTab, setOpenFolder, setRenamingTab, tabById, tabs, unpackFolder, type Tab } from '../store/tabs';
+import { showTabs } from '../documents/level';
+import { documentsOpen } from '../store/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { Icon } from './icons';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 const [menu, setMenu] = createSignal<Menu | null>(null);
+/** The right-click menu of a tab and the one of +, for the bar and the window with all tabs. */
+export const TabMenu = () => <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>;
 
-function tabMenu(t: Tab, x: number, y: number) {
+export function tabMenu(t: Tab, x: number, y: number) {
   const rename = { label: 'Rename', run: () => setRenamingTab(t.id) };
   const folders = tabs().filter((f) => f.kind === 'folder' && f.id !== t.parent && f.id !== t.id && !(t.kind === 'folder' && isInside(f.id, t.id)));
   const moves: MenuItem[] = folders.map((f) => ({ label: `Move to ${f.name}`, run: () => moveToFolder(t.id, f.id) }));
@@ -19,9 +23,10 @@ function tabMenu(t: Tab, x: number, y: number) {
 
 const openTab = (t: Tab) => (t.kind === 'folder' ? setOpenFolder(t.id) : void activateTab(t.id));
 
-function TabName(props: { tab: Tab }) {
+/** A tab's name, or a field for it while it's renamed: in the window with all tabs if that's open, or else in the bar. */
+export function TabName(props: { tab: Tab; inWindow?: boolean }) {
   return (
-    <Show when={renamingTab() === props.tab.id} fallback={<span class="tab-name">{props.tab.name}</span>}>
+    <Show when={renamingTab() === props.tab.id && !!props.inWindow === (documentsOpen() === 'tabs')} fallback={<span class="tab-name">{props.tab.name}</span>}>
       <input
         class="tab-rename"
         value={props.tab.name}
@@ -47,14 +52,15 @@ function TabName(props: { tab: Tab }) {
 /** Where a dragged tab would land: beside a tab, into a folder, or at a level of the folder path. */
 type Drop = { on: string; where: 'before' | 'after' | 'into' } | { level: string | null };
 const [drop, setDrop] = createSignal<Drop | null>(null);
-const dropClass = (id: string) => {
+export const dropClass = (id: string) => {
   const d = drop();
   return d && 'on' in d && d.on === id ? `drop-${d.where}` : '';
 };
 /** A drag ends in a click on whatever it started on, which shouldn't open anything. */
 let justDragged = false;
+export const wasDragged = () => justDragged;
 
-function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y') {
+export function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y') {
   if (e.button !== 0 || renamingTab() === t.id) return;
   const x0 = e.clientX, y0 = e.clientY;
   let dragging = false;
@@ -66,7 +72,7 @@ function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y') {
     const target = under ? tabById(under.dataset.tab!) : undefined;
     if (!target || target.id === t.id) return setDrop(null);
     const b = under!.getBoundingClientRect();
-    const at = axis === 'x' ? (ev.clientX - b.left) / b.width : (ev.clientY - b.top) / b.height;
+    const at = (under!.dataset.axis ?? axis) === 'x' ? (ev.clientX - b.left) / b.width : (ev.clientY - b.top) / b.height;
     if (target.kind === 'folder' && at > 0.25 && at < 0.75 && !(t.kind === 'folder' && isInside(target.id, t.id))) setDrop({ on: target.id, where: 'into' });
     else setDrop({ on: target.id, where: at < 0.5 ? 'before' : 'after' });
   };
@@ -86,13 +92,33 @@ function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y') {
   window.addEventListener('pointerup', up);
 }
 
-const keyMenu = (e: KeyboardEvent, t: Tab) => {
+export const keyMenu = (e: KeyboardEvent, t: Tab) => {
   if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
     e.preventDefault();
     const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
     tabMenu(t, b.left + 12, b.top);
   }
 };
+
+/** Highlights a level of the folders that a tab is dragged to. */
+export const levelClass = (level: string | null) => {
+  const d = drop();
+  return d && 'level' in d && d.level === level ? 'drop-into' : '';
+};
+/** The menu of + in a folder, or in the one the bar shows. `then` hears of a tab that opens. */
+export function insertMenu(e: MouseEvent & { currentTarget: HTMLElement }, folder?: string | null, then?: () => void) {
+  const b = e.currentTarget.getBoundingClientRect(), make = (kind: Tab['kind']) => () => { if (kind !== 'folder') then?.(); return createTab(kind, folder); };
+  setMenu({
+    x: b.left,
+    y: b.bottom + 8,
+    items: [
+      { label: 'Create Part Studio', command: 'tab.part-studio', run: make('part-studio') },
+      { label: 'Create Assembly', command: 'tab.assembly', run: make('assembly') },
+      { label: 'Create Drawing', command: 'tab.drawing', disabled: !tabs().some((t) => t.kind === 'part-studio'), run: make('drawing') },
+      { label: 'Create folder', command: 'tab.folder', run: make('folder') },
+    ],
+  });
+}
 
 /** Holds the active tab, somewhere inside it. */
 const holdsActive = (t: Tab) => t.kind === 'folder' && isInside(activeTabId(), t.id);
@@ -105,8 +131,7 @@ function BarTab(props: { tab: Tab }) {
   return (
     <div
       ref={el}
-      class={`tab ${dropClass(props.tab.id)}`}
-      classList={{ on: activeTabId() === props.tab.id, holds: holdsActive(props.tab) }}
+      class={`tab ${activeTabId() === props.tab.id ? 'on' : ''} ${holdsActive(props.tab) ? 'holds' : ''} ${dropClass(props.tab.id)}`}
       role="tab"
       tabIndex={0}
       aria-selected={activeTabId() === props.tab.id}
@@ -142,18 +167,14 @@ export function TabBar() {
     onCleanup(() => ro.disconnect());
   });
   const shown = createMemo(() => childrenOf(openFolder()));
-  const levelClass = (level: string | null) => {
-    const d = drop();
-    return d && 'level' in d && d.level === level ? 'drop-into' : '';
-  };
   return (
     <nav class="tabbar" aria-label="Document tabs" data-testid="tabbar">
-      <button class="tab-tool" classList={{ held: tabManagerOpen() }} aria-label="Tab manager" aria-pressed={tabManagerOpen()} data-tip="Tab manager" onClick={toggleTabManager} data-testid="tab-manager-toggle"><Icon name="tab-manager" /></button>
+      <button class="tab-tool" classList={{ held: documentsOpen() === 'tabs' }} aria-label="Tabs of this document" aria-haspopup="dialog" data-tip="Tabs of this document" data-keys="Shift T" onClick={() => showTabs()} data-testid="tab-manager-toggle"><Icon name="tab-manager" /></button>
       <Show when={openFolder()}>
         <button class={`tab-tool ${levelClass(null)}`} aria-label="All tabs" data-tip="All tabs" data-tab-level="" onClick={() => setOpenFolder(null)} data-testid="all-tabs"><Icon name="all-tabs" /></button>
         <For each={folderPath(openFolder())}>
           {(f) => (
-            <button class={`tab-crumb ${levelClass(f.id)}`} classList={{ here: f.id === openFolder() }} data-tab-level={f.id} onClick={() => setOpenFolder(f.id)} onContextMenu={(e) => { e.preventDefault(); tabMenu(f, e.clientX, e.clientY); }}>
+            <button class={`tab-crumb ${f.id === openFolder() ? 'here' : ''} ${levelClass(f.id)}`} data-tab-level={f.id} onClick={() => setOpenFolder(f.id)} onContextMenu={(e) => { e.preventDefault(); tabMenu(f, e.clientX, e.clientY); }}>
               <Icon name="folder" />
               <span class="tab-name">{f.name}</span>
             </button>
@@ -170,106 +191,9 @@ export function TabBar() {
         aria-haspopup="menu"
         data-tip="Insert new tab"
         data-testid="tab-insert"
-        onClick={(e) => {
-          const b = e.currentTarget.getBoundingClientRect();
-          setMenu({
-            x: b.left,
-            y: b.bottom + 8,
-            items: [
-              { label: 'Create Part Studio', command: 'tab.part-studio', run: () => createTab('part-studio') },
-              { label: 'Create Assembly', command: 'tab.assembly', run: () => createTab('assembly') },
-              { label: 'Create Drawing', command: 'tab.drawing', disabled: !tabs().some((t) => t.kind === 'part-studio'), run: () => createTab('drawing') },
-              { label: 'Create folder', command: 'tab.folder', run: () => createTab('folder') },
-            ],
-          });
-        }}
+        onClick={(e) => insertMenu(e)}
       ><Icon name="plus" /></button>
-      <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
+      <Show when={!documentsOpen()}><TabMenu /></Show>
     </nav>
-  );
-}
-
-function TreeRows(props: { parent: string | null; depth: number; closed: () => Set<string>; toggle: (id: string) => void }) {
-  return (
-    <For each={childrenOf(props.parent)}>
-      {(t) => (
-        <>
-          <ManagerRow tab={t} depth={props.depth} closed={props.closed} toggle={props.toggle} />
-          <Show when={t.kind === 'folder' && !props.closed().has(t.id)}>
-            <TreeRows parent={t.id} depth={props.depth + 1} closed={props.closed} toggle={props.toggle} />
-          </Show>
-        </>
-      )}
-    </For>
-  );
-}
-
-function ManagerRow(props: { tab: Tab; depth: number; closed: () => Set<string>; toggle: (id: string) => void }) {
-  const t = () => props.tab;
-  const isFolder = () => t().kind === 'folder';
-  return (
-    <div
-      class={`tab-row ${dropClass(t().id)}`}
-      classList={{ on: activeTabId() === t().id }}
-      style={{ 'padding-left': `${6 + props.depth * 14}px` }}
-      tabIndex={0}
-      data-tab={t().id}
-      data-kind={t().kind}
-      onPointerDown={(e) => startDrag(e, t(), 'y')}
-      onClick={(e) => {
-        e.currentTarget.blur();
-        if (justDragged) return;
-        if (isFolder()) props.toggle(t().id);
-        else void activateTab(t().id);
-      }}
-      onDblClick={() => { if (isFolder()) setOpenFolder(t().id); }}
-      onContextMenu={(e) => { e.preventDefault(); tabMenu(t(), e.clientX, e.clientY); }}
-      onKeyDown={(e) => {
-        if (renamingTab() === t().id) return;
-        if (e.key === 'Enter') { e.stopPropagation(); if (isFolder()) props.toggle(t().id); else void activateTab(t().id); }
-        keyMenu(e, t());
-      }}
-    >
-      <span class="tab-caret" classList={{ closed: props.closed().has(t().id) }}>
-        <Show when={isFolder()}><Icon name="caret" size={13} /></Show>
-      </span>
-      <Icon name={iconForTab(t())} />
-      <TabName tab={t()} />
-    </div>
-  );
-}
-
-/** Every tab in one tree, opened from the corner of the tab bar. */
-export function TabManager() {
-  const [query, setQuery] = createSignal('');
-  const [closed, setClosed] = createSignal(new Set<string>());
-  const toggle = (id: string) => {
-    const next = new Set(closed());
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setClosed(next);
-  };
-  const found = createMemo(() => {
-    const q = query().trim().toLowerCase();
-    return q ? tabs().filter((t) => t.name.toLowerCase().includes(q)) : null;
-  });
-  const count = () => tabs().filter((t) => t.kind !== 'folder').length;
-  return (
-    <aside class="tab-manager" aria-label="Tab manager" data-testid="tab-manager">
-      <h2>Tabs ({count()})</h2>
-      <div class="filter">
-        <input value={query()} placeholder="Search tabs" aria-label="Search tabs" spellcheck={false} onInput={(e) => setQuery(e.currentTarget.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur(); } }} />
-      </div>
-      <div class="tab-tree">
-        <Show when={found()} fallback={<TreeRows parent={null} depth={0} closed={closed} toggle={toggle} />}>
-          {(list) => (
-            <>
-              <For each={list()}>{(t) => <ManagerRow tab={t} depth={0} closed={() => new Set()} toggle={() => setOpenFolder(t.id)} />}</For>
-              <Show when={!list().length}><p class="panel-empty">No tab has that name.</p></Show>
-            </>
-          )}
-        </Show>
-      </div>
-    </aside>
   );
 }

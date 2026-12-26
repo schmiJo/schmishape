@@ -41,7 +41,7 @@ export function sceneOf(t: Tab, w: Watch): Scene | null {
   return { items: [...new Set([...was.keys(), ...now.keys()])].map((id) => { const a = was.get(id), b = now.get(id); return { id, tab: (a ?? b)!.tab, kernel: (a ?? b)!.part.kernel, was: a, now: b }; }), assembly: after, holes };
 }
 
-const hex = (c: string): V3 | null => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c); return m && [1, 2, 3].map((k) => parseInt(m[k], 16) / 255) as V3; };
+export const hex = (c: string): V3 | null => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c); return m && [1, 2, 3].map((k) => parseInt(m[k], 16) / 255) as V3; };
 const near = (a: number, b: number, by: number) => Math.abs(a - b) <= by;
 /** Whether a part comes out as it was: the same box and as many corners, in the same place. */
 export function same({ was, now }: Item) {

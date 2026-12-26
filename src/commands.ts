@@ -8,15 +8,16 @@ import { claudeOpen, setClaudeOpen } from './ai/bridge';
 import { onshapeOpen, setOnshapeOpen } from './onshape/open';
 import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch } from './sketch/controller';
 import { PLANES, type Plane } from './sketch/geometry';
+import { showDocuments, showTabs } from './documents/level';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
 import { asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
-import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
+import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setDocumentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -196,7 +197,7 @@ export const COMMANDS: Command[] = [
   { id: 'save.document', title: 'Save the whole document to a file', icon: 'download', keys: 'Ctrl Shift S', group: 'File', enabled: notSketching, run: () => saveWholeDocument() },
   ...(desktop ? [{ id: 'save.document.as', title: 'Save the whole document as another file', icon: 'download', group: 'File', enabled: notSketching, run: () => saveWholeDocument(undefined, true) } satisfies Command] : []),
   { id: 'open.document', title: 'Open a document file', icon: 'import', group: 'File', enabled: notSketching, run: openWholeDocument },
-  { id: 'documents', title: 'Documents', icon: 'folder', keys: 'Shift D', group: 'File', enabled: () => mode() !== 'sketch', run: () => { setDocumentsOpen(true); } },
+  { id: 'documents', title: 'Documents', icon: 'folder', keys: 'Shift D', group: 'File', enabled: () => mode() !== 'sketch', run: showDocuments },
   { id: 'versions', title: 'Versions', icon: 'versions', group: 'File', enabled: notSketching, run: () => { if (!versionsOpen()) void loadVersions(); setVersionsOpen(!versionsOpen()); } },
   { id: 'claude', title: 'Connect Claude Code', icon: 'claude', group: 'File', checked: claudeOpen, run: () => { setClaudeOpen(!claudeOpen()); } },
   { id: 'import.onshape', title: 'Import from Onshape', icon: 'import', group: 'File', enabled: notSketching, checked: onshapeOpen, run: () => { setOnshapeOpen(!onshapeOpen()); } },
@@ -228,7 +229,7 @@ export const COMMANDS: Command[] = [
   { id: 'view.section', title: 'Section view', icon: 'section', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
-  { id: 'tab.manager', title: 'Tab manager', icon: 'tab-manager', group: 'View', run: toggleTabManager },
+  { id: 'tab.manager', title: 'Tabs of this document', icon: 'tab-manager', keys: 'Shift T', group: 'View', run: () => showTabs() },
   { id: 'asm.insert', title: 'Insert parts', icon: 'insert', keys: 'I', group: 'Assembly', enabled: inAsm, run: openInsert },
   { id: 'asm.standard', title: 'Insert standard part', icon: 'standard-part', group: 'Assembly', enabled: inAsm, run: openStandard },
   { id: 'asm.pattern.linear', title: 'Linear pattern of parts', icon: 'pattern-linear', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('linear') },
@@ -417,6 +418,10 @@ export function handleKey(e: KeyboardEvent) {
     // Its search takes the keyboard at once, and would get the letter too.
     e.preventDefault();
     return runIfAllowed('documents');
+  }
+  if (e.shiftKey && key === 't') {
+    e.preventDefault();
+    return runIfAllowed('tab.manager');
   }
   if (inAssembly() && key === 'i') return runIfAllowed('asm.insert');
   if (inAssembly() && key === 'm') return runIfAllowed('asm.mate.fastened');

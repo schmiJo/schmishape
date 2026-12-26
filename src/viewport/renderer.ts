@@ -922,11 +922,16 @@ export class Renderer {
    * It's drawn apart from the canvas, so what's on screen stays as it is, and at once, so it works while the page is in
    * the background.
    */
-  picture(o: { rot?: Quat; points?: Float32Array; size?: [number, number]; section?: Renderer['section']; /** Another model instead, by itself. */ model?: { mesh: MeshData; colors: Map<number, V3> } } = {}, longest = 1200): string {
+  picture(o: Parameters<Renderer['drawn']>[0] = {}, longest = 1200): string {
+    return this.drawn(o, longest).toDataURL('image/png').replace(/^[^,]*,/, '');
+  }
+
+  /** The same on a canvas of its own, in other shades than the view's if they're given. */
+  drawn(o: { rot?: Quat; points?: Float32Array; size?: [number, number]; section?: Renderer['section']; /** Another model instead, by itself. */ model?: { mesh: MeshData; colors: Map<number, V3> }; shades?: Shades } = {}, longest = 1200): HTMLCanvasElement {
     const gl = this.gl, cam = this.camera;
     const k = Math.min(1, longest / Math.max(this.canvas.width, this.canvas.height));
     const [w, h] = o.size ?? [Math.max(1, Math.round(this.canvas.width * k)), Math.max(1, Math.round(this.canvas.height * k))];
-    const { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, thickness, meshSize } = this;
+    const { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, thickness, meshSize, shades } = this;
     const model = o.model && this.makeMesh(o.model.mesh);
     const fbos = [gl.createFramebuffer()!, gl.createFramebuffer()!], buffers = [gl.createRenderbuffer()!, gl.createRenderbuffer()!, gl.createRenderbuffer()!];
     const [drawn, flat] = fbos, [color, depth, plain] = buffers;
@@ -946,6 +951,7 @@ export class Renderer {
       this.aside = { fbo: drawn, w, h };
       // It's of the document as it is, whatever values are being previewed.
       this.other = null;
+      if (o.shades) this.shades = o.shades;
       if (o.section !== undefined) this.section = o.section;
       if (model) {
         const { min, max } = o.model!.mesh;
@@ -976,7 +982,7 @@ export class Renderer {
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     } finally {
       this.aside = null;
-      Object.assign(this, { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, thickness, meshSize });
+      Object.assign(this, { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, thickness, meshSize, shades });
       this.freeMesh(model ?? null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       fbos.forEach((f) => gl.deleteFramebuffer(f));
@@ -989,7 +995,7 @@ export class Renderer {
     // WebGL's rows go from the bottom up.
     for (let y = 0; y < h; y++) image.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
     copy.getContext('2d')!.putImageData(image, 0, 0);
-    return copy.toDataURL('image/png').replace(/^[^,]*,/, '');
+    return copy;
   }
 
   private loop = () => {
