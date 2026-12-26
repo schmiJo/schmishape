@@ -34,6 +34,7 @@ import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
 import { Palette } from './Palette';
 import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
+import { Settings, watchSettingsKeys } from './Settings';
 import { Shortcuts } from './Shortcuts';
 import { Readout } from './StatusBar';
 import { TabManager } from './TabBar';
@@ -58,6 +59,7 @@ export function Crashed(props: { error: unknown }) {
 }
 
 export function App() {
+  watchSettingsKeys();
   const showFlat = () => flatOpen() && !notStudio();
   onMount(() => {
     window.addEventListener('keydown', handleKey);
@@ -147,6 +149,7 @@ export function App() {
       </div>
       <Palette />
       <Shortcuts />
+      <Settings />
     </div>
   );
 }

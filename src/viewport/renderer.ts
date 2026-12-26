@@ -5,6 +5,32 @@ import { add, cross, normalize, scale, type Quat, type V3 } from './math';
 const TEX_W = 2048;
 const MARK_RGBA = [0.91, 0.55, 0.03, 1];
 
+/** What's drawn with, on a light ground and on a dark one. What's marked is amber on both. */
+export interface Shades {
+  ground: number[];
+  /** A part without a color of its own. On dark it's darker too, so that a sketch's light lines show on it. */
+  alloy: number[];
+  /** An alloy part where a section cuts it. */
+  cut: number[];
+  /** Edges with their own part's faces behind them, and with the ground or a see-through part behind them. */
+  edge: number[]; bare: number[];
+  /** How much of an edge shows behind faces, and on the glass of a preview. */
+  behind: number; glass: number;
+  /** What was there before, round a preview of other values. */
+  outline: number[];
+  sketch: number[];
+  region: number[];
+  plane: number[]; planeEdge: number[];
+}
+export const LIGHT: Shades = {
+  ground: [0.985, 0.988, 0.99], alloy: [0.77, 0.8, 0.82], cut: [0.62, 0.66, 0.69], edge: [0.13, 0.16, 0.19], bare: [0.13, 0.16, 0.19], behind: 0.28, glass: 0.5,
+  outline: [0.3, 0.34, 0.38, 0.55], sketch: [0.72, 0.42, 0.02, 1], region: [0.157, 0.275, 0.431, 0.07], plane: [0.42, 0.52, 0.66, 0.035], planeEdge: [0.5, 0.63, 0.8, 0.5],
+};
+export const DARK: Shades = {
+  ground: [0.086, 0.098, 0.106], alloy: [0.42, 0.447, 0.467], cut: [0.34, 0.365, 0.385], edge: [0.03, 0.04, 0.045], bare: [0.78, 0.81, 0.83], behind: 0.5, glass: 0.6,
+  outline: [0.72, 0.76, 0.8, 0.55], sketch: [0.94, 0.65, 0.24, 1], region: [0.55, 0.7, 0.92, 0.1], plane: [0.5, 0.63, 0.8, 0.035], planeEdge: [0.5, 0.63, 0.8, 0.5],
+};
+
 const SOLID_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
@@ -38,10 +64,10 @@ uniform vec3 uRight, uUp, uBack;
 uniform float uOverlay;
 uniform float uAlpha;
 uniform float uPaper;
+uniform vec3 uAlloy, uGround;
 uniform vec4 uClip;
 uniform float uClipOn;
 out vec4 o;
-const vec3 ALLOY = vec3(0.77, 0.80, 0.82);
 const vec3 MARK = vec3(0.91, 0.55, 0.03);
 void main(){
   // A section view cuts away what's in front of its plane. The cut itself is filled in afterwards, over what's inside.
@@ -62,10 +88,10 @@ void main(){
   float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
   float lum = 0.40 + 0.50 * wrap + 0.10 * sky;
   // A part given a color of its own has it in its faces' texel, and the rest stay alloy grey.
-  vec3 base = vColor.a > 0.5 ? vColor.rgb : ALLOY;
+  vec3 base = vColor.a > 0.5 ? vColor.rgb : uAlloy;
   vec3 c = base * lum + vec3(gloss * 0.16 + rim * 0.10);
   // Hidden edges removed: a line drawing, the faces left as plain paper.
-  if (uPaper > 0.5) c = vec3(0.985, 0.988, 0.99);
+  if (uPaper > 0.5) c = uGround;
   if (vState == 1u) c = mix(c, MARK, 0.16);
   else if (vState >= 2u) c = mix(c, MARK, 0.4);
   o = vec4(c, uAlpha);
@@ -239,11 +265,12 @@ const REGION_FS = `#version 300 es
 precision highp float;
 flat in uint vState;
 uniform uvec2 uShow;
+uniform vec4 uShade;
 out vec4 o;
 void main(){
   if (vState < uShow.x || vState > uShow.y) discard;
   // A closed area is shaded, as in the sketch. The pointer and the selection light it the way they light a face.
-  o = vState == 0u ? vec4(0.157, 0.275, 0.431, 0.07) : (vState == 1u ? vec4(0.91, 0.55, 0.03, 0.2) : vec4(0.91, 0.55, 0.03, 0.42));
+  o = vState == 0u ? uShade : (vState == 1u ? vec4(0.91, 0.55, 0.03, 0.2) : vec4(0.91, 0.55, 0.03, 0.42));
 }`;
 
 function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
@@ -373,6 +400,7 @@ export class Renderer {
   regionsOnTop = false;
   /** While picking regions, the preview is glass over the model before it, so the sketch stays in sight underneath. */
   ghostPreview = false;
+  shades = LIGHT;
   /** How parts are drawn: see DisplayMode. */
   displayMode: 'shaded' | 'no-edges' | 'hidden-edges' | 'hidden-removed' | 'translucent' | 'wireframe' = 'shaded';
   /** A section view: what's on the far side of this plane, along its normal, is cut away. */
@@ -551,7 +579,7 @@ export class Renderer {
     }
     if (this.other?.outline) {
       gl.useProgram(this.line.p);
-      const c = [0.3, 0.34, 0.38, 0.55];
+      const c = this.shades.outline;
       this.drawLines(this.line, this.other.outline.lines, vp, [1, 1, 1], [c, c, c]);
     }
   }
@@ -675,6 +703,7 @@ export class Renderer {
     gl.uniformMatrix4fv(prog.u.uVP, false, vp);
     this.regions!.states.bind(0);
     gl.uniform1i(prog.u.uStates, 0);
+    if (prog.u.uShade) gl.uniform4fv(prog.u.uShade, this.shades.region);
     gl.bindVertexArray(this.regions!.vao);
     gl.drawArrays(gl.TRIANGLES, 0, this.regions!.count);
   }
@@ -953,7 +982,7 @@ export class Renderer {
       const own = this.colors.main.get(r.face);
       // A part selected whole is marked, as in the rest of the view, and one with only a face selected isn't.
       const marked = r.faces.every((f) => m.faceStates.data[f] >= 2);
-      const base = own ? own.map((x) => x * 0.8) : [0.62, 0.66, 0.69];
+      const base = own ? own.map((x) => x * 0.8) : this.shades.cut;
       gl.useProgram(this.fill.p);
       gl.uniformMatrix4fv(this.fill.u.uVP, false, vp);
       gl.uniform4fv(this.fill.u.uColor, [...(marked ? base.map((x, i) => x * 0.7 + MARK_RGBA[i] * 0.3) : base), 1]);
@@ -965,9 +994,9 @@ export class Renderer {
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(this.line.p);
-    const dark = [0.13, 0.16, 0.19, 1];
+    const edge = [...this.shades.edge, 1];
     // By the faces' states, so a hidden part has no outline.
-    this.drawLines(this.line, { ...cut.lines, states: m.faceStates }, vp, [width, width, width], [dark, dark, dark]);
+    this.drawLines(this.line, { ...cut.lines, states: m.faceStates }, vp, [width, width, width], [edge, edge, edge]);
     gl.disable(gl.BLEND);
   }
 
@@ -979,6 +1008,8 @@ export class Renderer {
     gl.uniform1i(prog.u.uStates, 0);
     m.faceColors.bind(1);
     gl.uniform1i(prog.u.uColors, 1);
+    if (prog.u.uAlloy) gl.uniform3fv(prog.u.uAlloy, this.shades.alloy);
+    if (prog.u.uGround) gl.uniform3fv(prog.u.uGround, this.shades.ground);
     gl.bindVertexArray(m.vao);
     gl.drawElements(gl.TRIANGLES, m.indexCount, gl.UNSIGNED_INT, 0);
   }
@@ -1021,10 +1052,10 @@ export class Renderer {
   }
 
   private drawModel() {
-    const gl = this.gl, cam = this.camera;
+    const gl = this.gl, cam = this.camera, shades = this.shades;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.aside?.fbo ?? null);
     gl.viewport(0, 0, this.outW, this.outH);
-    gl.clearColor(0.985, 0.988, 0.99, 1);
+    gl.clearColor(shades.ground[0], shades.ground[1], shades.ground[2], 1);
     gl.clearDepth(1);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -1079,12 +1110,12 @@ export class Renderer {
 
     if (this.mesh) {
       gl.useProgram(this.line.p);
-      const base = [0.13, 0.16, 0.19, 0.82];
+      const base = [...(display === 'shaded' || display === 'hidden-edges' ? shades.edge : shades.bare), 0.82];
       const width = this.edgeWidth();
       // Edges behind faces, faint, for the modes that show them.
       if (display === 'hidden-edges' || display === 'translucent' || display === 'wireframe') {
         gl.disable(gl.DEPTH_TEST);
-        const faint = display === 'wireframe' ? base : [0.13, 0.16, 0.19, 0.28];
+        const faint = display === 'wireframe' ? base : [...base.slice(0, 3), shades.behind];
         this.drawLines(this.line, this.mesh.lines, vp, [width * (display === 'wireframe' ? 1 : 0.8), 2.25, 2.25], [faint, MARK_RGBA, MARK_RGBA]);
         gl.enable(gl.DEPTH_TEST);
       }
@@ -1131,7 +1162,7 @@ export class Renderer {
     if (!this.sketchLines) return;
     const gl = this.gl;
     gl.useProgram(this.line.p);
-    const c = [0.72, 0.42, 0.02, 1];
+    const c = this.shades.sketch;
     if (this.regionsOnTop) gl.disable(gl.DEPTH_TEST);
     this.drawLines(this.line, this.sketchLines, vp, [1.2, 1.2, 1.2], [c, c, c], 1e-3);
     gl.enable(gl.DEPTH_TEST);
@@ -1152,12 +1183,12 @@ export class Renderer {
     for (const p of this.planes) {
       const c = this.corners(p);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...c[0], ...c[1], ...c[3], ...c[2]]), gl.DYNAMIC_DRAW);
-      gl.uniform4fv(this.fill.u.uColor, p.lit ? [0.91, 0.55, 0.03, 0.07] : [0.42, 0.52, 0.66, 0.035]);
+      gl.uniform4fv(this.fill.u.uColor, p.lit ? [0.91, 0.55, 0.03, 0.07] : this.shades.plane);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     if (this.planeLines) {
       gl.useProgram(this.line.p);
-      const c = [0.5, 0.63, 0.8, 0.5];
+      const c = this.shades.planeEdge;
       const lit = [0.91, 0.55, 0.03, 0.8];
       this.drawLines(this.line, this.planeLines, vp, [1, 1.5, 1.5], [c, lit, lit]);
     }
@@ -1187,7 +1218,7 @@ export class Renderer {
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
-    const edge = [0.13, 0.16, 0.19, 0.82];
+    const edge = [...this.shades.edge, 0.82];
     if (this.previewBase) {
       gl.useProgram(this.line.p);
       this.drawLines(this.line, this.previewBase.lines, vp, [this.edgeWidth(), 2.25, 2.25], [edge, MARK_RGBA, MARK_RGBA]);
@@ -1218,7 +1249,7 @@ export class Renderer {
     offsetSolid(mesh);
     gl.uniform1f(this.solid.u.uAlpha, 1);
     gl.useProgram(this.line.p);
-    const faint = [0.13, 0.16, 0.19, 0.5];
+    const faint = [...this.shades.bare, this.shades.glass];
     this.drawLines(this.line, mesh.lines, vp, [this.edgeWidth(), 2.25, 2.25], [faint, MARK_RGBA, MARK_RGBA]);
 
     if (this.regions) {

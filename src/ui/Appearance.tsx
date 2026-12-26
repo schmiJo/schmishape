@@ -11,6 +11,8 @@ const SWATCHES: [string, string][] = [
   ['#b5653a', 'Copper'], ['#c9a23f', 'Brass'], ['#b8433a', 'Red'], ['#d9822b', 'Orange'],
   ['#4f8f4a', 'Green'], ['#3a8a8c', 'Teal'], ['#3f6fb0', 'Blue'], ['#6c55a3', 'Violet'],
 ];
+/** What the default is drawn as on dark: see DARK in the renderer. */
+const ALLOY_DARK = '#6b7277';
 
 /** Onshape's Edit appearance, for one part: its color, tried on the model as you pick, and kept with ✓. */
 export function AppearanceDialog() {
@@ -70,7 +72,7 @@ export function AppearanceDialog() {
                   <button
                     class="swatch"
                     classList={{ on: on() }}
-                    style={{ background: hex }}
+                    style={{ background: i() ? hex : `light-dark(${hex}, ${ALLOY_DARK})` }}
                     role="radio"
                     aria-checked={on()}
                     aria-label={name}

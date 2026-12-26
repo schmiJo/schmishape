@@ -16,7 +16,7 @@ import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -240,6 +240,8 @@ export const COMMANDS: Command[] = [
   { id: 'asm.position', title: 'Save named position', icon: 'position', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => savePosition() },
   ...MATE_TYPES.map((t): Command => ({ id: `asm.mate.${t}`, title: `${mateTypeName(t)} mate`, icon: `mate-${t}`, keys: t === 'fastened' ? 'M' : undefined, group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startMate(t) })),
   { id: 'asm.relation', title: 'Couple two mates', icon: 'relation-gear', group: 'Assembly', enabled: () => inAsm() && asm().mates.length >= 1, run: () => startRelation() },
+  // Its key is watched in ui/Settings.tsx, as it also works from a field that keeps its keys to itself.
+  { id: 'settings', title: 'Settings', icon: 'settings', keys: 'Ctrl ,', group: 'File', run: () => setSettingsOpen(true) },
   { id: 'shortcuts', title: 'Keyboard shortcuts', icon: 'search', keys: '?', group: 'View', run: () => setShortcutsOpen(true) },
   { id: 'palette', title: 'Search commands', icon: 'search', keys: 'Ctrl K', group: 'View', run: () => setPaletteOpen(true) },
 ];

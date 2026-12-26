@@ -37,6 +37,7 @@ export const [hoverPlane, setHoverPlane] = createSignal<number | null>(null);
 export const [selectedGeometry, setSelectedGeometry] = createSignal<'origin' | number | null>(null);
 export const [selectedPart, setSelectedPart] = createSignal<number | null>(null);
 export const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
+export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [sketchesHidden, setSketchesHidden] = createSignal(false);
 
 export function clearSelection() {

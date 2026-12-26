@@ -24,11 +24,15 @@ import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelect
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
 import { setFrame, view } from '../viewport/instance';
-import { Renderer, type PickHit } from '../viewport/renderer';
+import { DARK, LIGHT, Renderer, type PickHit } from '../viewport/renderer';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
 import { ContextMenu, type MenuItem } from './ContextMenu';
+import { dark, onTheme } from './theme';
 import { ViewCube } from './ViewCube';
 
+/** What's written and drawn over the view: marks, lines, the names of planes, sizes at an arrow, and what sets them off from what's behind. */
+let MARK: string, INK: string, PLANE_INK: string, SIZE_INK: string, HALO: string;
+onTheme((dark) => { [MARK, INK, PLANE_INK, SIZE_INK, HALO] = dark ? ['#FFB61E', '#E3E6E8', '#93B3DE', '#FFCB70', '#16191B'] : ['#D97E00', '#1C2227', '#4A71A6', '#7a4a00', '#FFFFFF']; });
 
 function describeFace(f?: FaceInfo) {
   return f ? `${faceWord(f.surface)}  ${f.name}  ${fmtNum(f.area)} mm²` : '';
@@ -123,7 +127,7 @@ function drawPlaneLabel(ctx: CanvasRenderingContext2D, renderer: Renderer, name:
   ctx.font = `400 ${fontPx}px ${FONT}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillStyle = '#4A71A6';
+  ctx.fillStyle = PLANE_INK;
   ctx.fillText(name, 0, 0);
 }
 
@@ -211,8 +215,8 @@ function drawOrigin(ctx: CanvasRenderingContext2D, renderer: Renderer, selected:
   const d = renderer.dpr;
   const [x, y] = renderer.camera.project([0, 0, 0]);
   ctx.setTransform(d, 0, 0, d, 0, 0);
-  ctx.strokeStyle = selected ? '#D97E00' : '#1C2227';
-  ctx.fillStyle = selected ? '#D97E00' : '#1C2227';
+  ctx.strokeStyle = selected ? MARK : INK;
+  ctx.fillStyle = selected ? MARK : INK;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.arc(x, y, 3.5, 0, Math.PI * 2);
@@ -222,7 +226,6 @@ function drawOrigin(ctx: CanvasRenderingContext2D, renderer: Renderer, selected:
   ctx.fill();
 }
 
-const MARK = '#D97E00';
 
 /**
  * The points and sketch lines a box has picked, and the one under the pointer, drawn over the view. Points that go in
@@ -253,7 +256,7 @@ function drawMarks(ctx: CanvasRenderingContext2D, renderer: Renderer, marks: Mar
   marks.points.forEach((p, i) => {
     const [x, y] = cam.project(p);
     ctx.fillStyle = MARK;
-    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeStyle = HALO;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(x, y, 4.5, 0, Math.PI * 2);
@@ -360,9 +363,9 @@ function drawArrow(ctx: CanvasRenderingContext2D, renderer: Renderer, a: Arrow) 
   const text = `${fmtNum(a.depth)} mm`;
   const lx = tx + (len >= 16 ? -uy : 0) * 16 + 10, ly = ty + (len >= 16 ? ux : 0) * 16;
   ctx.lineWidth = 3;
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.strokeStyle = HALO;
   ctx.strokeText(text, lx, ly);
-  ctx.fillStyle = '#7a4a00';
+  ctx.fillStyle = SIZE_INK;
   ctx.fillText(text, lx, ly);
 }
 
@@ -417,9 +420,9 @@ function drawTurn(ctx: CanvasRenderingContext2D, renderer: Renderer, t: Turn) {
   ctx.textBaseline = 'middle';
   const text = `${fmtNum(t.degrees)}°`;
   ctx.lineWidth = 3;
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.strokeStyle = HALO;
   ctx.strokeText(text, ex + 14, ey - 10);
-  ctx.fillStyle = '#7a4a00';
+  ctx.fillStyle = SIZE_INK;
   ctx.fillText(text, ex + 14, ey - 10);
 }
 
@@ -844,6 +847,10 @@ export function Viewport() {
 
     createEffect(() => {
       renderer.displayMode = displayMode();
+      renderer.invalidate();
+    });
+    createEffect(() => {
+      renderer.shades = dark() ? DARK : LIGHT;
       renderer.invalidate();
     });
 

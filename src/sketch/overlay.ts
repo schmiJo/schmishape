@@ -2,17 +2,25 @@ import { angleOf, arcPoints, circleThrough, dist2, drawn, isProjected, pointsOf,
 import { FONT } from '../viewport/font';
 import { dimLabelText, layoutDimension, type DimLayout } from './dimension';
 import { fmt, type SketchSession, type Snap } from './session';
+import { onTheme } from '../ui/theme';
 import { isPartEdge, isPartRef, partIndex } from './parts';
 
-const INK = '#15181B';
-const LOOSE = '#2E6BB0';
-const MARKER = '#D97E00';
-const OXIDE = '#B5321A';
-const MARKER_SOFT = '#F0A63C';
-/** Geometry linked to a part: it's fixed, so never loose, and this says where it came from. */
-const LINKED = '#7A4E9E';
-const GLYPH_BG = 'rgba(255,255,255,0.94)';
-const GLYPH_LINE = 'rgba(120,132,144,0.6)';
+const LIGHT = {
+  INK: '#15181B', LOOSE: '#2E6BB0', MARKER: '#D97E00', OXIDE: '#B5321A', MARKER_SOFT: '#F0A63C',
+  /** Geometry linked to a part: it's fixed, so never loose, and this says where it came from. */
+  LINKED: '#7A4E9E',
+  /** Dimensions, and the sizes in them that only measure. */
+  QUIET: 'rgba(31,36,40,0.62)',
+  GLYPH_BG: 'rgba(255,255,255,0.94)', GLYPH_LINE: 'rgba(120,132,144,0.6)', READOUT: '#8A5300', REGION: 'rgba(40,70,110,0.07)',
+  /** Beside a line, where light ones can lie on a part that's light itself. Dark ones need none. */
+  EDGING: '',
+};
+const DARK: typeof LIGHT = {
+  INK: '#F0F2F3', LOOSE: '#8CC1FA', MARKER: '#FFB61E', OXIDE: '#FF9A80', MARKER_SOFT: '#E09A35', LINKED: '#D0AEF0', QUIET: 'rgba(227,230,232,0.75)',
+  GLYPH_BG: 'rgba(33,37,40,0.94)', GLYPH_LINE: 'rgba(120,132,144,0.6)', READOUT: '#F2BD63', REGION: 'rgba(140,180,235,0.1)', EDGING: 'rgba(22,25,27,0.6)',
+};
+let { INK, LOOSE, MARKER, OXIDE, MARKER_SOFT, LINKED, QUIET, GLYPH_BG, GLYPH_LINE, READOUT, REGION, EDGING } = LIGHT;
+onTheme((dark) => ({ INK, LOOSE, MARKER, OXIDE, MARKER_SOFT, LINKED, QUIET, GLYPH_BG, GLYPH_LINE, READOUT, REGION, EDGING } = dark ? DARK : LIGHT));
 
 function path(ctx: CanvasRenderingContext2D, s: SketchSession, pts: V2[]) {
   ctx.beginPath();
@@ -23,8 +31,21 @@ function path(ctx: CanvasRenderingContext2D, s: SketchSession, pts: V2[]) {
   });
 }
 
+/** Strokes the path in its color, set off from what it lies on where that's needed. */
+function inkIn(ctx: CanvasRenderingContext2D) {
+  if (EDGING) {
+    const { strokeStyle, lineWidth } = ctx;
+    ctx.strokeStyle = EDGING;
+    ctx.lineWidth = lineWidth + 2;
+    ctx.stroke();
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lineWidth;
+  }
+  ctx.stroke();
+}
+
 function drawRegions(ctx: CanvasRenderingContext2D, s: SketchSession) {
-  ctx.fillStyle = 'rgba(40,70,110,0.07)';
+  ctx.fillStyle = REGION;
   for (const r of s.regions) {
     ctx.beginPath();
     for (const loop of [r.outer, ...r.holes]) {
@@ -54,7 +75,7 @@ function strokeEntity(ctx: CanvasRenderingContext2D, s: SketchSession, e: Ent, f
   ctx.lineWidth = on || over ? 1.75 : 1.25;
   ctx.setLineDash(shown.construction ? DOTTED : []);
   path(ctx, s, pts);
-  ctx.stroke();
+  inkIn(ctx);
   ctx.setLineDash([]);
 }
 
@@ -67,7 +88,7 @@ function drawTexts(ctx: CanvasRenderingContext2D, s: SketchSession, selected: Se
     ctx.lineWidth = on || over ? 1.5 : 1.1;
     for (const piece of s.textOutlines.get(t.id) ?? []) {
       path(ctx, s, piece);
-      ctx.stroke();
+      inkIn(ctx);
     }
     if (!on && !over) continue;
     const b = s.textBox(t);
@@ -189,7 +210,7 @@ function drawLayout(ctx: CanvasRenderingContext2D, s: SketchSession, l: DimLayou
       else ctx.moveTo(q[0], q[1]);
     });
   }
-  ctx.stroke();
+  inkIn(ctx);
   for (const h of l.heads) {
     const a = s.screen(h.at), b = s.screen(h.from);
     const t = Math.atan2(a[1] - b[1], a[0] - b[0]);
@@ -228,9 +249,9 @@ function drawDimension(ctx: CanvasRenderingContext2D, s: SketchSession, c: Con) 
   const key = `c${c.id}`;
   const on = s.selection[0]().includes(key) || s.hover === key;
   const clashes = !!s.clash[0]()?.rows.some((r) => r.id === c.id);
-  drawLayout(ctx, s, layout, on ? MARKER : clashes ? OXIDE : 'rgba(31,36,40,0.62)');
+  drawLayout(ctx, s, layout, on ? MARKER : clashes ? OXIDE : QUIET);
   // While its box is open, the box is the label.
-  if (s.editing[0]()?.id !== c.id) drawLabel(ctx, s, layout.label, dimLabelText(c), on ? MARKER : clashes ? OXIDE : c.reference ? 'rgba(31,36,40,0.62)' : INK, key);
+  if (s.editing[0]()?.id !== c.id) drawLabel(ctx, s, layout.label, dimLabelText(c), on ? MARKER : clashes ? OXIDE : c.reference ? QUIET : INK, key);
 }
 
 function readout(ctx: CanvasRenderingContext2D, x: number, y: number, text: string) {
@@ -243,7 +264,7 @@ function readout(ctx: CanvasRenderingContext2D, x: number, y: number, text: stri
   ctx.strokeStyle = GLYPH_LINE;
   ctx.lineWidth = 0.75;
   ctx.stroke();
-  ctx.fillStyle = '#8A5300';
+  ctx.fillStyle = READOUT;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, x, y + 0.5);

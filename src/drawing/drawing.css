@@ -1,11 +1,13 @@
 /* A Drawing tab: the sheet sits over the 3D view on the grey of a drafting table. */
-.drawing-stage { position: absolute; inset: 0; z-index: 2; overflow: hidden; background: #e6e8ea; cursor: grab; touch-action: none; }
+.drawing-stage { position: absolute; inset: 0; z-index: 2; overflow: hidden; background: light-dark(#e6e8ea, #16191b); cursor: grab; touch-action: none; }
 .drawing-stage.panning { cursor: grabbing; }
+/* Paper is white and its ink black, whatever the app looks like. */
+.drawing-sheet, .drawing-marks { color-scheme: light; color: var(--text); }
 .drawing-sheet { position: absolute; background: #fff; box-shadow: 0 1px 3px rgba(28, 34, 39, .25), 0 0 0 1px rgba(28, 34, 39, .08); user-select: none; transition: opacity .15s; }
 .drawing-sheet.stale { opacity: .6; }
-.drawing-problem { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); max-width: 46ch; padding: 10px 14px; background: #fff; border: 1px solid var(--alloy-3); border-left: 3px solid var(--oxide); border-radius: var(--panel-radius); cursor: default; }
+.drawing-problem { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); max-width: 46ch; padding: 10px 14px; background: var(--panel); border: 1px solid var(--alloy-3); border-left: 3px solid var(--oxide); border-radius: var(--panel-radius); cursor: default; }
 /* Between the panel and the dock, under the document's bar. */
-.drawing-notes { position: absolute; left: calc(var(--side) + 2 * var(--gap)); top: 54px; max-width: 60ch; padding: 6px 10px; background: #fff; border: 1px solid #e0c48a; border-radius: var(--panel-radius); cursor: default; }
+.drawing-notes { position: absolute; left: calc(var(--side) + 2 * var(--gap)); top: 54px; max-width: 60ch; padding: 6px 10px; background: var(--panel); border: 1px solid light-dark(#e0c48a, #6b5526); border-radius: var(--panel-radius); cursor: default; }
 .drawing-notes p { display: flex; align-items: center; gap: 6px; }
 .drawing-wait { position: absolute; left: 50%; top: 45%; transform: translateX(-50%); color: var(--text-2); }
 
@@ -14,7 +16,7 @@
 .drawing-field > span:first-child { color: var(--text-2); }
 .drawing-field .select, .drawing-input { width: 100%; height: 24px; padding: 0 3px; background: var(--alloy-1); border: 1px solid transparent; border-radius: var(--radius); outline: none; }
 .drawing-field .select:hover, .drawing-input:hover { border-color: var(--alloy-3); }
-.drawing-field .select:focus, .drawing-input:focus { background: #fff; border-color: var(--accent); }
+.drawing-field .select:focus, .drawing-input:focus { background: var(--panel); border-color: var(--accent); }
 .drawing-row .row-more.held { opacity: 1; }
 .drawing-row:hover .row-more { opacity: 1; }
 /* A drawing's panels scroll together. */
@@ -27,12 +29,12 @@
 .drawing-stage.picking { cursor: crosshair; }
 .drawing-marks { position: absolute; overflow: visible; pointer-events: none; }
 .drawing-marks rect, .drawing-marks line { fill: none; vector-effect: non-scaling-stroke; }
-.drawing-marks .around { stroke: #9ea5ab; stroke-dasharray: 3 3; }
+.drawing-marks .around { stroke: var(--line-strong); stroke-dasharray: 3 3; }
 .drawing-marks .moving, .drawing-marks .snap { stroke: var(--icon-accent); stroke-width: 1.5; }
 /* A dimension's point that stays where it is, whatever the model does. */
 .drawing-marks .fixed { stroke: var(--icon-accent); }
 .drawing-row.loose > .icon svg { stroke: var(--icon-accent); }
 .drawing-marks .lined { stroke: var(--icon-accent); stroke-dasharray: 6 4; }
-.drawing-pick.on, .drawing-pick.on:hover:not(:disabled) { background: #fff7e6; box-shadow: inset 0 0 0 1px #c77f0a; }
+.drawing-pick.on, .drawing-pick.on:hover:not(:disabled) { background: light-dark(#fff7e6, #352b1a); box-shadow: inset 0 0 0 1px #c77f0a; }
 .drawing-break { padding-left: 26px; }
 .dimension-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: none; }
