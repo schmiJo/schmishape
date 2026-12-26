@@ -1,6 +1,7 @@
 import { Engine, engine, engineTab, type MeshData } from '../engine/client';
 import { doc, documentText, engineUpToDate } from '../store/doc';
 import { partLabel } from '../features/words';
+import { findParts, keepParts } from './kept';
 import type { EdgeInfo, FaceInfo, HoleInfo, PartLook, PlaneInfo } from '../store/doc';
 import type { V3 } from '../viewport/math';
 
@@ -33,7 +34,7 @@ export type FaceData = FaceInfo & { body?: string };
 export type EdgeData = EdgeInfo & { body?: string; center?: V3; direction?: V3 };
 
 /** `planes` has where each of its sketches is, among others, and `holes` what its hole features made. */
-export interface StudioParts { text: string | null; parts: PartMesh[]; planes?: PlaneInfo[]; holes?: HoleInfo[]; error?: string }
+export interface StudioParts { text: string | null; parts: PartMesh[]; planes?: PlaneInfo[]; holes?: HoleInfo[]; error?: string; /** The first feature that can't be built, with why: the parts are as they were before it. */ failed?: string; /** Each body's volume by the kernel, if the document has promises to check, and how far off they can be. */ volumes?: Record<string, number>; roughly?: number }
 
 /** The names, colors and materials a Part Studio's parts were given, which its file keeps as the app's own data. */
 function looksIn(text: string): Record<string, PartLook> {
@@ -114,8 +115,11 @@ export async function readStudio(from: Engine, text: string): Promise<StudioPart
   const edges = await from.call('edges_list');
   const planes = await from.call('planes_list');
   const holes = /"type"\s*:\s*"hole"/.test(text) ? await from.call('holes_list') : null;
+  const summary = built.text.includes('{') ? JSON.parse(built.text.slice(built.text.indexOf('{'))) : {};
+  const bodies = /"checks"\s*:/.test(text) ? await from.call('bodies_list') : null;
+  const rough = (summary.notes ?? []).map((n: string) => /^the volume is only good to within ([\d.eE+-]+)/.exec(n)?.[1]).find(Boolean);
   const mesh = await from.mesh(null);
-  return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [] };
+  return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(summary.failed ? { failed: String(summary.failed) } : {}), ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}), ...(rough ? { roughly: Number(rough) } : {}) };
 }
 
 // A kernel of its own: the main one holds whichever document is open, and reading a part mustn't disturb that.
@@ -135,6 +139,11 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
       cache.set(tab, none);
       return none;
     }
+    const kept = await findParts(text);
+    if (kept) {
+      cache.set(tab, kept);
+      return kept;
+    }
     // The Part Studio's own engine has it built already, if it's been kept, or is the one in use and idle. Opening it
     // here would build it all again, which with a large import takes minutes.
     // Not while it's rolled back: the faces it lists follow its last rebuild, which this would change.
@@ -149,6 +158,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
         if (!opened.ok) throw new Error(opened.text);
       }
       found = await readStudio(from, text);
+      void keepParts(text, found);
     } catch (e) {
       found = { text, parts: [], error: (e as Error).message };
     }
@@ -158,5 +168,14 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
   tail = run.catch(() => {});
   return run;
 }
+
+/** Another tab with the same text has the same parts, so they needn't be read again. */
+export function adoptStudio(tab: string, from: string) {
+  const known = cache.get(from);
+  if (known) cache.set(tab, known);
+}
+
+/** Whether a part goes by a name, its own or the kernel's: they differ in a studio with one part. */
+export const isPart = (p: PartMesh, name: string) => p.body === name || p.kernel === name;
 
 export const knownStudio = (tab: string) => cache.get(tab);

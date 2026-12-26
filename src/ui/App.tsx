@@ -1,5 +1,6 @@
 import { For, onCleanup, onMount, Show } from 'solid-js';
 import { handleKey, command } from '../commands';
+import { letGo, watchPointer } from './focus';
 import { takeOpened } from '../files';
 import { AssemblyDialogs, AssemblyEmpty } from '../assembly/ui';
 import { report } from '../assembly/report';
@@ -16,14 +17,18 @@ import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
 import { SectionBar } from './SectionBar';
 import { PatternBar } from './PatternBar';
+import { PreviewMarks, PreviewPanel } from '../preview/ui';
 import { ImportCard } from './ImportCard';
 import { MassPanel, massOpen } from './MassPanel';
+import { printOpen } from '../print/check';
+import { PrintPanel } from './PrintPanel';
 import { VersionsPanel } from './VersionsPanel';
 import { ClaudePanel } from './ClaudePanel';
 import { OnshapePanel } from './OnshapePanel';
 import { onshapeOpen } from '../onshape/open';
 import { bootBridge, claudeOpen } from '../ai/bridge';
 import { versionsOpen } from '../store/versions';
+import { CheckDialog, Checks } from '../checks/ui';
 import { AppearanceDialog } from './Appearance';
 import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
@@ -56,13 +61,24 @@ export function App() {
   const showFlat = () => flatOpen() && !notStudio();
   onMount(() => {
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('pointerdown', watchPointer, true);
+    window.addEventListener('keydown', watchPointer, true);
+    window.addEventListener('click', letGo);
+    window.addEventListener('change', letGo);
     bootTabs().then(bootBridge).then(takeOpened).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
-    onCleanup(() => window.removeEventListener('keydown', handleKey));
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('pointerdown', watchPointer, true);
+      window.removeEventListener('keydown', watchPointer, true);
+      window.removeEventListener('click', letGo);
+      window.removeEventListener('change', letGo);
+    });
   });
   return (
     <div class="app stage">
       <Viewport />
       <Show when={inDrawing()}><DrawingSheet /></Show>
+      <PreviewMarks />
       <div class="ui" classList={{ drawing: inDrawing() }}>
         <TopBar />
         <div class="left">
@@ -74,6 +90,7 @@ export function App() {
                 <Parts />
                 <Variables />
               </Show>
+              <Checks />
             </aside>
             <button class="mini panel-toggle" aria-label="Hide the panel" data-tip="Hide the panel" onClick={() => setPanelOpen(false)} data-testid="panel-hide"><Icon name="panel" /></button>
           </div>
@@ -103,16 +120,19 @@ export function App() {
             </div>
           </Show>
           <Show when={booted() && inAssembly() && !glProblem()}><AssemblyEmpty /></Show>
+          <PreviewPanel />
         </div>
         <ToolBar />
         <div class="right">
           <div class="dock">
             <FeatureDialog />
             <AppearanceDialog />
+            <CheckDialog />
             <Show when={booted() && inAssembly() && !glProblem()}><AssemblyDialogs /></Show>
             <Show when={inDrawing()}><DrawingForms /></Show>
             <Show when={showFlat()}><FlatPanel /></Show>
             <Show when={massOpen() && !notStudio() && mode() === 'part'}><MassPanel /></Show>
+            <Show when={booted() && printOpen() && !inDrawing() && !glProblem() && mode() !== 'sketch'}><PrintPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && report()}><ReportPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && simulating()}><SimulatorPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && robotOpen()}><RobotPanel /></Show>

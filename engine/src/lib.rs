@@ -626,6 +626,11 @@ fn vec3_of(v: Option<&Value>) -> Result<Vec3, String> {
     }
 }
 
+/// So many Part Studios are kept whatever their size, and up to six times as many while their files are together no longer
+/// than this, in bytes: an assembly of more than are kept would build every one again each time it's asked about.
+const STUDIOS_KEPT: usize = 8;
+const STUDIOS_TEXT: usize = 8 << 20;
+
 // Part Studios an assembly drawing reads its parts from, by their file's text, rebuilt once and kept while it's the same.
 thread_local! {
     static STUDIOS: RefCell<Vec<(String, coreshape_document::Document)>> = const { RefCell::new(Vec::new()) };
@@ -636,17 +641,18 @@ thread_local! {
 fn with_studio<T>(text: &str, f: impl FnOnce(&mut coreshape_document::Document) -> Result<T, String>) -> Result<T, String> {
     STUDIOS.with(|s| {
         let mut s = s.borrow_mut();
-        let i = match s.iter().position(|(t, _)| t == text) {
-            Some(i) => i,
+        // The one asked for goes last, so what goes first is what wasn't asked for longest.
+        match s.iter().position(|(t, _)| t == text) {
+            Some(i) => s[i..].rotate_left(1),
             None => {
-                if s.len() >= 8 {
+                let doc = coreshape_document::Document::load_text(text).map_err(|x| x.to_string())?;
+                while s.len() >= STUDIOS_KEPT && (s.len() >= 6 * STUDIOS_KEPT || text.len() + s.iter().map(|(t, _)| t.len()).sum::<usize>() > STUDIOS_TEXT) {
                     s.remove(0);
                 }
-                s.push((text.to_string(), coreshape_document::Document::load_text(text).map_err(|x| x.to_string())?));
-                s.len() - 1
+                s.push((text.to_string(), doc));
             }
-        };
-        f(&mut s[i].1)
+        }
+        f(&mut s.last_mut().expect("it was just put there").1)
     })
 }
 

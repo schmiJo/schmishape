@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
-import { clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogMissing, dialogName, editingId, hasLaterFeatures, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
@@ -11,8 +11,9 @@ import { Icon } from './icons';
 
 function ExprField(props: { field: FieldDef; off?: boolean }) {
   const key = props.field.key;
+  const takes = () => (props.field.unit === 'mm' ? 'length' : props.field.unit === '°' ? 'angle' : undefined);
   const scrub = (e: PointerEvent) => {
-    const start = Number(values[key]);
+    const start = Number(numberOr(String(values[key] ?? '')));
     if (props.off || !Number.isFinite(start) || String(values[key] ?? '').trim() === '') return;
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
@@ -45,8 +46,9 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
             autocomplete="off"
             onInput={(e) => {
               const text = e.currentTarget.value;
-              if (numberOr(text) !== '' || props.field.blank) setValue(key, text);
+              if (numberOr(text) !== '' || props.field.blank) typeField(key, text, takes(), () => setValue(key, text));
             }}
+            onBlur={takeTyped}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') void acceptDialog();
@@ -58,6 +60,7 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
         <FlipButton field={props.field} off={props.off} />
       </div>
       <Show when={props.field.hint}><p class="field-hint wide">{props.field.hint}</p></Show>
+      <Show when={fieldProblem()?.key === key}><p class="field-hint wide wrong" role="alert" data-testid="field-problem">{fieldProblem()!.why}</p></Show>
     </div>
   );
 }
@@ -368,7 +371,11 @@ function RowInput(props: { list: string; at: number; part: string; label: string
         value={String(values[props.list]?.[props.at]?.[props.part] ?? '')}
         spellcheck={false}
         autocomplete="off"
-        onInput={(e) => { if (numberOr(e.currentTarget.value) !== '') setValueAt(props.list, props.at, props.part, e.currentTarget.value); }}
+        onInput={(e) => {
+          const text = e.currentTarget.value, { list, at, part } = props;
+          if (numberOr(text) !== '') typeField(`${list}.${at}.${part}`, text, props.unit === 'mm' ? 'length' : 'angle', () => setValueAt(list, at, part, text));
+        }}
+        onBlur={takeTyped}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Enter') void acceptDialog();
@@ -500,6 +507,12 @@ function PreviewSlider() {
   );
 }
 
+/** Parts in words: Part 1, Part 2 and Lid. */
+function together(names: string[]) {
+  const all = names.map((n) => partLabel(pickBase()?.mesh.parts ?? [], n, partLooks()));
+  return `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
+}
+
 export function FeatureDialog() {
   const accepts = () => (editingId() !== null ? 'Save' : `Add ${activeDef()?.title.toLowerCase()}`);
   // Added material is what's see-through. A cut stays solid, and Final shows the finished model.
@@ -525,7 +538,21 @@ export function FeatureDialog() {
               <button class="dialog-action" aria-label="Cancel" data-tip="Cancel" data-keys="Esc" onClick={() => void cancelDialog()}><Icon name="close" /></button>
             </>
           }
-          below={<Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>}
+          below={
+            <>
+              <Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
+              <Show when={!dialogError() && dialogIdle()}><p class="dialog-note" role="status" data-testid="dialog-idle">{dialogIdle()}</p></Show>
+              <Show when={!dialogError() && merged().length}>
+                <p class="dialog-note" role="status" data-testid="dialog-merges">
+                  {`Merges ${merged().map(together).join(', and ')}.`}
+                  <Show when={mergeChoices()}><span class="dialog-note-links">
+                    <button class="link" data-testid="merge-new" onClick={() => setValue('mode', 'new_body')}>Make a new part</button>
+                    <Show when={values.mergeAll}><button class="link" data-testid="merge-choose" onClick={() => setValue('mergeAll', false)}>Choose parts</button></Show>
+                  </span></Show>
+                </p>
+              </Show>
+            </>
+          }
           footer={
             seeThrough() || hasLaterFeatures() ? (
               <>

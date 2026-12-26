@@ -1,12 +1,15 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
-import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, pickFeature, pickKind, pickLimit, pickRef, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions } from '../features/dialog';
+import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, partPicked, pickFeature, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
+import { failureWords } from '../features/defs';
+import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
 import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, setPartLook, setRollback, setSuppressed, type ToolError } from '../store/doc';
-import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, toast, toggleGeometry, togglePart } from '../store/ui';
+import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
+import { openPreview } from '../preview/store';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { exportFlatDxf } from '../files';
@@ -18,9 +21,9 @@ const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  * What a feature row says on hover: why it failed, or what a drawing would say of each hole it made (alike ones once,
  * counted) and anything the kernel noted, such as a blind hole that went right through.
  */
-function rowTip(id: number, step: { state: string; error?: string; notes?: string[] } | undefined): string | undefined {
-  if (step?.state === 'failed') return step.error;
-  const lines: string[] = [];
+function rowTip(id: number, step: { state: string; error?: string; notes?: string[]; idle?: string } | undefined): string | undefined {
+  if (step?.state === 'failed') return failureWords(step.error ?? '', doc.features.find((f) => f.id === id));
+  const lines: string[] = step?.idle ? [step.idle] : [];
   const counts = new Map<string, number>();
   for (const h of holes().get(id) ?? []) counts.set(h.callout, (counts.get(h.callout) ?? 0) + 1);
   for (const [callout, n] of counts) lines.push(n > 1 ? `${n} × ${callout}` : callout);
@@ -296,6 +299,7 @@ export function Features() {
                     if (justDragged) return;
                     // With a dialog waiting for regions, a sketch in the list brings all of its regions.
                     if (takesRegions() && isSketchFeature(item.f) && item.index < pickLimit()) return pickWholeSketch(item.f.id);
+                    if (takesSketchPoints() && isSketchFeature(item.f) && item.index < pickLimit()) return pickSketchPoints(item.f.id);
                     // A mirror or pattern waiting for features takes them from the list, as in Onshape.
                     if (pickKind() === 'features') return pickFeature(item.f.id);
                     // So does a box waiting for a plane, from the planes before the feature.
@@ -321,10 +325,11 @@ export function Features() {
                     // The two clicks of this have already chosen the sketch for the waiting dialog.
                     if (pickKind() === 'features' && featurePickable(item.f.id)) return;
                     if (pickTakesPlanes() && isPlaneFeature(item.f)) return;
-                    if (!(takesRegions() && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
+                    if (!((takesRegions() || takesSketchPoints()) && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') { e.stopPropagation(); void open(item.f); }
+                    // With a dialog open, it does what a click would.
+                    if (e.key === 'Enter') { e.stopPropagation(); if (activeDef()) e.currentTarget.click(); else void open(item.f); }
                     if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
                       e.preventDefault();
                       const b = e.currentTarget.getBoundingClientRect();
@@ -356,7 +361,8 @@ export function Features() {
                     />
                   </Show>
                   <Show when={step()?.state === 'failed'}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
-                  <Show when={step()?.state !== 'failed' && step()?.notes?.length}><span class="feature-note" aria-label="Has notes" data-testid="feature-note"><Icon name="note" size={14} /></span></Show>
+                  <Show when={step()?.idle}><span class="feature-note" aria-label="Changes nothing" data-testid="feature-idle"><Icon name="warn" size={14} /></span></Show>
+                  <Show when={step()?.state !== 'failed' && !step()?.idle && step()?.notes?.length}><span class="feature-note" aria-label="Has notes" data-testid="feature-note"><Icon name="note" size={14} /></span></Show>
                   <Show when={isPlaneFeature(item.f)}><Eye hidden={hiddenPlanes().includes(item.f.id)} name={item.f.name} toggle={() => void setPlanesHidden([item.f.id], !hiddenPlanes().includes(item.f.id)).catch(fail)} /></Show>
                   <Show when={isSketchFeature(item.f) && !item.f.suppressed}><Eye hidden={!sketchShown(item.f.id)} quiet={!hiddenSketchIds().includes(item.f.id)} name={item.f.name} toggle={() => void setSketchShown(item.f.id, !sketchShown(item.f.id)).catch(fail)} /></Show>
                 </div>
@@ -427,15 +433,15 @@ export function Parts() {
     return (
       <div
         class="geo-row"
-        classList={{ selected: selectedPart() === item.i, off: hidden() }}
+        classList={{ selected: pickTakesParts() ? partPicked(item.p.name) : selectedPart() === item.i, off: hidden() }}
         data-part={item.i}
         data-body={item.p.name}
         tabIndex={0}
-        onClick={() => selectPart(item.i)}
+        onClick={() => (pickTakesParts() ? pickPart(item.p.name) : selectPart(item.i))}
         onDblClick={() => { if (!busy()) setRenamingPart(item.p.name); }}
         onContextMenu={(e) => {
           e.preventDefault();
-          selectPart(item.i);
+          if (!activeDef()) selectPart(item.i);
           setMenu({
             x: e.clientX,
             y: e.clientY,
@@ -455,7 +461,7 @@ export function Parts() {
               ] : []),
               { label: hidden() ? 'Show part' : 'Hide part', run: () => togglePart(item.i) },
               { label: 'Hide other parts', disabled: parts().length < 2, run: () => setHiddenParts(new Set(parts().map((_, i) => i).filter((i) => i !== item.i))) },
-              { label: 'Show all parts', disabled: hiddenParts().size === 0, run: () => setHiddenParts(new Set()) },
+              { label: 'Show all parts', disabled: hiddenParts().size === 0, run: showAllParts },
               { label: 'Delete part', disabled: busy(), run: () => void startFeature('delete-bodies') },
             ],
           });
@@ -506,6 +512,16 @@ const shortNumber = (n: number) => Number(n.toFixed(3));
 /** A dialog or a sketch has names and values in it that a change of names would pass by. */
 const midway = () => !!activeDef() || !!session();
 
+/** Right-clicking a variable, for what its row has no room to name. */
+function variableMenu(items: () => (MenuItem | null)[]) {
+  const [menu, setMenu] = createSignal<Menu | null>(null);
+  return {
+    open: (e: MouseEvent) => { e.preventDefault(); if (!menu()) setMenu({ x: e.clientX, y: e.clientY, items: items() }); },
+    view: () => <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>,
+  };
+}
+const previewItem = (name: string, disabled = false): MenuItem => ({ label: 'Preview other values', command: 'preview', disabled: disabled || inDrawing(), run: () => openPreview(name) });
+
 /** A variable of the whole document's. Its name is changed with a double-click, as a feature's is. */
 function SharedRow(props: { v: Shared }) {
   const [renaming, setRenaming] = createSignal(false);
@@ -524,8 +540,17 @@ function SharedRow(props: { v: Shared }) {
     const to = text.trim();
     if (to && to !== props.v.name) changeShared({ rename: { from: props.v.name, to } }).catch(fail);
   };
+  const remove = () => void changeShared({ remove: [props.v.name] }).catch(fail);
+  const menu = variableMenu(() => [
+    // Where a Part Studio has its own one of this name, this one changes nothing there.
+    previewItem(props.v.name, !notStudio() && !isShared(props.v.name)),
+    null,
+    { label: 'Rename', disabled: midway(), run: () => setRenaming(true) },
+    { label: 'Remove', run: remove },
+  ]);
   return (
-    <div class="variable-row" data-shared={props.v.name}>
+    <div class="variable-row" data-shared={props.v.name} onContextMenu={menu.open}>
+      {menu.view()}
       <Show
         when={renaming()}
         fallback={
@@ -564,12 +589,12 @@ function SharedRow(props: { v: Shared }) {
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }}
       />
       <Show when={typeof props.v.value === 'string'}><span class="variable-computed">{shortNumber(props.v.now)}</span></Show>
-      <button class="row-more" aria-label={`Remove the shared ${props.v.name}`} data-tip="Remove" onClick={() => changeShared({ remove: [props.v.name] }).catch(fail)}><Icon name="minus" size={13} /></button>
+      <button class="row-more" aria-label={`Remove the shared ${props.v.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>
   );
 }
 
-/** Two boxes for a new variable: Enter goes from its name to its value, and then adds it. */
+/** Two boxes for a new variable: Enter goes from its name to its value, then adds it and is ready for the next. With nothing typed, Enter closes them, as Esc does. */
 function NewVariable(props: { what: string; add: (name: string, value: number | string) => Promise<unknown>; close: () => void }) {
   let nameEl!: HTMLInputElement;
   let valueEl!: HTMLInputElement;
@@ -581,11 +606,20 @@ function NewVariable(props: { what: string; add: (name: string, value: number | 
   const add = () => {
     const name = nameEl.value.trim();
     const value = numberOr(valueEl.value);
-    if (name && value !== '') props.add(name, value).then(props.close).catch(fail);
+    if (!name || value === '') return (name ? valueEl : nameEl).focus();
+    const typed = valueEl.value;
+    props.add(name, value).then(() => {
+      // Unless the next was begun while this one was added.
+      if (nameEl.value.trim() !== name || valueEl.value !== typed) return;
+      nameEl.value = valueEl.value = '';
+      nameEl.focus();
+      row.scrollIntoView({ block: 'nearest' });
+    }).catch(fail);
   };
+  let row!: HTMLDivElement;
   return (
-    <div class="variable-row adding">
-      <input ref={(el) => { nameEl = el; queueMicrotask(() => el.focus()); }} placeholder="width" aria-label={`New ${props.what} name`} onKeyDown={key(() => valueEl.focus())} />
+    <div class="variable-row adding" ref={row}>
+      <input ref={(el) => { nameEl = el; queueMicrotask(() => el.focus()); }} placeholder="width" aria-label={`New ${props.what} name`} onKeyDown={key(() => (nameEl.value.trim() ? valueEl.focus() : props.close()))} />
       <input ref={valueEl} placeholder="40" aria-label={`New ${props.what} value`} onKeyDown={key(add)} />
     </div>
   );
@@ -598,21 +632,30 @@ function VariableRow(props: { name: string; value: number | string }) {
     if (value === '' || value === props.value) return;
     commit('parameter_set', { name: props.name, value }).catch(fail);
   };
+  const share = () => void (sharedByName(props.name) ? useSharedFor(props.name) : changeShared({ share: [props.name] })).catch(fail);
+  const remove = () => void commit('parameter_remove', { name: props.name }).catch(fail);
+  const menu = variableMenu(() => [
+    previewItem(props.name),
+    null,
+    { label: sharedByName(props.name) ? 'Use the shared one instead' : 'Share with every Part Studio', disabled: midway(), run: share },
+    { label: 'Remove', run: remove },
+  ]);
   return (
-    <div class="variable-row" data-variable={props.name}>
+    <div class="variable-row" data-variable={props.name} onContextMenu={menu.open}>
+      {menu.view()}
       <span class="variable-name">{props.name}</span>
       <Show when={sharedByName(props.name)}>
         {(v) => <span class="variable-own" data-testid="variable-own" data-tip={`This Part Studio’s own ${props.name}, used here in place of the shared one, which is ${shortNumber(v().now)}`}><Icon name="note" size={14} /></span>}
       </Show>
       <Show
         when={sharedByName(props.name)}
-        fallback={<button class="row-more" aria-label={`Share ${props.name}`} data-tip="Share with every Part Studio" disabled={midway()} onClick={() => changeShared({ share: [props.name] }).catch(fail)}><Icon name="share" size={14} /></button>}
+        fallback={<button class="row-more" aria-label={`Share ${props.name}`} data-tip="Share with every Part Studio" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>}
       >
-        <button class="row-more" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={() => useSharedFor(props.name).catch(fail)}><Icon name="share" size={14} /></button>
+        <button class="row-more" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>
       </Show>
       <input class="variable-value" value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
       <Show when={typeof props.value === 'string' && computed() !== undefined}><span class="variable-computed">{shortNumber(computed())}</span></Show>
-      <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={() => commit('parameter_remove', { name: props.name }).catch(fail)}><Icon name="minus" size={13} /></button>
+      <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>
   );
 }
@@ -645,6 +688,7 @@ export function Variables() {
       <h2>
         Variables ({ownParameters().length})
         <span class="panel-tools">
+          <Show when={ownParameters().length}><button class="mini" aria-label="Preview other values" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-own"><Icon name="preview" size={13} /></button></Show>
           <button class="mini" aria-label="Configurations" data-tip="Configurations" onClick={more} data-testid="configurations"><Icon name="caret" size={13} /></button>
           <button class="mini" aria-label="Add a variable" data-tip="Add a variable" onClick={() => setAdding(true)}><Icon name="plus" size={13} /></button>
         </span>
@@ -699,6 +743,7 @@ function SharedList(props: { folds?: boolean }) {
         Shared ({shared().length})
         <span class="panel-tools">
           <Show when={props.folds}><button class="mini" aria-label={open() ? 'Hide shared variables' : 'Show shared variables'} data-tip={open() ? 'Hide' : 'Show'} data-testid="shared-toggle" onClick={() => setSharedOpen(!open())}><Icon name="caret" size={13} /></button></Show>
+          <Show when={shared().length && !inDrawing()}><button class="mini" aria-label="Preview other values of shared variables" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-shared"><Icon name="preview" size={13} /></button></Show>
           <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => { setSharedOpen(true); setAdding(true); }}><Icon name="plus" size={13} /></button>
         </span>
       </h2>

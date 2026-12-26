@@ -209,6 +209,12 @@ await does('mate_set', { type: 'fastened', name: 'In its hole', first: { instanc
 const four = await call('replicate_set', { instances: [screw], at: { instance: plate, face: holes[0].face } });
 check('one mate and one call put a screw in each of four holes', four.ok && four.json.copies === 3 && (await does('assembly_check')).parts.find((p) => p.name === 'Screw').quantity === 4, four.text);
 check('each in a hole of its own', await page.evaluate(() => { const a = window.schmishape.assembly, i = a.asm().instances.find((x) => x.id === 'i3') ?? a.asm().instances[2]; return a.copies().map((c) => c.pose.p.map((v, k) => Math.round(v - i.pose.p[k])).join()).sort().join(' '); }) === ['0,24,0', '32,0,0', '32,24,0'].sort().join(' '), await page.evaluate(() => JSON.stringify(window.schmishape.assembly.copies().map((c) => c.pose.p))));
+const spread = () => page.evaluate(() => JSON.stringify(window.schmishape.assembly.copies().map((c) => c.pose.p.map((v) => Math.round(v * 1e3) / 1e3)).sort()));
+const filled = await spread();
+for (const h of holes.slice(1)) {
+  const r = await call('replicate_set', { id: four.json.replicate, at: { instance: plate, face: h.face } });
+  check(`any other like hole does as well, ${h.face}`, r.ok && !/No mate/.test(r.text) && (await spread()) === filled, `${await spread()} ${filled}`);
+}
 const nowhere = await call('replicate_set', { instances: [screw], at: { instance: block, face: nose } });
 check('with no other face like it, it’s refused', !nowhere.ok && /no other face like/.test(nowhere.text), nowhere.text);
 const row = await call('pattern_set', { instances: [block], type: 'linear', axis: 'x', spacing: -25, count: 2 });
@@ -259,6 +265,28 @@ await page.waitForSelector('[data-testid=travel-check]');
 await typeIn('travel-places', '18');
 await click('[data-testid=travel-check]');
 await page.waitForSelector('[data-testid=travel-clashes]', { timeout: 60000 });
+{
+  // Stopped on the way by the person, it goes on from there and comes to the same.
+  const whole = await call('assembly_check', { joint: slide, steps: 200 });
+  const early = await page.evaluate((joint) => new Promise((done) => {
+    const answer = window.schmishape.runTool('assembly_check', { joint, steps: 200 });
+    const stop = setInterval(() => { const b = document.querySelector('[data-testid=travel-stop]'); if (b && Number(document.querySelector('.travel-run progress').value) > 0.05) { clearInterval(stop); b.click(); } }, 1);
+    void answer.then((r) => { clearInterval(stop); done(r.content[0].text); });
+  }), slide);
+  check('stopped early it says how far it got, and how to go on', /Only the first \d+ of 200/.test(early) && /go_on/.test(early), early.slice(0, 300));
+  check('the panel offers to go on too', !!(await page.$('[data-testid=travel-go-on]')));
+  const rest = await call('assembly_check', { go_on: true });
+  check('going on it finds the same as in one go', rest.ok && /All 200 places/.test(rest.json.result) && JSON.stringify(rest.json) === JSON.stringify(whole.json), `${rest.text.slice(0, 500)} ${whole.text.slice(0, 500)}`);
+  check('and then there’s nothing to go on with', !(await call('assembly_check', { go_on: true })).ok);
+  const names = (r) => [...r.json.run_into_each_other, ...r.json.closest_otherwise].map((x) => [x.a, x.b].join());
+  const post = [hit.a, hit.b], other = await call('assembly_check', { joint: slide, steps: 18, parts: [post[0]] });
+  check('only pairs with one part', other.ok && names(other).length > 0 && names(other).every((n) => n.includes(post[0])) && /Only the/.test(other.json.result), other.text.slice(0, 600));
+  const one = await call('assembly_check', { joint: slide, steps: 18, pairs: [post] });
+  check('or just the pair asked for', one.ok && names(one).join(';') === post.join() && /Only the pair asked for/.test(one.json.result), one.text.slice(0, 600));
+  check('a part that isn’t there is refused', !(await call('assembly_check', { joint: slide, pairs: [[post[0], 'Nobody']] })).ok);
+  await click('[data-testid=travel-check]');
+  await page.waitForFunction(() => !document.querySelector('.travel-run') && /18 places/.test(document.querySelector('[data-testid=travel-found]')?.innerText ?? ''), { timeout: 60000 });
+}
 const found = await page.$eval('[data-testid=travel-clashes]', (e) => e.innerText.replace(/\s+/g, ' '));
 check('a person finds the same in the panel', /Block/.test(found) && /1,?600 mm³/.test(found) && /at 5 mm/.test(found), found);
 await shot('travel');
@@ -366,6 +394,50 @@ await typeIn('relation-teeth-first', '0');
 check('and takes none that isn’t above zero', (await page.$eval('[data-testid=relation-teeth-first]', (e) => e.value)) === 'sun_z');
 await click('[data-testid=extra-ok]');
 check('what’s typed there is kept', (await show()).relations[0].teeth[1] === 'small_z * 2 / 2' && !(await show()).relations[0].problem, JSON.stringify((await show()).relations[0]));
+
+console.log('Patterns by shared variables');
+await does('shared_variables', { set: { how_many: 3, gap: 30 } });
+const ring = (await does('pattern_set', { instances: [ids[3]], type: 'circular', count: 'how_many' })).pattern;
+const of = async (id) => (await show()).patterns.find((p) => p.id === id);
+const made = (id) => page.evaluate((x) => window.schmishape.assembly.copies().filter((c) => c.from === x).map((c) => c.pose.p), id);
+let p1 = await of(ring);
+check('a count can be one, and all round stays all round', p1.count === 'how_many' && p1.degrees === '360 / (how_many)' && p1.now.count === 3 && near(p1.now.degrees, 120) && (await made(ring)).length === 2, JSON.stringify(p1));
+const row1 = (await does('pattern_set', { instances: [ids[3]], type: 'linear', count: 2, spacing: '-gap / 2' })).pattern;
+const start = await page.evaluate((id) => window.schmishape.assembly.asm().instances.find((i) => i.id === id).pose.p, ids[3]);
+check('so can a spacing', near((await made(row1))[0][0], start[0] - 15), JSON.stringify(await made(row1)));
+const ifs = await call('what_if', { values: { how_many: 5 } });
+const says = ifs.json?.assemblies?.find((x) => x.tab === 'Gearbox');
+check('what_if says so', JSON.stringify(says?.follows?.find((x) => x.pattern)?.count) === '[3,5]' && !says.breaks, ifs.text.slice(0, 700));
+check('and what would break', /whole number/.test(JSON.stringify((await call('what_if', { values: { how_many: 2.5 } })).json?.assemblies)));
+await does('shared_variables', { set: { how_many: 5, gap: 40 } });
+p1 = await of(ring);
+const five = await made(ring);
+check('they follow the variables', p1.now.count === 5 && near(p1.now.degrees, 72) && five.length === 4 && near((await made(row1))[0][0], start[0] - 20), JSON.stringify([p1, five.length]));
+await does('undo');
+check('one undo takes it back', (await made(ring)).length === 2 && near((await made(row1))[0][0], start[0] - 15));
+await does('shared_variables', { set: { how_many: 2.5 } });
+check('a count that isn’t whole is said to be wrong', /2\.5.*whole number/.test((await of(ring)).problem ?? ''), JSON.stringify(await of(ring)));
+check('to a person too', (await page.$$('[data-kind=pattern] [data-testid=position-note]')).length === 1);
+await does('shared_variables', { set: { how_many: 4 } });
+await page.evaluate(() => window.schmishape.variables.changeShared({ rename: { from: 'how_many', to: 'planets' } }));
+await settle(300);
+check('a new name goes along, and the variable says it’s used', (await of(ring)).count === 'planets' && !(await of(ring)).problem && (await does('shared_variables')).find((v) => v.name === 'planets').used_in.includes('Gearbox'), JSON.stringify(await of(ring)));
+check('one that isn’t there is refused', !(await call('pattern_set', { id: ring, count: 'nothing_like_it' })).ok && !(await call('pattern_set', { id: ring, count: 1.5 })).ok);
+await page.evaluate((id) => window.schmishape.assembly.editExtra('pattern', id), ring);
+await settle(300);
+check('the dialog shows them', (await page.$eval('[data-testid=pattern-count]', (e) => e.value)) === 'planets' && (await page.$eval('[data-testid=pattern-degrees]', (e) => e.value)) === '360 / (planets)');
+await typeIn('pattern-count', 'planets + 2');
+await shot('pattern-expression');
+await typeIn('pattern-count', '2.5');
+check('and takes none that isn’t whole', (await page.$eval('[data-testid=pattern-count]', (e) => e.value)) === 'planets + 2');
+await click('[data-testid=extra-ok]');
+check('what’s typed there is kept', (await of(ring)).count === 'planets + 2' && (await made(ring)).length === 5, JSON.stringify(await of(ring)));
+await does('pattern_set', { id: ring, count: 3 });
+check('a plain number takes its place', (await of(ring)).count === 3 && (await of(ring)).degrees === '360 / (planets)', JSON.stringify(await of(ring)));
+
+console.log('What it all weighs');
+const list = await does('assembly_check');
+check('without a material there’s no total, and all are named', list.total_grams === null && list.without_a_mass.length === list.parts.length, JSON.stringify([list.total_grams, list.without_a_mass]));
 
 child.stdin.end();
 await t.done();

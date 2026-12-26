@@ -1,3 +1,4 @@
+import { canCheck, startCheck } from './checks/ui';
 import { acceptDialog, activeDef, cancelDialog, startFeature } from './features/dialog';
 import { checkInterference, exportAssembly, report, setReport } from './assembly/report';
 import { exportFlatDxf, exportStep, exportStl, importStep, loadExample, openFile, openWholeDocument, saveDocument, saveWholeDocument } from './files';
@@ -10,6 +11,7 @@ import { PLANES, type Plane } from './sketch/geometry';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
 import { asm, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
+import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
@@ -17,9 +19,13 @@ import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './draw
 import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
-import { section, SECTION_PLANES, setSection } from './store/section';
+import { section, setSection, throughMiddle } from './store/section';
 import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
+import { buttonHas } from './ui/focus';
+import { export3mf, printOpen, setPrintOpen, solidParts } from './print/check';
+import { applying, closePreview, openPreview, previewOpen } from './preview/store';
+import { shared } from './store/variables';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
 
@@ -60,9 +66,7 @@ async function toggleSection() {
       return;
     }
   }
-  const m = mesh();
-  const mid = m && m.indices.length ? (m.min[2] + m.max[2]) / 2 : 0;
-  setSection({ by: 'top', point: [0, 0, 0], normal: SECTION_PLANES.top, offset: Math.round(mid * 10) / 10, flip: false });
+  setSection(throughMiddle('top', mesh()));
 }
 
 export function fitView() {
@@ -191,7 +195,8 @@ export const COMMANDS: Command[] = [
   { id: 'import', title: 'Import STEP', icon: 'import', group: 'File', enabled: inPart, run: importStep },
   { id: 'export.step', title: 'Export STEP', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('step') : exportStep()) },
   { id: 'export.stl', title: 'Export STL', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('stl') : exportStl()) },
-  { id: 'export.urdf', title: 'Export robot (URDF)', icon: 'download', group: 'File', enabled: () => inAsm() && asm().instances.length >= 1, checked: robotOpen, run: () => { setRobotOpen(!robotOpen()); } },
+  { id: 'export.3mf', title: 'Export 3MF', icon: 'download', group: 'File', enabled: canExport, run: () => export3mf() },
+  { id: 'export.urdf', title: 'Export robot (URDF)', icon: 'download', group: 'File', enabled: () => inAsm() && asm().instances.length >= 1, checked: () => robotOpen(), run: () => { setRobotOpen(!robotOpen()); } },
   { id: 'export.dxf', title: 'Export flat pattern as DXF', icon: 'download', group: 'File', enabled: () => inPart() && !!shownSheet()?.flat, run: exportFlatDxf },
   { id: 'example', title: 'Open the example bracket', icon: 'iso', group: 'File', enabled: notSketching, run: async () => { await openBlankStudio('Angle bracket'); await loadExample(); setView('iso'); } },
   { id: 'fit', title: 'Fit to window', icon: 'fit', keys: 'F', group: 'View', run: fitView },
@@ -207,11 +212,15 @@ export const COMMANDS: Command[] = [
     ([m, title]): Command => ({ id: `display.${m}`, title, icon: 'iso', group: 'View', checked: () => displayMode() === m, run: () => setDisplayMode(m) }),
   ),
   { id: 'mass', title: 'Mass properties', icon: 'mass', group: 'Inspect', enabled: () => inPart() && !!mesh()?.parts.some((p) => !p.sheet), checked: massOpen, run: () => { setMassOpen(!massOpen()); } },
+  { id: 'print', title: 'Print check', icon: 'print', group: 'Inspect', enabled: () => (inPart() && solidParts().length > 0) || (inAsm() && asm().instances.length > 0), checked: () => printOpen(), run: () => { setPrintOpen(!printOpen()); } },
+  { id: 'preview', title: 'Preview other values', icon: 'preview', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), checked: () => previewOpen(), run: () => (previewOpen() ? closePreview() : openPreview()) },
+  { id: 'check.add', title: 'Add a check', icon: 'check', group: 'Inspect', enabled: canCheck, run: () => startCheck() },
   { id: 'view.section', title: 'Section view', icon: 'section', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
   { id: 'tab.manager', title: 'Tab manager', icon: 'tab-manager', group: 'View', run: toggleTabManager },
   { id: 'asm.insert', title: 'Insert parts', icon: 'insert', keys: 'I', group: 'Assembly', enabled: inAsm, run: openInsert },
+  { id: 'asm.standard', title: 'Insert standard part', icon: 'standard-part', group: 'Assembly', enabled: inAsm, run: openStandard },
   { id: 'asm.pattern.linear', title: 'Linear pattern of parts', icon: 'pattern-linear', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('linear') },
   { id: 'asm.pattern.circular', title: 'Circular pattern of parts', icon: 'pattern-circular', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => startPattern('circular') },
   { id: 'asm.group', title: 'Group parts', icon: 'group', group: 'Assembly', enabled: () => inAsm() && selectedInstances().length >= 2, run: () => { groupInstances(selectedInstances()); } },
@@ -225,7 +234,7 @@ export const COMMANDS: Command[] = [
       if (report()) void checkInterference();
     },
   },
-  { id: 'asm.simulate', title: 'Simulate', icon: 'simulate', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, checked: simulating, run: () => (simulating() ? closeSimulator() : openSimulator()) },
+  { id: 'asm.simulate', title: 'Simulate', icon: 'simulate', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, checked: () => simulating(), run: () => (simulating() ? closeSimulator() : openSimulator()) },
   { id: 'asm.position', title: 'Save named position', icon: 'position', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => savePosition() },
   ...MATE_TYPES.map((t): Command => ({ id: `asm.mate.${t}`, title: `${mateTypeName(t)} mate`, icon: `mate-${t}`, keys: t === 'fastened' ? 'M' : undefined, group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startMate(t) })),
   { id: 'asm.relation', title: 'Couple two mates', icon: 'relation-gear', group: 'Assembly', enabled: () => inAsm() && asm().mates.length >= 1, run: () => startRelation() },
@@ -267,6 +276,13 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (typing(e.target)) return;
+  // Not the whole page as text, as a browser would. In a sketch it's everything drawn.
+  if (ctrl && key === 'a') {
+    e.preventDefault();
+    session()?.selectAll();
+    return;
+  }
+  if (key === 'enter' && !ctrl && buttonHas(e.target)) return;
   if (ctrl && key === 'z') {
     e.preventDefault();
     runIfAllowed(e.shiftKey ? 'redo' : 'undo');
@@ -291,6 +307,13 @@ export function handleKey(e: KeyboardEvent) {
     if (ctrl && key === 'c' && s.copySelection()) return e.preventDefault();
     if (ctrl && key === 'v' && s.pasteClipboard()) return e.preventDefault();
     if (ctrl || e.altKey) return;
+    // A number goes to the size of what was just drawn, or of what's being drawn.
+    if (/^[\d.(]$/.test(e.key) && s.beginSize(e.key)) return e.preventDefault();
+    if (key === 'tab' && !e.shiftKey && s.sizing[0]() && !buttonHas(e.target)) {
+      e.preventDefault();
+      s.focusSize(0);
+      return;
+    }
     if (e.shiftKey && key === 'e') {
       void finishSketch().then(() => startFeature('extrude'));
       return;
@@ -326,6 +349,7 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'n') return looksAtSketch();
     return;
   }
+  if (key === 'escape' && previewOpen()) return void (applying() || closePreview());
   if (inAssembly() && asmKey(key)) {
     e.preventDefault();
     return;
@@ -337,6 +361,7 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (key === 'enter' && activeDef()) {
+    e.preventDefault();
     void acceptDialog();
     return;
   }

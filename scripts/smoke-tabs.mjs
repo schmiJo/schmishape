@@ -1,5 +1,6 @@
 // The document's tabs along the bottom: Part Studios, Assemblies and folders, driven with the mouse in the real app.
 // Usage: node scripts/smoke-tabs.mjs <url> <screenshot folder>
+import { quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -26,7 +27,7 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 300) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(60); };
+const settle = async (ms = 300) => { await wait(ms); await quiet(page); await wait(60); };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 
 const bar = () => page.$$eval('.tabbar .tab', (t) => t.map((x) => x.querySelector('.tab-name')?.textContent ?? ''));
@@ -142,21 +143,21 @@ check('and the other tab’s redo is still waiting', (await features()).join() =
 console.log('the view stays with its tab');
 const camera = () => page.evaluate(() => { const c = window.schmishape.view.renderer.camera; return { halfH: c.halfH, back: c.back() }; });
 await page.keyboard.press('1');
-await wait(500);
+await settle(300);
 const secondView = await camera();
 await clickTab('Part Studio 1');
 await page.keyboard.press('2');
-await wait(500);
+await settle(300);
 await clickTab('Part Studio 2');
 const backAgain = await camera();
-check('coming back restores how it was looked at', near(backAgain.back[2], secondView.back[2], 1e-2) && near(backAgain.halfH, secondView.halfH, 1e-2), JSON.stringify(backAgain));
+check('coming back restores how it was looked at', near(backAgain.back[2], secondView.back[2], 1e-2) && near(backAgain.halfH, secondView.halfH, 1e-2), JSON.stringify([secondView, backAgain]));
 
 console.log('an Assembly');
 await clickTab('Assembly 1');
 check('it opens', (await active()) === 'Assembly 1');
 check('it says it’s empty and what isn’t built', !!(await page.$('[data-testid=assembly-empty]')));
 const heads = await page.$$eval('.sidebar h2', (h) => h.map((x) => x.textContent.trim()));
-check('its panel lists instances and mates, and the document’s shared variables', heads.join() === 'Instances (0),Mates (0),Shared (0)', heads.join());
+check('its panel lists instances and mates, the document’s shared variables and its checks', heads.join() === 'Instances (0),Mates (0),Shared (0),Checks (0)', heads.join());
 check('the modelling tools give way to its own', !(await page.$('[data-command=sketch]')) && !!(await page.$('[data-command="asm.insert"]')));
 check('the planes are gone', (await page.evaluate(() => window.schmishape.view.renderer.planes.length)) === 0);
 await page.keyboard.press('Shift');
@@ -363,11 +364,27 @@ check('the tabs and their order come back', (await bar()).join() === names.join(
 check('so does which one was open', (await active()) === 'Part Studio 2', `${await active()}`);
 check('with its document', (await features()).join() === 'Box B,Box C', (await features()).join());
 await clickTab('Part Studio 1');
+// The app may still be starting, and the click then waits for that.
+await page.waitForFunction(() => window.schmishape.doc.features.some((f) => f.name === 'Box A'), { timeout: 10000 }).catch(() => {});
 check('and the others’ documents', (await features()).includes('Box A'), (await features()).join());
 await clickTab('Kept');
 check('and the folders', (await bar()).join() === 'Part Studio 3', (await bar()).join());
 await page.$eval('[data-testid=all-tabs]', (e) => e.click());
 await settle(150);
+
+console.log('another tab while an assembly is still opening');
+await page.evaluate(() => window.schmishape.tabs.createTab('assembly'));
+await settle(300);
+const asmTab = (await stored()).active, asmKey = `schmishape.assembly.${asmTab}`;
+const boxes = JSON.stringify({ format: 'schmishape-assembly', version: 1, instances: [{ id: 'i1', tab: (await page.evaluate(() => window.schmishape.tabs.tabs().find((t) => t.kind === 'part-studio').id)), body: 'f1', number: 1, name: null, pose: { p: [0, 0, 0], q: [0, 0, 0, 1] }, fixed: true, hidden: false }], mates: [], next: 2 });
+// Written from a page without the app, which would keep its own on leaving.
+await page.goto(new URL('sw.js', url).href);
+await page.evaluate((k, v) => localStorage.setItem(k, v), asmKey, boxes);
+await page.goto(url, { waitUntil: 'domcontentloaded' });
+await page.waitForFunction(() => { const t = window.schmishape?.tabs; if (!t?.tabs().length) return false; return void t.activateTab(t.tabs().find((x) => x.kind === 'part-studio').id) ?? true; }, { polling: 5, timeout: 20000 });
+await page.waitForFunction((k) => window.schmishape.tabs.activeTabId() !== k, { timeout: 10000 }, asmTab);
+await settle(500);
+check('the assembly still has its parts', JSON.parse(await page.evaluate((k) => localStorage.getItem(k), asmKey)).instances.length === 1);
 
 console.log('the last tab can’t go');
 await page.evaluate(() => {

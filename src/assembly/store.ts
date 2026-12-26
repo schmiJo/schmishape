@@ -1,17 +1,20 @@
 import { createSignal } from 'solid-js';
-import { returnShared, setDoc, setMesh, storage } from '../store/doc';
+import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
-import { assemblies, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
+import { assemblies, eachLimit, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
-import { betweenFrame, findSpot, shapeOf } from './connectors';
-import { emptyAssembly, parseAssembly, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
-import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
+import { betweenFrame, refind, shapeOf } from './connectors';
+import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
+import { derivedCopies, explodeShifts, replicatePlaces, replicateSpot } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
-import { mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
+import { loopTies, mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
 import { fmtNum } from '../features/words';
 import { quatRotate } from '../viewport/math';
 import { dragTo, freedom, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateTypeName, poseFrom, poseOnto, snapFirst, snapSecond, solve, type DragGoal, type Limits, type MateType, type Offset, type Pose, type Range, type SolverBody, type SolverMate, type SolverRelation, type SolveResult, turnedBy, unwound } from './solver';
+import { isTrial, standardOf } from '../standard/parts';
+import { shortName } from '../standard/tables';
+import type { StandardItem } from '../standard/store';
 import { canRelate, coupledValues, RELATION_NAMES, relationNumbers, relationProblem, relationRatio, relationRests, toSolverRelation, type RelationType } from './relations';
 
 const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
@@ -54,6 +57,12 @@ export interface MateDraft {
 }
 export const [mateDraft, setMateDraft] = createSignal<MateDraft | null>(null);
 
+/** What's being read before the open assembly can be shown or changed again: `opening` until it's there at all. */
+export const [reading, setReading] = createSignal<{ what: string; done: number; of: number; opening: boolean } | null>(null);
+/** Why the assembly in the open tab couldn't be opened. It's kept as it was. */
+export const [unreadable, setUnreadable] = createSignal<string | null>(null);
+
+/** The assembly that's open. While its parts are still being read it's none, so nothing can be kept in its place. */
 let here = '';
 let baked: Baked | null = null;
 let bakedIds: string[] = [];
@@ -67,19 +76,22 @@ const stack = () => {
 export const instanceById = (id: string) => asm().instances.find((i) => i.id === id);
 /** Other parts than the Part Studios have now, while `suppose` works out where they'd go. */
 let supposed: ((i: InstanceData) => PartMesh | undefined) | null = null;
-export const partOf = (i: InstanceData): PartMesh | undefined => (supposed ? supposed(i) : tabById(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
-const studioCount = () => tabs().filter((t) => t.kind === 'part-studio').length;
+export const partOf = (i: InstanceData): PartMesh | undefined => (supposed ? supposed(i) : tabById(i.tab) || isTrial(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
+const studioCount = () => tabs().filter((t) => t.kind === 'part-studio' && !standardOf(t.id)).length;
 
 /** As in Onshape's list: "Part 1 <1>". With several Part Studios it says which one, since each has its own Part 1. */
 export function instanceName(i: InstanceData) {
   if (i.name) return i.name;
-  const label = partOf(i)?.label ?? 'Part';
+  const label = partOf(i)?.label ?? 'Part', standard = standardOf(i.tab);
+  // Its size has to be in sight where there's little room, and the parts list has its whole name.
+  if (standard) return `${shortName(standard)}${/,.*$/.exec(label)?.[0] ?? ''} <${i.number}>`;
   const tab = tabById(i.tab);
   return `${tab && studioCount() > 1 ? `${tab.name}: ` : ''}${label} <${i.number}>`;
 }
 
 /** Why an instance can't be shown, if it can't. */
 export function instanceProblem(i: InstanceData): string | null {
+  if (isTrial(i.tab)) return null;
   const tab = tabById(i.tab);
   if (!tab) return 'Its Part Studio was deleted.';
   const studio = knownStudio(i.tab);
@@ -119,11 +131,16 @@ function typedOf(m: { type: MateType; typed?: Record<string, string> }): { typed
 
 /** Expressions that can't be worked out now, with why. */
 let untold = new Map<string, string>();
-const mayBeTyped = (text: string) => text.includes('"typed"');
-const typedIn = (data: AssemblyData) => [...data.mates, ...(data.relations ?? []), ...(data.positions ?? [])].filter((x) => x.typed);
+const mayBeTyped = (text: string) => text.includes('"typed"') || text.includes('"checks"');
+const typedIn = (data: AssemblyData) => [...data.mates, ...(data.relations ?? []), ...(data.positions ?? []), ...(data.patterns ?? [])].filter((x) => x.typed);
 
-function putNumber(x: MateData | RelationData | PositionData, key: string, v: number) {
+function putNumber(x: MateData | RelationData | PositionData | PatternData, key: string, v: number) {
   const [a, b, c] = key.split('.');
+  if ('count' in x) {
+    // 360 / 7.2 is a hair off a whole number.
+    x[a as 'count' | 'spacing' | 'degrees'] = a === 'count' && Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : v;
+    return;
+  }
   if ('first' in x) {
     if (a === 'teeth') (x.teeth ??= [1, 1])[Number(b)] = v;
     else x[a as 'ratio' | 'radius' | 'perTurn'] = v;
@@ -158,7 +175,7 @@ async function freshenAll(data: AssemblyData, tab: string) {
   for (const x of steps) x.step.text = JSON.stringify(x.data);
 }
 
-const usesName = (data: AssemblyData, name: string) => typedIn(data).some((x) => Object.values(x.typed!).some((e) => namesIn(e).includes(name)));
+const usesName = (data: AssemblyData, name: string) => limitNames(data.checks).has(name) || typedIn(data).some((x) => Object.values(x.typed!).some((e) => namesIn(e).includes(name)));
 const textOf = (tab: string) => (tab === here ? JSON.stringify(asm()) : storage.get(assemblyKey(tab)) ?? '');
 /** The step this assembly is on its way to, while the shared variables go there. What it uses then is what counts. */
 let goingTo: UndoStep | null = null;
@@ -168,6 +185,7 @@ assemblies.renamed = (from, to) => {
     if (!mayBeTyped(text)) return text;
     const data = parseAssembly(text);
     for (const x of typedIn(data)) for (const [key, e] of Object.entries(x.typed!)) x.typed![key] = renameIn(e, from, to);
+    for (const c of data.checks ?? []) eachLimit(c, (e) => renameIn(e, from, to));
     return JSON.stringify(data);
   };
   for (const s of [...stacks.values()].flatMap((x) => [...x.undo, ...x.redo]).concat(goingTo ?? [])) s.text = put(s.text);
@@ -185,6 +203,11 @@ function wrongNumbers(m: MateData): string | null {
   for (const e of Object.values(typed ?? {})) if (untold.has(e)) return `“${e}” can’t be worked out. ${untold.get(e)}`;
   for (const [k, r] of Object.entries(jointOf(m).limits ?? {})) if (r[0] !== null && r[1] !== null && r[0] > r[1]) return `Its least ${k}, ${withUnit(k, r[0])}, is past its most, ${withUnit(k, r[1])}.`;
   return null;
+}
+/** The same for a pattern's. */
+export function patternProblem(p: PatternData): string | null {
+  for (const key of ['count', p.type === 'linear' ? 'spacing' : 'degrees']) { const e = p.typed?.[key]; if (e && untold.has(e)) return `“${e}” can’t be worked out. ${untold.get(e)}`; }
+  return Number.isInteger(p.count) && p.count >= 1 && p.count <= 1000 ? null : `Its count${p.typed?.count ? `, “${p.typed.count}”,` : ''} comes to ${fmtNum(p.count)}, and has to be a whole number from 1 to 1000.`;
 }
 /** The same for a relation's. */
 function wrongRelation(r: RelationData): string | null {
@@ -234,14 +257,14 @@ function liveMates(data: AssemblyData, failures: Map<string, string>): SolverMat
       failures.set(m.id, 'One of its parts is gone.');
       continue;
     }
-    const fa = findSpot(pa, m.ca), fb = findSpot(pb, m.cb);
-    if (!fa || !fb) {
-      const gone = !fa ? m.ca : m.cb;
-      failures.set(m.id, `The ${gone.kind} its ${!fa ? 'first' : 'second'} connector was on is gone from its part. Edit this mate to pick another.`);
+    const ca = refind(pa, m.ca), cb = refind(pb, m.cb);
+    if (!ca || !cb) {
+      const gone = !ca ? m.ca : m.cb;
+      failures.set(m.id, `The ${gone.kind} its ${!ca ? 'first' : 'second'} connector was on is gone from its part. Edit this mate to pick another.`);
       continue;
     }
-    m.ca = { ...m.ca, frame: fa };
-    m.cb = { ...m.cb, frame: fb };
+    m.ca = ca;
+    m.cb = cb;
     const wrong = wrongNumbers(m);
     if (wrong) {
       failures.set(m.id, wrong);
@@ -379,7 +402,7 @@ export async function suppose(data: AssemblyData, parts: (i: InstanceData) => Pa
   supposed = parts;
   untold = why;
   try {
-    return { ...settle(data), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
+    return { ...settle(data), patterns: new Map((data.patterns ?? []).flatMap((p) => { const wrong = p.suppressed ? null : patternProblem(p); return wrong ? [[p.id, wrong] as const] : []; })), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
   } finally {
     supposed = null;
     untold = told;
@@ -401,10 +424,15 @@ export function showPoses(poses: ReadonlyMap<string, Pose>) {
 }
 
 /** Keeps the parts at `to`, as one change from where they were at `from`. */
-export function keepPoses(from: ReadonlyMap<string, Pose>, to: ReadonlyMap<string, Pose>) {
+export function keepPoses(from: ReadonlyMap<string, Pose>, to: ReadonlyMap<string, Pose>, turned: ReadonlyMap<string, number> = new Map()) {
+  if (!changeable()) return;
   for (const i of asm().instances) i.pose = from.get(i.id) ?? i.pose;
-  change((data) => { for (const i of data.instances) i.pose = to.get(i.id) ?? i.pose; });
+  putAt({ poses: to, turned });
 }
+const putAt = ({ poses, turned }: { poses: ReadonlyMap<string, Pose>; turned: ReadonlyMap<string, number> }) => change((data) => {
+  for (const i of data.instances) i.pose = poses.get(i.id) ?? i.pose;
+  for (const m of data.mates) m.turned = turned.get(m.id) ?? m.turned;
+});
 
 export const posesNow = () => new Map(asm().instances.map((i) => [i.id, i.pose]));
 
@@ -413,16 +441,15 @@ export function heldPoses(start: ReadonlyMap<string, Pose>): Map<string, Pose> {
   return solve(solverBodies(asm()).map((b) => ({ ...b, pose: start.get(b.id) ?? b.pose })), dragMates(), { relations: dragRelations() }).poses;
 }
 
-/** The assembly as links and joints, as it stands: what animations, the URDF export and the simulator work from. */
-export function mechanism(at: ReadonlyMap<string, Pose> = posesNow()): Mechanism {
+/** The assembly as links and joints, as it stands: what animations, the URDF export and the simulator work from. Copies are only worth it where their parts count. */
+export function mechanism(at: ReadonlyMap<string, Pose> = posesNow(), withCopies = true): Mechanism {
   const now = asm(), failures = mateFailures();
   const data = { ...now, instances: now.instances.map((i) => ({ ...i, pose: at.get(i.id) ?? i.pose })) };
   const parts = data.instances.flatMap((i): MechanismPart[] => { const part = partOf(i); return part ? [{ id: i.id, name: i.name ?? part.label, part, pose: i.pose, fixed: i.fixed }] : []; });
-  // A pattern's copies go with what they're copies of.
-  for (const c of derivedCopies(data, partOf)) { const part = partOf(c.of); if (part) parts.push({ id: c.id, name: `${c.of.name ?? part.label} copy`, part, pose: c.pose, fixed: false, with: c.of.id }); }
+  const made = withCopies ? derivedCopies(data, partOf).map((c) => ({ id: c.id, of: c.of.id, pose: c.pose, by: c.by, place: `${c.from}.${c.nth}` })) : [];
   const relations = dragRelations(), mates = dragMates();
-  const turned = unwound(solverBodies(data), mates, relations, new Map(data.instances.map((i) => [i.id, i.pose])));
-  return mechanismOf(parts, mates.map((m) => ({ ...m, turned: turned.get(m.id) })), relations);
+  const turned = unwound(solverBodies(data), mates, coupling(), new Map(data.instances.map((i) => [i.id, i.pose])));
+  return mechanismOf(parts, mates.map((m) => ({ ...m, turned: turned.get(m.id) })), relations, made);
 }
 
 const publish = (data: AssemblyData) => setAsm({ ...data, instances: data.instances.map((i) => ({ ...i })), mates: data.mates.map((m) => ({ ...m })) });
@@ -505,8 +532,23 @@ function commit(before: string, sharing?: SharedOp[]) {
 
 const snapshot = () => JSON.stringify(asm());
 
+const WAIT = 'The assembly is still reading its parts.';
+/** Whether the assembly can be changed now, or it says why not. What would be changed meanwhile would be lost. */
+export function changeable(): boolean {
+  if (here && !reading()) return true;
+  toast(unreadable() ?? WAIT);
+  return false;
+}
+let onceRead: Promise<unknown> = Promise.resolve();
+/** The tab of the assembly that's open, or '' while none is there. Anything that waits looks whether it's still the one. */
+export const openAssembly = () => here;
+export const LEFT = 'Another tab was opened before that was done, so nothing changed.';
+/** Waits until the open assembly is there and its parts have been read. */
+export const assemblyRead = async () => { while (reading()) { await onceRead; await Promise.resolve(); } };
+
 /** A change to the assembly with its own undo step. */
-function change(edit: (data: AssemblyData) => void, light?: string[]) {
+export function change(edit: (data: AssemblyData) => void, light?: string[]) {
+  if (!changeable()) return;
   motionHooks.settle();
   const before = snapshot();
   const data: AssemblyData = JSON.parse(before);
@@ -516,6 +558,9 @@ function change(edit: (data: AssemblyData) => void, light?: string[]) {
   rebake();
   commit(before);
 }
+
+/** Keeps what has to hold in the open assembly, as one step to undo. */
+export const changeChecks = (list: AssemblyData['checks']) => change((data) => { if (list?.length) data.checks = list; else delete data.checks; });
 
 function showSaved(text: string) {
   const data = parseAssembly(text);
@@ -529,54 +574,105 @@ function showSaved(text: string) {
 
 /** Goes a step back or forward. Shared variables go with the step that changed them, as in a Part Studio. */
 async function takeStep(from: UndoStep[], to: UndoStep[]) {
+  if (reading()) return void changeable();
   motionHooks.settle();
   if (!from.length || mateDraft() || extraDraft()) return;
   const step = from.pop()!, tab = here, now: UndoStep = { text: snapshot() };
   to.push(now);
   setAsmCanUndo(stack().undo.length > 0);
   setAsmCanRedo(stack().redo.length > 0);
-  if (step.shared) {
-    goingTo = step;
-    try {
-      now.shared = (await returnShared(step.shared)) ?? undefined;
-    } finally {
-      goingTo = null;
-    }
-    const data = parseAssembly(step.text);
-    await loadAll(data);
-    await freshenAll(data, tab);
-    if (tab !== here) return;
-    step.text = JSON.stringify(data);
+  const { shared } = step;
+  if (shared) {
+    await whileReading(false, async () => {
+      goingTo = step;
+      try {
+        now.shared = (await returnShared(shared)) ?? undefined;
+      } finally {
+        goingTo = null;
+      }
+      const data = parseAssembly(step.text);
+      await loadAll(data, false);
+      await freshenAll(data, tab);
+      step.text = JSON.stringify(data);
+    });
+    // Left meanwhile, it's as the step has it all the same, and its parts are put where they go when it's opened.
+    if (tab !== here) return storage.set(assemblyKey(tab), step.text);
   }
   showSaved(step.text);
 }
 export const asmUndo = () => takeStep(stack().undo, stack().redo);
 export const asmRedo = () => takeStep(stack().redo, stack().undo);
 
-async function loadAll(data: AssemblyData) {
-  const wanted = new Set(data.instances.map((i) => i.tab));
-  for (const tab of wanted) {
-    if (tabById(tab)) await loadStudio(tab, tabDocumentText(tab));
+let giveUp: (() => void) | null = null;
+
+/** Reads the parts of an assembly. False if it was given up, which nothing but opening one can be. */
+async function loadAll(data: AssemblyData, opening: boolean): Promise<boolean> {
+  const wanted = [...new Set(data.instances.map((i) => i.tab))].filter((t) => tabById(t));
+  let left = false;
+  const leaving = opening ? new Promise<void>((done) => { giveUp = () => { left = true; done(); }; }) : null;
+  for (const [n, tab] of wanted.entries()) {
+    setReading({ what: tabById(tab)?.name ?? '', done: n, of: wanted.length, opening });
+    const read = loadStudio(tab, tabDocumentText(tab));
+    await (leaving ? Promise.race([read, leaving]) : read);
+    if (left) return false;
+  }
+  return true;
+}
+
+/** Runs something that reads parts, with the assembly not to be changed until it's over. */
+async function whileReading<T>(opening: boolean, run: () => Promise<T>): Promise<T> {
+  let done = () => {};
+  onceRead = new Promise<void>((r) => { done = r; });
+  setReading({ what: '', done: 0, of: 0, opening });
+  try {
+    return await run();
+  } finally {
+    giveUp = null;
+    setReading(null);
+    done();
   }
 }
 
-/** Coming to an assembly reads any Part Studio that changed, so its instances and connectors follow. */
-async function enterAssembly(tab: string) {
-  here = tab;
-  const data = parseAssembly(storage.get(assemblyKey(tab)));
+/**
+ * Coming to an assembly reads any Part Studio that changed, so its instances and connectors follow. Until they're all
+ * read there's no assembly open. False if it was left before that.
+ */
+async function enterAssembly(tab: string): Promise<boolean> {
+  const text = storage.get(assemblyKey(tab)), data = parseAssembly(text);
+  here = '';
+  bakedIds = [];
+  setAsm(emptyAssembly());
+  setCopies([]);
+  setMateFailures(new Map());
+  setAsmFreedom(0);
+  setAsmCanUndo(false);
+  setAsmCanRedo(false);
   setSelectedInstances([]);
   setSelectedMate(null);
   setMateDraft(null);
   setInsertOpen(false);
-  await loadAll(data);
-  await freshenAll(data, tab);
-  resolve(data);
-  publish(data);
-  const s = stack();
-  setAsmCanUndo(s.undo.length > 0);
-  setAsmCanRedo(s.redo.length > 0);
-  rebake();
-  save();
+  setUnreadable(null);
+  try {
+    return await whileReading(true, async () => {
+      if (text && !readable(text)) throw new Error('It was saved by another version of the app, or its text is damaged.');
+      if (!(await loadAll(data, true))) return false;
+      await freshenAll(data, tab);
+      here = tab;
+      resolve(data);
+      publish(data);
+      const s = stack();
+      setAsmCanUndo(s.undo.length > 0);
+      setAsmCanRedo(s.redo.length > 0);
+      rebake();
+      save();
+      return true;
+    });
+  } catch (e) {
+    here = '';
+    setAsm(emptyAssembly());
+    setUnreadable(`This assembly couldn’t be opened, and is kept as it was. ${(e as Error).message}`);
+    return true;
+  }
 }
 
 function leaveAssembly() {
@@ -590,6 +686,7 @@ function leaveAssembly() {
   setInsertOpen(false);
   setHoverText('');
   setDoc('failed', null);
+  setUnreadable(null);
   here = '';
 }
 
@@ -598,8 +695,10 @@ async function followShared(undoing: SharedOp[]) {
   motionHooks.settle();
   const before = snapshot(), tab = here;
   const data: AssemblyData = JSON.parse(before);
-  await loadAll(data);
-  await freshenAll(data, tab);
+  await whileReading(false, async () => {
+    await loadAll(data, false);
+    await freshenAll(data, tab);
+  });
   if (tab !== here) return;
   resolve(data);
   publish(data);
@@ -607,9 +706,10 @@ async function followShared(undoing: SharedOp[]) {
   commit(before, undoing);
 }
 
-assemblyHooks.midway = () => (mateDraft() || extraDraft() ? 'Close the open dialog first.' : motionHooks.simulating() ? 'Close the simulator first.' : null);
+assemblyHooks.midway = () => (reading() ? WAIT : unreadable() ? unreadable() : mateDraft() || extraDraft() ? 'Close the open dialog first.' : motionHooks.simulating() ? 'Close the simulator first.' : null);
 assemblyHooks.follow = followShared;
 assemblyHooks.enter = enterAssembly;
+assemblyHooks.giveUp = () => giveUp?.();
 assemblyHooks.leave = leaveAssembly;
 assemblyHooks.copy = (from, to) => {
   const text = storage.get(assemblyKey(from));
@@ -627,12 +727,13 @@ assemblyHooks.put = (tab, text) => {
 // Insert
 
 export async function openInsert() {
+  if (!changeable()) return;
   if (mateDraft()) cancelMate();
   setInsertOpen(true);
   setInsertRows(null);
   const rows: InsertRow[] = [];
   // Each Part Studio shows as soon as it's read, so a slow one doesn't hold up the rest.
-  for (const t of tabs().filter((x) => x.kind === 'part-studio')) {
+  for (const t of tabs().filter((x) => x.kind === 'part-studio' && !standardOf(x.id))) {
     const studio = await loadStudio(t.id, tabDocumentText(t.id));
     if (!insertOpen()) return;
     rows.push({ tab: t.id, name: t.name, parts: studio.parts.map((p) => ({ body: p.body, label: p.label })), error: studio.error });
@@ -645,10 +746,12 @@ export async function openInsert() {
  * Puts a part in, or all of a Part Studio's. It lands where it is in the Part Studio, and another of the same part lands
  * a little way off so you can see it. As in Onshape, nothing is fixed until you fix it.
  */
-export async function insertParts(tab: string, body: string | null) {
-  const studio = await loadStudio(tab, tabDocumentText(tab));
+export async function insertParts(tab: string, body: string | null): Promise<string | null> {
+  const into = here, studio = await loadStudio(tab, tabDocumentText(tab));
+  if (into !== here) return LEFT;
   const parts = studio.parts.filter((p) => body === null || p.body === body);
-  if (!parts.length) return;
+  if (!parts.length) return 'There are no parts in it.';
+  if (!changeable()) return WAIT;
   const added: string[] = [];
   change((data) => {
     for (const part of parts) {
@@ -663,6 +766,7 @@ export async function insertParts(tab: string, body: string | null) {
     }
   });
   selectInstances(added);
+  return null;
 }
 
 // Instances
@@ -671,10 +775,24 @@ export const setFixed = (id: string, fixed: boolean) => change((data) => {
   const i = data.instances.find((x) => x.id === id);
   if (i) i.fixed = fixed;
 });
-export const setHidden = (id: string, hidden: boolean) => change((data) => {
-  const i = data.instances.find((x) => x.id === id);
-  if (i) i.hidden = hidden;
-});
+export function setHidden(id: string, hidden: boolean) {
+  const hide = (data: AssemblyData) => {
+    const i = data.instances.find((x) => x.id === id);
+    if (i) i.hidden = hidden;
+  };
+  const mate = mateDraft(), extra = extraDraft();
+  if (!mate && !extra) return change(hide);
+  if (!changeable()) return;
+  // A dialog builds on the assembly as it was before it, so it has to be hidden or shown there too, or the next click in
+  // the dialog would bring it back. It's part of the dialog's step then, and stays with Cancel.
+  const inText = (text: string) => { const data: AssemblyData = JSON.parse(text); hide(data); return JSON.stringify(data); };
+  if (mate) setMateDraft({ ...mate, before: inText(mate.before) });
+  if (extra) setExtraDraft({ ...extra, before: inText(extra.before) });
+  const data: AssemblyData = JSON.parse(snapshot());
+  hide(data);
+  publish(data);
+  rebake();
+}
 /** Several changes to an instance as one step: what's given changes, and what's mated to it follows if it can. */
 export const editInstance = (id: string, to: { name?: string; fixed?: boolean; hidden?: boolean; position?: [number, number, number] }) => change((data) => {
   const i = data.instances.find((x) => x.id === id);
@@ -722,14 +840,28 @@ function dragRelations(): SolverRelation[] {
   return (data.relations ?? []).filter((r) => !r.suppressed && r.phase !== undefined && !failures.has(r.id) && !relationRests(data, r)).map(toSolverRelation);
 }
 
+let loopsOf: { of: string; meshes: (PartMesh | undefined)[]; ties: SolverRelation[] } | null = null;
+/** Those, and what a loop of parts couples along with them, which holds by itself but tells which whole turn each is in. */
+function coupling(): SolverRelation[] {
+  const relations = dragRelations();
+  if (!relations.length) return relations;
+  // It's the same wherever the parts are, so it's only worked out again when they or what joins them change.
+  const data = asm(), of = JSON.stringify([data.instances.map((i) => [i.id, i.fixed]), data.mates.map((m) => ({ ...m, turned: 0 })), relations, data.groups?.map((g) => [Object.keys(g.poses), g.suppressed]), [...mateFailures().keys()]]), meshes = data.instances.map(partOf);
+  if (loopsOf?.of !== of || !loopsOf.meshes.every((m, i) => m === meshes[i])) {
+    const parts = data.instances.flatMap((i, n): MechanismPart[] => (meshes[n] ? [{ id: i.id, name: '', part: meshes[n]!, pose: i.pose, fixed: i.fixed }] : []));
+    loopsOf = { of, meshes, ties: loopTies(mechanismOf(parts, dragMates(), relations), relations, 'The loop of parts') };
+  }
+  return [...relations, ...loopsOf.ties];
+}
+
 export function isDraggable(id: string) {
   const i = instanceById(id);
-  return !!i && !i.fixed && !!partOf(i) && !motionHooks.simulating();
+  return !!i && !i.fixed && !!partOf(i) && !motionHooks.simulating() && !reading();
 }
 
 /** One step of a drag. It moves whatever the mates allow, and it doesn't count as a change until the drag ends. */
 export function applyDrag(goal: DragGoal) {
-  if (motionHooks.simulating()) return false;
+  if (motionHooks.simulating() || reading()) return false;
   const data = asm();
   const turned = new Map<string, number>();
   const poses = dragTo(solverBodies(data), dragMates(), goal, undefined, dragRelations(), turned);
@@ -746,7 +878,7 @@ export function applyDrag(goal: DragGoal) {
 /** Where each mate that moves in one direction or about one axis is now, by its limits' names. With relations a turn counts on past a full one. */
 export function jointValues(poses = posesNow(), last?: ReadonlyMap<string, number>): Map<string, JointValue> {
   const out = new Map<string, JointValue>();
-  const turned = unwound(solverBodies(asm()), dragMates().map((m) => (last?.has(m.id) ? { ...m, turned: last.get(m.id) } : m)), dragRelations(), poses);
+  const turned = unwound(solverBodies(asm()), dragMates().map((m) => (last?.has(m.id) ? { ...m, turned: last.get(m.id) } : m)), coupling(), poses);
   for (const m of asm().mates) {
     const takes = MATE_LIMITS[m.type];
     if (!takes || m.suppressed || mateFailures().has(m.id) || !poses.has(m.a) || !poses.has(m.b)) continue;
@@ -799,7 +931,7 @@ function drive(data: AssemblyData, start: SolverMate[], relations: SolverRelatio
       }
       return Object.keys(hold).length ? { ...m, hold } : m;
     });
-    const r = solve(bodies, held, { relations });
+    const r = solve(bodies, held, { relations, quick: true });
     const bad = r.failed.find((f) => !passes(f.mate.split(':')[0]));
     if (bad) return bad.reason;
     bodies = bodies.map((b) => ({ ...b, pose: r.poses.get(b.id) ?? b.pose }));
@@ -810,8 +942,8 @@ function drive(data: AssemblyData, start: SolverMate[], relations: SolverRelatio
   return null;
 }
 const isCoupled = (relations: SolverRelation[], id: string, k: keyof JointValue) => relations.some((r) => [r.first, r.second].some((j) => j.mate === id && j.key === k));
-/** Whether a relation that holds now is on a joint, so that its turns are told apart. */
-export const coupledNow = (id: string, k: keyof JointValue) => isCoupled(dragRelations(), id, k);
+/** Whether a joint goes by a relation that holds now, so that its turns are told apart. */
+export const coupledNow = (id: string, k: keyof JointValue) => isCoupled(coupling(), id, k);
 
 /**
  * Where the parts are with joints at values, or why they can't be there. What relations couple to them goes along, and the
@@ -824,18 +956,22 @@ export function jointPoses(to: ReadonlyMap<string, JointValue>, start?: { poses:
   if (start?.turned) for (const m of data.mates) m.turned = start.turned.get(m.id) ?? m.turned;
   const failures = new Map<string, string>();
   const mates = [...groupMates(data), ...liveMates(data, failures)];
-  const relations = dragRelations();
-  const follow = followed(data, relations, new Map(to));
+  const relations = dragRelations(), tied = coupling();
+  const follow = followed(data, tied, new Map(to));
   if ('why' in follow) return follow.why;
   const from = jointValues(new Map(data.instances.map((i) => [i.id, i.pose])), start?.turned);
+  for (const m of mates) if (isCoupled(tied, m.id, 'turn')) m.turned = from.get(m.id)?.turn ?? m.turned;
   /** Which of the other joints are held: all that aren't coupled to these, all in no relation, or none. */
   // From places another ratio had, the joints go to where they agree with each other, and only the way there does without the relations.
   const valueOf = (j: SolverRelation['first']) => from.get(j.mate)?.[j.key] ?? 0;
-  const apart = relations.some((r) => Math.abs(valueOf(r.second) - r.phase - r.ratio * valueOf(r.first)) > 1e-3 * Math.max(1, Math.abs(r.ratio)));
+  const apart = tied.some((r) => Math.abs(valueOf(r.second) - r.phase - r.ratio * valueOf(r.first)) > 1e-3 * Math.max(1, Math.abs(r.ratio)));
   const goals = apart ? follow.at : to;
   const go = (keeps: (id: string, k: keyof JointValue) => boolean) => drive(data, mates, apart ? [] : relations, from, goals, keeps, (id) => failures.has(id) || mateFailures().has(id));
-  const why = go((id, k) => follow.at.get(id)?.[k] === undefined) && (relations.length ? go((id, k) => !isCoupled(relations, id, k)) : 'blocked') && go(() => false);
-  if (!why && apart) for (const m of data.mates) if (isCoupled(relations, m.id, 'turn')) m.turned = goals.get(m.id)?.turn ?? m.turned;
+  let why = go((id, k) => follow.at.get(id)?.[k] === undefined) && (relations.length ? go((id, k) => !isCoupled(tied, id, k)) : 'blocked') && go(() => false);
+  // Relations between joints that none of these reach, but by the parts alone, come to hold once these are there.
+  const there = !why && apart ? jointValues(new Map(data.instances.map((i) => [i.id, i.pose])), new Map(data.mates.flatMap((m) => { const v = goals.get(m.id)?.turn ?? m.turned; return v === undefined ? [] : [[m.id, v] as const]; }))) : null;
+  if (there && relations.some((r) => Math.abs((there.get(r.second.mate)?.[r.second.key] ?? 0) - r.phase - r.ratio * (there.get(r.first.mate)?.[r.first.key] ?? 0)) > 1e-3 * Math.max(1, Math.abs(r.ratio)))) why = drive(data, mates.map((m) => ({ ...m, turned: there.get(m.id)?.turn ?? m.turned })), relations, there, goals, () => false, (id) => failures.has(id) || mateFailures().has(id));
+  if (!why && apart) for (const m of data.mates) if (isCoupled(tied, m.id, 'turn')) m.turned = goals.get(m.id)?.turn ?? m.turned;
   return why || { poses: new Map(data.instances.map((i) => [i.id, i.pose])), turned: new Map(data.mates.flatMap((m) => (m.turned !== undefined ? [[m.id, m.turned] as const] : []))) };
 }
 
@@ -852,14 +988,14 @@ export function setJoints(to: Map<string, JointValue>): string | null {
 
 export const dragSnapshot = () => { if (!motionHooks.simulating()) motionHooks.settle(); return snapshot(); };
 export function finishDrag(before: string) {
-  if (before === snapshot()) return;
+  if (before === snapshot() || reading()) return;
   publish(asm());
   commit(before);
 }
 
 // Mates
 
-function firstFreeMateName(data: AssemblyData, type: MateType) {
+export function firstFreeMateName(data: AssemblyData, type: MateType) {
   const names = new Set(data.mates.map((m) => m.name));
   let n = 1;
   while (names.has(`${mateTypeName(type)} ${n}`)) n++;
@@ -867,6 +1003,7 @@ function firstFreeMateName(data: AssemblyData, type: MateType) {
 }
 
 export function startMate(type: MateType) {
+  if (!changeable()) return;
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   setInsertOpen(false);
@@ -877,6 +1014,7 @@ export function startMate(type: MateType) {
 }
 
 export function editMate(id: string) {
+  if (!changeable()) return;
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   const m = asm().mates.find((x) => x.id === id);
@@ -966,7 +1104,7 @@ export const whenTyped = (then: () => void) => void typing.then(then);
 /** Takes what was typed in one of the mate dialog's boxes, a number or an expression, or nothing. False if it can't be. */
 export function typeInMate(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), id = mateDraft()?.id;
+    const e = String(numberOr(text)), id = mateDraft()?.id;
     const v = e === '' ? null : Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const draft = mateDraft();
     if (!draft || draft.id !== id) return false;
@@ -1096,9 +1234,13 @@ export type ExtraDraft =
   | { kind: 'replicate'; item: ReplicateData | (Omit<ReplicateData, 'connector'> & { connector: ConnectorRef | null }); editing: boolean; before: string; picking: boolean }
   | { kind: 'explode'; item: ExplodeData; editing: boolean; before: string; picking: false }
   | { kind: 'position'; item: PositionData; editing: true; before: string; picking: false }
+  | { kind: 'standard'; item: StandardItem; editing: boolean; before: string; picking: boolean }
   | { kind: 'relation'; item: RelationDraft; editing: boolean; before: string; picking: false };
 export type RelationDraft = Omit<RelationData, 'first' | 'second'> & { first: string | null; second: string | null };
 export const [extraDraft, setExtraDraft] = createSignal<ExtraDraft | null>(null);
+
+/** What inserting a standard part does to an assembly, which its own code fills in: puts it there, says what's missing, and keeps it. */
+export const standardHooks = { place: (_data: AssemblyData, _item: StandardItem) => {}, missing: (_item: StandardItem): string | null => null, keep: (_data: AssemblyData, _item: StandardItem) => {} };
 
 function nextName(list: { name: string }[], base: string) {
   const names = new Set(list.map((x) => x.name));
@@ -1115,10 +1257,12 @@ function previewExtra() {
   if (d.kind === 'pattern') data.patterns = [...(data.patterns ?? []).filter((p) => p.id !== d.item.id), d.item];
   if (d.kind === 'replicate' && d.item.connector) data.replicates = [...(data.replicates ?? []).filter((p) => p.id !== d.item.id), d.item as ReplicateData];
   if (d.kind === 'explode') data.explodes = [...(data.explodes ?? []).filter((p) => p.id !== d.item.id), d.item];
+  if (d.kind === 'standard') standardHooks.place(data, d.item);
   if (d.kind === 'position') {
     data.positions = (data.positions ?? []).map((p) => (p.id === d.item.id ? d.item : p));
-    const poses = positionPoses(d.item);
+    const { poses, turned } = positionPlaces(d.item);
     for (const i of data.instances) i.pose = poses.get(i.id) ?? i.pose;
+    for (const m of data.mates) m.turned = turned.get(m.id) ?? m.turned;
   }
   if (d.kind === 'relation') {
     const was = data.relations?.find((r) => r.id === d.item.id), whole = wholeRelation(d.item);
@@ -1138,7 +1282,8 @@ export function updateExtra(change: Record<string, unknown>, picking?: boolean) 
   previewExtra();
 }
 
-function openExtra(d: ExtraDraft) {
+export function openExtra(d: ExtraDraft) {
+  if (!changeable()) return;
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   if (extraDraft()) cancelExtra();
@@ -1239,7 +1384,7 @@ export function editExtra(kind: 'pattern' | 'replicate' | 'explode' | 'relation'
 export function toggleExtraInstance(id: string) {
   const d = extraDraft();
   if (!d || d.picking) return;
-  if (d.kind === 'explode' || d.kind === 'relation' || d.kind === 'position') return;
+  if (d.kind === 'explode' || d.kind === 'relation' || d.kind === 'position' || d.kind === 'standard') return;
   const of = d.item.of.includes(id) ? d.item.of.filter((x) => x !== id) : [...d.item.of, id];
   if (d.kind === 'replicate' && id === d.item.target) return toast('That’s the part the copies go on.');
   updateExtra({ of });
@@ -1254,9 +1399,10 @@ export function pickExtraConnector(picked: PickedConnector) {
     if (d.item.of.includes(picked.instance)) return toast('Click a face of the part the copies go on, not of one being copied.');
     const inst = instanceById(picked.instance);
     const part = inst && partOf(inst);
-    if (picked.connector.kind !== 'face' || !part) return toast('Click a face, such as the hole a screw is in.');
-    if (!replicatePlaces(part, picked.connector).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
-    updateExtra({ target: picked.instance, connector: picked.connector }, false);
+    const connector = part && replicateSpot(part, picked.connector);
+    if (!connector) return toast('Click a face, such as the hole a screw is in.');
+    if (!replicatePlaces(part, connector, d.item.whole).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
+    updateExtra({ target: picked.instance, connector }, false);
   }
 }
 
@@ -1265,13 +1411,14 @@ export function extraMissing(): string | null {
   const d = extraDraft();
   if (!d) return null;
   if (d.kind === 'position') return null;
+  if (d.kind === 'standard') return standardHooks.missing(d.item);
   if (d.kind === 'explode') return d.item.steps.length ? null : 'Select parts and add a step';
   if (d.kind === 'relation') {
     if (!d.item.first || (!d.item.second && d.item.type !== 'screw')) return d.item.type === 'screw' ? 'Click a cylindrical mate in the list' : 'Click two mates in the list';
     return mateFailures().get(d.item.id) ?? null;
   }
   if (!d.item.of.length) return 'Click the parts to copy';
-  if (d.kind === 'pattern') return d.item.count >= 2 ? null : 'A pattern needs two or more';
+  if (d.kind === 'pattern') return d.item.typed?.count ? patternProblem(d.item) : d.item.count >= 2 ? null : 'A pattern needs two or more';
   return d.item.connector ? null : 'Click the face the copies go at, such as a hole';
 }
 
@@ -1280,7 +1427,8 @@ export function acceptExtra() {
   if (!d || extraMissing()) return;
   setExtraDraft(null);
   const data = asm();
-  if (!d.editing) data.next = Math.max(data.next, Number(d.item.id.slice(1)) + 1);
+  if (d.kind === 'standard') standardHooks.keep(data, d.item);
+  else if (!d.editing) data.next = Math.max(data.next, Number(d.item.id.slice(1)) + 1);
   publish(data);
   commit(d.before);
   if (d.kind === 'explode') setShownExplode(null);
@@ -1354,12 +1502,77 @@ export function savePosition(name?: string, to?: { at: Places; typed: Record<str
   });
 }
 
+/** Has joints go to values one after the other, as `mate.turn` or `mate.travel`, each only if those before can stay where they are. */
+function holdInTurn(keys: string[], values: ReadonlyMap<string, JointValue>, start: Places) {
+  let got = start;
+  const held = new Map<string, JointValue>(), refused: string[] = [];
+  for (const key of keys) {
+    const [id, k] = key.split('.') as [string, keyof JointValue], to = { ...held.get(id), [k]: values.get(id)![k]! };
+    const next = jointPoses(new Map([...held, [id, to]]), got);
+    if (typeof next === 'string') refused.push(key);
+    else {
+      got = next;
+      held.set(id, to);
+    }
+  }
+  return { got, held, refused };
+}
+
+/** Where a position has the parts and joints, and which of its joints couldn't be had there, with what was typed for them. */
+interface Stood { poses: Map<string, Pose>; turned?: ReadonlyMap<string, number>; joints: Map<string, JointValue>; apart: string[] }
+const stood = new Map<string, { of: string; meshes: (PartMesh | undefined)[]; at: Stood }>();
+
+/**
+ * Works a position out. Its joints go to their values together where they can. Where they can't, as after a change that
+ * has some follow others another way, those that were typed as expressions win, one after the other, and of the rest the
+ * ones that can still be where they were are. What relations or a loop of parts tie to the typed ones goes along.
+ */
+function standAt(p: PositionData): Stood {
+  const now = asm();
+  // Nothing it depends on changes as parts are dragged about, so it's worked out once.
+  const of = JSON.stringify([p.poses, p.joints, p.typed, now.instances.map((i) => [i.id, i.fixed, p.poses[i.id] ? 0 : i.pose]), now.mates.map((m) => ({ ...m, turned: 0 })), now.relations, now.groups, [...mateFailures().keys()]]), meshes = now.instances.map(partOf);
+  const known = stood.get(p.id);
+  if (known?.of === of && known.meshes.every((m, i) => m === meshes[i])) return known.at;
+
+  const poses = new Map([...posesNow(), ...Object.entries(p.poses)]);
+  // One saved before the values were kept has them in where its parts were.
+  const joints = p.joints ?? Object.fromEntries(jointValues(poses)), typed = Object.keys(p.typed ?? {});
+  const relations = coupling(), limitsOf = (id: string, k: keyof JointValue): Range | undefined => { const m = now.mates.find((x) => x.id === id); return m && jointOf(m).limits?.[k]; };
+  // Joints that relations couple go where one of them has the rest, as their ratio may have changed since: one that's typed, first of all.
+  const want = coupledValues(relations, new Map(Object.entries(joints)), typed);
+  let at: Stood = { poses, joints: want, apart: [] };
+  if (p.joints) {
+    const live = new Set(now.mates.filter((m) => MATE_LIMITS[m.type] && !m.suppressed && !mateFailures().has(m.id)).map((m) => m.id));
+    const to = new Map<string, JointValue>();
+    for (const [id, v] of want) for (const [k, x] of Object.entries(v) as [keyof JointValue, number][]) if (live.has(id) && MATE_LIMITS[now.mates.find((m) => m.id === id)!.type]!.includes(k)) to.set(id, { ...to.get(id), [k]: isCoupled(relations, id, k) ? x : x - offLimit(k, x, limitsOf(id, k) ?? [null, null]) });
+    const within = coupledValues(relations, to, typed, limitsOf);
+    const turned = new Map(Object.entries(joints).flatMap(([id, v]) => (v.turn === undefined ? [] : [[id, v.turn] as const])));
+    const all = to.size ? jointPoses(within, { poses, turned }) : null;
+    if (all && typeof all !== 'string') at = { ...all, joints: want, apart: [] };
+    else if (all) {
+      const keys = [...within].flatMap(([id, v]) => Object.keys(v).map((k) => `${id}.${k}`)), first = typed.filter((k) => keys.includes(k));
+      const free = keys.filter((k) => !typed.includes(k)), coupled = (key: string) => { const [id, k] = key.split('.'); return isCoupled(relations, id, k as keyof JointValue); };
+      // Of joints that aren't typed the coupled ones come first, as a loop's other joints go by them.
+      const { got, held, refused } = holdInTurn([...first, ...free.filter(coupled), ...free.filter((k) => !coupled(k))], within, { poses, turned });
+      const apart = refused.filter((k) => typed.includes(k));
+      const ends = jointValues(got.poses, got.turned);
+      at = { ...got, apart, joints: new Map([...want].map(([id, v]) => [id, Object.fromEntries(Object.entries(v).map(([k, x]) => [k, held.get(id)?.[k as keyof JointValue] !== undefined || typed.includes(`${id}.${k}`) ? x : ends.get(id)?.[k as keyof JointValue] ?? x]))])) };
+    }
+  }
+  // One that's typed and coupled to another that is goes by that one.
+  for (const key of typed) {
+    const [id, k] = key.split('.') as [string, keyof JointValue], v = joints[id]?.[k];
+    if (v === undefined || Math.abs((want.get(id)?.[k] ?? v) - v) < 1e-3) continue;
+    at.apart = [...new Set([...at.apart, key])];
+    at.joints = new Map([...at.joints, [id, { ...at.joints.get(id), [k]: v }]]);
+  }
+  stood.set(p.id, { of, meshes, at });
+  return at;
+}
+
 /** The joints a position has values for, with the mates they're of as they are now. */
 export function positionJoints(p: PositionData): { mate: MateData; key: keyof JointValue; value: number; typed?: string }[] {
-  // One saved before the values were kept has them in where its parts were.
-  const joints = p.joints ?? Object.fromEntries(jointValues(new Map([...posesNow(), ...Object.entries(p.poses)])));
-  // Joints that relations couple go where one of them has the rest, as their ratio may have changed since: one that's typed, first of all.
-  const now = coupledValues(dragRelations(), new Map(Object.entries(joints)), Object.keys(p.typed ?? {}));
+  const now = standAt(p).joints;
   return asm().mates.flatMap((mate) => (MATE_LIMITS[mate.type] ?? []).flatMap((key) => {
     const value = now.get(mate.id)?.[key];
     return value === undefined || mate.suppressed || mateFailures().has(mate.id) ? [] : [{ mate, key, value, typed: p.typed?.[`${mate.id}.${key}`] }];
@@ -1368,10 +1581,12 @@ export function positionJoints(p: PositionData): { mate: MateData; key: keyof Jo
 
 /** Why a position isn't what it was when it was saved, if it isn't: the assembly has changed under it. */
 export function positionProblem(p: PositionData): string | null {
+  const { apart } = standAt(p), first = positionJoints(p).find((x) => x.typed && !apart.includes(`${x.mate.id}.${x.key}`));
   const said = positionJoints(p).flatMap(({ mate, key, value, typed }) => {
     if (typed && untold.has(typed)) return [`${mate.name}: “${typed}” can’t be worked out. ${untold.get(typed)}`];
     const range: Range = jointOf(mate).limits?.[key] ?? [null, null], off = offLimit(key, value, range);
     if (Math.abs(off) > 1e-3) return [`${mate.name} would be at ${withUnit(key, value)}, past its ${off < 0 ? 'least' : 'most'}, ${withUnit(key, range[off < 0 ? 0 : 1]!)}.`];
+    if (apart.includes(`${mate.id}.${key}`)) return [`${mate.name} can’t get to “${typed}”, ${withUnit(key, value)}${first ? `, with ${first.mate.name} at “${first.typed}”` : ''}, so it isn’t there.`];
     const end = p.ends?.[mate.id]?.[key], limit = end === undefined ? null : range[end];
     if (!typed && limit !== null && Math.abs(offLimit(key, value, [limit, limit])) > 1e-3) return [`${mate.name} was at its ${end ? 'most' : 'least'}, ${withUnit(key, value)}, which is ${withUnit(key, limit)} now.`];
     return [];
@@ -1380,22 +1595,14 @@ export function positionProblem(p: PositionData): string | null {
 }
 
 /** Where a position has every part now: where they were, with each joint at its value as far as its limits let it. */
-export function positionPoses(p: PositionData): Map<string, Pose> {
-  const poses = new Map([...posesNow(), ...Object.entries(p.poses)]);
-  if (!p.joints) return poses;
-  const to = new Map<string, JointValue>(), relations = dragRelations();
-  for (const { mate, key, value } of positionJoints(p)) to.set(mate.id, { ...to.get(mate.id), [key]: isCoupled(relations, mate.id, key) ? value : value - offLimit(key, value, jointOf(mate).limits?.[key] ?? [null, null]) });
-  const within = coupledValues(relations, to, Object.keys(p.typed ?? {}), (id, k) => { const m = asm().mates.find((x) => x.id === id); return m && jointOf(m).limits?.[k]; });
-  let at = to.size ? jointPoses(within, { poses }) : null;
-  // With another ratio, joints in a loop with coupled ones can't be where they were as well, so those are let go.
-  if (typeof at === 'string' && relations.length) at = jointPoses(new Map([...within].map(([id, v]) => [id, Object.fromEntries(Object.entries(v).filter(([k]) => isCoupled(relations, id, k as keyof JointValue))) as JointValue])), { poses });
-  return !at || typeof at === 'string' ? poses : at.poses;
-}
+export const positionPoses = (p: PositionData): Map<string, Pose> => standAt(p).poses;
+/** The same with which whole turn each joint is in. */
+export const positionPlaces = (p: PositionData): Places => { const { poses, turned } = standAt(p); return { poses, turned: new Map(turned) }; };
 
 /** Sets one of a position's joints in its dialog, to a number or an expression. False if it can't be. */
 export function typeInPosition(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const e = String(numberOr(text)), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const d = extraDraft();
     if (d?.kind !== 'position' || e === '') return false;
     if (typeof v !== 'number') {
@@ -1409,13 +1616,25 @@ export function typeInPosition(key: string, text: string): Promise<boolean> {
     delete item.typed?.[key];
     if (!Number.isFinite(Number(e))) (item.typed ??= {})[key] = e;
     // What relations couple to it goes along, and what was typed for that is given up.
-    const relations = dragRelations();
+    const relations = coupling();
     if (isCoupled(relations, mate, k)) {
       for (const [id, x] of coupledValues(relations, new Map(Object.entries(item.joints)), [key])) for (const [way, to] of Object.entries(x) as [keyof JointValue, number][]) {
         if (item.joints[id][way] === to) continue;
         item.joints[id][way] = to;
         delete item.typed?.[`${id}.${way}`];
         delete item.ends?.[id]?.[way];
+      }
+    }
+    // The same for what a loop of parts ties to it, which nothing but trying tells.
+    const poses = new Map([...posesNow(), ...Object.entries(item.poses)]), there = new Map(Object.entries(item.joints));
+    const turned = new Map(Object.entries(d.item.joints ?? {}).flatMap(([id, x]) => (x.turn === undefined ? [] : [[id, x.turn] as const])));
+    if (typeof jointPoses(there, { poses, turned }) === 'string') {
+      const { got, refused } = holdInTurn([key, ...Object.keys(item.typed ?? {}).filter((x) => x !== key)], there, { poses, turned });
+      if (!refused.includes(key)) {
+        for (const x of refused) delete item.typed?.[x];
+        item.poses = { ...item.poses, ...Object.fromEntries(got.poses) };
+        for (const [id, x] of jointValues(got.poses, got.turned)) if (item.joints[id]) item.joints[id] = x;
+        putNumber(item, key, v);
       }
     }
     const m = asm().mates.find((x) => x.id === mate), end = m && endAt(m, k, v);
@@ -1428,10 +1647,35 @@ export function typeInPosition(key: string, text: string): Promise<boolean> {
   return run;
 }
 
+/** Takes what was typed for a pattern's count, spacing or angle in its dialog. False if it can't be. */
+export function typeInPattern(key: 'count' | 'spacing' | 'degrees', text: string): Promise<boolean> {
+  const run = (async () => {
+    const e = text.trim(), plain = Number.isFinite(Number(e)), v = plain ? Number(e) : await numberFor(e);
+    const d = extraDraft();
+    if (d?.kind !== 'pattern' || e === '') return false;
+    if (typeof v !== 'number') {
+      toast(`“${e}” can’t be worked out. ${v.why}`, 'error');
+      return false;
+    }
+    const item: PatternData = JSON.parse(JSON.stringify(d.item)), typed = { ...item.typed };
+    putNumber(item, key, v);
+    delete typed[key];
+    if (!plain) typed[key] = e;
+    if (key === 'count' && !(Number.isInteger(item.count) && item.count >= 1 && item.count <= 1000)) {
+      toast('How many there are has to be a whole number from 1 to 1000.', 'error');
+      return false;
+    }
+    updateExtra({ [key]: item[key], typed: Object.keys(typed).length ? typed : undefined });
+    return true;
+  })();
+  typing = run.catch(() => {});
+  return run;
+}
+
 /** Takes what was typed for one of a relation's numbers in its dialog. False if it can't be. */
 export function typeInRelation(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const e = String(numberOr(text)), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const d = extraDraft();
     if (d?.kind !== 'relation' || e === '') return false;
     if (typeof v !== 'number' || !(v > 0)) {
@@ -1490,8 +1734,7 @@ export function setExplode(to: { id?: string; name?: string; steps: ExplodeData[
 export function goToPosition(id: string) {
   const pos = asm().positions?.find((x) => x.id === id);
   if (!pos) return;
-  const poses = positionPoses(pos);
-  change((data) => { for (const i of data.instances) i.pose = poses.get(i.id) ?? i.pose; });
+  putAt(positionPlaces(pos));
 }
 
 export const renameExtra = (kind: 'pattern' | 'replicate' | 'explode' | 'position', id: string, name: string) => change((data) => {

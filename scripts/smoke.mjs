@@ -64,6 +64,8 @@ const cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
 const backNow = () => page.evaluate(() => window.schmishape.view.renderer.camera.back());
 const barColor = () => page.$eval('.topbar', (e) => getComputedStyle(e).backgroundColor);
 const closeEnough = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 2e-2);
+// The way back to the home view takes a moment, longer on a busy computer.
+for (let was = '', same = 0; same < 4;) { const now = JSON.stringify(await backNow()); same = now === was ? same + 1 : 0; was = now; await wait(60); }
 const viewBefore = await backNow();
 const barBefore = await barColor();
 await cmd('sketch');
@@ -205,7 +207,7 @@ const named = await page.$$eval('.tool', (t) => t.every((b) => !!b.getAttribute(
 check('every icon-only button still has a name', named);
 await page.mouse.move(cx, cy);
 await page.hover('[data-command="fillet"]');
-await wait(420);
+await page.waitForSelector('.tooltip', { timeout: 5000 }).catch(() => {});
 const tipText = await page.$eval('.tooltip', (e) => e.textContent).catch(() => null);
 check('a tool says what it is on hover', /Fillet/.test(tipText ?? ''), tipText ?? 'none');
 await shot('10b-tooltip');
@@ -495,8 +497,6 @@ await finish();
 await cmd('extrude');
 await settle(400);
 await page.$$eval('[aria-label=Result] button', (b) => b.find((x) => x.textContent === 'Remove').click());
-await settle(250);
-await page.$eval('[data-testid=dialog] .field-flip', (e) => e.click());
 await settle(350);
 s = await docState();
 check('cutting a hole from that sketch', s.solid?.valid && s.solid.volume < 20 * 30 * 20 && !s.failed, `${s.solid?.volume} ${s.failed ?? ''}`);

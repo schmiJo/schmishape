@@ -1,0 +1,276 @@
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { numberOr } from '../store/doc';
+import { activeTab, inAssembly } from '../store/tabs';
+import { hiddenParts } from '../store/ui';
+import { mesh } from '../store/doc';
+import { Icon } from '../ui/icons';
+import { covered } from '../ui/layout';
+import { frame, view } from '../viewport/instance';
+import { place, type P2, type Placed, type Rect } from './place';
+import { cornersOf, drawingOf, type Item } from './scene';
+import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hold, nowOf, numberFor, others, previewOpen, rangeOf, removeRow, rows, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Mark, type Row } from './store';
+import { lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
+
+/** Whether the labels that only tell of changes show. Broken ones always do. */
+const [labelsOn, setLabelsOn] = createSignal(true);
+/** The list folded out in the panel. */
+const [listed, setListed] = createSignal<'changes' | 'stays' | 'not' | null>(null);
+/** Labels there's no room for in the view. */
+const [leftOver, setLeftOver] = createSignal<Note[]>([]);
+const notes = createMemo(() => { const p = shown(), t = activeTab(); return p?.result && t ? notesOf(p.result, p.scene, t) : []; });
+const MOST = 8, WIDTH = 190;
+
+const ofWhole = (r: Row) => (v: number) => (r.step >= 1 ? String(Math.round(v)) : num(v));
+const lasting = (ms: number) => { const s = Math.round(ms / 1000); return s < 60 ? `${Math.max(1, s)} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
+
+/** Which values broke, by those really tried: the two nearest the variable's own value it changes between, not a range. */
+function verdict(r: Row, points: Mark[]) {
+  const n = points.length, say = ofWhole(r);
+  if (n < 2) return { bad: false, text: '' };
+  const open = points.filter((p) => p.open).length;
+  if (!points.some((p) => p.bad)) return open ? { bad: false, text: `Unsure at ${open} of ${n} checked` } : { bad: false, text: `Holds at all ${n} checked` };
+  if (points.every((p) => p.bad)) return { bad: true, text: `Breaks at all ${n} checked` };
+  const turns = points.slice(1).flatMap((b, i) => (points[i].bad !== b.bad ? [points[i].bad ? [points[i], b] : [b, points[i]]] : []));
+  const [bad, good] = turns.sort((a, b) => Math.abs(a[0].at - r.now) - Math.abs(b[0].at - r.now))[0];
+  return { bad: true, text: `Breaks at ${say(bad.at)}, ${good.open ? `${say(good.at)} unsure` : `not at ${say(good.at)}`}` };
+}
+
+function Track(props: { row: Row }) {
+  const r = () => props.row, range = createMemo(() => rangeOf(r()));
+  const pc = (v: number) => `${Math.max(0, Math.min(100, ((v - r().lo) / (r().hi - r().lo)) * 100))}%`;
+  const inside = () => range().points.filter((p) => p.at >= r().lo - 1e-9 && p.at <= r().hi + 1e-9);
+  /** From one that broke to the next that did, with none that held between them. */
+  const bad = () => inside().slice(1).flatMap((p, i) => (p.bad && inside()[i].bad ? [[inside()[i].at, p.at]] : []));
+  const at = () => numberFor(r()) ?? r().now;
+  const moved = () => tried()[r().name] !== r().value;
+  const told = createMemo(() => verdict(r(), range().points));
+  const all = () => range().points.length + range().left;
+  const end = (which: 'lo' | 'hi') => (
+    <input
+      class="preview-end" classList={{ hi: which === 'hi' }} value={num(r()[which])} aria-label={`${which === 'lo' ? 'Least' : 'Most'} for the ${r().name} slider`} spellcheck={false}
+      onChange={(e) => { setReach(r().name, which, Number(e.currentTarget.value)); e.currentTarget.value = num(r()[which]); }}
+      onKeyDown={(e) => fieldKey(e, num(r()[which]))}
+    />
+  );
+  return (
+    <div class="preview-row" data-preview={r().name}>
+      <span class="variable-name" data-tip={typeof r().value === 'string' ? `${r().name} = ${r().value}` : undefined}>{r().name}</span>
+      {end('lo')}
+      <div class="preview-rail">
+        <div class="preview-line" />
+        <For each={bad()}>{([a, b]) => <div class="preview-bad" style={{ left: pc(a), right: `calc(100% - ${pc(b)})` }} />}</For>
+        <For each={inside()}>{(p) => <i classList={{ bad: p.bad, open: p.open }} style={{ left: pc(p.at) }} data-at={p.at} />}</For>
+        <div class="preview-now" style={{ left: pc(r().now) }} />
+        <div class="preview-thumb" classList={{ moved: moved() }} style={{ left: pc(at()) }} />
+        <input
+          type="range" min={r().lo} max={r().hi} step={r().step} value={at()} aria-label={`Try ${r().name}`} disabled={applying()}
+          onPointerDown={() => hold(true)} onPointerUp={() => hold(false)} onPointerCancel={() => hold(false)} onLostPointerCapture={() => hold(false)}
+          onInput={(e) => slideTo(r().name, e.currentTarget.valueAsNumber)}
+        />
+      </div>
+      {end('hi')}
+      <span class="preview-was">{num(r().now)}{'\u00a0'}→</span>
+      <input
+        class="preview-value" value={String(tried()[r().name])} aria-label={`Value to try for ${r().name}`} spellcheck={false} autocomplete="off" disabled={applying()}
+        onChange={(e) => { const v = numberOr(e.currentTarget.value); if (v === '') e.currentTarget.value = String(tried()[r().name]); else typeValue(r().name, v); }}
+        onKeyDown={(e) => fieldKey(e, String(tried()[r().name]))}
+      />
+      <Show when={range().waits} fallback={
+        <span class="preview-verdict" classList={{ bad: told().bad && !range().left }} data-testid="preview-verdict" data-tip={told().text ? 'At the values marked on the slider, with the others as they stand' : undefined}>{range().left ? `Checked ${range().points.length} of ${all()}` : told().text}</span>
+      }>
+        <button class="link preview-ask" data-tip={`About ${lasting(usualTime() * range().left)} for ${range().left} values`} onClick={() => checkRange(r().name)}>Check the range</button>
+      </Show>
+      <button class="mini" aria-label={`Leave ${r().name} as it is`} data-tip="Leave as it is" onClick={() => removeRow(r().name)}><Icon name="minus" size={13} /></button>
+    </div>
+  );
+}
+/** Escape in a box takes back what was typed in it, and only outside one ends the preview. */
+function fieldKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }, was: string) {
+  e.stopPropagation();
+  if (e.key === 'Enter') e.currentTarget.blur();
+  if (e.key === 'Escape') { e.currentTarget.value = was; e.currentTarget.blur(); }
+}
+
+const listValues = (v: Record<string, unknown>) => Object.entries(v).map(([k, x]) => `${k} ${typeof x === 'number' ? num(x) : x}`).join(', ');
+
+/** What's being worked out, for how long already, and what the view shows until then. */
+function Waiting() {
+  const [now, setNow] = createSignal(performance.now());
+  const clock = setInterval(() => setNow(performance.now()), 500);
+  onCleanup(() => clearInterval(clock));
+  const on = () => { const w = working(); return w?.key === wanted() ? w : null; };
+  const ready = () => { now(); return on()?.ready() ?? 0; };
+  const spent = () => { const w = on(); return w ? now() - w.since : 0; };
+  return (
+    <p class="preview-says" role="status" data-testid="preview-waiting">
+      <span class="spinner" />
+      <span>
+        Working out {listValues(changed())}<Show when={spent() > 2000}>, {lasting(spent())}<Show when={usualTime() > 3000}> of about {lasting(usualTime())}</Show></Show>.{' '}
+        <Show when={spent() > 4000 && ready()}>{ready()} {ready() === 1 ? 'Part Studio' : 'Part Studios'} ready. </Show>
+        <span class="preview-soft">{shown() ? `The view still shows ${listValues(shown()!.values)}.` : 'The view still shows the model as it is.'}</span>
+      </span>
+    </p>
+  );
+}
+
+function Told() {
+  const r = () => shown()?.result;
+  const broken = () => notes().filter((n) => n.tone === 'bad'), stays = createMemo(() => staysOf(r()));
+  const count = () => shown()?.breaks.length ?? 0;
+  const elsewhere = () => broken().filter((n) => !n.spots.length || leftOver().includes(n));
+  const changes = () => notes().filter((n) => n.tone === 'plain');
+  const not = () => unseenOf(r()), open = createMemo(() => openChecks(r()));
+  const holds = () => (lookedAt(r()) ? `Nothing breaks in the ${lookedAt(r())} looked at.` : r()?.checks ? 'No check that was looked at breaks.' : not().length || open().length ? 'Nothing could be looked at.' : 'Nothing uses what would change.');
+  const here = () => activeTab()?.name ?? '';
+  const unseen = () => (shown()?.scene ? '' : not().some((x) => x.startsWith(`${here()}, as not all its parts`)) ? `${here()} is drawn as it is, as not all its parts could be built.` : `Nothing in ${here()} looks different.`);
+  const fold = (which: 'changes' | 'stays' | 'not', text: string) => <button class="preview-fold" aria-expanded={listed() === which} data-list={which} onClick={() => setListed(listed() === which ? null : which)}>{text}<Icon name="caret" size={11} /></button>;
+  const lines = (): { b: string; where: string; text: string }[] =>
+    listed() === 'changes' ? changes().map((n) => ({ b: titleOf(n), where: n.where === here() ? '' : n.where, text: n.text }))
+      : listed() === 'stays' ? stays().map((x) => ({ b: x.name, where: x.where, text: x.says }))
+        : listed() === 'not' ? [...open().map((x) => ({ b: x.name, where: x.where, text: x.why })), ...not().map((x) => ({ b: '', where: '', text: x.charAt(0).toUpperCase() + x.slice(1) }))] : [];
+  return (
+    <>
+      <div class="preview-says" data-testid="preview-says">
+        <Show when={count()} fallback={<span>{holds()}</span>}>
+          <b class="preview-count">{count()} {count() === 1 ? 'thing breaks' : 'things break'}</b>
+        </Show>
+        <Show when={open().length}><span class="preview-open">{open().length} {open().length === 1 ? 'check isn’t' : 'checks aren’t'} known to hold.</span></Show>
+        <Show when={lookedAt(r()) && unseen()}><span class="preview-soft">{unseen()}</span></Show>
+        <span class="preview-folds">
+          <Show when={changes().length}>{fold('changes', `${changes().length} ${changes().length === 1 ? 'change' : 'changes'}`)}</Show>
+          <Show when={stays().length}>{fold('stays', `${stays().length} ${stays().length === 1 ? 'keeps its' : 'keep their'} own size`)}</Show>
+          <Show when={not().length + open().length}>{fold('not', `${not().length + open().length} not checked`)}</Show>
+        </span>
+      </div>
+      <Show when={elsewhere().length}>
+        <div class="preview-list" data-testid="preview-elsewhere"><For each={elsewhere()}>{(n) => <p class="preview-broken"><b>{titleOf(n)}</b><span>{n.where}</span>{n.text}</p>}</For></div>
+      </Show>
+      <Show when={lines().length}>
+        <div class="preview-list" data-testid="preview-list"><For each={lines()}>{(l) => <p><Show when={l.b}><b>{l.b}</b></Show><Show when={l.where}><span>{l.where}</span></Show>{l.text}</p>}</For></div>
+      </Show>
+    </>
+  );
+}
+
+/** The panel over the tools: a slider for each variable, and what has no place in the view. */
+export function PreviewPanel() {
+  followDocument();
+  const nothing = () => !Object.keys(changed()).length;
+  /** Variables that can't be worked out aren't taken, so there's no use in asking. */
+  const refused = () => !stale() && (!!shown()?.error || !!shown()?.breaks.some((b) => b.kind === 'variables'));
+  return (
+    <Show when={previewOpen()}>
+      <section class="preview-panel" aria-label="Preview other values" data-testid="preview-panel">
+        <header class="flat-head">
+          <h2>Preview other values</h2>
+          <button class="mini preview-eye" classList={{ on: labelsOn() }} aria-pressed={labelsOn()} aria-label="Labels for what changes" data-tip={labelsOn() ? 'Only label what breaks' : 'Label what changes too'} onClick={() => setLabelsOn(!labelsOn())}><Icon name={labelsOn() ? 'eye' : 'eye-off'} /></button>
+          <button class="btn" data-testid="preview-discard" disabled={applying()} onClick={closePreview}>Discard</button>
+          <button class="btn primary" data-testid="preview-apply" disabled={applying() || nothing() || refused()} data-tip={stale() ? 'Not worked out yet. It can be undone.' : undefined} onClick={() => void applyTried()}>Apply</button>
+        </header>
+        <div class="preview-body">
+          <For each={rows().map((r) => r.name)}>{(name) => <Show when={rows().find((r) => r.name === name)}>{(r) => <Track row={r()} />}</Show>}</For>
+          <Show when={others().length}>
+            <label class="preview-add">
+              <Icon name="plus" size={13} />
+              <select class="select" aria-label="Add a variable" onChange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) addRow(v); }}>
+                <option value="" selected>{rows().length ? 'Add a variable' : 'Choose a variable'}</option>
+                <For each={others()}>{(n) => <option value={n}>{n} ({num(nowOf(n))})</option>}</For>
+              </select>
+            </label>
+          </Show>
+          <Show when={rows().length}>
+            <div class="preview-told" aria-live="polite">
+              <Show when={applyFailed()}><p class="preview-says preview-error" role="alert">{applyFailed()}</p></Show>
+              <Show when={!applying()} fallback={<p class="preview-says"><span class="spinner" />Applying.</p>}>
+                <Show when={!nothing()} fallback={<p class="preview-says preview-soft">These are the values the model has.</p>}>
+                  <Show when={!stale()} fallback={<Waiting />}>
+                    <Show when={!shown()?.error} fallback={<p class="preview-says preview-error" data-testid="preview-error">{shown()!.error}</p>}><Told /></Show>
+                  </Show>
+                </Show>
+              </Show>
+            </div>
+          </Show>
+        </div>
+      </section>
+    </Show>
+  );
+}
+
+/** The other model in the view, and the labels beside it. */
+export function PreviewMarks() {
+  const scene = () => (previewOpen() ? shown()?.scene ?? null : null);
+  const hidden = createMemo(() => { const names = inAssembly() ? [] : [...hiddenParts()].map((i) => mesh()?.parts[i]?.name); return (i: Item) => names.includes(i.kernel); });
+  createEffect(() => {
+    const s = scene();
+    const of = hidden();
+    view.renderer?.setOther(s ? drawingOf(s, of) : null);
+  });
+  const told = createMemo(() => (scene() ? notes().filter((n) => n.spots.length && (labelsOn() || n.tone === 'bad')) : []));
+  const chosen = createMemo(() => told().slice(0, MOST));
+  const [laid, setLaid] = createSignal<{ at: (Placed | null)[]; more: Placed | null } | null>(null);
+  const els = new Map<Note, HTMLElement>();
+
+  const layOut = () => {
+    const cam = view.renderer?.camera, s = scene(), list = chosen();
+    if (!cam || !s || !list.length) { setLaid(null); setLeftOver([]); return; }
+    const [left, top, right] = covered(), tools = document.querySelector('.toolbar')?.getBoundingClientRect();
+    const room: Rect = { x: left + 10, y: top + 8, w: cam.width - left - right - 20, h: (tools?.top ?? cam.height) - top - 16 };
+    const blocked = [...document.querySelectorAll('.preview-panel, .cube-wrap, .readout, .over-top > *, .toasts > *, .panel-opener')].map((e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; }).filter((b) => b.w && b.h);
+    const model = s.items.flatMap((i) => (hidden()(i) || !i.now ? [] : cornersOf(i.now).map((c) => cam.project(c))));
+    if (!model.length) model.push([cam.width / 2, cam.height / 2]);
+    const boxes = list.map((n) => ({ from: n.spots.map((p) => cam.project(p)), h: els.get(n)?.offsetHeight ?? 48 }));
+    const pill = { from: [[1e5, 1e5] as P2], h: 24 };
+    let more = told().length > list.length;
+    let at = place(more ? [pill, ...boxes] : boxes, WIDTH, room, blocked, model);
+    if (!more && at.includes(null)) { more = true; at = place([pill, ...boxes], WIDTH, room, blocked, model); }
+    const own = more ? at.slice(1) : at, end = more ? at[0] : null;
+    // Right under the last label of its column.
+    const under = own.flatMap((p, i) => (end && p?.x === end.x ? [p.y + boxes[i].h + 8] : []));
+    if (end && under.length) end.y = Math.max(...under);
+    setLaid({ at: own, more: end });
+    setLeftOver([...list.filter((_, i) => !own[i]), ...told().slice(MOST)]);
+  };
+  // Labels stay where they are while the view turns, and only their lines follow. They're put in order once it rests.
+  let last = '', rest: ReturnType<typeof setTimeout> | undefined;
+  createEffect(on([chosen, () => rows().length, listed, stale], () => { requestAnimationFrame(layOut); }));
+  createEffect(on(frame, () => {
+    const c = view.renderer?.camera;
+    if (!c || !chosen().length) return;
+    const is = JSON.stringify([c.target, c.rot, c.halfH, c.width, c.height]);
+    if (is === last) return;
+    last = is;
+    clearTimeout(rest);
+    rest = setTimeout(layOut, 140);
+  }));
+  // The panel, the dock and the sidebar grow and shrink on their own.
+  const seen = new ResizeObserver(() => { if (chosen().length) layOut(); });
+  createEffect(() => {
+    if (!previewOpen()) return;
+    queueMicrotask(() => { for (const e of document.querySelectorAll('.preview-panel, .dock, .left-panel')) seen.observe(e); });
+    onCleanup(() => seen.disconnect());
+  });
+  const project = (p: [number, number, number]) => { frame(); return view.renderer!.camera.project(p); };
+  return (
+    <Show when={chosen().length}>
+      <div class="marks" classList={{ stale: stale() }} data-testid="preview-marks">
+        <svg aria-hidden="true">
+          <For each={chosen()}>
+            {(n, i) => {
+              const at = () => laid()?.at[i()], pts = () => n.spots.map(project);
+              const from = () => { const p = at()!, x = p.right ? p.x : p.x + WIDTH, y = p.y + 14; const [a, b] = pts().reduce((m, q) => (Math.hypot(q[0] - x, q[1] - y) < Math.hypot(m[0] - x, m[1] - y) ? q : m)); return `M${a} ${b}L${x} ${y}`; };
+              return <Show when={at()}><g class={n.tone}><path d={from()} /><For each={pts()}>{(p) => <circle cx={p[0]} cy={p[1]} r="3.5" />}</For></g></Show>;
+            }}
+          </For>
+        </svg>
+        <For each={chosen()}>
+          {(n, i) => {
+            const at = () => laid()?.at[i()];
+            onCleanup(() => els.delete(n));
+            return <div class={`mark ${n.tone}`} ref={(el) => els.set(n, el)} data-mark={n.tone} style={{ width: `${WIDTH}px`, visibility: at() ? 'visible' : 'hidden', transform: `translate(${at()?.x ?? 0}px, ${at()?.y ?? 0}px)` }}><b>{titleOf(n)}</b><span>{n.tone === 'bad' ? n.text.split(/(?<=\.) /)[0] : n.text}</span></div>;
+          }}
+        </For>
+        <Show when={laid()?.more}>{(m) => <button class="mark-more" data-testid="preview-more" style={{ transform: `translate(${m().x}px, ${m().y}px)` }} onClick={() => setListed(leftOver().every((n) => n.tone === 'mind') ? 'stays' : 'changes')}>{leftOver().length} more</button>}</Show>
+      </div>
+    </Show>
+  );
+}

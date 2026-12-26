@@ -1,13 +1,15 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, tidyError, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
-import { defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { failureWords, pointsForHoles, defById, defForFeature, isSketchPath, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { copiesFeatures } from './copies';
 import { canonical } from './refs';
-import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
+import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
+import { midUnit, unitProblem, type UnitKind } from '../store/units';
 
 export const [activeDef, setActiveDef] = createSignal<FeatureDef | null>(null);
 export const [values, setValues] = createStore<Values>({});
@@ -106,12 +108,38 @@ export function regionPicksShown(): RegionPick[] {
   return (values.regions ?? []) as RegionPick[];
 }
 /** What the feature still needs before it can be added, if anything. */
-export const dialogMissing = () => activeDef()?.missing?.(values) ?? null;
+export const dialogMissing = () => fieldProblem()?.why ?? activeDef()?.missing?.(values) ?? null;
+/** What was typed into one of the dialog's fields that can't be used, such as an angle for a length. The rest stays as it was. */
+export const [fieldProblem, setFieldProblem] = createSignal<{ key: string; why: string } | null>(null);
+let held: { timer: number; put: () => void } | null = null;
+/**
+ * Takes what's being typed into a field: into the feature at once, unless it has a unit that doesn't fit, or may be about
+ * to have one. The m of 100 mm is a hundred metres, so it waits a moment for the next one.
+ */
+export function typeField(key: string, text: string, takes: UnitKind | undefined, put: () => void) {
+  if (held) clearTimeout(held.timer);
+  held = null;
+  const take = () => {
+    held = null;
+    const why = unitProblem(text, takes);
+    setFieldProblem(why ? { key, why } : null);
+    if (!why) put();
+  };
+  if (midUnit(text)) held = { timer: window.setTimeout(take, 700), put: take };
+  else take();
+}
+/** Takes in what a field was still waiting for more of. */
+export const takeTyped = () => { if (held) { clearTimeout(held.timer); held.put(); } };
 /** The feature the dialog is making or changing, once its preview has put it in the history. */
 const [dialogFeatureId, setDialogFeatureId] = createSignal<number | null>(null);
 export const dialogFeature = dialogFeatureId;
 /** Only what comes before this feature can be used by it. */
-export const pickLimit = () => (featureId !== null ? doc.features.findIndex((f) => f.id === featureId) : position);
+export const pickLimit = () => {
+  // With nothing picked its preview is taken out again, and it goes back in where it was.
+  const id = dialogFeature();
+  const at = id !== null ? doc.features.findIndex((f) => f.id === id) : -1;
+  return at >= 0 ? at : position;
+};
 
 /** Switches between the finished model and the model as it stood at this feature, with the preview in either. */
 export async function toggleFinal() {
@@ -121,10 +149,62 @@ export async function toggleFinal() {
   await setRollback(next ? null : featureId !== null ? doc.features.findIndex((f) => f.id === featureId) : position - 1);
 }
 
+/** Whether the person has turned the direction themselves. Until then a cut goes into the part. */
+let aimed = false;
+/** The result and direction the feature had when its dialog opened, for one that's being edited. */
+let aimedWith: { mode: string; flip: boolean } | null = null;
+const cuts = () => values.mode === 'remove' || values.mode === 'intersect';
+
+/** Whether an extrude has to go against its sketch, or the faces it takes, to go into the part. Null if that isn't plain. */
+function inward(): boolean | null {
+  const base = pickBase(), sketch = doc.features.find((f) => f.id === ((values.regions ?? []) as RegionPick[])[0]?.sketch);
+  if (!base) return null;
+  if (!sketch) return values.faces?.length ? true : null;
+  const { origin, z } = sketchPlane(sketch);
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const ways = new Set(base.faces.filter((f) => f.surface === 'plane' && Math.abs(dot(f.normal, z)) > 1 - 1e-9 && Math.abs(dot(z, [f.center[0] - origin[0], f.center[1] - origin[1], f.center[2] - origin[2]])) < 1e-6).map((f) => dot(f.normal, z) > 0));
+  return ways.size === 1 ? [...ways][0] : null;
+}
+
+/** Whether the dialog may turn an extrude itself: nobody has, and it doesn't run up to something on one side. */
+const mayAim = () => activeDef()?.id === 'extrude' && !aimed && values.body !== 'surface' && !values.symmetric && ['blind', 'through_all', 'up_to_next'].includes(values.end);
+/** Points a cut into the part, as Onshape does, and anything else back along its sketch. */
+function aim() {
+  if (!mayAim()) return;
+  const flip = aimedWith && values.mode === aimedWith.mode ? aimedWith.flip : cuts() ? inward() : false;
+  if (flip !== null && flip !== !!values.flip) setValues('flip', flip);
+}
+
+const featureJson = (def: FeatureDef) => def.make(JSON.parse(JSON.stringify(values)));
+const idleNow = () => doc.steps.find((s) => s.id === featureId)?.idle;
+/** What the dialog says of a feature that changes nothing. */
+export const dialogIdle = () => (dialogFeature() === null || dialogMissing() ? null : doc.steps.find((s) => s.id === dialogFeature())?.idle ?? null);
+
+/** The parts the preview makes one, by the kernel's names, each list in the order of the parts. */
+export const [merged, setMerged] = createSignal<string[][]>([]);
+async function findMerged(json: any) {
+  const base = pickBase(), now = mesh();
+  const joins = json.mode === 'add' || json.type === 'mirror' || json.type === 'pattern';
+  const gone = joins && base && now && !showingFinal() ? base.mesh.parts.filter((p) => !p.sheet && !now.parts.some((q) => q.name === p.name)) : [];
+  if (!gone.length) return setMerged([]);
+  const faces = await faceList();
+  const into = new Map<string, string[]>();
+  for (const p of gone) {
+    const names = new Set(p.faces.map((i) => base!.faces[i]?.name));
+    const to = now!.parts.find((q) => q.faces.some((i) => names.has(faces[i]?.name))) ?? (now!.parts.length === 1 ? now!.parts[0] : undefined);
+    if (to && base!.mesh.parts.some((q) => q.name === to.name)) into.set(to.name, [...(into.get(to.name) ?? [to.name]), p.name]);
+  }
+  const order = (name: string) => base!.mesh.parts.findIndex((p) => p.name === name);
+  setMerged([...into.values()].map((names) => names.sort((a, b) => order(a) - order(b))));
+}
+/** Whether the dialog can keep the parts apart: by making the shape a part of its own, or joining only some. */
+export const mergeChoices = () => values.mode === 'add' && 'mergeAll' in values;
+
 async function applyOnce() {
   const def = activeDef();
   if (!def) return;
-  const json = def.make(JSON.parse(JSON.stringify(values)));
+  aim();
+  const json = featureJson(def);
   if (!json) {
     if (featureId !== null && editingId() === null) {
       await mutate('feature_delete', { id: featureId });
@@ -132,6 +212,7 @@ async function applyOnce() {
       setDialogFeatureId(null);
     }
     setDialogError(null);
+    setMerged([]);
     return;
   }
   if (featureId === null) {
@@ -141,14 +222,22 @@ async function applyOnce() {
   } else {
     // The kernel keeps a feature's parts when an edit doesn't mention them, so an edit back to all of them says so.
     const had = doc.features.find((f) => f.id === featureId);
-    const all = Array.isArray(had?.bodies) && had.bodies.length > 0 && !('bodies' in json);
+    const all = Array.isArray(had?.bodies) && had.bodies.length > 0 && !('bodies' in json) && !copiesFeatures(json);
     // The same goes for app data a dialog writes all of, such as a plane's display size turned off again.
     const app = def.ownsApp && had?.app && Object.keys(had.app).length > 0 && !('app' in json);
     await mutate('feature_edit', { id: featureId, feature: { ...json, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
   }
   touched = true;
+  // A cut into the air goes the other way, if that cuts anything.
+  if (values.mode === 'remove' && mayAim() && !(aimedWith && values.mode === aimedWith.mode) && idleNow()) {
+    for (let turn = 0; turn < 2 && (turn === 0 || idleNow()); turn++) {
+      setValues('flip', !values.flip);
+      await mutate('feature_edit', { id: featureId, feature: featureJson(def) });
+    }
+  }
   const step = doc.steps.find((s) => s.id === featureId);
-  setDialogError(step?.state === 'failed' ? tidyError(step.error ?? 'This feature failed.') : null);
+  setDialogError(step?.state === 'failed' ? failureWords(step.error ?? 'This feature failed.', json, values.at) : null);
+  await findMerged(json);
 }
 
 /** Builds the feature as it stands, for a live preview. Changes made meanwhile collapse into one more run. */
@@ -175,6 +264,7 @@ export function applyPreview() {
 }
 
 export function setValue(key: string, value: unknown) {
+  if (key === 'flip') aimed = true;
   // Put in whole: the store would merge an object into the one there, and a line picked after another would be both.
   setValues(produce((v) => { v[key] = value; }));
   followPickFields();
@@ -188,11 +278,15 @@ export function setValueAt(key: string, index: number, field: string, value: unk
 }
 
 function close() {
+  if (held) clearTimeout(held.timer);
+  held = null;
+  setFieldProblem(null);
   setActiveDef(null);
   setActivePick(null);
   setEditingId(null);
   setShowingFinal(false);
   setDialogError(null);
+  setMerged([]);
   setPickBase(null);
   setPreviewBase(null);
   setValues(reconcile({}));
@@ -248,6 +342,8 @@ export async function openDialog(defId: string, editId: number | null = null, pr
   setHasBase(base);
   const initial = { ...(existing ? def.read(existing) : def.defaults()), ...preset };
   if (!base && initial.mode === 'add') initial.mode = 'new_body';
+  aimed = false;
+  aimedWith = existing ? { mode: initial.mode, flip: !!initial.flip } : null;
   setValues(reconcile(initial));
   setActiveDef(def);
   lastShown = new Set(pickFields(def).filter(shown).map((f) => f.key));
@@ -323,6 +419,17 @@ export function refPicked(ref: unknown) {
  * it had, or lets it go if it's clicked again. A list adds it, or drops it if it's in, and stops at as many as it takes.
  * Says whether it went in.
  */
+/** Whether the box taking clicks is a hole's points, which a sketch in the list gives all of its own to. */
+export const takesSketchPoints = () => activeField()?.kind === 'points' && !!activeField()?.sketchOnly;
+/** Takes every point drawn as one in a sketch, in place of another sketch's. With all of them in already, it takes them out. */
+export function pickSketchPoints(sketch: number) {
+  const all = pointsForHoles(sketch), list = (values.at ?? []) as typeof all;
+  if (!all.length) return toast('No points are drawn in that sketch. Click the ends or centres of its curves in the view.');
+  const allIn = all.every((p) => list.some((x) => canonical(x) === canonical(p)));
+  const kept = list.filter((x) => x.sketch === sketch);
+  setValue('at', allIn ? kept.filter((x) => !all.some((p) => canonical(p) === canonical(x))) : [...kept, ...all.filter((p) => !kept.some((x) => canonical(x) === canonical(p)))]);
+}
+
 export function pickRef(ref: unknown): boolean {
   const field = activeField();
   if (!field || ref === null || ref === undefined) return false;
@@ -561,13 +668,25 @@ export function togglePick(hit: { kind: string; id: number }, end: 'start' | 'en
     if (id !== null) pickFeature(id);
   } else if (hit.kind === 'face' && (kind === 'part' || kind === 'parts')) {
     const part = partOfFace(base, hit.id);
-    if (!part) return;
-    if (kind === 'part') {
-      const again = values[key] === part;
-      setValue(key, again ? null : part);
-      if (!again) moveOn(activeField()!);
-    } else setValue(key, toggled([...(values[key] ?? [])], part));
+    if (part) pickPart(part);
   }
+}
+
+/** Whether the box taking clicks takes parts. */
+export const pickTakesParts = () => pickKind() === 'part' || pickKind() === 'parts';
+export const partPicked = (name: string) => (pickKind() === 'parts' ? (values[pickKey()!] ?? []).includes(name) : pickKind() === 'part' && values[pickKey()!] === name);
+/** A part clicked in the view or the list: in it goes, or out if it was in. One the feature itself makes can't be picked. */
+export function pickPart(name: string) {
+  const key = pickKey();
+  if (!key || !pickTakesParts() || !pickBase()?.mesh.parts.some((p) => p.name === name)) return;
+  if (pickKind() === 'part') {
+    const again = values[key] === name;
+    setValue(key, again ? null : name);
+    if (!again) moveOn(activeField()!);
+    return;
+  }
+  const list: string[] = values[key] ?? [];
+  setValue(key, list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
 }
 
 /** A revolve's axis, from a line of its sketch clicked in the view. */
@@ -631,6 +750,7 @@ export function addPicks(found: { faces: number[]; edges: number[] }) {
 }
 
 export async function acceptDialog() {
+  takeTyped();
   const def = activeDef();
   if (!def || dialogMissing()) return;
   await applyPreview();
@@ -690,6 +810,7 @@ export async function startFeature(defId: string) {
   await openDialog(defId, null, regionField(def) ? regionsFromSelection() : undefined);
   const sketchField = def.fields.find((f) => f.kind === 'sketch');
   if (sketchField && chosenSketch !== null && activeDef()) setValue(sketchField.key, chosenSketch);
+  if (defId === 'hole' && chosenSketch !== null && activeDef()) pickSketchPoints(chosenSketch);
   const base = pickBase();
   const field = activeField();
   if (!field || !activeDef()) return;

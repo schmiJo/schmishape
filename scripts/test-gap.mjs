@@ -9,7 +9,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { boxGap, gapBetween, mayBeInside, treeOf } = await import('../src/assembly/gap.ts');
+const { boxGap, fineTreeOf, gapBetween, mayBeInside, reachOf, roundWithin, treeOf } = await import('../src/assembly/gap.ts');
 
 let passed = 0;
 const failures = [];
@@ -86,6 +86,61 @@ for (const sides of [24, 60]) {
   check('two shafts side by side', holds(g, 0.3, sides === 60 ? 0.04 : 0.25), said(g));
   g = gap(shaft, shaft, [0, 10.3, 10], turn([0, 1, 0], 90));
   check('and crossed', holds(g, 0.3, sides === 60 ? 0.04 : 0.25), said(g));
+}
+
+console.log('finer meshes, for parts that are close');
+const fine = (a, b, p, q = still) => gapBetween(fineTreeOf(a), fineTreeOf(b), { p, q });
+for (const sides of [24, 60]) {
+  const shaft = mesh(round(5, 20, sides)), tube = mesh(round(8, 20, sides, 5.02));
+  for (const deg of [0, 3, 7.5]) {
+    g = fine(tube, shaft, [0, 0, 0], turn([0, 0, 1], deg));
+    check(`a shaft of ${sides} sides in its bore, turned ${deg}°, has 0.02 round it`, holds(g, 0.02, 0.008), said(g));
+  }
+  g = fine(shaft, shaft, [10.01, 0, 0], turn([0, 0, 1], 2));
+  check('two shafts nearly touching', holds(g, 0.01, 0.008), said(g));
+  g = fine(shaft, shaft, [9.3, 0, 20.01]);
+  check('one end over the other’s, where only their round rims would meet', holds(g, 0.01, 0.008), said(g));
+  g = fine(shaft, shaft, [9.98, 0, 0], turn([0, 0, 1], 2));
+  check('two that run into each other by 0.02 aren’t said to be apart', g.least === 0, said(g));
+}
+{
+  // A ball, and an involute and an ellipse drawn out, whose curves bend more in one place than another.
+  const ball = (r, n) => { const at = (i, j) => { const a = (Math.PI * i) / n, b = (Math.PI * j) / n, v = [Math.sin(a) * Math.cos(b), Math.sin(a) * Math.sin(b), Math.cos(a)]; return { p: v.map((x) => x * r), n: v }; }; const out = []; for (let i = 0; i < n; i++) for (let j = 0; j < 2 * n; j++) out.push(...quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1))); return out.filter(() => true); };
+  const whole = (c) => { const out = []; for (let i = 0; i < c.length; i += 3) if (Math.hypot(...[0, 1, 2].map((k) => c[i].p[k] - c[i + 1].p[k])) > 1e-9 && Math.hypot(...[0, 1, 2].map((k) => c[i].p[k] - c[i + 2].p[k])) > 1e-9 && Math.hypot(...[0, 1, 2].map((k) => c[i + 1].p[k] - c[i + 2].p[k])) > 1e-9) out.push(...c.slice(i, i + 3)); return out; };
+  const b = mesh(whole(ball(5, 16)));
+  g = fine(b, b, [6.01, 8.0133333, 0]);
+  check('two balls', holds(g, Math.hypot(6.01, 8.0133333) - 10, 0.012), said(g));
+  const curves = {
+    involute: { at: (t) => [10 * (Math.cos(t) + t * Math.sin(t)), 10 * (Math.sin(t) - t * Math.cos(t))], n: (t) => [Math.sin(t), -Math.cos(t)], from: 0.02, to: 0.8 },
+    ellipse: { at: (t) => [12 * Math.cos(t), 4 * Math.sin(t)], n: (t) => { const v = [4 * Math.cos(t), 12 * Math.sin(t)], l = Math.hypot(...v); return [v[0] / l, v[1] / l]; }, from: -1.5, to: 1.5 },
+  };
+  const probe = mesh(box([-0.001, -0.001, -1], [0.001, 0.001, 11]));
+  for (const [name, c] of Object.entries(curves)) {
+    const steps = 14, tri = [];
+    for (let k = 0; k < steps; k++) { const [u, v] = [k, k + 1].map((i) => c.from + ((c.to - c.from) * i) / steps); tri.push(...quad(...[[u, 0], [v, 0], [v, 10], [u, 10]].map(([t, z]) => ({ p: [...c.at(t), z], n: [...c.n(t), 0] })))); }
+    const wall = mesh(tri), tree = fineTreeOf(wall);
+    let ok = true, widest = 0, told = '';
+    for (let k = 0; k <= 400; k++) {
+      // A thin rod 0.02 off the curve, wherever on it.
+      const t = c.from + 0.03 + ((c.to - c.from - 0.06) * k) / 400, [x, y] = c.at(t), [u, v] = c.n(t), at = [x + u * 0.02, y + v * 0.02, 0];
+      let truth = Infinity;
+      for (const [i, j] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) truth = Math.min(truth, 0.02 + (u * i + v * j) * 0.001);
+      const got = gapBetween(tree, treeOf(probe), { p: at, q: still });
+      widest = Math.max(widest, got.most - got.least);
+      if (got.least > truth + 2e-5 || got.most < truth - 2e-5) { ok = false; told ||= `${t}: ${said(got)}, ${truth}`; }
+    }
+    check(`along an ${name} the gap is within what it says`, ok && widest < 0.03, told || `${widest.toFixed(4)} wide at most`);
+  }
+}
+
+console.log('round about an axis');
+{
+  const z = { o: [0, 0, 0], z: [0, 0, 1] }, shaft = mesh(round(5, 20, 24)), tube = mesh(round(8, 20, 24, 5.1));
+  check('a shaft and its bearing are', roundWithin(shaft, z, reachOf(tube, z)) && roundWithin(tube, z, reachOf(shaft, z)));
+  check('not about another axis', !roundWithin(shaft, { o: [1, 0, 0], z: [0, 0, 1] }, reachOf(tube, z)));
+  const arm = mesh([...round(5, 20, 24), ...box([20, -3, 0], [40, 3, 20])]);
+  check('one with an arm is where the other can’t reach the arm', roundWithin(arm, z, reachOf(tube, z)) && !roundWithin(arm, z, reachOf(mesh(round(25, 20, 24, 5.1)), z)));
+  check('a square one isn’t', !roundWithin(mesh(box([-5, -5, 0], [5, 5, 20])), z, reachOf(tube, z)));
 }
 
 console.log('one inside the other');
