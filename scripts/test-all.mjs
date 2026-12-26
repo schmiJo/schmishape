@@ -1,5 +1,6 @@
 // Runs every suite against one frozen build of the app, so the code can be changed while they run.
-// Usage: node scripts/test-all.mjs [--jobs 3] [--out <folder>] [--no-build] [suite …]
+// Usage: node scripts/test-all.mjs [--short] [--jobs 3] [--out <folder>] [--no-build] [suite …]
+// With --short it's the few in SHORT, and any that are named as well: those for what was changed.
 // A suite is named by its file without `smoke-` or `test-`, such as `features` or `assembly`.
 import { spawn, spawnSync } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -22,6 +23,9 @@ const flag = (name) => {
 const jobs = Number(option('jobs', Math.max(1, Math.min(3, Math.floor(cpus().length / 6)))));
 const out = resolve(option('out', mkdtempSync(join(tmpdir(), 'schmishape-test-'))));
 const noBuild = flag('no-build');
+/** What an update always has to pass: nothing lost, undone wrongly or built twice, one of each kind of document made from start to end, and all that takes only seconds. */
+const SHORT = ['opening', 'tabs', 'versions', 'perf', 'claude', 'assembly', 'sketch-tools', 'scope', 'gear', 'checks', 'kernel', 'standard-parts', 'mechanism', 'gap', 'assembly-solver', 'torques', 'search', 'drive', 'sub', 'range-search'];
+if (flag('short')) args.push(...SHORT);
 mkdirSync(out, { recursive: true });
 
 // Longest first, so the last one running isn't the longest.
