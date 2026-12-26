@@ -7,7 +7,8 @@ const t = await open('perf');
 const { page, check, settle } = t;
 
 // Every document_open any engine is asked for, the kept ones included.
-await page.evaluate(() => {
+const count = () => page.evaluate(() => {
+  if (window.__opens !== undefined) return;
   const proto = Object.getPrototypeOf(window.schmishape.engine);
   const call = proto.call;
   window.__opens = 0;
@@ -17,6 +18,7 @@ await page.evaluate(() => {
     return call.call(this, name, args).then((r) => { window.__opened = r.text; return r; });
   };
 });
+await count();
 const opens = () => page.evaluate(() => window.__opens);
 /** How the last open built a feature: "reused" when the kernel still had it built. */
 const openedAs = (name) => page.evaluate((name) => {
@@ -263,10 +265,14 @@ s = await read();
 check('and so is the first', s.count === 2 && t.near(s.volume, 2000), `${s.count} ${s.volume}`);
 
 console.log('undo of a hole’s points');
+// Loading the page again took the counting away.
+await count();
 {
   const at = (ids) => ({ type: 'hole', sketch: 2, points: ids, style: 'simple', diameter: 4, end: 'through_all' });
   const edges = () => page.evaluate(async () => JSON.stringify(JSON.parse((await window.schmishape.engine.call('faces_list')).text)).match(/f3:bore[.\d]*/g) ?? []);
   const known = async () => [...new Set(await edges())].sort().join();
+  // A point's id reads as a number, so the page lists them in order, whichever way the kernel wrote them.
+  const same = (a, b) => JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b));
   const start = async (ids) => {
     await page.evaluate(() => window.schmishape.mutate('document_new', {}));
     await commit('feature_add', { feature: box(60, 20, 10), name: 'Plate' });
@@ -284,7 +290,7 @@ console.log('undo of a hole’s points');
     await undo();
     check(`${what}: undo gives the same text and names`, (await read()).text === before.text && (await known()) === names, `${await known()} ${JSON.stringify(JSON.parse((await read()).text).features[2])}`);
     await redo();
-    check(`${what}: and so does redo, neither opening the document`, (await read()).text === after.text && (await known()) === others && (await opens()) === n, `${await known()} ${(await opens()) - n} opens`);
+    check(`${what}: and so does redo, neither opening the document`, same((await read()).text, after.text) && (await known()) === others && (await opens()) === n, `${await known()} ${(await opens()) - n} opens ${JSON.stringify([after, await read()].map((x) => JSON.parse(x.text).features[2]))}`);
   }
 }
 
