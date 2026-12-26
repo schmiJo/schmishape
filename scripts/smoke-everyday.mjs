@@ -105,6 +105,12 @@ await page.keyboard.press('Enter');
 await settle(400);
 check('and into the sketch', (await page.evaluate(() => window.schmishape.session().data.texts[0].text)) === 'ABCD');
 
+await page.evaluate(() => window.schmishape.finishSketch());
+await openSketch([{ id: 1, type: 'line', start: [0, 0], end: [40, 0] }, { id: 2, type: 'line', start: [0, 20], end: [40, 26] }, { id: 3, type: 'line', start: [60, 5], end: [66, 30] }]);
+const keyed = async (key, picks, ...held) => { await page.evaluate((k) => window.schmishape.session().selection[1](k), picks); await press(key, ...held); await settle(400); return page.evaluate(() => window.schmishape.session().data.constraints.map((c) => c.type).join()); };
+const said3 = [await keyed('b', ['1', '2']), await keyed('i', ['1.end', '2.end']), await keyed('I', ['3'], 'Shift')];
+check('B is Parallel, I Coincident and Shift I Vertical', said3.join(' ') === 'parallel parallel,coincident parallel,coincident,vertical', said3.join(' '));
+
 console.log('in words');
 await page.evaluate(() => window.schmishape.finishSketch());
 const odd = /\bf\d+\b|entity \d|[{}]|\d\.\d{5}/;

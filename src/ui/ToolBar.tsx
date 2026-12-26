@@ -65,7 +65,7 @@ export const CONSTRAINTS: { type: string; icon: string; label: string; key?: str
   { type: 'coincident', icon: 'coincident', label: 'Coincident', key: 'I' },
   { type: 'horizontal', icon: 'horizontal', label: 'Horizontal', key: 'H' },
   { type: 'vertical', icon: 'vertical', label: 'Vertical', key: 'Shift I' },
-  { type: 'parallel', icon: 'parallel', label: 'Parallel' },
+  { type: 'parallel', icon: 'parallel', label: 'Parallel', key: 'B' },
   { type: 'perpendicular', icon: 'perpendicular', label: 'Perpendicular' },
   { type: 'equal', icon: 'equal', label: 'Equal' },
   { type: 'tangent', icon: 'tangent', label: 'Tangent' },

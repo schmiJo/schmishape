@@ -55,6 +55,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['I', 'Coincident'],
       ['H', 'Horizontal'],
       ['Shift I', 'Vertical'],
+      ['B', 'Parallel'],
       ['Delete', 'Delete the selection'],
       ['0 to 9, Tab', 'Size what was just drawn, then its next size'],
       ['Ctrl A', 'Select everything drawn'],
