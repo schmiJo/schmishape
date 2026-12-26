@@ -69,6 +69,10 @@ check('it sees the document\'s tabs', tabs.json?.tabs.map((x) => x.kind).join() 
 // A part
 const guide = (await a.call('format_guide')).text;
 check('the format guide is short enough to read, and the rest comes by section', /constrained_sketch/.test(guide) && /edges_list|on_face/.test(guide) && guide.length < 36000 && /cbore_depth/.test((await a.call('format_guide', { section: 'holes' })).text), `${guide.length} characters`);
+for (const [name, has] of [['Lofts', /^### Lofts/], ['thin walls', /^### Thin walls/]]) {
+  const r = await a.call('format_guide', { section: name });
+  check(`${name}, which the guide points to inside a section, can be asked for`, has.test(r.text), r.text.slice(0, 200));
+}
 await a.call('parameter_set', { name: 'thick', value: 8 });
 const sketched = await a.call('feature_add', { name: 'Outline', feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities: rect(1, 0, 0, 40, 30), constraints: [] } } });
 const made = await a.call('feature_add', { name: 'Plate', feature: { type: 'extrude', sketch: 1, length: 'thick' } });

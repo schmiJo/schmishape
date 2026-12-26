@@ -682,7 +682,10 @@ async function formatGuide(section?: string) {
   // The app's own is named in the tool's description, as this is as long as it may be.
   const others = guide.filter((x) => !BASICS.includes(x.title) && x.text !== defs.kernel.curves).map((x) => x.title);
   if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${others.join(', ')}.`;
-  const found = guide.find((x) => x.title.toLowerCase() === section.trim().toLowerCase()) ?? guide.find((x) => x.title.toLowerCase().includes(section.trim().toLowerCase()));
+  // The text points to parts of its sections by name too, such as Lofts and Thin walls.
+  const inside = guide.flatMap((x) => x.text.split(/^(?=### )/m).slice(1)).map((text) => ({ title: /^#+ (.*)/.exec(text)![1].trim(), text: text.trim() }));
+  const asked = section.trim().toLowerCase(), is = (x: { title: string }) => x.title.toLowerCase() === asked, has = (x: { title: string }) => x.title.toLowerCase().includes(asked);
+  const found = guide.find(is) ?? inside.find(is) ?? guide.find(has) ?? inside.find(has);
   if (!found) throw new Refused(`The sections are ${guide.map((x) => x.title).join(', ')}.`);
   return found.text;
 }
