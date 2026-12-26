@@ -14,7 +14,7 @@ import { documentFile, isDocumentFile, openDocumentFile } from './store/versions
 const handles = new Map<string, any>();
 let lastPicked: any = null;
 
-const safeName = () => [doc.title === UNTITLED ? '' : doc.title, activeTab()?.name].filter(Boolean).join(' - ').replace(/[^\w\- ]+/g, '').trim() || 'part';
+const safeName = () => [doc.title === UNTITLED ? '' : doc.title, activeTab()?.name].filter(Boolean).join(' - ').replace(/[^\p{L}\p{N}_\- ]+/gu, '').trim() || 'part';
 
 /** What the engine writes as base64 inside a JSON answer. */
 export const base64Bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -315,7 +315,7 @@ export async function exportStep() {
 export async function exportFlatDxf() {
   const part = shownSheet();
   if (!part?.flat) return toast(part?.error ?? 'There is no sheet metal part to lay flat.', 'error');
-  const label = partLabel(mesh()?.parts ?? [], part.body, partLooks()).replace(/[^\w\- ]+/g, '').trim();
+  const label = partLabel(mesh()?.parts ?? [], part.body, partLooks()).replace(/[^\p{L}\p{N}_\- ]+/gu, '').trim();
   const name = sheetParts().length > 1 && label ? `${safeName()} - ${label} flat` : `${safeName()} flat`;
   await saveBlob(new Blob([flatDxf(part.flat)], { type: 'image/vnd.dxf' }), `${name}.dxf`, 'DXF file', '.dxf');
 }

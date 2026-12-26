@@ -2,7 +2,7 @@
 // and length from the hole, in every hole like it, bearings on their shafts, another size later, the thread left out of
 // the checks, and the same for Claude.
 // Usage: node scripts/smoke-standard.mjs <url> <screenshot folder>
-import { box, open } from './harness.mjs';
+import { drawn, box, open } from './harness.mjs';
 
 const t = await open('standard');
 const { check, near, page } = t;
@@ -283,4 +283,24 @@ await openTab('Assembly 1');
 }
 r = await run('instance_edit', { instance: screw.id, length: 25 });
 check('one changed by hand is the person’s own from then on', !r.ok && /isn’t a standard part/.test(r.text), r.text);
+
+console.log('in a drawing\'s section');
+await run('tab_new', { kind: 'assembly', name: 'Screw alone' });
+await run('standard_part_add', { kind: 'iso4762', size: 'M8', length: 40 });
+await run('standard_part_add', { kind: 'bearing', size: '608' });
+const alone = (await run('assembly_show')).data.instances;
+await run('instance_edit', { instance: alone[1].id, position: [40, 0, 0] });
+await run('tab_new', { kind: 'drawing', of: 'Screw alone', name: 'Screw drawing' });
+await drawn(page);
+await page.$eval('[data-testid=drawing-section]', (e) => e.click());
+await page.waitForSelector('[data-testid=section-ok], [data-testid=drawing-section-ok], .dialog-action.ok');
+await page.$eval('.dialog-action.ok', (e) => e.click());
+await drawn(page);
+const sheet = () => page.evaluate(() => { const d = window.schmishape.drawing; return { view: d.drawingData().drawing.views.find((v) => v.type === 'section'), svg: d.rendered().svg }; });
+const byDefault = await sheet();
+check('a new section of an assembly leaves its standard screws whole', byDefault.view?.whole?.join() === 'screws', JSON.stringify(byDefault.view));
+const hatched = async (whole) => { const v = { ...byDefault.view, whole }; const r = await run('drawing_edit', { auto_dimensions: false, views: [{ id: 1, type: 'top' }, v] }); await drawn(page); if (!r.ok) throw new Error(r.text); return ((await sheet()).svg.match(/stroke-width="0.25"/g) ?? []).length; };
+const all = await hatched([]), screws = await hatched(['screws']), one = await hatched([alone[0].id]), both = await hatched(alone.map((x) => x.id));
+check('which aren\'t cut then, while a bearing is', screws < all && screws === one && both < screws, JSON.stringify({ all, screws, one, both }));
+await t.shot('screw-section');
 await t.done();
