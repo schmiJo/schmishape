@@ -7,7 +7,7 @@ import { add, cross, dot, quatFromBasis, quatMul, quatNormalize, quatRotate, sca
 import { connectorAt, faceSpots, facesAt, findSpot, refind } from './connectors';
 import type { AssemblyData, ConnectorRef, InstanceData, ReplicateData } from './model';
 import type { PartMesh } from './parts';
-import { outerShape } from '../standard/site';
+import { isHollow, outerShape } from '../standard/site';
 import { apply, type Frame, type Pose } from './solver';
 
 /** A copy a pattern or replicate places: an id of its own, the instance it copies, and where it goes. */
@@ -40,7 +40,8 @@ export type PatternAxis = 'x' | 'y' | 'z' | { instance: string; connector: Conne
 
 /**
  * The places a replicate's copies go on its connector's instance: every other face like the connector's own, a cylinder
- * of the same radius the same way, a ball of the same radius, or a flat face facing the same way, at the same kind of
+ * of the same radius the same way, holes with holes and shafts with shafts, a ball of the same
+ * radius, or a flat face facing the same way, at the same kind of
  * spot on it, in that part's coordinates. With `whole`, only holes that are the same out to where they start.
  */
 export const replicatePlaces = (part: PartMesh, c: ConnectorRef, whole = false): Frame[] => likePlaces(part, c, whole).slice(1).map((p) => p.frame);
@@ -56,7 +57,7 @@ function likePlaces(part: PartMesh, kept: ConnectorRef, whole = false): { keys: 
     if (f.surface !== own.surface) return false;
     if (f.surface === 'plane') return dot(f.normal, own.normal) > 1 - 1e-6;
     if (Math.abs((f.radius ?? 0) - (own.radius ?? 0)) > 1e-6 * Math.max(1, own.radius ?? 1)) return false;
-    if (f.surface === 'cylinder' || f.surface === 'cone') return !!f.axis && !!own.axis && Math.abs(dot(f.axis.direction, own.axis.direction)) > 1 - 1e-6;
+    if (f.surface === 'cylinder' || f.surface === 'cone') return !!f.axis && !!own.axis && Math.abs(dot(f.axis.direction, own.axis.direction)) > 1 - 1e-6 && isHollow(part, k) === isHollow(part, c.ref);
     return f.surface === 'sphere';
   };
   const keys = [...new Set(part.faces.map((f) => f.key))].filter((k) => k !== c.ref && same(k));

@@ -56,6 +56,9 @@ const TITLE_KEY = 'schmishape.title';
 export const UNTITLED = 'Untitled document';
 
 let warnedFull = false;
+/** Goes up when anything the document is made of may have changed, whichever tab it's in. */
+export const [edition, setEdition] = createSignal(0);
+const OF_THE_DOCUMENT = /^schmishape\.(tabs|variables|(document|assembly)\.[^.]+)$/;
 export const storage = {
   get(key: string) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -70,6 +73,7 @@ export const storage = {
       if (!warnedFull) toast(mb > 2 ? `This Part Studio is ${mb.toFixed(0)} MB, too big for the browser to keep between visits. Save it to a file.` : 'This browser’s storage is full, so changes aren’t being kept. Save your Part Studios to files.', 'error');
       warnedFull = true;
     }
+    if (OF_THE_DOCUMENT.test(key)) setEdition((n) => n + 1);
   },
   remove(key: string) {
     try { localStorage.removeItem(key); } catch { /* Then there's nothing to remove. */ }
@@ -324,6 +328,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
     setSheetParts(sheets);
     // The engine hands back the mesh the page has when nothing in it changed, so the view isn't sent it again.
     if (m !== mesh()) setMesh(m);
+    setEdition((n) => n + 1);
   });
   if (m.error) toast(`The solid couldn't be meshed: ${m.error}`, 'error');
   clearTimeout(saveTimer);
@@ -757,6 +762,18 @@ export function useSharedFor(name: string): Promise<void> {
   return serial(async () => {
     const before = lastGood;
     await returnNow(upToDate(madeCopy(before, name)), true);
+    pushUndo(before);
+  });
+}
+/** Keeps the promises the open Part Studio is checked for, in its app data, as one step to undo. */
+export function keepChecks(list: object[]): Promise<void> {
+  return serial(async () => {
+    const before = lastGood, d = JSON.parse(before);
+    const { checks: _, ...app } = d.app ?? {};
+    if (list.length) app.checks = list;
+    if (Object.keys(app).length) d.app = app;
+    else delete d.app;
+    await returnNow(upToDate(JSON.stringify(d, null, 2)), true);
     pushUndo(before);
   });
 }

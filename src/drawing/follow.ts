@@ -1,5 +1,5 @@
 import { parseAssembly } from '../assembly/model';
-import { knownStudio, loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
+import { isPart, knownStudio, loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
 import { storage, type HoleInfo } from '../store/doc';
 import { tabById, tabDocumentText } from '../store/tabs';
@@ -171,7 +171,7 @@ export async function modelOf(source: DrawingSource): Promise<Model | null> {
 const emptyModel = (named: boolean): Model => ({ pieces: [], named, circles: [], corners: [], rounds: [], holes: [], sketches: [], makers: new Map(), size: 0 });
 function fillStudio(model: Model, s: StudioParts, body: string | null) {
   const still = (p: V3) => p;
-  model.pieces = s.parts.filter((p) => !body || p.body === body).map((mesh) => ({ mesh, id: mesh.body, studio: s, out: still, turn: still, back: still }));
+  model.pieces = s.parts.filter((p) => !body || isPart(p, body)).map((mesh) => ({ mesh, id: mesh.body, studio: s, out: still, turn: still, back: still }));
   readSketches(s, model);
 }
 /** The same of a Part Studio's parts that aren't the document's, such as those of a copy. */
@@ -485,7 +485,9 @@ export function layOut(d: KernelDrawing, m: Model | null, fill: KernelDrawing['t
     }
   }
   const title = { ...fill, ...Object.fromEntries(Object.entries(d.title ?? {}).filter(([, v]) => v)) };
-  return { drawing: { ...d, views, dimensions, title }, states, views: stands, notes, tags, own };
+  // The parts list and its balloons are the app's own.
+  const { parts_list: _, balloons: __, ...kernels } = d;
+  return { drawing: { ...kernels, views, dimensions, title }, states, views: stands, notes, tags, own };
 }
 
 /** The dimensions whose number isn't the one they were made for: the kernel found them another circle. */

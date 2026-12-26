@@ -121,6 +121,9 @@ export function mouthsOn(part: PartMesh, face: number): { mouth: Mouth; center: 
   return out;
 }
 
+/** Whether a round face is a hole's, or null if it's neither a hole's nor a shaft's. */
+export const isHollow = (part: PartMesh, face: string) => chainsOf(part).find((x) => x.segments.some((s) => s.face === face))?.hollow ?? null;
+
 /** What a hole is like from a place on it outward, to tell a counterbored or countersunk one, or one that ends there, from a plain one. */
 export function outerShape(part: PartMesh, face: string, spot: V3): string {
   const c = chainsOf(part).find((x) => x.segments.some((s) => s.face === face)), s = c?.segments.find((x) => x.face === face);

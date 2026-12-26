@@ -210,10 +210,10 @@ const four = await call('replicate_set', { instances: [screw], at: { instance: p
 check('one mate and one call put a screw in each of four holes', four.ok && four.json.copies === 3 && (await does('assembly_check')).parts.find((p) => p.name === 'Screw').quantity === 4, four.text);
 check('each in a hole of its own', await page.evaluate(() => { const a = window.schmishape.assembly, i = a.asm().instances.find((x) => x.id === 'i3') ?? a.asm().instances[2]; return a.copies().map((c) => c.pose.p.map((v, k) => Math.round(v - i.pose.p[k])).join()).sort().join(' '); }) === ['0,24,0', '32,0,0', '32,24,0'].sort().join(' '), await page.evaluate(() => JSON.stringify(window.schmishape.assembly.copies().map((c) => c.pose.p))));
 const spread = () => page.evaluate(() => JSON.stringify(window.schmishape.assembly.copies().map((c) => c.pose.p.map((v) => Math.round(v * 1e3) / 1e3)).sort()));
-const stood = await spread();
+const filled = await spread();
 for (const h of holes.slice(1)) {
   const r = await call('replicate_set', { id: four.json.replicate, at: { instance: plate, face: h.face } });
-  check(`any other like hole does as well, ${h.face}`, r.ok && !/No mate/.test(r.text) && (await spread()) === stood, `${await spread()} ${stood}`);
+  check(`any other like hole does as well, ${h.face}`, r.ok && !/No mate/.test(r.text) && (await spread()) === filled, `${await spread()} ${filled}`);
 }
 const nowhere = await call('replicate_set', { instances: [screw], at: { instance: block, face: nose } });
 check('with no other face like it, it’s refused', !nowhere.ok && /no other face like/.test(nowhere.text), nowhere.text);

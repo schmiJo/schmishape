@@ -91,9 +91,9 @@ for (const [x, y] of [[25, 35], [50, 5]]) {
   await page.evaluate(() => { const a = window.schmishape.assembly; for (const m of [...a.asm().mates]) a.deleteMate(m.id); });
   const wall = faces.filter((f) => f.surface === 'cylinder' && Math.abs(f.radius - 2) < 1e-6).find((f) => Math.abs(Math.hypot(f.center[0] - x, f.center[1] - y) - 2) < 0.01);
   const own = (await does('connectors_list', { instance: 'i2' })).find((f) => f.normal?.[2] > 0.9);
-  await does('mate_set', { type: 'fastened', first: { instance: 'i2', face: own.key }, second: { instance: 'i1', face: wall.key, near: [x, y, 5] } });
+  await does('mate_set', { type: 'fastened', first: { instance: 'i2', face: own.face }, second: { instance: 'i1', face: wall.face, near: [x, y, 5] } });
   const s = await pin();
-  check(`mate_set puts it in the hole at ${x}, ${y}`, dist(s.at, [x, y, 5]) < 1e-6, JSON.stringify([wall.key, s.at]));
+  check(`mate_set puts it in the hole at ${x}, ${y}`, dist(s.at, [x, y, 5]) < 1e-6, JSON.stringify([wall.face, s.at]));
 }
 
 console.log('When the plate changes');
@@ -108,7 +108,9 @@ s = await change(() => does('feature_add', { name: 'Slot', feature: { ...box(3, 
 check('a cut that splits the face around it leaves it there', dist(s.at, [50, 5, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed]));
 const kept = await page.evaluate(() => ({ text: JSON.stringify(window.schmishape.assembly.asm()), tab: window.schmishape.tabs.activeTabId() }));
 const holesAre = (ids) => page.evaluate((feature) => window.schmishape.mutate('feature_edit', { id: 3, feature }), holes(ids));
-s = await change(() => holesAre([1, 3, 4]));
+// The kernel numbers a hole's places by their order, so only without the last do the others keep their names.
+await mate([50, 35, 5], [2 * D, -2 * D, 0]);
+s = await change(() => holesAre([1, 2, 3]));
 check('with its hole gone it says so, and goes to no other', s.failed.length === 1 && /gone from its part/.test(s.failed[0]), JSON.stringify([s.at, s.failed, s.mate.ca, s.mate.cb]));
 
 console.log('One kept before');

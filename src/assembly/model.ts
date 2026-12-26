@@ -1,3 +1,4 @@
+import type { CheckData } from '../checks/model';
 import type { Frame, Limits, MateType, Offset, Pose } from './solver';
 
 /**
@@ -136,6 +137,8 @@ export interface AssemblyData {
   replicates?: ReplicateData[];
   explodes?: ExplodeData[];
   positions?: PositionData[];
+  /** What has to hold, as src/checks/model.ts has it. */
+  checks?: CheckData[];
 }
 
 export const emptyAssembly = (): AssemblyData => ({ format: 'schmishape-assembly', version: 1, instances: [], mates: [], next: 1 });

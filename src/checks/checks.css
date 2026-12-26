@@ -1,0 +1,16 @@
+/* What has to hold, and whether it does. */
+.checks { flex: none; }
+.check-list { max-height: 24vh; overflow-y: auto; }
+.check-row .feature-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check-tab { color: var(--text-2); }
+.check-now { flex: none; max-width: 45%; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.check-row.broken .check-now { color: var(--oxide); }
+.check-mark { display: grid; place-items: center; flex: none; width: 14px; height: 14px; color: var(--text-2); font-size: 11px; font-weight: 600; }
+.check-mark :is(.icon, svg) { width: 12px !important; height: 12px !important; }
+.check-mark.holds svg { stroke: #2f7d43; stroke-width: 1.8; }
+.check-mark.broken svg { stroke: var(--oxide); stroke-width: 1.8; }
+.check-mark.stale::before { content: ''; width: 7px; height: 7px; border: 1px solid var(--text-2); border-radius: 50%; }
+.check-mark.stale.running::before { background: var(--text-2); }
+.status-checks { padding: 0; color: var(--text-2); white-space: nowrap; }
+.status-checks:hover { color: var(--text); }
+.status-checks.broken { color: var(--oxide); font-weight: 600; }

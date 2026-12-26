@@ -8,11 +8,12 @@ import { Icon } from '../ui/icons';
 import { covered } from '../ui/layout';
 import { dot, scale, sub, type V3 } from '../viewport/math';
 import { across, breakAxis, segmentAt, sheetLines, snapTo, toModel, toSheet, viewAt, viewFrame, type PlacedView, type V2 } from './place';
+import { instanceAt } from './extras';
 import { wrongDimension, wrongView } from './form';
 import {
-  addAuxiliary, addBreak, addDetail, addDimension, addSection, addView, changeDrawing, cornerAt, drawingBusy, drawingData, drawingError, drawingForm,
-  exactPlaces, exportDrawing, nextLetter, placeView, removeBreak, removeItem, rendered, SCALES, setDrawingForm, SHEETS, showsHidden, sketchPoints,
-  sourceBounds, sourceName, TITLE_FIELDS, VIEW_NAMES, viewName, withoutHidden, type DrawingDim, type DrawingFormat, type DrawingFormName, type DrawingView, type PlainView,
+  addAuxiliary, addBalloon, addBreak, addDetail, addDimension, addSection, addView, changeDrawing, cornerAt, drawingBusy, drawingData, drawingError, drawingForm,
+  exactPlaces, exportDrawing, nextLetter, numberParts, placeBalloon, placePartsList, placeView, removeBreak, removeItem, rendered, SCALES, setDrawingForm, SHEETS, showPartsList, showsHidden, sketchPoints,
+  sourceBounds, sourceName, TITLE_FIELDS, VIEW_NAMES, viewName, withoutHidden, type DrawingBalloon, type DrawingDim, type DrawingFormat, type DrawingFormName, type DrawingView, type PlainView,
   type Rendered, type Spot, type TitleField, type ViewBreak,
 } from './store';
 import './drawing.css';
@@ -72,10 +73,19 @@ function dimLabel(d: DrawingDim) {
   return `${d.type === 'diameter' ? 'Diameter' : 'Radius'} near ${spotLabel(d.near)}${where}`;
 }
 
+/** What a balloon says and what it's on: "3 Sun gear · Top". */
+function balloonLabel(b: DrawingBalloon) {
+  const x = rendered()?.extras.balloons.get(b.id), v = drawingData()?.drawing.views.find((y) => y.id === b.view);
+  return `${x ? `${x.item || ''} ${x.name}`.trim() : b.instance}${v ? ` \u00b7 ${viewLabel(v)}` : ''}`;
+}
+const ofAssembly = () => tabById(drawingData()?.source.tab ?? null)?.kind === 'assembly';
+
 /** A note as the kernel gives it, with the view or dimension called what its list calls it. */
 function noteText(n: string) {
-  const m = /^(view|dimension) (\d+): (.*)$/s.exec(n), d = drawingData()?.drawing;
+  const m = /^(view|dimension|balloon) (\d+): (.*)$/s.exec(n), d = drawingData()?.drawing;
+  if (/^parts list: /.test(n)) return n.replace('p', 'P');
   if (!m || !d) return n;
+  if (m[1] === 'balloon') { const b = d.balloons?.find((x) => x.id === Number(m[2])); return b ? `Balloon ${balloonLabel(b)}: ${m[3].replace(/\bview (\d+)$/, (all, id) => { const v = d.views.find((x) => x.id === Number(id)); return v ? viewLabel(v) : all; })}` : n; }
   const v = d.views.find((x) => x.id === Number(m[2])), x = d.dimensions.find((y) => y.id === Number(m[2]));
   // What's wrong inside one that can't be read is for Claude and its tools. Here it can only go.
   if (/^it can't be read/.test(m[3]) && (v || x)) return `${v ? viewLabel(v) : dimLabel(x!)}. Delete it from the list.`;
@@ -96,6 +106,8 @@ export function DrawingPanels() {
     // The title block names the part by itself. A drawing made before it did has the name written in it.
     const old = await sourceName(d()!.source);
     void changeDrawing((x) => {
+      // What's numbered is the old one's parts.
+      if (x.source.tab !== tab) { delete x.drawing.balloons; delete x.drawing.parts_list; }
       x.source = { tab, body };
       x.drawing.views = x.drawing.views.map((v) => withoutHidden(v, x.source));
       if (x.drawing.title.part === old) delete x.drawing.title.part;
@@ -103,8 +115,8 @@ export function DrawingPanels() {
   };
   const rowMenu = (e: MouseEvent, id: number) => {
     e.preventDefault();
-    const placed = d()?.drawing.views.find((v) => v.id === id)?.at;
-    setMenu({ x: e.clientX, y: e.clientY, items: [...(placed ? [{ label: 'Put back in the layout', command: 'drawing.view.unplace', run: () => placeView(id, null) }] : []), { label: 'Delete', danger: true, run: () => removeItem(id) }] });
+    const placed = d()?.drawing.views.find((v) => v.id === id)?.at, free = d()?.drawing.balloons?.find((b) => b.id === id)?.at;
+    setMenu({ x: e.clientX, y: e.clientY, items: [...(placed ? [{ label: 'Put back in the layout', command: 'drawing.view.unplace', run: () => placeView(id, null) }] : []), ...(free ? [{ label: 'Find it a place', command: 'drawing.balloon.unplace', run: () => void placeBalloon(id, null) }] : []), { label: 'Delete', danger: true, run: () => removeItem(id) }] });
   };
   return (
     <Show when={d()}>
@@ -214,6 +226,32 @@ export function DrawingPanels() {
               </For>
             </div>
           </section>
+          <Show when={ofAssembly()}>
+            <section class="panel" aria-label="Parts list and balloons">
+              <h2>Balloons ({data().drawing.balloons?.length ?? 0})</h2>
+              <div class="drawing-fields">
+                <label class="check">
+                  <input type="checkbox" data-testid="drawing-parts-list" checked={!!data().drawing.parts_list} onChange={(e) => void showPartsList(e.currentTarget.checked)} />
+                  Parts list on the sheet
+                </label>
+              </div>
+              <div class="parts-list" data-testid="drawing-balloons">
+                <Show when={!data().drawing.balloons?.length}><p class="panel-empty">Number the parts with Balloons below the sheet.</p></Show>
+                <For each={data().drawing.balloons ?? []}>
+                  {(b) => {
+                    const why = () => rendered()?.extras.balloons.get(b.id)?.why;
+                    return (
+                      <div class="feature-row drawing-row" classList={{ loose: !!why() }} data-balloon={b.id} onContextMenu={(e) => rowMenu(e, b.id)}>
+                        <Icon name={why() ? 'warn' : 'balloon'} />
+                        <span class="feature-name" data-tip={why() ? `${balloonLabel(b)}: ${why()}` : balloonLabel(b)}>{balloonLabel(b)}</span>
+                        <button class="row-more" aria-label="Delete balloon" data-tip="Delete" onClick={() => removeItem(b.id)}><Icon name="minus" size={13} /></button>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </section>
+          </Show>
           <section class="panel" aria-label="Title block">
             <h2>
               Title block
@@ -261,6 +299,10 @@ export function DrawingTools() {
         {form('auxiliary', 'Auxiliary view', 'auxiliary-view')}
         {form('break', 'Break view', 'break-view')}
         {form('dimension', 'Dimension', 'dimension')}
+        <Show when={ofAssembly()}>
+          {form('balloon', 'Balloons', 'balloon')}
+          <button class="tool" classList={{ on: !!drawingData()?.drawing.parts_list }} aria-label="Parts list" aria-pressed={!!drawingData()?.drawing.parts_list} data-tip="Parts list on the sheet" data-testid="drawing-list" onClick={() => void showPartsList(!drawingData()?.drawing.parts_list)}><Icon name="parts-list" /></button>
+        </Show>
       </div>
       <div class="tool-group">
         <button class="tool" aria-label="Export" aria-haspopup="menu" data-tip="Export" data-testid="drawing-export" onClick={exports}><Icon name="download" /></button>
@@ -277,7 +319,7 @@ let fitSheet = () => {};
 /** A place picked on the sheet: the view it's in, the model point there, and that point by name if it has one. */
 interface Picked { view: PlacedView; at: V3; spot: Spot; line?: [V3, V3] }
 /** What the next click on the sheet is for: the form's field that waits for it, and whether that takes an edge. */
-interface Picking { field: string; edge?: boolean; take: (p: Picked) => void }
+interface Picking { field: string; edge?: boolean; take: (p: Picked) => void; /** For a part, only the view and where in it. */ part?: (v: PlacedView, at: V2) => void }
 const [picking, setPicking] = createSignal<Picking | null>(null);
 /** Where the views are, or none while the engine doesn't say. */
 const placed = () => rendered()?.views ?? [];
@@ -372,20 +414,23 @@ export function DrawingSheet() {
   }));
   /** What wasn't drawn, and what's drawn and doubtful. */
   const said = () => [...(rendered()?.notes ?? []), ...(rendered()?.doubts ?? [])];
-  const [hover, setHover] = createSignal<{ view: PlacedView; mark?: V2; line?: [V2, V2] } | null>(null);
+  const [hover, setHover] = createSignal<{ view: Pick<PlacedView, 'box'>; mark?: V2; line?: [V2, V2] } | null>(null);
   const [moving, setMoving] = createSignal<{ view: PlacedView; at: V2; lined: [boolean, boolean] } | null>(null);
   createEffect(() => { rendered(); picking(); setHover(null); });
   const point = (e: PointerEvent) => {
     if (e.buttons || drawingBusy()) return;
     const at = sheetAt(e), v = viewAt(placed(), at, isPicking() ? reach() : 3), l = lines();
+    if (!isPicking()) { const t = thingAt(at); if (t) return setHover({ view: t }); }
     if (!v) return setHover(null);
     if (!l) return setHover({ view: v });
+    if (picking()!.part) return setHover({ view: v });
     if (picking()!.edge) return setHover({ view: v, line: segmentAt(l, v, at, reach())?.line });
     setHover({ view: v, mark: snapTo(l, v, at, reach())?.at });
   };
   const pick = async (at: V2) => {
     const p = picking(), l = lines(), v = viewAt(placed(), at, reach());
     if (!p || !l || !v || drawingBusy()) return;
+    if (p.part) return p.part(v, at);
     const model = async (q: V2) => (await known(v, q)) ?? (() => { const m = toModel(v, q)?.map((x) => Number(neat(x))) as V3 | undefined; return m && { at: m, spot: m as Spot }; })();
     let got: Picked | undefined;
     if (p.edge) {
@@ -422,11 +467,36 @@ export function DrawingSheet() {
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
   };
+  /** The parts list or a balloon at a place, with its box and what puts it elsewhere. */
+  const thingAt = (at: V2) => {
+    const x = rendered()?.extras;
+    if (!x) return null;
+    for (const [id, b] of x.balloons) {
+      const v = b.at && placed().find((y) => y.id === drawingData()?.drawing.balloons?.find((z) => z.id === id)?.view);
+      if (b.at && v && Math.hypot(b.at[0] - at[0], b.at[1] - at[1]) < b.radius + 1) {
+        const [cx, cy] = b.at, r = b.radius;
+        return { box: [[cx - r, cy - r], [cx + r, cy + r]] as [V2, V2], put: (d: V2) => placeBalloon(id, [cx + d[0] - v.at[0], cy + d[1] - v.at[1]]) };
+      }
+    }
+    if (!x.list.some((b) => at[0] > b[0][0] && at[0] < b[2][0] && at[1] > b[0][1] && at[1] < b[2][1])) return null;
+    const all = x.list.flat(), [xs, ys] = [0, 1].map((k) => all.map((p) => p[k])), left = Math.min(...xs), top = Math.max(...ys);
+    return { box: [[left, Math.min(...ys)], [Math.max(...xs), top]] as [V2, V2], put: (d: V2) => placePartsList([left + d[0], top + d[1]]) };
+  };
+  const [carried, setCarried] = createSignal<{ box: [V2, V2]; by: V2 } | null>(null);
   const down = (e: PointerEvent) => {
     // The problem and the notes over the sheet aren't part of it.
     if ((e.target as HTMLElement).closest('.drawing-problem, .drawing-notes')) return;
     e.preventDefault();
-    const at = sheetAt(e), view = e.button === 0 && !isPicking() && !drawingBusy() ? viewAt(placed(), at) : null;
+    const at = sheetAt(e), free = e.button === 0 && !isPicking() && !drawingBusy(), thing = free ? thingAt(at) : null, view = free ? viewAt(placed(), at) : null;
+    if (thing) {
+      const sheet = rendered()!, by = (dx: number, dy: number): V2 => [dx / zoom(), -dy / zoom()];
+      track(e, (dx, dy) => setCarried({ box: thing.box, by: by(dx, dy) }), (moved) => {
+        const c = carried();
+        setCarried(null);
+        if (moved && c && rendered() === sheet) void thing.put(c.by);
+      });
+      return;
+    }
     if (view) {
       const sheet = rendered()!;
       const others = placed().filter((v) => v.id !== view.id);
@@ -449,7 +519,7 @@ export function DrawingSheet() {
       if (!moved && e.button === 0 && isPicking()) void pick(at);
     });
   };
-  const outline = (v: PlacedView, [dx, dy]: V2 = [0, 0]) => {
+  const outline = (v: Pick<PlacedView, 'box'>, [dx, dy]: V2 = [0, 0]) => {
     const [lo, hi] = v.box, h = rendered()!.height;
     return { x: lo[0] - 2 + dx, y: h - hi[1] - 2 - dy, width: hi[0] - lo[0] + 4, height: hi[1] - lo[1] + 4 };
   };
@@ -480,6 +550,7 @@ export function DrawingSheet() {
                   </>
                 )}
               </Show>
+              <Show when={carried()}>{(c) => <rect class="moving" data-testid="drawing-carried" {...outline(c(), c().by)} />}</Show>
               <Show when={moving()}>
                 {(m) => (
                   <>
@@ -518,6 +589,7 @@ export function DrawingForms() {
       <Show when={drawingForm() === 'auxiliary'}><AuxiliaryForm /></Show>
       <Show when={drawingForm() === 'break'}><BreakForm /></Show>
       <Show when={drawingForm() === 'dimension'}><DimensionForm /></Show>
+      <Show when={drawingForm() === 'balloon' && ofAssembly()}><BalloonForm /></Show>
     </>
   );
 }
@@ -932,6 +1004,37 @@ function DimensionForm() {
       <TextField label="Offset" value={offset()} set={setOffset} testid="dimension-offset" enter={() => void add()} unit="mm" />
       <TextField label="Text" value={label()} set={setLabel} testid="dimension-text" enter={() => void add()} placeholder="The value" />
       <p class="field-hint">{DIMENSION_HINTS[type()]} In the text, &lt;&gt; stands for the value. Without one, a tapped hole says its thread, as 4× M5.</p>
+    </ToolForm>
+  );
+}
+
+/** Balloons: a click on a part gives it one, and the check mark gives one to every part that has none. */
+function BalloonForm() {
+  const views = () => drawingData()?.drawing.views ?? [];
+  const [view, setView] = createSignal(0);
+  const add = async () => {
+    const unseen = await numberParts(view() ? [view()] : views().map((v) => v.id));
+    if (!unseen) return;
+    if (unseen.length) toast(`${view() ? 'That view doesn\'t show' : 'No view shows'} ${unseen.length > 3 ? `${unseen.slice(0, 3).join(', ')} and ${unseen.length - 3} more` : unseen.join(', ')}, so there's no balloon for ${unseen.length > 1 ? 'them' : 'it'}. A section shows what's inside.`, 'info');
+    setDrawingForm(null);
+  };
+  const part = async (v: PlacedView, at: V2) => {
+    const d = drawingData()!, id = await instanceAt(d, placed(), v, at);
+    if (!id) return void toast('Click a part in a view.');
+    if (d.drawing.balloons?.some((b) => b.view === v.id && b.instance === id)) return void toast('That part has a balloon in this view.');
+    if (drawingData() === d) await addBalloon(v.id, id);
+  };
+  onMount(() => queueMicrotask(() => setPicking({ field: 'balloon', take: () => {}, part: (v, at) => void part(v, at) })));
+  return (
+    <ToolForm label="Balloons" testid="balloon" icon="balloon" ready add={() => void add()}>
+      <label class="field">
+        <span class="field-label">In</span>
+        <select class="select" data-testid="balloon-view" onChange={(e) => setView(Number(e.currentTarget.value))}>
+          <option value="0" selected={!view()}>Any view</option>
+          <For each={views()}>{(v) => <option value={v.id} selected={v.id === view()}>{viewLabel(v)}</option>}</For>
+        </select>
+      </label>
+      <p class="field-hint">The check mark numbers every part that has no balloon yet. Click a part on the sheet to number only that one. The numbers are those of the parts list, and a balloon can be dragged.</p>
     </ToolForm>
   );
 }

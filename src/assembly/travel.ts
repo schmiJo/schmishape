@@ -97,7 +97,7 @@ export async function checkTravel(way: Way, most = Infinity): Promise<string | n
   setTravelling(0);
   const tab = activeTabId(), of = madeOf(), ends = performance.now() + most;
   try {
-    const result = await sweep(way, () => stopping || activeTabId() !== tab || performance.now() > ends);
+    const result = await sweep(way, () => stopping || activeTabId() !== tab || performance.now() > ends, setTravelling);
     setFound({ way, tab, of, ...result });
     return null;
   } catch (e) {
@@ -107,7 +107,8 @@ export async function checkTravel(way: Way, most = Infinity): Promise<string | n
   }
 }
 
-async function sweep(way: Way, over: () => boolean): Promise<Pick<Travel, 'checked' | 'clashes' | 'unsure' | 'closest' | 'threaded'>> {
+/** The check itself, which shows nothing and keeps nothing: also for what runs beside the person's own. */
+export async function sweep(way: Way, over: () => boolean, told: (share: number) => void = () => {}): Promise<Pick<Travel, 'checked' | 'clashes' | 'unsure' | 'closest' | 'threaded'>> {
   const data = asm(), placed = await placedParts(data);
   // A surface has no inside, so nothing can be in the same place as one.
   const uses = placed.uses.map((u) => ({ ...u, mesh: placed.parts[u.part].mesh })).filter((u) => !u.mesh.sheet);
@@ -225,7 +226,7 @@ async function sweep(way: Way, over: () => boolean): Promise<Pick<Travel, 'check
       break;
     }
     checked = place + 1;
-    setTravelling(checked / at.length);
+    told(checked / at.length);
   }
   return {
     checked,

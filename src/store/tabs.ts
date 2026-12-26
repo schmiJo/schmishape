@@ -215,6 +215,10 @@ function inTurn<T>(fn: () => Promise<T>): Promise<T> {
   queue = run.catch(() => {});
   return run;
 }
+/** Waits until no change of tabs is under way, the first one as the app starts among them. */
+export async function tabsSettled() {
+  for (let was; was !== queue;) { was = queue; await was; }
+}
 
 export function activateTab(id: string): Promise<boolean> {
   if (asked?.id === id) return asked.done;
@@ -428,7 +432,8 @@ function restoreTabs() {
   save();
 }
 
-export async function bootTabs() {
+/** It takes its turn like any change of tabs: leaving an assembly that's still being read would keep it as empty. */
+export const bootTabs = () => inTurn(async () => {
   restoreTabs();
   // Each Part Studio agrees with the shared variables already, unless the page went away in the middle of a change.
   for (const s of tabs().filter((x) => x.kind === 'part-studio')) {
@@ -445,6 +450,5 @@ export async function bootTabs() {
   setAutosaveKey(t.kind === 'part-studio' ? docKey(t.id) : null);
   setPlacesScope(t.id);
   await boot();
-  // In turn with the tabs that are clicked meanwhile.
-  await inTurn(async () => { if (activeTabId() === t.id) await enterTab(t); });
-}
+  await enterTab(t);
+});

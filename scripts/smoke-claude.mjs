@@ -44,6 +44,8 @@ const { tools } = (await a.rpc('tools/list')).result;
 const names = tools.map((x) => x.name);
 check('it lists the app\'s tools and the kernel\'s, before the app is there', names.includes('mate_set') && names.includes('feature_add') && new Set(names).size === names.length, `${names.length} tools`);
 check('without the kernel\'s own tabs and assemblies, which the app doesn\'t use', !names.some((n) => ['tab_select', 'document_open', 'mate_add', 'instance_fix'].includes(n)) && !tools.find((x) => x.name === 'render').inputSchema.properties.path);
+const flatTool = tools.find((x) => x.name === 'flat_pattern');
+check('flat_pattern promises no path it doesn\'t take, and says how to save one', !flatTool.inputSchema.properties.path && !/With path/.test(flatTool.description) && /export_file/.test(flatTool.description), flatTool.description);
 
 // Off until it's turned on, and then it connects by itself.
 const closed = await a.call('tabs_list');
@@ -243,6 +245,22 @@ check('a change that can\'t be drawn is taken back, with the reason', !bad.ok &&
 check('it can see the drawing', (await a.call('look')).content[0]?.type === 'image');
 const pdf = await a.call('export_file', { path: 'plate.pdf' });
 check('and save it as a PDF', pdf.ok && readFileSync(join(folder, 'plate.pdf')).subarray(0, 4).toString() === '%PDF', pdf.text);
+
+// A flat pattern
+await a.call('tab_open', { tab: tabs.json.tabs[0].id });
+const noSheet = await a.call('export_file', { path: 'flat.dxf' });
+check('a DXF without sheet metal is refused', !noSheet.ok && /sheet metal/i.test(noSheet.text), noSheet.text);
+await a.call('tab_new', { kind: 'part-studio', name: 'Bracket' });
+const bendLine = (id, a, b) => ({ id, type: 'line', start: a, end: b });
+await a.call('feature_add', { feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities: [bendLine(1, [0, 0], [40, 0]), bendLine(2, [40, 0], [40, 30])], constraints: [] } } });
+const folded = await a.call('feature_add', { feature: { type: 'sheet_metal', sketch: 1, thickness: 2, bend_radius: 2, k_factor: 0.4, depth: 25 } });
+const flatFile = await a.call('export_file', { path: 'flat.dxf' }), flatText = existsSync(join(folder, 'flat.dxf')) ? readFileSync(join(folder, 'flat.dxf'), 'utf8') : '';
+check('export_file saves the flat pattern as a DXF', folded.ok && flatFile.ok && /SECTION/.test(flatText) && flatText.trimEnd().endsWith('EOF') && /BEND/i.test(flatText), `${folded.text.slice(0, 200)} ${flatFile.text}`);
+const noBody = await a.call('export_file', { path: 'flat.dxf', body: 'f99' });
+check('and an unknown part is refused', !noBody.ok && /f99/.test(noBody.text), noBody.text);
+check('body is only for that', !(await a.call('export_file', { path: 'x.step', body: 'f2' })).ok);
+await a.call('tab_open', { tab: 'Plate drawing' });
+await a.call('tab_delete', { tab: 'Bracket' });
 
 // Fields no tool takes are refused, not left out
 const wrongTop = await a.call('render', { veiw: 'top' });

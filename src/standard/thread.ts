@@ -28,7 +28,7 @@ export interface InThread { from: V3; along: V3; length: number; outer: number; 
  */
 export function inThread(placed: Pick<Placed, 'parts'>, screw: number, other: number, from: Pose): InThread[] {
   const a = placed.parts[screw], b = placed.parts[other];
-  return threadsOf(b.mesh, knownStudio(b.tab)?.holes, standardOf(b.tab)).flatMap((t) => {
+  return threadsOf(b.mesh, b.holes ?? knownStudio(b.tab)?.holes, standardOf(b.tab)).flatMap((t) => {
     const { d, pitch } = THREADS[t.size], p = quatRotate(from.q, t.from), o = add(p, from.p), z = quatRotate(from.q, t.along), end = add(o, scale(z, t.length));
     return chainsOf(a.mesh).flatMap((c) => {
       if (c.hollow) return [];
