@@ -648,7 +648,7 @@ export function Viewport() {
       const edges = new Map<number, number>();
       // A feature selected in the list lights what it made, as in Onshape.
       if (!activeDef()) for (const i of featureFaces()) faces.set(i, 1);
-      if (inAssembly() && lit()) for (const i of facesOf(lit()!.instances)) faces.set(i, 1);
+      if (inAssembly() && lit()) for (const i of [...facesOf(lit()!.instances), ...(lit()!.faces ?? [])]) faces.set(i, 1);
       if (base && pickKind() === 'regions') {
         const refs = new Set<string>(values.faces ?? []);
         base.faces.forEach((f, i) => {

@@ -34,7 +34,7 @@ export const [selectedFeature, setSelectedFeature] = createSignal<number | null>
 /** The feature under the pointer in the list, whose faces light up in the view. */
 export const [hoveredFeature, setHoveredFeature] = createSignal<number | null>(null);
 /** What uses a variable, lit while that's being looked at: features and sketches, a sketch's dimensions, and an assembly's instances. */
-export interface Lit { features: number[]; dims: { feature: number; id: number }[]; instances: string[]; /** Rows of the panels, by what they're marked with. */ rows: string[] }
+export interface Lit { features: number[]; dims: { feature: number; id: number }[]; instances: string[]; /** Faces of an assembly's parts, by the mesh's numbers. */ faces?: number[]; /** Rows of the panels, by what they're marked with. */ rows: string[] }
 export const [lit, setLit] = createSignal<Lit | null>(null);
 /** Regions picked in the view. An extrude takes them from one sketch, so a selection stays within one too. */
 export const [selectedRegions, setSelectedRegions] = createSignal<{ sketch: number; ids: string[] } | null>(null);

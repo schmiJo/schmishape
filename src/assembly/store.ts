@@ -591,6 +591,11 @@ export function ownerOfHit(hit: { kind: string; id: number } | null) {
 
 /** The faces of these instances, by the mesh's numbers. */
 export const facesOf = (ids: string[]): number[] => (baked ? ids.flatMap((id) => { const at = bakedIds.indexOf(id); return at >= 0 ? [...baked!.mesh.parts[at].faces] : []; }) : []);
+/** The faces on show of a Part Studio's parts whose names are asked for, by the mesh's numbers: on every instance and every copy. */
+export function facesMadeIn(tab: string, wanted: (name: string) => boolean): number[] {
+  const parts = new Set(knownStudio(tab)?.parts);
+  return baked ? bakedItems.flatMap((x, i) => (parts.has(x.part) ? x.part.faces.flatMap((f, k) => (wanted(f.name) ? [baked!.faceBase[i] + k] : [])) : [])) : [];
+}
 function lightSelection() {
   // A group selected in the list lights its parts.
   const ids = selectedInstances().length ? selectedInstances() : Object.keys(asm().groups?.find((g) => g.id === selectedMate())?.poses ?? {});

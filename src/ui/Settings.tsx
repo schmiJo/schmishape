@@ -5,6 +5,7 @@ import { CORES, cores, setCores } from '../engine/cores';
 import { mayBeNative, notNative } from '../engine/place';
 import { displayMode, geometryHidden, setDefaultPlanesHidden, setDisplayMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, settingsOpen, snapsOn, toggleGeometry, toggleSnaps, type DisplayMode } from '../store/ui';
 import { Icon } from './icons';
+import { goesToUses, setGoesToUses } from './showuse';
 import { setTheme, theme, type Theme } from './theme';
 
 const THEMES: [Theme, string][] = [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']];
@@ -85,6 +86,9 @@ function Sheet() {
           </Line>
           <Line label="Sketching">
             <label class="check"><input type="checkbox" data-testid="setting-snaps" checked={snapsOn()} onChange={() => toggleSnaps()} />Snap to points, angles and alignments</label>
+          </Line>
+          <Line label="Variables">
+            <label class="check"><input type="checkbox" data-testid="setting-uses" checked={goesToUses()} onChange={(e) => setGoesToUses(e.currentTarget.checked)} />Move the view to where a variable is used</label>
           </Line>
           <Line label="Processor">
             <select class="select" aria-label="Cores used at once" data-testid="setting-cores" data-tip={mayBeNative && notNative() === null ? 'For the kernel, all windows together, and for how many variants are built at once' : 'For work that can be shared out, such as the variant search'} onChange={(e) => setCores(Number(e.currentTarget.value) || null)}>

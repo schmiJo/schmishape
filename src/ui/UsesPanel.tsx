@@ -6,13 +6,14 @@ import { activeDef, editFeature } from '../features/dialog';
 import { openPreview, previewOpen } from '../preview/store';
 import { editSketch, session } from '../sketch/controller';
 import { fmt } from '../sketch/dimension';
-import { doc, isSketchFeature, namedValues, ownParameters } from '../store/doc';
-import { activateTab, activeTabId, inDrawing, tabById } from '../store/tabs';
+import { doc, isSketchFeature, mesh, namedValues, ownParameters } from '../store/doc';
+import { activateTab, activeTabId, inAssembly, inDrawing, tabById } from '../store/tabs';
 import { clearSelection, mode, setLit, setSelectedFeature, toast, type Lit } from '../store/ui';
 import { setUsesShown, usesOf, usesShown, worth, type Shown, type Use, type UseKind } from '../store/uses';
 import { sharedByName } from '../store/variables';
 import { unfoldTo } from '../store/varfolders';
 import { Icon, iconForFeature } from './icons';
+import { backFromUses, facesInAssembly, goesToUses, goToUses } from './showuse';
 import { setSharedOpen } from './Sidebar';
 import './variables.css';
 
@@ -126,7 +127,19 @@ function Panel(props: { shown: Shown }) {
     const h = hovered(), all = found().uses;
     // In a preview the view shows other shapes than these.
     const uses = previewOpen() ? [] : h ? all.filter((u) => u.key === h.key) : everything() ? all : [];
-    setLit(uses.length ? litBy(uses) : null);
+    // In an assembly, what's made in its Part Studios is lit on their parts, wherever those have got to.
+    if (inAssembly()) mesh();
+    setLit(uses.length ? { ...litBy(uses), ...(inAssembly() ? { faces: facesInAssembly(uses) } : {}) } : null);
+  });
+  // The view goes there too: at once when the panel opens, and to a single use when the pointer stays on it.
+  let gone = '';
+  createEffect(() => {
+    const h = hovered(), uses = previewOpen() || !goesToUses() ? [] : h ? [h] : everything() ? found().uses : [];
+    const what = `${activeTabId()} ${s().scope} ${s().name} ${h?.key ?? ''}`;
+    // Again only for something else, not whenever a value changes, but once there's a model to look at.
+    if (!mesh() || !uses.length || what === gone || (!h && gone.startsWith(what))) return;
+    const later = window.setTimeout(() => void goToUses(uses).then((went) => { if (went) gone = what; }), h ? 250 : 60);
+    onCleanup(() => clearTimeout(later));
   });
   // The rows, by a sheet of its own, so that none of the lists has to know of it.
   const sheet = new CSSStyleSheet();
@@ -136,6 +149,7 @@ function Panel(props: { shown: Shown }) {
     sheet.replaceSync(rows.length ? `:is(${rows.join(',')}){box-shadow:inset 2px 0 0 var(--marker)}` : '');
   });
   onCleanup(() => {
+    backFromUses();
     setLit(null);
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== sheet);
   });
