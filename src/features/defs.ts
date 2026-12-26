@@ -1733,7 +1733,7 @@ export const DEFS: FeatureDef[] = ([
     },
     make(v) {
       if (this.missing!(v)) return null;
-      const out: any = { type: 'loft', sections: (v.sections as Section[]).map((s, i) => sectionJson(s, !v.align || v.guides?.length ? undefined : i < LOFT_STARTS ? v[loftStarts[i]] : s.start)), mode: modeOf(v), ...thinJson(v) };
+      const out: any = { type: 'loft', sections: (v.sections as Section[]).map((s, i) => sectionJson(s, !v.align || v.guides?.length ? null : i < LOFT_STARTS ? v[loftStarts[i]] : s.start)), mode: modeOf(v), ...thinJson(v) };
       if (v.guides?.length) out.guides = v.guides;
       if (v.closed) return { ...out, closed: true };
       if (v.startPoint) out.from = v.from;
