@@ -5,9 +5,8 @@ import { typedDoubt } from '../drawing/callout';
 import { layOut, modelOfParts, movedCircles } from '../drawing/follow';
 import { readSheet } from '../drawing/sheet';
 import { parseDrawing, type DrawingData } from '../drawing/store';
-import { wholeText } from '../engine/blobs';
 import { Engine, EngineCrash, heavyText } from '../engine/client';
-import { storage, tidyError } from '../store/doc';
+import { storage, tidyError, tidyNote } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { findOut, NotNow, type World } from '../checks/kinds';
 import { checks, world } from '../checks/store';
@@ -18,7 +17,7 @@ import { applied, assemblies as usingAssemblies, copiesIn, evaluate, limitNames,
  * engine of their own, and assemblies and drawings are worked out from those. Nothing in the document is touched.
  */
 
-const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
+export const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
 const assemblyOf = (t: Tab) => parseAssembly(storage.get(`schmishape.assembly.${t.id}`));
 const drawingOf = (t: Tab) => parseDrawing(storage.get(`schmishape.drawing.${t.id}`));
@@ -31,7 +30,7 @@ export function madeFrom(studios: Set<string>, also = new Set<string>()): Tab[] 
   return [...assemblies, ...ofKind('drawing').filter((t) => sources.has(drawingOf(t)?.source.tab ?? ''))];
 }
 
-interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts }
+export interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts }
 async function build(e: Engine, text: string): Promise<Built> {
   const opened = await e.call('document_open', { text });
   if (!opened.ok) throw new Error(tidyError(opened.text));
@@ -47,12 +46,12 @@ async function build(e: Engine, text: string): Promise<Built> {
   };
 }
 
-function compareStudio(t: Tab, was: Built, now: Built) {
+export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
   const label = (b: Built, body: string) => b.studio.parts.find((p) => p.kernel === body)?.label ?? body;
   const breaks = [...now.failed].filter(([id]) => !was.failed.has(id)).map(([id, f]) => ({ feature: `f${id} ${f.name}`, why: f.why }));
   const mended = [...was.failed].filter(([id]) => !now.failed.has(id) && !now.blocked).map(([id, f]) => `f${id} ${f.name}`);
   const still = [...now.failed].filter(([id]) => was.failed.has(id)).map(([id, f]) => `f${id} ${f.name}`);
-  const notes = now.notes.filter((n) => !was.notes.includes(n));
+  const notes = now.notes.filter((n) => !was.notes.includes(n)).map(tidyNote);
   const changes: object[] = [], unchanged: string[] = [];
   // A failure leaves the parts as they were before it, which says nothing about how they'd be.
   const whole = !now.failed.size && !was.failed.size;
@@ -130,10 +129,12 @@ function drawingStays(t: Tab, d: DrawingData, stays: string[]) {
   for (const v of d.drawing.views) if (v.type === 'section' && Array.isArray(v.point) && v.point.every((x) => typeof x === 'number')) stays.push(`${t.name}, section ${v.letter ?? v.id}: cuts at ${JSON.stringify(v.point.map(r3))}`);
   for (const x of d.drawing.dimensions) if (typeof x.text === 'string' && !x.text.includes('<>')) stays.push(`${t.name}, dimension ${x.id}: its text “${x.text}”`);
 }
-async function drawn(e: Engine, d: DrawingData, text: string, parts: StudioParts) {
+export type Drawn = Awaited<ReturnType<typeof drawn>>;
+/** How a drawing of the Part Studio an engine has open and built comes out. */
+async function drawn(e: Engine, d: DrawingData, parts: StudioParts) {
   const model = modelOfParts(parts, d.source.body ?? null);
   const laid = layOut(d.drawing, model, {}, { moved: new Map(), scales: new Map(), offsets: new Map() }, true);
-  const r = await e.drawing({ drawing: laid.drawing, doc: await wholeText(text), ...(d.source.body ? { body: d.source.body } : {}), format: 'svg' });
+  const r = await e.drawing({ drawing: laid.drawing, ...(d.source.body ? { body: d.source.body } : {}), format: 'svg' });
   if (!r.ok) return { error: tidyError(r.error), notes: [] as string[], values: new Map<number, unknown>(), views: laid.views };
   readSheet(r.data, laid, [], r.values);
   const notes = [...laid.notes, ...r.notes.map((n) => n.replaceAll('invalid input: ', '')).filter((n) => !laid.own.has(Number(/^dimension (\d+): /.exec(n)?.[1])))];
@@ -145,8 +146,7 @@ async function drawn(e: Engine, d: DrawingData, text: string, parts: StudioParts
   }
   return { notes, values: new Map([...laid.states].map(([id, s]) => [id, s.value])), views: laid.views };
 }
-async function compareDrawing(e: Engine, t: Tab, d: DrawingData, [was, now]: [string, string], [before, after]: [StudioParts, StudioParts]) {
-  const a = await drawn(e, d, was, before), b = await drawn(e, d, now, after);
+export function compareDrawing(t: Pick<Tab, 'name'>, d: DrawingData, a: Drawn, b: Drawn) {
   const breaks = b.error && !a.error ? [b.error] : b.notes.filter((n) => !a.notes.includes(n));
   const dimensions = [...b.values].filter(([id, v]) => v !== undefined && a.values.get(id) !== undefined && JSON.stringify(v) !== JSON.stringify(a.values.get(id))).map(([id, v]) => ({ id, value: [a.values.get(id), v] }));
   const kept = [...b.values].filter(([id, v]) => v !== undefined && JSON.stringify(v) === JSON.stringify(a.values.get(id))).map(([id]) => id);
@@ -156,6 +156,65 @@ async function compareDrawing(e: Engine, t: Tab, d: DrawingData, [was, now]: [st
     return p && q && JSON.stringify(p) !== JSON.stringify(q) ? [{ id: v.id, [v.type === 'section' ? 'cuts_at' : 'center']: [p, q] }] : [];
   });
   return { tab: t.name, ...(breaks.length ? { breaks } : {}), ...(a.error ? { failing_already: a.error } : {}), dimensions, ...(kept.length ? { dimensions_unchanged: kept } : {}), ...(views.length ? { views_moved: views } : {}) };
+}
+
+/** A Part Studio built, and its drawings by what they say, or why one couldn't be drawn. */
+export interface Seen { text: string; built: Built; drawn: Map<string, Drawn | string> }
+/** How each Part Studio is now, which stays the same from one question to the next until it's changed. */
+const asItIs = new Map<string, Seen>();
+
+const WORKERS = 3;
+/** Large imports take a lot of memory in each engine, so they're built one after the other. */
+const LARGE = 1e6;
+const importBytes = (text: string) => [...text.matchAll(/"bytes"\s*:\s*(\d+)/g)].reduce((n, m) => n + Number(m[1]), 0);
+
+/** Builds texts in a few engines of their own at once, the longest first, and draws the drawings of each while it's open there. */
+async function buildAll(jobs: { text: string; drawings: DrawingData[]; done: (r: Seen | Error) => void }[]) {
+  const left = [...jobs].sort((a, b) => b.text.length - a.text.length);
+  const engines = left.some((j) => importBytes(j.text) > LARGE) ? 1 : Math.min(WORKERS, left.length, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+  await Promise.all(Array.from({ length: engines }, async () => {
+    let e = new Engine();
+    try {
+      for (let j = left.shift(); j; j = left.shift()) {
+        const { text, drawings, done } = j;
+        const again = () => { e.dispose(); e = new Engine(); };
+        try {
+          const seen: Seen = { text, built: await build(e, text), drawn: new Map() };
+          for (const d of drawings) {
+            const key = JSON.stringify(d);
+            try {
+              seen.drawn.set(key, await drawn(e, d, seen.built.studio));
+            } catch (x) {
+              seen.drawn.set(key, (x as Error).message);
+              if (x instanceof EngineCrash) { again(); await e.call('document_open', { text }); }
+            }
+          }
+          done(seen);
+        } catch (x) {
+          if (x instanceof EngineCrash) again();
+          done(x as Error);
+        }
+      }
+    } finally {
+      e.dispose();
+    }
+  }));
+}
+
+/** Builds each Part Studio as it is on two sides, but for what's known already. */
+export async function seeBoth(list: { id: string; sides: { text: string; drawings: DrawingData[] }[] }[]) {
+  const jobs: Parameters<typeof buildAll>[0] = [], results = new Map<string, (Seen | Error)[]>();
+  for (const id of asItIs.keys()) if (!tabById(id)) asItIs.delete(id);
+  for (const { id, sides } of list) {
+    const got: (Seen | Error)[] = [], known = asItIs.get(id), here = tabById(id) && tabDocumentText(id);
+    results.set(id, got);
+    for (const [n, { text, drawings }] of sides.entries()) {
+      if (known?.text === text && drawings.every((d) => known.drawn.has(JSON.stringify(d)))) got[n] = known;
+      else jobs.push({ text, drawings, done: (r) => { got[n] = r; if (text === here && !(r instanceof Error)) asItIs.set(id, r); } });
+    }
+  }
+  await buildAll(jobs);
+  return results;
 }
 
 /** `of` is the Part Studio whose own variables may be meant, if there is one. An error is something wrong with what was asked. */
@@ -179,75 +238,71 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
 
   const not: string[] = [], stays: string[] = [];
   const studios: object[] = [], assemblies: object[] = [], drawings: object[] = [];
-  const was: Parts = new Map(), now: Parts = new Map(), texts = new Map<string, [string, string]>(), unknown = new Set<string>();
-  let e: Engine | null = null;
-  try {
-    for (const t of ofKind('part-studio')) {
-      const before = tabDocumentText(t.id);
-      if (!before) continue;
-      const changed = JSON.parse(before);
-      if (t === studio) for (const p of changed.parameters ?? []) if (Object.hasOwn(own, p.name)) p.value = own[p.name];
-      const after = upToDate(JSON.stringify(changed), next);
-      const goal = JSON.parse(after);
-      if (JSON.stringify(goal) === JSON.stringify(JSON.parse(before))) continue;
-      if (heavyText(before)) {
-        not.push(`${t.name}, as its large import takes minutes to build`);
-        unknown.add(t.id);
-        continue;
-      }
-      try {
-        await evaluate(goal.parameters ?? []);
-      } catch (x) {
-        studios.push({ tab: t.name, breaks: [{ variables: `They can’t be worked out: ${(x as Error).message}` }] });
-        unknown.add(t.id);
-        continue;
-      }
-      for (const f of goal.features ?? []) if (f.type === 'hole' && typeof f.size === 'string' && !f.suppressed) stays.push(`${t.name}, f${f.id} ${f.name}: size ${f.size}`);
-      try {
-        e ??= new Engine();
-        const a = await build(e, before), b = await build(e, after);
-        studios.push(compareStudio(t, a, b));
-        was.set(t.id, a.studio);
-        now.set(t.id, b.studio);
-        texts.set(t.id, [before, after]);
-      } catch (x) {
-        unknown.add(t.id);
-        if (!(x instanceof EngineCrash)) studios.push({ tab: t.name, breaks: [{ why: (x as Error).message }] });
-        else {
-          studios.push({ tab: t.name, breaks: [{ why: 'The kernel crashed on it.' }] });
-          e?.dispose();
-          e = null;
-        }
-      }
+  const was: Parts = new Map(), now: Parts = new Map(), unknown = new Set<string>();
+  const texts = new Map<string, [string, string]>(), seen = new Map<string, [Seen, Seen]>(), found: { t: Tab; before: string; after: string; wrong?: object }[] = [];
+  for (const t of ofKind('part-studio')) {
+    const before = tabDocumentText(t.id);
+    if (!before) continue;
+    const changed = JSON.parse(before);
+    if (t === studio) for (const p of changed.parameters ?? []) if (Object.hasOwn(own, p.name)) p.value = own[p.name];
+    const after = upToDate(JSON.stringify(changed), next);
+    const goal = JSON.parse(after);
+    if (JSON.stringify(goal) === JSON.stringify(JSON.parse(before))) continue;
+    if (heavyText(before)) {
+      not.push(`${t.name}, as its large import takes minutes to build`);
+      unknown.add(t.id);
+      continue;
     }
-    // An assembly may only use one in its mates.
-    const mated = next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).flatMap((v) => usingAssemblies.using(v.name)).map((x) => x.id);
-    const reached = madeFrom(new Set([...texts.keys(), ...unknown]), new Set(mated));
-    for (const t of reached.filter((x) => x.kind === 'assembly')) {
-      const uses = new Set(assemblyOf(t).instances.map((i) => i.tab));
-      if ([...uses].some((id) => unknown.has(id))) {
-        not.push(`${t.name}, as not all its parts could be built`);
-        continue;
-      }
-      for (const id of uses) if (!was.has(id) && tabById(id)) { const s = await loadStudio(id, tabDocumentText(id)); was.set(id, s); now.set(id, s); }
-      assemblies.push(await compareAssembly(t, was, now, next, stays));
-      not.push(`whether parts of ${t.name} would be in the same place, ${assemblyOf(t).positions?.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`);
+    try {
+      await evaluate(goal.parameters ?? []);
+    } catch (x) {
+      found.push({ t, before, after, wrong: { variables: `They can’t be worked out: ${(x as Error).message}` } });
+      continue;
     }
-    for (const t of reached.filter((x) => x.kind === 'drawing')) {
-      const d = drawingOf(t)!, both = texts.get(d.source.tab);
-      drawingStays(t, d, stays);
-      if (!both) not.push(`${t.name}, ${unknown.has(d.source.tab) ? 'as its parts couldn’t be built' : 'as it’s of an assembly'}`);
-      else {
-        try {
-          drawings.push(await compareDrawing((e ??= new Engine()), t, d, both, [was.get(d.source.tab)!, now.get(d.source.tab)!]));
-        } catch (x) {
-          not.push(`${t.name}, as it couldn’t be drawn: ${(x as Error).message}`);
-          if (x instanceof EngineCrash) { e?.dispose(); e = null; }
-        }
-      }
+    for (const f of goal.features ?? []) if (f.type === 'hole' && typeof f.size === 'string' && !f.suppressed) stays.push(`${t.name}, f${f.id} ${f.name}: size ${f.size}`);
+    found.push({ t, before, after });
+  }
+  const results = await seeBoth(found.filter((x) => !x.wrong).map(({ t, before, after }) => {
+    const drawings = ofKind('drawing').flatMap((x) => { const d = drawingOf(x); return d?.source.tab === t.id ? [d] : []; });
+    return { id: t.id, sides: [{ text: before, drawings }, { text: after, drawings }] };
+  }));
+  for (const { t, before, after, wrong } of found) {
+    const [a, b] = results.get(t.id) ?? [], failed = [a, b].find((x) => x instanceof Error) as Error | undefined;
+    if (wrong || failed) {
+      unknown.add(t.id);
+      studios.push({ tab: t.name, breaks: [wrong ?? { why: failed instanceof EngineCrash ? 'The kernel crashed on it.' : failed!.message }] });
+      continue;
     }
-  } finally {
-    (e as Engine | null)?.dispose();
+    const both = [a, b] as [Seen, Seen];
+    studios.push(compareStudio(t, both[0].built, both[1].built));
+    was.set(t.id, both[0].built.studio);
+    now.set(t.id, both[1].built.studio);
+    seen.set(t.id, both);
+    texts.set(t.id, [before, after]);
+  }
+  // An assembly may only use one in its mates.
+  const mated = next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).flatMap((v) => usingAssemblies.using(v.name)).map((x) => x.id);
+  const reached = madeFrom(new Set([...seen.keys(), ...unknown]), new Set(mated));
+  for (const t of reached.filter((x) => x.kind === 'assembly')) {
+    const uses = new Set(assemblyOf(t).instances.map((i) => i.tab));
+    if ([...uses].some((id) => unknown.has(id))) {
+      not.push(`${t.name}, as not all its parts could be built`);
+      continue;
+    }
+    for (const id of uses) if (!was.has(id) && tabById(id)) { const s = await loadStudio(id, tabDocumentText(id)); was.set(id, s); now.set(id, s); }
+    assemblies.push(await compareAssembly(t, was, now, next, stays));
+    not.push(`whether parts of ${t.name} would be in the same place, ${assemblyOf(t).positions?.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`);
+  }
+  for (const t of reached.filter((x) => x.kind === 'drawing')) {
+    const d = drawingOf(t)!, both = seen.get(d.source.tab);
+    drawingStays(t, d, stays);
+    if (!both) {
+      not.push(`${t.name}, ${unknown.has(d.source.tab) ? 'as its parts couldn’t be built' : 'as it’s of an assembly'}`);
+      continue;
+    }
+    const [a, b] = both.map((s) => s.drawn.get(JSON.stringify(d))!), why = [a, b].find((x) => typeof x === 'string');
+    if (why !== undefined) not.push(`${t.name}, as it couldn’t be drawn: ${why}`);
+    else drawings.push(compareDrawing(t, d, a as Drawn, b as Drawn));
   }
   // What has to hold, in the document as it would be. Its kernel is a new one, as nothing else is asked of this one.
   let promises: { would_break?: object[]; would_not_be_known?: object[]; would_hold_again?: string[] } | null = null;

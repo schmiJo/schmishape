@@ -137,6 +137,14 @@ export async function restoreVersion(id: string) {
   await replaceWith(v.entries, v.auto ? 'Before going back' : `Before restoring ${v.name}`);
 }
 
+/** What a version holds, or the document as it is now. */
+export async function versionEntries(id?: string): Promise<Record<string, string>> {
+  if (id === undefined) return snapshot();
+  const v = await request<Version | undefined>('readonly', (s) => s.get(id));
+  if (!v) throw new Error('That version is gone.');
+  return v.entries;
+}
+
 /** The document, or a version of it, as one file: every tab, with the imports' texts in. */
 export async function documentFile(id?: string): Promise<string> {
   const entries = id ? (await request<Version | undefined>('readonly', (s) => s.get(id)))?.entries : snapshot();

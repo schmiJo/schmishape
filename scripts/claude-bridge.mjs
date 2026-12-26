@@ -33,12 +33,12 @@ async function kernelTools() {
   const at = x.sx_tools() >>> 0;
   const all = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, x.sx_out_len() >>> 0))).result.tools;
   return [...defs.kernel.read, ...defs.kernel.change].map((name) => all.find((t) => t.name === name)).filter(Boolean).map((t) => {
-    const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)));
+    const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)).map(([k, v]) => [k, defs.kernel.fields[t.name]?.[k] ? { ...v, description: defs.kernel.fields[t.name][k] } : v]));
     return { ...t, description: [said(t.description), defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };
   });
 }
 let listed = null;
-const tools = () => (listed ??= kernelTools().then((k) => [...defs.app, ...k].map((t) => ({ ...t, annotations: { readOnlyHint: defs.kernel.read.includes(t.name) || /_list$|_show$|_guide$|^selection$|^look$|_check$|^what_if$/.test(t.name) } }))));
+const tools = () => (listed ??= kernelTools().then((k) => [...defs.app, ...k].map((t) => ({ ...t, annotations: { readOnlyHint: defs.kernel.read.includes(t.name) || /_list$|_show$|_guide$|^selection$|^look$|_check$|^what_if$|^diff$/.test(t.name) } }))));
 
 // The app's end
 

@@ -3,6 +3,12 @@
     "read": ["document_show", "features_list", "bodies_list", "faces_list", "edges_list", "vertices_list", "planes_list", "holes_list", "sketch_solve", "sketch_regions", "sketch_arrangement", "flat_pattern", "bends_list", "render"],
     "change": ["parameter_set", "parameter_remove", "feature_add", "feature_edit", "feature_rename", "feature_suppress", "feature_delete", "feature_move", "bend_edit"],
     "without": ["path", "explode", "omit_texts_over"],
+    "fields": {
+      "render": {
+        "part_colors": "A color for each part named, {\"f20\": \"#c04020\"}, by its body's name. The others keep their tints. Not together with colors."
+      }
+    },
+    "curves": "## Curves by a formula\n\nA `constrained_sketch` can hold a curve by a formula, such as an involute, and follow variables: as a spline whose four control points have dimensions, which take expressions. The plain `sketch` type takes expressions as coordinates, but the person can't open one.\n\nFor P(t) from t0 to t1, with h = (t1 - t0) / 3, the control points are P(t0), P(t0) + h P'(t0), P(t1) - h P'(t1) and P(t1). Over 45 degrees of a turn it's off by about a thousandth of the radius, and over half that by 16 times less, so join several, with coincident ends, for more.\n\n- The spline's `points` are numbers near there: `{\"id\": 1, \"type\": \"spline\", \"points\": [[10.4, 0.1], [11, 0.4], [12, 1.5], [13.8, 3]]}`.\n- Each has two dimensions: `{\"id\": 1, \"type\": \"horizontal_distance\", \"a\": \"origin\", \"b\": \"1.p0\", \"value\": \"r * cos(20)\"}` and a `vertical_distance`, on to `1.p3`.\n- sin and cos take degrees, but P' is by t in radians: for an angle u in radians, write `cos(u * 180 / pi)`.\n- Other entities join its ends by `coincident`, with `1.start` and `1.end`.",
     "unsaid": ["With path, "],
     "guide": "## In this app\n\n- **A sketch on a part's face:** `\"plane\": {\"on_plane\": \"f4:start\"}` takes the face's own outward normal, origin and x: an extrude grows out of the part, or into it with `\"opposite\": true`. `{\"on_face\": \"f4:start\"}` lies there too, but its normal is on the side its own `\"z\"` points to: up by default, so into the part on an underside. Give an upright face its `\"z\"`. planes_list has each sketch's `normal`, `x` and `y`.\n- **A hole's `size`** that follows a variable is `{\"metric\": \"screw_d\"}`; `\"M{d}\"` is refused. A tapped hole needs a size, not only a `diameter`.\n- **A feature that can't be built** is still added, marked failed with the reason, and those after it aren't built. Mend it with feature_edit, or undo.",
     "notes": {
@@ -11,7 +17,7 @@
       "parameter_set": "However many it sets, it's one step to undo.",
       "document_show": "It's the open Part Studio only: tabs_list gives the other tabs, and document_save saves them all.",
       "sketch_solve": "The open Part Studio's variables are known by themselves. parameters adds to them, and wins where both have one, but others worked out from it keep their values.",
-      "render": "Parts have the colors part_look gave them, unless colors or part_colors says otherwise."
+      "render": "It draws the open Part Studio: for an assembly, or a section, use look. Parts have the colors part_look gave them, unless colors or part_colors says otherwise."
     }
   },
   "app": [
@@ -22,7 +28,7 @@
     },
     {
       "name": "format_guide",
-      "description": "How features, sketches and edge selections are written. Read it once, without a section, before adding features: that's what most parts need. It ends with the other sections there are, such as Holes, Planes and Sheet metal.",
+      "description": "How features, sketches and edge selections are written. Read it once, without a section, before adding features: that's what most parts need. It ends with the other sections there are, such as Holes, Planes and Sheet metal. The section Curves by a formula is about involutes, cams and the like.",
       "inputSchema": { "type": "object", "properties": { "section": { "type": "string", "description": "One section, by its name." } } }
     },
     {
@@ -71,8 +77,30 @@
     },
     {
       "name": "look",
-      "description": "A picture of the open tab as the app shows it, with part colors. For a Part Studio, render can also label faces and pick things out.",
-      "inputSchema": { "type": "object", "properties": { "view": { "type": "string", "enum": ["as-is", "iso", "front", "back", "left", "right", "top", "bottom"], "description": "as-is is what the person sees. The rest fit the model in, and leave the person's view alone." } } }
+      "description": "A picture of the open Part Studio, assembly or drawing as the app shows it, with part colors. It can cut the model open with a section, fit in only some of the parts, and draw in more detail with a size. What's selected is marked amber, as they see it. The person's own view, section and selection stay as they are. For a Part Studio, render can also label faces and pick things out.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": { "type": "string", "enum": ["as-is", "iso", "front", "back", "left", "right", "top", "bottom"], "description": "as-is is what the person sees. The rest fit the model in. iso, if left out, or square onto the cut with a section." },
+          "azimuth": { "type": "number", "description": "In place of view: degrees round Z from the front, as in render. 90 is from the right." },
+          "elevation": { "type": "number", "description": "With azimuth: degrees up from the XY plane." },
+          "size": { "type": "array", "items": { "type": "integer" }, "description": "[width, height] in pixels, up to [1600, 1200]. [1000, 750] if left out." },
+          "focus": { "type": "array", "items": { "type": "string" }, "description": "Fits these in instead of the whole model: parts such as f2, or in an assembly instances such as i4, by id or name. The others still show, and can be in front of them, so cut them away with a section." },
+          "section": {
+            "type": "object",
+            "properties": {
+              "plane": { "type": "string", "enum": ["top", "front", "right"], "description": "Cuts parallel to this plane, through the origin, and takes away what's above it, in front of it or right of it." },
+              "face": { "type": "string", "description": "In place of plane: cuts along this flat face, by its key, and takes away what's on its outer side. An offset below zero goes into the part." },
+              "instance": { "type": "string", "description": "In an assembly: the instance the face is on." },
+              "normal": { "type": "array", "items": { "type": "number" }, "description": "In place of plane: the side that's taken away, as [x, y, z]." },
+              "point": { "type": "array", "items": { "type": "number" }, "description": "A place the cut goes through, such as a hole's middle, as [x, y, z]." },
+              "offset": { "type": "number", "description": "Moves the cut this far toward the side that's taken away, in mm: up for top, toward -Y for front, toward +X for right." },
+              "flip": { "type": "boolean", "description": "Takes away the other side instead." }
+            },
+            "description": "Cuts the model open, as the app's section view does, like {\"plane\": \"front\"}. The cut is filled in with each part's color and outlined."
+          }
+        }
+      }
     },
     {
       "name": "shared_variables",
@@ -97,6 +125,16 @@
         },
         "required": ["values"]
       }
+    },
+    {
+      "name": "version_save",
+      "description": "Keeps the whole document as it is now as a version, by name, as Create version in the app's Versions panel does. The person can go back to it there. Good before a change that reaches far, and diff then says what the change did.",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "V1, V2 and so on, if left out." }, "description": { "type": "string" } } }
+    },
+    {
+      "name": "diff",
+      "description": "What's different between a version and now, or between two versions, as a list. Without from, it lists the versions there are. Each change is [then, now], with null for what isn't there. It has the tabs, the shared variables, and by tab: a Part Studio's variables, features, checks, part looks, and its parts' volumes and sizes; an assembly's instances, where they are, mates, relations, patterns, named positions, exploded views and checks; and what was edited in a drawing and what its dimensions measure. breaks is what can't be built or can't hold now and could before. Nothing changes.",
+      "inputSchema": { "type": "object", "properties": { "from": { "type": "string", "description": "The earlier version's name." }, "to": { "type": "string", "description": "The later version's name. The document as it is now, if left out." } } }
     },
     {
       "name": "batch",
