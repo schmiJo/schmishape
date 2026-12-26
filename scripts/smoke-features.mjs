@@ -1424,7 +1424,7 @@ console.log('Hole, rib, split, thin walls, scale and stretch');
     await page.mouse.move(5, 5);
     await wait(100);
     await page.hover(`[data-feature="${id}"] .feature-name`);
-    await wait(450);
+    await page.waitForSelector('.tooltip', { timeout: 5000 }).catch(() => {});
     return page.$eval('.tooltip', (e) => e.textContent).catch(() => '');
   };
   const holeTip = await rowTip(last(s).id);
