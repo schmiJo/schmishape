@@ -54,6 +54,8 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['H', 'Horizontal'],
       ['I', 'Vertical'],
       ['Delete', 'Delete the selection'],
+      ['0 to 9, Tab', 'Size what was just drawn, then its next size'],
+      ['Ctrl A', 'Select everything drawn'],
       ['Ctrl C, Ctrl V', 'Copy the selection, and paste it at the pointer, in this sketch or another'],
       ['Esc', 'Stop the tool, clear the selection, then leave the sketch'],
       ['Ctrl Enter', 'Finish the sketch'],
