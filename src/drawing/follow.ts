@@ -6,7 +6,7 @@ import { tabById, tabDocumentText } from '../store/tabs';
 import { add, cross, dot, length, normalize, scale, sub, type V3 } from '../viewport/math';
 import { calloutOf, holeCallouts } from './callout';
 import { wrongDimension, wrongView } from './form';
-import { viewFrame, type Frame } from './place';
+import { isFlat, viewFrame, type Frame } from './place';
 import { CHECK, TAG } from './sheet';
 import { instanceOf, middle, placeView, type ViewState } from './views';
 import type { DrawingDim, DrawingSource, DrawingView, KernelDrawing, Spot } from './store';
@@ -232,7 +232,7 @@ function whatsAt(model: Model, p: V3): { on: string[]; gap: number } {
 /** How a view looks: which way, and whether it's cut. */
 export interface Sight { frame: Frame; cut: boolean }
 export function sightOf(v: DrawingView | undefined, views: DrawingView[], deep = 0): Sight | null {
-  if (!v || deep > views.length) return null;
+  if (!v || deep > views.length || isFlat(v, views)) return null;
   const of = v.type === 'detail' ? sightOf(views.find((x) => x.id === v.of), views, deep + 1) : null;
   return of ?? { frame: viewFrame(v, views), cut: v.type === 'section' };
 }
@@ -379,7 +379,9 @@ const withSpots = (d: DrawingDim, f: (key: string, s: Spot) => Spot): DrawingDim
 
 /** A new dimension, tied to the model. Throws, starting with the field, if a point is nowhere near it. */
 export function tieDimension(d: DrawingDim, views: DrawingView[], m: Model | null, faces: boolean): DrawingDim {
-  const s = sightOf(views.find((v) => v.id === d.view), views), { made: _, ...given } = d;
+  const on = views.find((v) => v.id === d.view), s = sightOf(on, views), { made: _, ...given } = d;
+  // Nothing of the model is where it is on the flat part. A circle is still known by its number.
+  if (isFlat(on, views)) return given.near !== undefined ? { ...given, made: {} } : given;
   if (!m || !s) return given;
   const at = <T>(key: string, f: () => T): T => { try { return f(); } catch (e) { throw new Error(`.${key}: ${(e as Error).message}`); } };
   if (given.near !== undefined && !Array.isArray(given.near) && ('face' in given.near || 'edge' in given.near)) return given;
@@ -453,7 +455,8 @@ export function layOut(d: KernelDrawing, m: Model | null, fill: KernelDrawing['t
       const other = moved.get(given.id);
       if (other || Array.isArray(given.near)) state = { why: other ?? 'it takes whichever circle is nearest its point, so it doesn\'t follow the model', wrong: !!other, at: Array.isArray(given.near) ? [given.near] : [] };
     } else {
-      state = standing(given, m);
+      const flat = isFlat(d.views.find((v) => v.id === given.view), d.views);
+      state = flat ? { why: 'its points are fixed places on the flat pattern, so it doesn\'t follow the model', at: spotsOf(given).flatMap(([, p]) => (Array.isArray(p) ? [p] : [])) } : standing(given, m);
       // A corner that's one of several is told apart by its place among them, as the nearest may be another by now.
       to = withSpots(given, (key, spot) => {
         const was = /^(\d+)\/(\d+)$/.exec(given.made?.was?.[key] ?? '');

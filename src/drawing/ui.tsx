@@ -8,7 +8,7 @@ import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
 import { covered } from '../ui/layout';
 import { dot, scale, sub, type V3 } from '../viewport/math';
-import { across, breakAxis, segmentAt, sheetLines, snapTo, toModel, toSheet, viewAt, viewFrame, type PlacedView, type V2 } from './place';
+import { across, breakAxis, isFlat, segmentAt, sheetLines, snapTo, toModel, toSheet, viewAt, viewFrame, type PlacedView, type V2 } from './place';
 import { instanceAt } from './extras';
 import { wrongDimension, wrongView } from './form';
 import {
@@ -25,6 +25,9 @@ type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 const keep = (e: KeyboardEvent) => e.stopPropagation();
 const TITLE_LABELS: Record<TitleField, string> = { title: 'Title', number: 'Drawing number', part: 'Part', material: 'Material', author: 'Drawn by', date: 'Date', company: 'Company', revision: 'Revision' };
 const PLAIN_VIEWS: PlainView[] = ['front', 'top', 'right', 'back', 'bottom', 'left', 'iso'];
+
+/** Whether the drawing is of a Part Studio with sheet metal in it, which can be drawn laid flat. */
+const hasSheetMetal = () => { const t = tabById(drawingData()?.source.tab ?? null); return t?.kind === 'part-studio' && /"type":\s*"(sheet_metal|convert)"/.test(tabDocumentText(t.id) ?? ''); };
 
 const VIEW_ICONS: Partial<Record<DrawingView['type'], string>> = { section: 'section-view', iso: 'iso', detail: 'detail-view', auxiliary: 'auxiliary-view' };
 const neat = (x: number) => String(Number(x.toFixed(4)));
@@ -47,7 +50,7 @@ const unread = (v: DrawingView) => !!wrongView(v, drawingData()?.drawing.views ?
 function breakLabel(v: DrawingView, i: number) {
   const b = rendered()?.stands.get(v.id)?.breaks?.[i] ?? v.breaks?.[i], along = v.breaks?.[i]?.along;
   if (!along || !Array.isArray(b?.from) || !Array.isArray(b?.to)) return 'Break';
-  const { dir, name } = breakAxis(viewFrame(v, drawingData()?.drawing.views ?? []), along);
+  const { dir, name } = breakAxis(placed().find((x) => x.id === v.id) ?? viewFrame(v, drawingData()?.drawing.views ?? []), along);
   const [from, to] = [dot(b.from, dir), dot(b.to, dir)].sort((x, y) => x - y);
   return `Break, ${name ? `${name} ` : ''}${neat(from)} to ${neat(to)}`;
 }
@@ -189,7 +192,7 @@ export function DrawingPanels() {
                       <div class="feature-row drawing-row" classList={{ loose: !!why() }} data-view={v.id} onContextMenu={(e) => rowMenu(e, v.id)}>
                         <Icon name={why() ? 'warn' : VIEW_ICONS[v.type] ?? 'drawing'} />
                         <span class="feature-name" data-tip={why() ? `${viewLabel(v)}: ${why()}` : follows(v)}>{viewLabel(v)}</span>
-                        <Show when={v.type !== 'iso' && v.type !== 'section'}>
+                        <Show when={v.type !== 'iso' && v.type !== 'section' && v.type !== 'flat'}>
                           <button class="row-more" classList={{ held: hidden() }} aria-label={`Hidden lines in ${viewLabel(v)}`} aria-pressed={hidden()} data-tip={hidden() ? 'Hide hidden lines' : 'Show hidden lines'} onClick={() => { const show = !hidden(); void changeDrawing((x) => { const w = x.drawing.views.find((y) => y.id === v.id); if (w) w.hidden = show; }); }}><Icon name={hidden() ? 'eye' : 'eye-off'} size={13} /></button>
                         </Show>
                         <button class="row-more" aria-label={`Delete ${viewLabel(v)}`} data-tip="Delete" onClick={() => removeItem(v.id)}><Icon name="minus" size={13} /></button>
@@ -288,7 +291,7 @@ export function DrawingTools() {
     // Upward, as the tools are at the bottom of the window.
     setMenu({ x: b.left, y: b.top - 16 - 24 * items.length, items });
   };
-  const views = (e: MouseEvent) => open(e, PLAIN_VIEWS.map((t) => ({ label: `${VIEW_NAMES[t]} view`, command: `drawing.view.${t}`, run: () => void addView(t) })));
+  const views = (e: MouseEvent) => open(e, [...PLAIN_VIEWS, ...(hasSheetMetal() ? ['flat' as const] : [])].map((t) => ({ label: t === 'flat' ? VIEW_NAMES.flat : `${VIEW_NAMES[t]} view`, command: `drawing.view.${t}`, run: () => void addView(t) })));
   const exports = (e: MouseEvent) => open(e, (['pdf', 'svg', 'dxf', 'png'] as DrawingFormat[]).map((f) => ({ label: `Export ${f.toUpperCase()}`, command: `drawing.export.${f}`, run: () => void exportDrawing(f) })));
   const form = (name: DrawingFormName, label: string, icon: string) => (
     <button class="tool" classList={{ on: drawingForm() === name }} aria-label={label} data-tip={label} data-testid={`drawing-${name}`} onClick={() => setDrawingForm(drawingForm() === name ? null : name)}><Icon name={icon} /></button>
@@ -326,6 +329,8 @@ interface Picking { field: string; edge?: boolean; take: (p: Picked) => void; /*
 const [picking, setPicking] = createSignal<Picking | null>(null);
 /** Where the views are, or none while the engine doesn't say. */
 const placed = () => rendered()?.views ?? [];
+/** The views that aren't of the flat pattern, whose places aren't the model's. */
+const bent = (views: DrawingView[]) => views.filter((v) => !isFlat(v, drawingData()?.drawing.views ?? []));
 const viewById = (id: number) => drawingData()?.drawing.views.find((v) => v.id === id);
 
 /** Gets a field its value from a click on the sheet. */
@@ -402,7 +407,9 @@ export function DrawingSheet() {
   /** The corner or center that shows at a place, the nearest to you, and of those one with a name. */
   const known = async (v: PlacedView, at: V2) => {
     let best: { at: V3; spot: Spot } | null = null, rank = -Infinity;
-    for (const p of await exactly()) {
+    // What's on the flat pattern is elsewhere on the model.
+    const flat = isFlat(viewById(v.id), drawingData()?.drawing.views ?? []);
+    for (const p of flat ? rendered()!.flat.map((q) => ({ at: q, spot: q as Spot })) : await exactly()) {
       const q = toSheet(v, p.at);
       if (Math.hypot(q[0] - at[0], q[1] - at[1]) > 5e-3) continue;
       const mine = dot(p.at, v.toward) + (Array.isArray(p.spot) ? -1e9 : 0);
@@ -766,7 +773,7 @@ function DetailForm() {
 
 /** An auxiliary view: the part seen from a direction across another view, given by its angle there. */
 function AuxiliaryForm() {
-  const views = () => drawingData()?.drawing.views ?? [];
+  const views = () => bent(drawingData()?.drawing.views ?? []);
   const [of, setOf] = createSignal((views().find((v) => v.type !== 'iso') ?? views()[0])?.id ?? 0);
   const [angle, setAngle] = createSignal('45');
   const [letter, setLetter] = createSignal(nextLetter(drawingData()));
@@ -798,7 +805,7 @@ function AuxiliaryForm() {
 
 /** A break: a stretch left out of a long part's view. */
 function BreakForm() {
-  const views = () => drawingData()?.drawing.views.filter((v) => v.type !== 'detail') ?? [];
+  const views = () => bent(drawingData()?.drawing.views.filter((v) => v.type !== 'detail') ?? []);
   const [view, setView] = createSignal(views()[0]?.id ?? 0);
   const [along, setAlong] = createSignal<ViewBreak['along']>('horizontal');
   const [from, setFrom] = createSignal('');

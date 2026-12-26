@@ -22,7 +22,7 @@ import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, storage, tidyNote, undo } from '../store/doc';
+import { besidesIdle, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, storage, tidyNote, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
@@ -201,8 +201,8 @@ function showAssembly() {
 const LISTS = ['instances', 'mates', 'groups', 'relations', 'patterns', 'positions', 'exploded_views'] as const;
 /** More of one list than this isn't told one by one. */
 const MANY = 40;
-/** What there is to say of the model besides failures. Of a feature that left no faces, whether it changed anything is what's said. */
-const notesOf = (list: string[]) => [...list.filter((n) => !/^f\d+ .*left no faces on the solid/.test(n)), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
+/** What there is to say of the model besides failures. Of a feature that changed nothing, its step says so. */
+const notesOf = (list: string[]) => [...besidesIdle(list), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
 
 /**
  * A change's answer: what was done, what's different for it, and what's wrong. assembly_show gives all there is, which is
@@ -587,7 +587,7 @@ const showDrawing = async () => {
   });
   const loose = [...(r?.dims ?? [])].filter(([, s]) => s.why && !s.wrong && !s.off).map(([id, s]) => `dimension ${id}: ${s.why}`);
   const e = r?.extras, balloons = d.drawing.balloons?.map((b) => { const x = e?.balloons.get(b.id); return { ...b, ...(x ? { item: x.item, part: x.name } : {}) }; });
-  return { of: d.source, ...d.drawing, views, dimensions, ...(balloons ? { balloons, not_numbered: await notNumbered(d) } : {}), ...(e?.rows.length ? { parts_list_says: e.rows.map((x, i) => ({ item: i + 1, count: x.count, name: x.name, material: x.material, grams_each: x.mass === null ? null : r3([x.mass])[0] })) } : {}), next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
+  return { of: d.source, ...d.drawing, views, dimensions, ...(balloons ? { balloons, not_numbered: await notNumbered(d) } : {}), ...(e?.rows.length ? { parts_list_says: e.rows.map((x, i) => ({ item: i + 1, count: x.count, name: x.name, material: x.material, grams_each: x.mass === null ? null : r3([x.mass])[0] })) } : {}), next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), ...(r?.flat.length ? { flat_corners: r.flat.slice(0, 60).map(r3) } : {}), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
 };
 
 /** Every instance and copy in an assembly, by its id. */
@@ -1198,8 +1198,8 @@ function deedOf(name: string, a: any): string {
   return '';
 }
 
-/** What there is to say of the model besides failures. Of a feature that left no faces, whether it changed anything is what's said. */
-const modelNotes = (list: string[]) => [...list.filter((n) => !/^f\d+ .*left no faces on the solid/.test(n)), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
+/** What there is to say of the model besides failures. Of a feature that changed nothing, its step says so. */
+const modelNotes = (list: string[]) => [...besidesIdle(list), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
 
 /**
  * A change's answer: what was done, what's wrong, and the parts it left. The kernel's own lists every step of the history

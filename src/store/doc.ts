@@ -253,31 +253,19 @@ function plainRegionErrors(features: any[], summary: any) {
   }
 }
 
-const known = new Map<number, { from: string; idle: boolean }>();
 const IDLE_WORDS: Record<string, string> = { remove: 'It cuts nothing', add: 'It adds nothing', intersect: 'It takes nothing away' };
-/**
- * Says on its step when a feature has changed nothing. The kernel notes which left no faces of their own, but such a one
- * may still have cut a boss off flush, and it doesn't look at copies. So for those the parts before and after are compared.
- */
-async function noteIdle(parsed: any, summary: any) {
-  const features: any[] = parsed.features ?? [], steps: any[] = summary?.features ?? [];
-  const noted = new Set((summary?.notes ?? []).map((n: string) => Number(/^f(\d+) .*left no faces/.exec(n)?.[1])));
-  let looked = false;
-  const parts = async (upto: number) => {
-    looked = true;
-    const r = readSummary((await engine.call('rebuild', { upto })).text);
-    return JSON.stringify([r?.solid, r?.bodies]);
-  };
-  for (const [i, f] of features.entries()) {
-    const step = steps.find((x) => x.id === f.id);
-    if (!i || !step || f.suppressed || !['rebuilt', 'reused'].includes(step.state) || !(noted.has(f.id) || copiesFeatures(f))) continue;
-    const from = JSON.stringify([parsed.parameters, features.slice(0, i + 1)]);
-    if (known.get(f.id)?.from !== from) known.set(f.id, { from, idle: (await parts(i - 1)) === (await parts(i)) });
-    if (known.get(f.id)!.idle) step.idle = `${IDLE_WORDS[f.mode] ?? 'It changes nothing'}: the parts are the same with and without it.`;
+const IDLE = /(?:^|: )it changed nothing: (.*)$/s;
+/** Says on its step when a feature has changed nothing, which the kernel notes on it and among the model's notes. */
+function noteIdle(features: any[], summary: any) {
+  for (const step of summary?.features ?? []) {
+    const why = step.notes?.map((n: string) => IDLE.exec(n)?.[1]).find(Boolean), f = features.find((x) => x.id === step.id);
+    if (!why) continue;
+    step.idle = `${IDLE_WORDS[f?.type === 'hole' ? 'remove' : f?.mode] ?? 'It changes nothing'}: ${why}.`;
+    step.notes = step.notes.filter((n: string) => !IDLE.test(n));
   }
-  // What's listed next follows the last rebuild.
-  if (looked) await engine.call('rebuild', rollbackArgs());
 }
+/** The model's notes but for those on features that changed nothing, which their steps say. */
+export const besidesIdle = (notes: string[]) => notes.filter((n) => !IDLE.test(n));
 
 /** Top, Front and Right, as the kernel places them. */
 let basePlanes: PlaneInfo[] | null = null;
@@ -295,7 +283,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   let summary = r && rollback === null ? readSummary(r.text) : null;
   if (!summary) summary = readSummary((await engine.call('rebuild', rollbackArgs())).text);
   plainRegionErrors(parsed.features ?? [], summary);
-  await noteIdle(parsed, summary);
+  noteIdle(parsed.features ?? [], summary);
   const env = await engine.env();
   const regions = await loadRegions(parsed.features ?? [], env);
   // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the

@@ -938,6 +938,66 @@ await add('balloon');
 await wait(200); await drawn();
 const numbered = (await now()).balloons ?? [];
 check('the check mark numbers the rest', numbered.map((b) => b.item).sort().join() === '1,2', JSON.stringify(numbered));
+
+console.log('views keep off the parts list');
+{
+  // The list is put where the views would be.
+  const over = (boxes, views) => views.some((v) => boxes.some((b) => v.box[0][0] < b[1][0] && v.box[1][0] > b[0][0] && v.box[0][1] < b[2][1] && v.box[1][1] > b[0][1]));
+  await tool('drawing_edit', { parts_list: false, balloons: [], sheet: 'A4', scale: null, views: [{ id: 1, type: 'top' }, { id: 2, type: 'front' }] });
+  const free = (await extras()).placed;
+  await tool('drawing_edit', { parts_list: { at: [100, 170] } });
+  const kept = await extras(), told = await now();
+  check('they would be under it without that', over(kept.list, free), JSON.stringify([kept.list, free.map((v) => v.box)]));
+  check('and are laid out clear of it', kept.list.length > 0 && !over(kept.list, kept.placed) && !told.notes.some((n) => /parts list|kept clear/.test(n)), told.notes.join(' | '));
+  await shot('d16-clear-of-list');
+}
+
+console.log('sheet metal laid flat on the sheet');
+{
+  await tool('tab_new', { kind: 'part-studio', name: 'Bracket' });
+  const line = (id, a, b) => ({ id, type: 'line', start: a, end: b });
+  await tool('feature_add', { feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities: [line(1, [0, 0], [40, 0]), line(2, [40, 0], [40, 30])], constraints: [] } } });
+  await tool('feature_add', { feature: { type: 'sheet_metal', sketch: 1, thickness: 2, bend_radius: 2, k_factor: 0.4, depth: 25 } });
+  await wait(300);
+  const size = await page.evaluate(() => [...window.schmishape.sheetParts()[0].flat.size].sort((a, b) => a - b));
+  await tool('tab_new', { kind: 'drawing', of: 'Bracket', name: 'Bracket drawing' });
+  await drawn();
+  await menuItem('drawing-insert-view', 'drawing.view.flat');
+  const flat = (await data()).drawing.views.find((v) => v.type === 'flat');
+  check('the flat pattern is in the menu of views', !!flat && texts(await svg()).includes('FLAT PATTERN'), texts(await svg()).join('|'));
+  check('its bend says which way, how far and how round', texts(await svg()).some((x) => /^(UP|DOWN) 90° R2$/.test(x)), texts(await svg()).join('|'));
+  await tool('drawing_edit', { views: [flat], language: 'de' });
+  check('in German too', texts(await svg()).includes('ABWICKLUNG') && texts(await svg()).some((x) => /^(HOCH|RUNTER) 90° R2$/.test(x)), texts(await svg()).join('|'));
+  const { flat_corners: corners } = await now(), far = (a, b) => Math.hypot(...a.map((x, k) => x - b[k]));
+  const [a, b] = corners.flatMap((p, i) => corners.slice(i + 1).map((q) => [p, q])).sort((x, y) => Math.abs(far(...x) - size[1]) - Math.abs(far(...y) - size[1]))[0];
+  const measured = await tool('drawing_edit', { auto_dimensions: false, dimensions: [{ view: flat.id, type: 'distance', a, b, along: 'aligned' }] });
+  check('a dimension on it measures the flat part', measured.ok && Math.abs(measured.json.dimensions[0].value - size[1]) < 0.002, `${size} ${measured.text.slice(0, 600)}`);
+  check('and is said not to follow the model', measured.json?.notes.some((n) => /fixed places on the flat pattern/.test(n)), measured.json?.notes.join(' | '));
+  const named = await tool('drawing_edit', { dimensions: [{ view: flat.id, type: 'distance', a: { face: 'f2:side.1' }, b, along: 'aligned' }] });
+  check('names are refused there', !named.ok && /flat/.test(named.text), named.text);
+  // Picked by hand, two corners are exactly where they are.
+  await tool('drawing_edit', { dimensions: [] });
+  const at = await page.evaluate((id, ps) => { const v = window.schmishape.drawing.rendered().views.find((x) => x.id === id), dot = (p, q) => p.reduce((n, x, k) => n + x * q[k], 0); return ps.map((p) => [v.at[0] + (dot(p, v.right) - dot(v.center, v.right)) * v.scale, v.at[1] + (dot(p, v.up) - dot(v.center, v.up)) * v.scale]); }, flat.id, [a, b]);
+  await press('[data-testid=drawing-dimension]');
+  await wait(200);
+  await clickSheet(...at[0]); await clickSheet(...at[1]);
+  await page.$eval('[data-along=aligned]', (e) => e.click());
+  await add('dimension');
+  await wait(200); await drawn();
+  const picked = (await now()).dimensions;
+  check('and so does one picked on the sheet', picked.length === 1 && Math.abs(picked[0].value - size[1]) < 1e-5, JSON.stringify(picked));
+  await shot('d17-flat');
+  const inDxf = await page.evaluate(() => window.schmishape.drawing.drawingFile('dxf'));
+  check('the DXF has it', /ABWICKLUNG/.test(inDxf));
+  await tool('tab_open', { tab: 'Pin drawing' });
+  await drawn();
+  await page.$eval('[data-testid=drawing-insert-view]', (e) => e.click());
+  await wait(100);
+  check('a part that isn\'t sheet metal isn\'t offered one', !(await page.$('.menu [data-command="drawing.view.flat"]')) && !!(await page.$('.menu [data-command="drawing.view.top"]')));
+  await page.keyboard.press('Escape');
+  const none = await tool('drawing_edit', { views: [{ type: 'flat' }] });
+  check('and it\'s refused with the reason', !none.ok && /sheet metal/.test(none.text), none.text);
+}
 bridge.stdin.end();
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

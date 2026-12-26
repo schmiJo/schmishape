@@ -41,6 +41,17 @@ const segmentsOf = (svg: string, height: number) => [...roundLines(svg).map(({ p
   return p.slice(1).map((q, i) => [p[i], q] as [V2, V2]);
 })];
 
+/** Where the parts list goes on a sheet of this size, for the kernel to keep the views off it. */
+export async function listBoxes(d: DrawingData, sheet: { width: number; height: number }): Promise<V2[][]> {
+  if (!isAssembly(d) || !d.drawing.parts_list) return [];
+  try {
+    return drawList(await rowsOf((await partsOf(d)).placed), sheet, d.drawing.parts_list.at, d.drawing.language === 'de').boxes;
+  } catch {
+    // The sheet says why when the list is drawn.
+    return [];
+  }
+}
+
 export async function extrasOf(d: DrawingData, sheet: Laying): Promise<Extras> {
   const out = noExtras(), { parts_list, views } = d.drawing, balloons = d.drawing.balloons ?? [];
   if (!isAssembly(d) || (!parts_list && !balloons.length)) return out;

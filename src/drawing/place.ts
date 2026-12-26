@@ -40,6 +40,12 @@ const FRAMES: Record<string, Frame> = {
   iso: looking([1, -1, 1], [0, 0, 1]),
 };
 
+/** Whether a view is of the sheet metal part laid flat, or a detail of such a view. Its places aren't the model's, but the flat part's. */
+export function isFlat(v: DrawingView | undefined, views: DrawingView[], deep = 0): boolean {
+  if (!v || deep > views.length) return false;
+  return v.type === 'flat' || (v.type === 'detail' && isFlat(views.find((x) => x.id === v.of), views, deep + 1));
+}
+
 /** Which way a view looks, as the kernel turns it: a detail as the view it's of, an auxiliary view folded off its own. */
 export function viewFrame(v: DrawingView | undefined, views: DrawingView[], deep = 0): Frame {
   if (!v || deep > views.length) return FRAMES.front;

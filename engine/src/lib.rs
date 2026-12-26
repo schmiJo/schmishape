@@ -9,7 +9,7 @@ use coreshape::{export, tessellate, v3, Aabb, Body, Frame, Mesh, TessParams, Vec
 use coreshape_document::json::{self, Value};
 use coreshape_document::Outcome;
 use coreshape::saved::{self, SavedError};
-use coreshape_document::FeatureId;
+use coreshape_document::{FeatureId, FlatEdge, FlatPattern};
 use coreshape_drawing::{find_on, Found, Thing};
 use coreshape_mcp::{ImportSource, Server, Session};
 use std::cell::RefCell;
@@ -920,10 +920,10 @@ impl Drawn {
 /// `instance` a name is on. A section's `whole` lists parts it doesn't cut, by their places in `parts`, from 1. Answers `{"ok": true, "data", "scale", "notes", "warnings", "width", "height", "views"}`, with a
 /// PDF's or PNG's bytes in base64, `warnings` as `[{"dimension", "text"}]` on what was drawn all the same,
 /// `values` as what each dimension measures, unrounded, and `views` saying
-/// where each view went on the sheet, or `{"ok": false, "error"}`.
+/// where each view went on the sheet, and `flat_places` where a flat view's corners and middles are, or `{"ok": false, "error"}`.
 fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
     use coreshape::Error::InvalidInput;
-    use coreshape_drawing::{out, page_of_parts, threads_of, Drawing, Names, PlacedPart, Shown};
+    use coreshape_drawing::{out, page_with, threads_of, Drawing, More, Names, PlacedPart, Shown};
     let spec = args.get("drawing").ok_or("\"drawing\" is needed")?;
     let d = Drawing::from_json(spec).map_err(|x| x.to_string())?;
     let format = args.get("format").and_then(Value::as_str).unwrap_or("svg");
@@ -1029,7 +1029,25 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         }
         Some(value)
     };
-    let made = page_of_parts(&d, &Shown { body: &body, find: &find, name: &name, threads: &threads }, &placed).map_err(|x| x.to_string())?;
+    // A Part Studio's sheet metal part laid flat, for flat views, and where the corners and middles of that are.
+    let flat_places: RefCell<Vec<Vec3>> = RefCell::new(Vec::new());
+    let lay_flat = || {
+        let flat = ask(&parts[0], &own, |doc| doc.flat_pattern(&parts[0].outcome, parts[0].part))?;
+        *flat_places.borrow_mut() = flat
+            .outline
+            .iter()
+            .flat_map(|e| match e {
+                FlatEdge::Line { a, b } => vec![*a, *b],
+                FlatEdge::Arc { center, a, b, .. } => vec![*center, *a, *b],
+                FlatEdge::Points(p) => p.first().into_iter().chain(p.last()).copied().collect(),
+            })
+            .map(|p| flat.frame.to_world(v3(p.x, p.y, 0.0)))
+            .collect();
+        Ok(flat)
+    };
+    let flat: Option<&dyn Fn() -> coreshape::Result<FlatPattern>> = if assembly.is_some() { None } else { Some(&lay_flat) };
+    let made = page_with(&d, &Shown { body: &body, find: &find, name: &name, threads: &threads }, &More { parts: &placed, flat }).map_err(|x| x.to_string())?;
+    let flat_places = flat_places.take();
     let data = match format {
         "svg" => Value::str(out::svg(&made)),
         "dxf" => Value::str(out::dxf(&made)),
@@ -1050,6 +1068,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         ("values", Value::Arr(made.values.iter().map(|v| Value::obj(vec![("dimension", Value::Num(v.dimension as f64)), ("values", Value::Arr(v.values.iter().map(|x| Value::Num(*x)).collect()))])).collect())),
         ("warnings", Value::Arr(made.warnings.iter().map(|w| Value::obj(vec![("dimension", Value::Num(w.dimension as f64)), ("text", Value::str(&w.text))])).collect())),
         ("views", made.views_json()),
+        ("flat_places", Value::Arr(flat_places.iter().map(|p| Value::Arr(vec![Value::Num(p.x), Value::Num(p.y), Value::Num(p.z)])).collect())),
     ]))
 }
 

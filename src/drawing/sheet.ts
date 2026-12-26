@@ -183,7 +183,7 @@ export function crowded(sheet: { width: number; height: number; views: PlacedVie
     if (!o) {
       all ??= points();
       const cut = dot(v.center, v.toward);
-      const seen = v.type === 'detail' ? [] : all.filter((p) => v.type !== 'section' || dot(p, v.toward) < cut + 1e-6);
+      const seen = v.type === 'detail' || v.type === 'flat' ? [] : all.filter((p) => v.type !== 'section' || dot(p, v.toward) < cut + 1e-6);
       o = v.type === 'detail' && v.circle ? Array.from({ length: 32 }, (_, k) => [v.at[0] + v.circle! * Math.cos((k * Math.PI) / 16), v.at[1] + v.circle! * Math.sin((k * Math.PI) / 16)] as V2) : hull(seen.map((p) => toSheet(v, p)));
       if (o.length < 3) o = box(v);
       outlines.set(v.id, o);

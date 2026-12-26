@@ -24,6 +24,9 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
   (f0d8ca9, 2026-12-26).
 - **Distances and speed:** the exact least distance between parts, shells of filleted lofts, and quicker fillets and
   patterns: in the app a gearbox's rib fillet 3.6 s to 2.2 s and 60 gaps 1.7 s to 0.6 s (4ea8990, 2026-12-26).
+- **Flat views, notes and room on a sheet:** sheet metal laid flat as a drawing's view, steps that say they changed
+  nothing and which copies of a cut met nothing, views kept off boxes such as the parts list, holes' numbers in the order
+  of their points, and very small gaps exactly (b6f9bc4, 2026-12-26).
 
 ## Large imports
 

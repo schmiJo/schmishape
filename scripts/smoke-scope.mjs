@@ -95,6 +95,8 @@ await add(sketch([circle(1, 20, 20, 3)], { origin: [0, 0, 10] }));
 await add({ type: 'extrude', sketch: 4, start: -5, length: 5, mode: 'remove' });
 await add({ type: 'pattern', of: [5], direction: [0, 0, 1], count: 2, spacing: 20 });
 check('copies of a cut that miss the part are nothing', !!(await page.$('[data-feature="6"] [data-testid=feature-idle]')));
+const some = await add({ type: 'pattern', of: [5], direction: [1, 0, 0], count: 4, spacing: 15 });
+check('where only some miss it, it says which', /cop(y|ies) [\d, ]+ of f5: there's nothing where (it removes|they remove)/.test(some) && !(await page.$('[data-feature="7"] [data-testid=feature-idle]')) && !!(await page.$('[data-feature="7"] [data-testid=feature-note]')), some);
 
 console.log('Two parts that become one');
 await t.fresh();

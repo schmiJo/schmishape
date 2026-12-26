@@ -13,7 +13,7 @@ import { add, scale, type V3 } from '../viewport/math';
 import { typedDoubt } from './callout';
 import { wrongBalloon, wrongList } from './form';
 import { layOut, measuresSame, modelOf, movedCircles, tieDimension, type Before, type DimState, type Laid, type Model } from './follow';
-import { extrasOf, noExtras, numberAll, type Extras } from './extras';
+import { extrasOf, listBoxes, noExtras, numberAll, type Extras } from './extras';
 import { anyInk, svgWith } from './ink';
 import { materialOn, partOn } from './partslist';
 import type { PlacedView, V2 } from './place';
@@ -26,7 +26,7 @@ import { breakSame, tieView, viewSame, type ViewState } from './views';
  * kernel lays out each time it's shown, so it follows the model. What's kept is the kernel's own drawing JSON (see
  * FILE_FORMAT.md, Drawings) and where it's from, by tab.
  */
-export type ViewType = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right' | 'iso' | 'section' | 'detail' | 'auxiliary';
+export type ViewType = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right' | 'iso' | 'section' | 'detail' | 'auxiliary' | 'flat';
 /** The views added by their name alone. */
 export type PlainView = Exclude<ViewType, 'section' | 'detail' | 'auxiliary'>;
 /** Which of an assembly's instances something named is on. */
@@ -118,7 +118,7 @@ export interface DrawingData { format: 'schmishape-drawing'; version: 1; source:
 export const SHEETS = ['A4', 'A3', 'A2', 'A1', 'A0', 'ANSI A', 'ANSI B', 'ANSI C', 'ANSI D', 'ANSI E'];
 /** Scales offered besides fitting, as drawings write them. */
 export const SCALES: [string, number][] = [['5:1', 5], ['2:1', 2], ['1:1', 1], ['1:2', 0.5], ['1:5', 0.2], ['1:10', 0.1], ['1:20', 0.05], ['1:50', 0.02]];
-export const VIEW_NAMES: Record<ViewType, string> = { front: 'Front', back: 'Back', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', iso: 'Isometric', section: 'Section', detail: 'Detail', auxiliary: 'Auxiliary' };
+export const VIEW_NAMES: Record<ViewType, string> = { front: 'Front', back: 'Back', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', iso: 'Isometric', section: 'Section', detail: 'Detail', auxiliary: 'Auxiliary', flat: 'Flat pattern' };
 
 const drawingKey = (tab: string) => `schmishape.drawing.${tab}`;
 
@@ -158,7 +158,7 @@ export function parseDrawing(text: string | null): DrawingData | null {
 }
 
 export const [drawingData, setDrawingData] = createSignal<DrawingData | null>(null);
-export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; /** What's drawn and yet doubtful. */ doubts: string[]; views: PlacedView[]; dims: Map<number, DimState>; stands: Map<number, ViewState>; texts: SheetText[]; filled: KernelDrawing['title']; extras: Extras }
+export interface Rendered { url: string; svg: string; scale: string; width: number; height: number; notes: string[]; /** What's drawn and yet doubtful. */ doubts: string[]; views: PlacedView[]; dims: Map<number, DimState>; stands: Map<number, ViewState>; texts: SheetText[]; flat: V3[]; filled: KernelDrawing['title']; extras: Extras }
 export const [rendered, setRendered] = createSignal<Rendered | null>(null);
 export const [drawingError, setDrawingError] = createSignal<string | null>(null);
 export const [drawingBusy, setDrawingBusy] = createSignal(false);
@@ -269,6 +269,14 @@ let faces: Promise<boolean> | null = null;
 /** Whether the engine takes a face or an edge as a dimension's point: its guide says so where it does, from 2026-12-25 on. */
 const namesFaces = () => (faces ??= engine.call('format_guide').then((r) => /"face":/.test(/^## Drawings$[^]*?(?=^## |$(?![^]))/m.exec(r.text)?.[0] ?? ''), () => { faces = null; return false; }));
 
+/** How large each size of sheet is, once one has been laid out. */
+const sheetSizes = new Map<string, { width: number; height: number }>();
+/** The drawing for the kernel to lay out, with its views kept off the parts list, if the sheet's size is known by now. */
+async function clearOf(d: DrawingData, drawing: object): Promise<object> {
+  const size = sheetSizes.get(d.drawing.sheet), boxes = size && d.drawing.parts_list ? await listBoxes(d, size) : [];
+  return boxes.length ? { ...drawing, keep_clear: boxes.map((b) => [...b[0], ...b[2]]) } : drawing;
+}
+
 let generation = 0;
 /** What the sheet on show was laid out by, for its files to say the same. */
 let lastBefore: Before = { moved: new Map(), scales: new Map(), offsets: new Map() };
@@ -288,7 +296,10 @@ export async function redraw() {
     const { scale } = d.drawing;
     let before: Before = { moved: new Map(), scales: new Map(scale ? d.drawing.views.map((v) => [v.id, scale * (v.scale ?? 1)]) : []), offsets: new Map() };
     const draw = async () => {
-      const at = performance.now(), laid = layOut(d.drawing, model, filled, before, true), r = await lay(d, laid.drawing, { format: 'svg' });
+      const at = performance.now(), laid = layOut(d.drawing, model, filled, before, true), sized = sheetSizes.has(d.drawing.sheet);
+      let r = await lay(d, await clearOf(d, laid.drawing), { format: 'svg' });
+      if (r.ok) sheetSizes.set(d.drawing.sheet, { width: r.width, height: r.height });
+      if (r.ok && !sized && d.drawing.parts_list && mine === generation) r = await lay(d, await clearOf(d, laid.drawing), { format: 'svg' });
       if (mine !== generation) return null;
       if (!r.ok) throw new Error(r.error);
       const doubted = d.drawing.views.filter((v) => laid.views.get(v.id)?.why).map((v) => v.letter ?? 'A');
@@ -341,7 +352,7 @@ export async function redraw() {
     doubts.push(...extras.doubts);
     const old = rendered(), full = svgWith(svg, r.height, extras.ink, WRITTEN);
     if (old) URL.revokeObjectURL(old.url);
-    setRendered({ url: URL.createObjectURL(new Blob([full], { type: 'image/svg+xml' })), svg: full, scale: r.scale, width: r.width, height: r.height, notes: [...laid.notes, ...extras.notes, ...r.notes.filter((n) => !own.has(Number(/^dimension (\d+): /.exec(n)?.[1]))).map((n) => n.replaceAll('invalid input: ', ''))], doubts, views: r.views ?? [], dims: laid.states, stands: laid.views, texts, filled, extras });
+    setRendered({ url: URL.createObjectURL(new Blob([full], { type: 'image/svg+xml' })), svg: full, scale: r.scale, width: r.width, height: r.height, notes: [...laid.notes, ...extras.notes, ...r.notes.filter((n) => !own.has(Number(/^dimension (\d+): /.exec(n)?.[1]))).map((n) => n.replaceAll('invalid input: ', ''))], doubts, views: r.views ?? [], dims: laid.states, stands: laid.views, texts, flat: r.flat_places ?? [], filled, extras });
     lastBefore = before;
     setDrawingError(null);
   } catch (e) {
@@ -567,7 +578,7 @@ export const placeView = (id: number, at: V2 | null) => changeDrawing((d) => {
 /** Whether a view has its hidden lines, which a detail takes from the view it's of. */
 export function showsHidden(v: DrawingView, views: DrawingView[], deep = 0): boolean {
   if (v.hidden !== undefined) return v.hidden;
-  if (v.type !== 'detail') return v.type !== 'iso' && v.type !== 'section' && v.type !== 'auxiliary';
+  if (v.type !== 'detail') return v.type !== 'iso' && v.type !== 'section' && v.type !== 'auxiliary' && v.type !== 'flat';
   const of = views.find((x) => x.id === v.of);
   return !of || deep > views.length || showsHidden(of, views, deep + 1);
 }
@@ -744,7 +755,7 @@ export async function drawingFile(format: DrawingFormat, dpi = 200): Promise<str
   // The kernel's own picture wouldn't have what's only on the sheet.
   if (format === 'png' && sheet && (says(texts) || anyInk(ink))) return pictureOf(sheet.svg, sheet.width, sheet.height, dpi);
   const laid = layOut(d.drawing, await modelFor(d), await titleFill(d), lastBefore, false);
-  const r = await lay(d, laid.drawing, { format, dpi });
+  const r = await lay(d, await clearOf(d, laid.drawing), { format, dpi });
   if (!r.ok) throw new Error(r.error);
   return format === 'png' ? r.data : fileAs(format, r.data, texts, ink, r.height);
 }

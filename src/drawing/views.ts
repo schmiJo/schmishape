@@ -1,5 +1,6 @@
 import { cross, dot, length, sub, type V3 } from '../viewport/math';
 import { knownPlace, level, parallel, SAME, sightOf, words, type Model, type Piece, type Round, type Sight } from './follow';
+import { isFlat } from './place';
 import type { DrawingView, OnInstance, Spot, ViewBreak } from './store';
 
 /**
@@ -81,6 +82,11 @@ const hadIn = (m: Model, s: Sight, center: V3, radius: number) => [...landmarks(
 /** A new view, its points tied to what they're on. Throws, starting with the field, if one names what isn't there. */
 export function tieView(v: DrawingView, views: DrawingView[], m: Model | null): DrawingView {
   const { made: _, ...out } = v;
+  if (isFlat(v, [...views.filter((x) => x.id !== v.id), v])) {
+    if (v.center && !Array.isArray(v.center)) throw new Error('.center: a place on the flat pattern is [x, y, z] on the flat part, as names are of the part as it\'s bent');
+    if (v.breaks?.some((b) => !Array.isArray(b.from) || !Array.isArray(b.to))) throw new Error('.breaks: a place on the flat pattern is [x, y, z] on the flat part, as names are of the part as it\'s bent');
+    return out;
+  }
   if (!m) return out;
   const at = (key: string, s: Spot): V3 => {
     const p = knownPlace(m, s);

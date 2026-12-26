@@ -49,7 +49,7 @@ const common = async (first, second) => {
   const a = await add(gear(first)), c = await add(gear({ ...second, mode: 'intersect' }));
   if (!a.ok) return a.text;
   // With nothing in common the kernel leaves the first as it was, and says so.
-  if (/takes nothing away: the parts are the same/.test(c.text)) return 0;
+  if (/It takes nothing away: /.test(c.text)) return 0;
   const why = (await state()).steps.at(-1).error ?? (c.ok ? '' : c.text);
   if (why) return why;
   return (await bodies()).reduce((n, x) => n + (x.volume ?? 0), 0);
