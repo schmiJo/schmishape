@@ -17,6 +17,7 @@ import { shortName } from '../standard/tables';
 import type { StandardItem } from '../standard/store';
 import { heavyText } from '../engine/client';
 import { sourceOf, tabName, wouldLoop } from './source';
+import type { Side } from './aftermath';
 import { anchors, bringUp, isInner, isUnder, partsUnder, topOf } from './sub';
 import { canRelate, coupledValues, RELATION_NAMES, relationNumbers, relationProblem, relationRatio, relationRests, toSolverRelation, type RelationType } from './relations';
 
@@ -736,6 +737,8 @@ async function enterAssembly(tab: string): Promise<boolean> {
       setAsmCanRedo(s.redo.length > 0);
       rebake();
       save();
+      const was = leftAs.get(tab);
+      if (was) changeHooks.followed(was, sideOf(data));
       return true;
     });
   } catch (e) {
@@ -752,6 +755,11 @@ function leaveAssembly() {
   if (extraDraft()) cancelExtra();
   setShownExplode(null);
   save();
+  if (here && asm().instances.length) {
+    leftAs.delete(here);
+    leftAs.set(here, sideOf(asm()));
+    if (leftAs.size > LEFT_KEPT) leftAs.delete([...leftAs.keys()][0]);
+  }
   setSelectedInstances([]);
   setSelectedMate(null);
   setInsertOpen(false);
@@ -761,12 +769,23 @@ function leaveAssembly() {
   here = '';
 }
 
+/** Told what an assembly was before its parts changed under it and what it is now, for saying what that did. */
+export const changeHooks = { followed: (_was: Side, _now: Side) => {} };
+/** An assembly with the parts it's made of as they are now, to be held against another. They're never changed, only replaced. */
+export const sideOf = (data: AssemblyData): Side => ({
+  data: JSON.parse(JSON.stringify(data)), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])),
+  studios: new Map([...new Set(data.instances.map((i) => i.tab))].flatMap((t) => { const s = tabById(t) && knownStudio(t); return s ? [[t, s] as const] : []; })),
+});
+/** How the last assemblies were left, as their parts may be changed before they're opened again. */
+const leftAs = new Map<string, Side>();
+const LEFT_KEPT = 3;
+
 /** A shared variable changed with this assembly open: its parts are read again, and it's a step to undo here. */
 async function followShared(undoing: SharedOp[]) {
   // Folders move nothing here.
   if (undoing.every(isFolders)) return commit(snapshot(), undoing);
   motionHooks.settle();
-  const before = snapshot(), tab = here;
+  const before = snapshot(), tab = here, was = sideOf(asm());
   const data: AssemblyData = JSON.parse(before);
   await whileReading(false, async () => {
     await loadAll(data, false);
@@ -777,6 +796,7 @@ async function followShared(undoing: SharedOp[]) {
   publish(data);
   rebake();
   commit(before, undoing);
+  changeHooks.followed(was, sideOf(data));
 }
 
 assemblyHooks.midway = () => (reading() ? WAIT : unreadable() ? unreadable() : mateDraft() || extraDraft() ? 'Close the open dialog first.' : motionHooks.simulating() ? 'Close the simulator first.' : null);

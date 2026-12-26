@@ -1,6 +1,7 @@
 import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
 import { assemblyOf as keptAssembly, assemblyText } from '../assembly/source';
 import { loadStudio, readStudio, type PartMesh, type StudioParts } from '../assembly/parts';
+import { consequences, movedTogether, type Moved } from '../assembly/aftermath';
 import { suppose } from '../assembly/store';
 import { typedDoubt } from '../drawing/callout';
 import { layOut, modelOfParts, movedCircles } from '../drawing/follow';
@@ -12,6 +13,7 @@ import { storage, tidyError, tidyNote } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
 import { findOut, NotNow, type World } from '../checks/kinds';
 import { checks, world } from '../checks/store';
+import type { V3 } from '../viewport/math';
 import { applied, assemblies as usingAssemblies, copiesIn, evaluate, limitNames, shared, sharedByName, upToDate, type Shared, type SharedOp, type Value } from '../store/variables';
 
 /**
@@ -85,19 +87,31 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
 type Parts = Map<string, StudioParts>;
 /** For a preview, which draws what was worked out and stops asking when the values have moved on. It's filled in as far as the run gets. */
 export interface Watch { signal: AbortSignal; was: Parts; now: Parts; assemblies: Map<string, AssemblyData> }
-async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], stays: string[], watch?: Watch) {
+/** What a mate's, pattern's or replicate's place was found to be made of, for another copy of the same assembly. */
+export function withPlaces(from: AssemblyData, to: AssemblyData) {
+  for (const m of to.mates) { const x = from.mates.find((y) => y.id === m.id); if (x) { m.ca = x.ca; m.cb = x.cb; } }
+  for (const p of to.patterns ?? []) { const x = from.patterns?.find((y) => y.id === p.id); if (x) p.axis = x.axis; }
+  for (const r of to.replicates ?? []) { const x = from.replicates?.find((y) => y.id === r.id); if (x) r.connector = x.connector; }
+}
+/** How long to look for parts that come to run into each other, in ms, all assemblies together. */
+const CLASH_TIME = 20_000;
+async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], stays: string[], not: string[], look: { kernel: () => Engine; until: number } | null, carried: Map<string, string>, told: ReadonlySet<string>, watch?: Watch) {
   const from = (parts: Parts) => (i: InstanceData): PartMesh | undefined => parts.get(i.tab)?.parts.find((p) => p.body === i.body);
   const before = assemblyOf(t), after = assemblyOf(t);
-  const a = await suppose(before, from(was), shared()), b = await suppose(after, from(now), next);
+  const a = await suppose(before, from(was), shared());
+  // One kept before connectors knew what they're at has that from where they are now.
+  withPlaces(before, after);
+  carried.set(t.id, JSON.stringify(after));
+  const b = await suppose(after, from(now), next);
   watch?.assemblies.set(t.id, after);
   const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
   const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
   for (const id of b.gone) if (!a.gone.includes(id)) breaks.push({ instance: `${id} ${a.names.get(id)}`, why: 'Its part would be gone.' });
   for (const [id, wrong] of b.patterns) if (!a.patterns.has(id)) breaks.push({ pattern: `${id} ${after.patterns!.find((p) => p.id === id)!.name}`, why: wrong });
-  const moved = after.instances.flatMap((i, n) => {
+  const moved = after.instances.flatMap((i, n): Moved[] => {
     const p = before.instances[n].pose, q = i.pose;
     const turned = 1 - Math.abs(p.q.reduce((s, x, k) => s + x * q.q[k], 0)) > 1e-9;
-    return turned || p.p.some((x, k) => Math.abs(x - q.p[k]) > 1e-3) ? [{ instance: `${i.id} ${b.names.get(i.id)}`, position: [p.p.map(r3), q.p.map(r3)], ...(turned ? { turned: true } : {}) }] : [];
+    return turned || p.p.some((x, k) => Math.abs(x - q.p[k]) > 1e-3) ? [{ instance: `${i.id} ${b.names.get(i.id)}`, position: [p.p.map(r3) as V3, q.p.map(r3) as V3], ...(turned ? { turned: true as const } : {}) }] : [];
   });
   // Those typed as expressions follow, and are told as they were and would be. A limit with one end typed is told with both.
   const follows: object[] = [];
@@ -131,7 +145,16 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
   }
   const kept = (after.positions ?? []).filter((p) => !Object.keys(p.typed ?? {}).length);
   if (kept.length) stays.push(`${t.name}, saved positions: ${kept.map((p) => p.name).join(', ')}`);
-  return { tab: t.name, ...(breaks.length ? { breaks } : {}), ...(follows.length ? { follows } : {}), moved, ...(a.dof !== b.dof ? { ways_to_move: [a.dof, b.dof] } : {}) };
+  const sides = [{ data: before, studios: was, names: a.names }, { data: after, studios: now, names: b.names }] as const;
+  const { clash, said, also } = await consequences(...sides, { clash: 'would_run_into_each_other', behind: 'standard_parts_left_behind' }, { tabs: told, name: (id) => tabById(id)?.name ?? '' }, look && { kernel: look.kernel, over: () => performance.now() > look.until });
+  not.push(!clash ? `whether parts of ${t.name} would be in the same place, ${kept.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`
+    : `pairs of parts of ${t.name} that are in the same place already, ${after.positions?.length ? 'whether its saved positions would still fit, ' : ''}and its exploded views`);
+  if (clash?.left) not.push(`whether ${clash.left} ${clash.left === 1 ? 'pair' : 'pairs'} of parts of ${t.name} that come close would run into each other, as there wasn’t time or it couldn’t be told`);
+  return {
+    tab: t.name, ...(breaks.length ? { breaks } : {}),
+    ...said, ...(follows.length ? { follows } : {}),
+    moved: watch ? moved : movedTogether(before, after, moved), ...(a.dof !== b.dof ? { ways_to_move: [a.dof, b.dof] } : {}), ...also,
+  };
 }
 
 /** What a drawing says for itself, whatever the model does. */
@@ -244,8 +267,8 @@ export interface Supposed {
   /** Those that would, but take minutes to build. */
   heavy: Tab[];
 }
-/** `of` is the Part Studio whose own variables may be meant, if there is one. An error is something wrong with what was asked. */
-export async function supposing(values: Record<string, Value>, of: Tab | undefined = activeTab()): Promise<Supposed> {
+/** `of` is the Part Studio whose own variables may be meant, if there is one, and null where only shared ones are. An error is something wrong with what was asked. */
+export async function supposing(values: Record<string, Value>, of: Tab | null | undefined = activeTab()): Promise<Supposed> {
   const studio = of?.kind === 'part-studio' ? of : undefined;
   const text = studio && tabDocumentText(studio.id);
   const d = text ? JSON.parse(text) : { parameters: [] };
@@ -298,6 +321,16 @@ export const supposedWorld = (next: Shared[], texts: (id: string) => string | un
 });
 
 export async function whatIf(values: Record<string, Value>, of: Tab | undefined = activeTab(), watch?: Watch) {
+  // For what's asked of assemblies, so its own document doesn't matter.
+  let own: Engine | null = null;
+  watch?.signal.addEventListener('abort', () => own?.dispose());
+  try {
+    return await whatWould(values, of, () => (own ??= new Engine()), watch);
+  } finally {
+    (own as Engine | null)?.dispose();
+  }
+}
+async function whatWould(values: Record<string, Value>, of: Tab | undefined, kernel: () => Engine, watch?: Watch) {
   const { took, next, changed: found, heavy } = await supposing(values, of);
   const not = heavy.map((t) => `${t.name}, as its large import takes minutes to build`), stays: string[] = [];
   const studios: object[] = [], assemblies: object[] = [], drawings: object[] = [];
@@ -325,6 +358,8 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   // An assembly may only use one in its mates.
   const mated = matedBy(next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).map((v) => v.name));
   const reached = madeFrom(new Set([...seen.keys(), ...unknown]), mated);
+  // A preview is asked for with every key pressed, so it leaves that out.
+  const carried = new Map<string, string>(), look = watch ? null : { kernel, until: performance.now() + CLASH_TIME };
   for (const t of reached.filter((x) => x.kind === 'assembly')) {
     watch?.signal.throwIfAborted();
     const uses = new Set(assemblyOf(t).instances.map((i) => i.tab));
@@ -333,8 +368,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
       continue;
     }
     for (const id of uses) if (!was.has(id) && tabById(id)) { const s = await loadStudio(id, tabDocumentText(id)); was.set(id, s); now.set(id, s); }
-    assemblies.push(await compareAssembly(t, was, now, next, stays, watch));
-    not.push(`whether parts of ${t.name} would be in the same place, ${assemblyOf(t).positions?.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`);
+    assemblies.push(await compareAssembly(t, was, now, next, stays, not, look, carried, watch ? new Set() : new Set(reached.map((x) => x.id)), watch));
   }
   for (const t of reached.filter((x) => x.kind === 'drawing')) {
     const d = drawingOf(t)!, both = seen.get(d.source.tab);
@@ -352,35 +386,35 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   const touched = checksReached(new Set([...texts.keys(), ...unknown]), new Set(Object.keys(took)));
   if (touched.length) {
     const until = performance.now() + 20_000;
-    let own: Engine | null = null;
-    watch?.signal.addEventListener('abort', () => own?.dispose());
-    const after = supposedWorld(next, (id) => texts.get(id)?.[1], now, () => performance.now() > until || !!watch?.signal.aborted, () => (own ??= new Engine()));
+    const after = supposedWorld(next, (id) => texts.get(id)?.[1] ?? carried.get(id), now, () => performance.now() > until || !!watch?.signal.aborted, kernel);
     const breaks: object[] = [], doubts: object[] = [], mends: string[] = [];
-    try {
-      for (const c of touched) {
+    for (const c of touched) {
+      watch?.signal.throwIfAborted();
+      const name = `${c.key} ${c.check.name}`;
+      if (unknown.has(c.tab.id) || (c.tab.kind === 'assembly' && assemblyOf(c.tab).instances.some((i) => unknown.has(i.tab)))) { not.push(`check ${name}, as not all its parts could be built`); continue; }
+      try {
+        const v = await findOut(after, c.tab.id, c.check), was = c.state;
+        if (v.state === 'broken' && was !== 'broken') breaks.push({ check: name, why: v.why, ...(was === 'stale' ? { before: 'not checked' } : {}) });
+        else if (v.state === 'broken') breaks.push({ check: name, why: v.why, before: 'broken already' });
+        else if (v.state === 'unsure') doubts.push({ check: name, why: v.why });
+        else if (was === 'broken') mends.push(name);
+      } catch (x) {
         watch?.signal.throwIfAborted();
-        const name = `${c.key} ${c.check.name}`;
-        if (unknown.has(c.tab.id) || (c.tab.kind === 'assembly' && assemblyOf(c.tab).instances.some((i) => unknown.has(i.tab)))) { not.push(`check ${name}, as not all its parts could be built`); continue; }
-        try {
-          const v = await findOut(after, c.tab.id, c.check), was = c.state;
-          if (v.state === 'broken' && was !== 'broken') breaks.push({ check: name, why: v.why, ...(was === 'stale' ? { before: 'not checked' } : {}) });
-          else if (v.state === 'broken') breaks.push({ check: name, why: v.why, before: 'broken already' });
-          else if (v.state === 'unsure') doubts.push({ check: name, why: v.why });
-          else if (was === 'broken') mends.push(name);
-        } catch (x) {
-          watch?.signal.throwIfAborted();
-          not.push(`check ${name}, ${x instanceof NotNow ? 'as a travel can’t be looked at beforehand' : 'as there wasn’t time'}`);
-        }
+        not.push(`check ${name}, ${x instanceof NotNow ? 'as a travel can’t be looked at beforehand' : 'as there wasn’t time'}`);
       }
-    } finally {
-      (own as Engine | null)?.dispose();
     }
     promises = { ...(breaks.length ? { would_break: breaks } : {}), ...(doubts.length ? { would_not_be_known: doubts } : {}), ...(mends.length ? { would_hold_again: mends } : {}) };
   }
   const broken = (promises?.would_break ?? []).filter((x: any) => x.before !== 'broken already').length + [...studios, ...assemblies, ...drawings].reduce((n: number, x: any) => n + (x.breaks?.length ?? 0), 0);
+  const hits = assemblies.reduce((n: number, x: any) => n + (x.would_run_into_each_other?.length ?? 0) + (x.more_would_run_into_each_other ?? 0), 0), behind = assemblies.reduce((n: number, x: any) => n + (x.standard_parts_left_behind?.length ?? 0) + (x.more_standard_parts_left_behind ?? 0), 0);
+  const besides = [...(hits ? [`${hits} ${hits === 1 ? 'pair' : 'pairs'} of parts would run into each other`] : []), ...(behind ? [`${behind} standard ${behind === 1 ? 'part' : 'parts'} would keep a size that no longer fits`] : [])].join(', and ');
+  // What fails as it is leaves its parts unbuilt, so nothing can be said of what's made from them, and it isn't that nothing would break.
+  const already = studios.reduce((n: number, x: any) => n + (x.failing_already?.length ?? 0) + (x.mended?.length ?? 0), 0), undrawn = drawings.filter((x: any) => x.failing_already).length;
+  const failing = [...(already ? [`${already} ${already === 1 ? 'feature' : 'features'} in ${studios.filter((x: any) => x.failing_already || x.mended).map((x: any) => x.tab).join(' and ')}`] : []), ...(undrawn ? [`${undrawn} ${undrawn === 1 ? 'drawing' : 'drawings'}`] : [])].join(' and ');
+  const doubt = failing ? `${failing} ${already + undrawn === 1 ? 'is' : 'are'} broken already, so what depends on ${already + undrawn === 1 ? 'it' : 'them'} couldn't be compared. ` : '';
   const result = !Object.keys(took).length ? 'They have those values already.'
     : !studios.length && !not.length && !promises ? 'Nothing uses what would change.'
-    : `${broken ? `${broken} ${broken === 1 ? 'thing' : 'things'} would break.` : 'Nothing looked at would break.'} Nothing has been changed.`;
+    : `${doubt}${broken ? `${broken} ${doubt ? 'more ' : ''}${broken === 1 ? 'thing' : 'things'} would break.` : besides ? '' : doubt ? 'Nothing else looked at would break.' : 'Nothing looked at would break.'}${besides ? `${broken ? ' ' : ''}${besides}.` : ''} Nothing has been changed.`;
   return {
     result,
     values: took,

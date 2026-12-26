@@ -146,6 +146,11 @@ export function notesOf(r: any, s: Scene | null, here: Tab): Note[] {
     const quiet = kind === 'mate' && !/limit/.test(x.says);
     return { tone: 'mind', names: [x.name], text: `${sentence(x.says).replace(/\.$/, '')} stays`, spots: s && kind && !quiet ? spotOf(s, byName(x.where), here, kind, x.id) : [], where: x.where };
   });
+  // A standard part's size doesn't follow a variable, so where its seat's does, it stays as it is.
+  for (const a of r?.assemblies ?? []) for (const x of a.standard_parts_left_behind ?? []) {
+    const { id, name } = named(x.instance);
+    mind.push({ tone: 'mind', names: [name], text: 'Would no longer fit', spots: s ? spotOf(s, byName(a.tab), here, 'instance', id) : [], where: a.tab });
+  }
   const plain: Note[] = [];
   const moves = new Map<string, number>();
   for (const a of r?.assemblies ?? []) if (a.tab === here.name) for (const m of a.moved ?? []) moves.set(named(m.instance).id, Math.hypot(...m.position[0].map((x: number, k: number) => m.position[1][k] - x)));

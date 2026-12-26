@@ -35,7 +35,7 @@ import { foldersIn, pathOf, pathTo } from '../store/folders';
 import { usesOf, worth } from '../store/uses';
 import { asOneStep, itemsOf, putInFolders, type Scope } from '../store/varfolders';
 import { allWorkedOut } from '../store/worked';
-import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
+import { sharedByName, assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
 import { createVersion, documentFile, loadVersions, versionEntries, versions } from '../store/versions';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatFromBasis, quatRotate, type V3 } from '../viewport/math';
@@ -47,7 +47,8 @@ import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
 import { findFor } from '../variants/tool';
-import { madeFrom, whatIf } from './whatif';
+import { lookingAt } from '../assembly/notice';
+import { madeFrom, matedBy, supposing, whatIf } from './whatif';
 
 /** What an AI gets back, as an MCP server gives it, and a file for the bridge to save, which isn't sent on. */
 export interface Answer {
@@ -895,6 +896,12 @@ function base64(bytes: Uint8Array) {
   return btoa(chars);
 }
 
+/** The assemblies that other values of shared variables reach, or none where a value can't be: changing it says why. */
+async function assembliesReached(values: Record<string, number | string>): Promise<string[]> {
+  const to = await supposing(values, null).catch(() => null);
+  return to ? madeFrom(new Set([...to.changed.map((c) => c.t.id), ...to.heavy.map((t) => t.id)]), matedBy(Object.keys(to.took))).filter((t) => t.kind === 'assembly').map((t) => t.id) : [];
+}
+
 /** Every shared variable, with what uses it: Part Studios and other shared ones, and what follows through those. */
 function showShared() {
   const open = activeTab(), known = new Map<string, { name: string; copies: string[]; own: string[] }>();
@@ -1020,16 +1027,22 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'shared_variables': {
       if (a.folders && (typeof a.folders !== 'object' || Array.isArray(a.folders) || !Object.values(a.folders).every((v) => typeof v === 'string'))) throw new Refused('Give folders as names and folders, like {"bore_d": "Motor / Gears", "wall": ""}.');
       if (a.uses && !(Array.isArray(a.uses) && a.uses.every((n: unknown) => typeof n === 'string'))) throw new Refused('Give uses as a list of names.');
+      let did: object | null = null;
       if (a.set || a.remove || a.share) {
         if (a.set && (typeof a.set !== 'object' || Array.isArray(a.set) || !Object.values(a.set).every((v) => Number.isFinite(v) || (typeof v === 'string' && v.trim())))) throw new Refused('Give set as names and values, like {"bore_d": 22, "wall": "bore_d / 4"}.');
         for (const k of ['remove', 'share']) if (a[k] && !(Array.isArray(a[k]) && a[k].every((n: unknown) => typeof n === 'string'))) throw new Refused(`Give ${k} as a list of names.`);
         const set = a.set && Object.fromEntries(Object.entries(a.set).map(([k, v]) => [k, numberOr(String(v))]));
         const change = { set, remove: a.remove, share: a.share };
-        if (a.folders && Object.keys(a.folders).length) await asOneStep(async () => { await changeShared(change); await putAway(a.folders); });
-        else await changeShared(change);
+        const run = async () => {
+          if (a.folders && Object.keys(a.folders).length) await asOneStep(async () => { await changeShared(change); await putAway(a.folders); });
+          else await changeShared(change);
+        };
+        // Which assemblies other values reach is known before, and how they are has to be.
+        const values: Record<string, number | string> = Object.fromEntries(Object.entries((set ?? {}) as Record<string, number | string>).filter(([k, v]) => { const was = sharedByName(k); return was && was.value !== v; }));
+        did = await lookingAt(Object.keys(values).length ? await assembliesReached(values) : [], run);
       } else if (a.folders && Object.keys(a.folders).length) await asOneStep(() => putAway(a.folders));
-      if (a.uses) return say({ uses: await showUses(a.uses), ...(a.folders ? { folders: showFolders() } : {}) });
-      return say(a.folders ? { variables: showShared(), folders: showFolders() } : showShared());
+      const said = say(a.uses ? { uses: await showUses(a.uses), ...(a.folders ? { folders: showFolders() } : {}) } : a.folders ? { variables: showShared(), folders: showFolders() } : showShared());
+      return did ? { ...said, content: [...said.content, ...say(did).content] } : said;
     }
     case 'what_if': {
       const { values } = a, of = a.tab === undefined ? undefined : findTab(a.tab);

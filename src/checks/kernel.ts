@@ -8,14 +8,16 @@ import type { World } from './kinds';
 import type { Use } from './place';
 
 type Asked = Pick<Placed, 'docs' | 'parts' | 'uses'>;
+/** What's needed of the document to ask the kernel about it. */
+export type Asker = Pick<World, 'text' | 'kernel'>;
 /** What the kernel is asked about parts of an assembly. It's one beside the page's own, so nothing waits for it. */
-const asker = (w: World) => async (doing: string, { docs, parts, uses }: Asked, more: object = {}): Promise<AssemblyResult> => {
+const asker = (w: Asker) => async (doing: string, { docs, parts, uses }: Asked, more: object = {}): Promise<AssemblyResult> => {
   const r = await w.kernel().assembly({ ...more, do: doing, name: 'Checks', docs, parts: parts.map(({ doc, body, name }) => ({ doc, body, name })), uses: uses.map(({ part, name, at }) => ({ part, name, at })) });
   if (!r.ok) throw new Error(r.error);
   return r;
 };
 
-async function placed(w: World, uses: Use[]): Promise<Asked> {
+async function placed(w: Asker, uses: Use[]): Promise<Asked> {
   const out: Asked = { docs: [], parts: [], uses: [] }, docAt = new Map<string, number>(), partAt = new Map<string, number>();
   for (const u of uses) {
     if (!docAt.has(u.tab)) docAt.set(u.tab, out.docs.push(await wholeText(w.text(u.tab))) - 1);
@@ -45,7 +47,7 @@ export async function overlaps(w: World, uses: Use[]): Promise<Shares> {
 
 type Shared = { volume: number; off_by?: number } | { why: string };
 /** The same of each pair by itself, in one question: each is set down far from the others. By the pair's place in the list. */
-export async function pairsShare(w: World, pairs: [Use, Use][]): Promise<Map<number, Shared>> {
+export async function pairsShare(w: Asker, pairs: [Use, Use][]): Promise<Map<number, Shared>> {
   const wide = 10 + 4 * Math.max(...pairs.map(([a, b]) => a.mesh.size + b.mesh.size));
   const uses = pairs.flatMap(([a, b], n): Use[] => {
     const from = poseFrom(a.pose, b.pose), o: V3 = [(n - (pairs.length - 1) / 2) * wide - a.mesh.center[0], -a.mesh.center[1], -a.mesh.center[2]];
