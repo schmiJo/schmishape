@@ -12,6 +12,7 @@ import {
 } from './store';
 import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
 import { standardOf } from '../standard/parts';
+import { isInner } from './sub';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
 
 const ARROW = 62, ARC = 40, GRAB = 7;
@@ -332,6 +333,7 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
   return [
     ...(tabById(i.tab) && !standardOf(i.tab) ? [{ label: `Edit in ${tabById(i.tab)!.name}`, run: () => void activateTab(i.tab) }] : []),
     ...(standardOf(i.tab) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
+    ...(isInner(i.id) ? [] : [{ label: 'Replace with…', run: () => void openInsert(i.id) }]),
     { label: 'Rename', run: () => setRenamingInstance(i.id) },
     null,
     { label: several.length > 1 ? `Insert another ${several.length} parts` : 'Insert another', keys: 'Ctrl C, Ctrl V', run: () => said(insertAnother(several)) },

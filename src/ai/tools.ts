@@ -9,7 +9,7 @@ import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { parseAssembly } from '../assembly/model';
-import { loadStudio } from '../assembly/parts';
+import { isPart, loadStudio } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
 import { notNumbered } from '../drawing/extras';
 import { wrongBalloon, wrongDimension, wrongList, wrongSheet, wrongView } from '../drawing/form';
@@ -47,6 +47,7 @@ import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
 import { findFor } from '../variants/tool';
+import { replacePart } from '../assembly/replace';
 import { lookingAt } from '../assembly/notice';
 import { madeFrom, matedBy, supposing, whatIf } from './whatif';
 
@@ -1130,6 +1131,23 @@ async function runApp(name: string, a: any): Promise<Answer> {
       }
       if (position && !(Array.isArray(position) && position.length === 3 && position.every(Number.isFinite))) throw new Refused('A position is [x, y, z] in mm.');
       return assemblyChange(() => editInstance(i.id, { name, fixed, hidden, position }));
+    }
+    case 'instance_replace': {
+      needs('assembly');
+      if (findSub(a.instance)) throw new Refused('A subassembly can\'t be replaced, only a part.');
+      const i = findInstance(a.instance);
+      if (a.with === null || typeof a.with !== 'object' || a.with.tab === undefined) throw new Refused('Give with, the Part Studio the new part is from and which it is, like {"tab": "Bracket", "part": "Part 1"}.');
+      const t = findTab(a.with.tab);
+      if (t.kind !== 'part-studio') throw new Refused(`${t.name} is ${KINDS[t.kind]}. The new part has to come from a Part Studio.`);
+      const { parts, error } = await loadStudio(t.id, tabDocumentText(t.id)), named = a.with.part;
+      if (!parts.length) throw new Refused(error ? `${t.name} couldn't be read. ${error}` : `${t.name} has no parts yet.`);
+      const part = named === undefined ? (parts.length === 1 ? parts[0] : null) : parts.find((p) => isPart(p, named) || p.label.toLowerCase() === String(named).toLowerCase());
+      if (!part) throw new Refused(`${named === undefined ? `Say which part of ${t.name}` : `${t.name} has no part ${named}`}. It has ${parts.map((p) => p.label).join(', ')}.`);
+      return assemblyChange(async () => {
+        const done = await replacePart(i.id, t.id, part.body, !!a.all_of_this_part);
+        if (typeof done === 'string') throw new Refused(done);
+        return { replaced: done.replaced, ...(done.lost.length ? { need_a_new_place: done.lost, note: 'It can\'t be told for certain where on the new part these go, so they hold nothing until mate_set, pattern_set or replicate_set gives them a place there.' } : { kept: 'Everything that held it holds the new part.' }) };
+      });
     }
     case 'instance_delete': needs('assembly'); {
       const whole = findSub(a.instance), i = whole ? null : findInstance(a.instance);

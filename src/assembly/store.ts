@@ -819,8 +819,11 @@ assemblyHooks.put = (tab, text) => {
 
 // Insert
 
-export async function openInsert() {
+/** What Insert's list is open for instead: another part in place of this one, or of every one like it. */
+export const [replacing, setReplacing] = createSignal<{ id: string; all: boolean } | null>(null);
+export async function openInsert(instead: unknown = null) {
   if (!changeable()) return;
+  setReplacing(typeof instead === 'string' ? { id: instead, all: false } : null);
   if (mateDraft()) cancelMate();
   setInsertOpen(true);
   setInsertRows(null);
@@ -832,7 +835,7 @@ export async function openInsert() {
     rows.push({ tab: t.id, name: t.name, parts: studio.parts.map((p) => ({ body: p.body, label: p.label })), error: studio.error });
     setInsertRows([...rows]);
   }
-  for (const t of tabs().filter((x) => x.kind === 'assembly' && x.id !== here)) {
+  if (!replacing()) for (const t of tabs().filter((x) => x.kind === 'assembly' && x.id !== here)) {
     const n = sourceOf(t.id)?.instances.length ?? 0;
     rows.push({ tab: t.id, name: t.name, assembly: true, parts: [], error: wouldLoop(t.id, here) ? 'This assembly is in it, so it can’t go in here.' : n ? undefined : 'No parts yet' });
   }

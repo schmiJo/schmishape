@@ -1,18 +1,19 @@
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
-import { createSignal, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
 import './assembly.css';
 import { MATE_TYPES, type GroupData, type MateData, type PositionData, type RelationData } from './model';
 import { RELATION_ENDS, RELATION_NAMES, RELATION_TYPES, relationRests, relationWords } from './relations';
+import { replaceWith, samePart } from './replace';
 import { isInner, isUnder, topOf } from './sub';
 import { sourceOf } from './source';
 import {
   editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
   acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
-  openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
+  openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
@@ -164,6 +165,7 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
         { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
         ...(isInner(i.id) ? [] : [{ label: 'Rename', run: () => setRenamingInstance(i.id) }]),
         ...(standardOf(i.tab) && !isInner(i.id) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
+        ...(isInner(i.id) ? [] : [{ label: 'Replace with…', run: () => void openInsert(i.id) }]),
         { label: several.length > 1 ? `Insert another ${several.length} parts` : 'Insert another', keys: 'Ctrl C, Ctrl V', run: () => void insertAnother(several).then((p) => { if (p) toast(p, 'error'); }) },
         ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
         null,
@@ -469,27 +471,38 @@ export function AssemblyStatus() {
 
 function InsertDialog() {
   closeOnEscape(() => insertOpen(), () => setInsertOpen(false));
+  // One deleted meanwhile, as by an undo, can't be replaced any more.
+  const old = () => { const r = replacing(); return r ? instanceById(r.id) ?? null : null; };
+  createEffect(() => { if (replacing() && !old()) setInsertOpen(false); });
+  const like = () => (old() ? samePart(old()!.id).length : 0);
+  const pick = (tab: string, body: string | null) => void (replacing() ? body && replaceWith(tab, body) : insertParts(tab, body));
+  const title = () => (old() ? `Replace ${ownName(old()!)}` : 'Insert parts');
   return (
     <DialogFrame
-      label="Insert parts"
+      label={title()}
       testid="insert-dialog"
-      icon="insert"
-      title="Insert parts"
+      icon={replacing() ? 'replace' : 'insert'}
+      title={title()}
       actions={<button class="dialog-action" aria-label="Close" data-tip="Close" data-keys="Esc" onClick={() => setInsertOpen(false)}><Icon name="close" /></button>}
     >
         <Show when={insertRows()} fallback={<p class="field-hint">Reading the Part Studios…</p>}>
           {(rows) => (
             <>
+              <Show when={like() > 1}>
+                <div class="segment" role="radiogroup" aria-label="What to replace" data-testid="replace-which">
+                  <For each={[false, true]}>{(all) => <button role="radio" aria-checked={replacing()?.all === all} classList={{ on: replacing()?.all === all }} onClick={() => setReplacing({ ...replacing()!, all })}>{all ? `All ${like()} of this part` : 'Only this one'}</button>}</For>
+                </div>
+              </Show>
               <For each={rows()}>
                 {(row) => (
                   <div class="insert-group" data-studio={row.tab}>
-                    <button class="insert-row studio" disabled={row.assembly ? !!row.error : !row.parts.length} data-tip={row.assembly ? 'Insert it as a subassembly' : row.parts.length ? 'Insert all of its parts' : undefined} onClick={() => void (row.assembly ? insertAssembly(row.tab) : insertParts(row.tab, null))}>
+                    <button class="insert-row studio" disabled={row.assembly ? !!row.error : replacing() ? row.parts.length !== 1 : !row.parts.length} data-tip={replacing() ? undefined : row.assembly ? 'Insert it as a subassembly' : row.parts.length ? 'Insert all of its parts' : undefined} onClick={() => void (row.assembly ? insertAssembly(row.tab) : pick(row.tab, replacing() ? row.parts[0].body : null))}>
                       <Icon name={row.assembly ? 'assembly' : 'part-studio'} />
                       <span class="feature-name">{row.name}</span>
                     </button>
                     <For each={row.parts}>
                       {(p) => (
-                        <button class="insert-row part" data-part-body={p.body} onClick={() => void insertParts(row.tab, p.body)}>
+                        <button class="insert-row part" data-part-body={p.body} disabled={old()?.tab === row.tab && old()?.body === p.body} onClick={() => pick(row.tab, p.body)}>
                           <Icon name="part" />
                           <span class="feature-name">{p.label}</span>
                         </button>
@@ -501,7 +514,7 @@ function InsertDialog() {
                 )}
               </For>
               <Show when={!rows().length}><p class="field-hint">This document has no Part Studios.</p></Show>
-              <button class="link" data-testid="insert-standard" onClick={openStandard}>Insert a standard part instead</button>
+              <Show when={replacing()} fallback={<button class="link" data-testid="insert-standard" onClick={openStandard}>Insert a standard part instead</button>}><p class="field-hint">Its mates, groups and patterns stay. One that can’t be told on the new part asks for a new place.</p></Show>
             </>
           )}
         </Show>

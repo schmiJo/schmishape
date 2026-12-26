@@ -250,6 +250,27 @@
       }
     },
     {
+      "name": "instance_replace",
+      "description": "Puts another part in an instance's place, as one step to undo. It stays the same instance where it is, with its mates, relations, groups, patterns and named positions. A mate's place is carried over only where it's certain which face or edge of the new part it is: it's at the very same place, or the new part's Part Studio is a copy of the old one's. The others are listed under need_a_new_place and hold nothing until they're given one.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance": { "type": "string" },
+          "with": {
+            "type": "object",
+            "description": "The new part.",
+            "properties": {
+              "tab": { "type": "string", "description": "The Part Studio it's from, by its name or id." },
+              "part": { "type": "string", "description": "Its name or body there. Not needed where there's one part." }
+            },
+            "required": ["tab"]
+          },
+          "all_of_this_part": { "type": "boolean", "description": "Every instance in this assembly of the same part, not just this one." }
+        },
+        "required": ["instance", "with"]
+      }
+    },
+    {
       "name": "instance_delete",
       "description": "Deletes an instance and the mates it's in.",
       "inputSchema": { "type": "object", "properties": { "instance": { "type": "string" } }, "required": ["instance"] }
