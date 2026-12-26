@@ -9,11 +9,11 @@ import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
-import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
+import { toLocal, PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawLitDimensions, litDimensions } from '../sketch/lit';
 import { facesOf } from '../assembly/store';
-import { dimWorked } from '../sketch/dimension';
+import { dimWorked, gapText } from '../sketch/dimension';
 import { drawSketch } from '../sketch/overlay';
 import { workedOut } from '../store/worked';
 import { SizeClash, SizeFields } from './SizeFields';
@@ -24,13 +24,14 @@ import { ThicknessTip } from './ThicknessBar';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
+import { openAround } from '../sketch/ends';
 import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
 import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
-import { lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
@@ -1291,6 +1292,15 @@ export function Viewport() {
 
   /** A sketch with nothing closed in it, whose curves are what a surface or thin loft goes between. */
   const openSketch = (id: number) => !sketchRegions().get(id)?.length;
+  /** Says why an outline that looks closed can't be picked, where one is under the pointer: where it's open, and by how much. */
+  const sayOpen = (x: number, y: number) => {
+    for (const f of sketchesToPick()) {
+      const plane = sketchPlane(f), at = renderer.camera.onPlane(x, y, plane.origin, plane.z);
+      const open = at && openAround(f.sketch?.entities ?? [], toLocal(plane, at));
+      if (open) return toast(`${f.name} isn’t closed here. ${gapText(open.gaps)}. Open the sketch to see where.`);
+    }
+  };
+
   /** The open curves under the pointer, as a loft's profile. */
   const openProfileAt = (x: number, y: number) => {
     const spot = pathSpotAt(x, y);
@@ -1436,7 +1446,10 @@ export function Viewport() {
     if (pickKind() === 'regions') {
       const r = hit?.kind === 'region' ? shownRegions()[hit.id] : null;
       if (r) toggleRegion(r.sketch, r.region.id);
-      else if (hit?.kind === 'face') togglePick(hit);
+      else {
+        sayOpen(x, y);
+        if (hit?.kind === 'face') togglePick(hit);
+      }
       return;
     }
     if (pickKind() === 'sections') {

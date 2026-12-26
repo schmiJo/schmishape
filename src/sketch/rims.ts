@@ -1,7 +1,8 @@
 import { segPoints, type V2 } from './geometry';
 import type { PartEdge } from './parts';
 
-const inside = (loop: V2[], [x, y]: V2) => {
+/** Whether a point is inside an outline. */
+export const inside = (loop: V2[], [x, y]: V2) => {
   let is = false;
   for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
     const [ax, ay] = loop[i], [bx, by] = loop[j];

@@ -3,6 +3,8 @@ import type { SketchSession } from './session';
 import { valueOf, type Env } from '../store/worked';
 
 /** To the thousandth, and what's smaller than that by its first digits, so that it's never shown as nothing. */
+/** How wide a gap is, in words that never say 0. */
+export const gapText = (gaps: { size: number }[]) => (gaps.length === 1 ? `Two ends miss each other by ${fmt(gaps[0].size)} mm` : `It has ${gaps.length} gaps, the widest ${fmt(Math.max(...gaps.map((g) => g.size)))} mm`);
 export const fmt = (v: number) => String(Number(v !== 0 && Math.abs(v) < 0.001 ? v.toPrecision(2) : v.toFixed(3)));
 
 /** Dimensions whose stored sign only records which way round the geometry is. You only ever see the size. */

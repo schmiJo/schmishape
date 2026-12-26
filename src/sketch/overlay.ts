@@ -6,6 +6,7 @@ import { workedOut, type Env } from '../store/worked';
 import { lit } from '../store/ui';
 import { view } from '../viewport/instance';
 import { dimLabelText, defaultPlace, dimWorked, layoutDimension, shortened, type DimLayout, type DimSpace } from './dimension';
+import { looseEnds } from './ends';
 import { fmt, type SketchSession, type Snap } from './session';
 import { onTheme } from '../ui/theme';
 import { isPartEdge, isPartRef, partIndex } from './parts';
@@ -481,6 +482,19 @@ function snapTags(n: Snap): string[] {
   return tags;
 }
 
+/** A ring round each end that meets nothing, as an area is open there. Not while something's being drawn, which has one of its own. */
+function drawLooseEnds(ctx: CanvasRenderingContext2D, s: SketchSession) {
+  if (s.draft) return;
+  ctx.strokeStyle = MARKER;
+  ctx.lineWidth = 1.25;
+  for (const { p } of looseEnds(s.shown())) {
+    const [x, y] = s.screen(p);
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    inkIn(ctx);
+  }
+}
+
 function drawSnap(ctx: CanvasRenderingContext2D, s: SketchSession) {
   const n = s.snap;
   if (!n) return;
@@ -669,6 +683,7 @@ export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
       dot(ctx, x, y, on || over ? 3.2 : isCenter ? 1.6 : 2.1, on ? MARKER : over ? MARKER_SOFT : isProjected(e) ? LINKED : free.has(ref) ? LOOSE : INK);
     }
   }
+  drawLooseEnds(ctx, s);
   drawGlyphs(ctx, s, selected);
   // Last, so a value is never hidden behind an icon.
   const env = namedValues();

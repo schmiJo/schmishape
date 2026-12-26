@@ -5,7 +5,8 @@ import { emptyLinks, readLinks, type SketchLinks } from './links';
 import type { V3 } from '../viewport/math';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
 import { view } from '../viewport/instance';
-import { loadPlaces, savePlaces } from './dimension';
+import { gapText, loadPlaces, savePlaces } from './dimension';
+import { nearlyClosed } from './ends';
 import { emptySketch, placementOf, planeOnFace, PLANES, type Plane, type SketchData } from './geometry';
 import { sketchPlane } from '../store/planes';
 import { SketchSession } from './session';
@@ -164,7 +165,10 @@ export async function finishSketch() {
     const step = doc.steps.find((x) => x.id === (s.featureId ?? selectedFeature()));
     // Said at once, rather than by whatever is made from it next.
     if (step?.state === 'failed') toast(`${s.name} can’t be used as it is. ${tidyError(step.error ?? '')}`, 'error');
-    else if (s.featureId === null && !s.regions.length) toast('This sketch has no closed area yet, so it can’t be extruded.');
+    else if (s.featureId === null && !s.regions.length) {
+      const [open] = nearlyClosed(data.entities);
+      toast(`This sketch has no closed area yet, so it can’t be extruded.${open ? ` ${gapText(open.gaps)}.` : ''}`);
+    }
   } catch (e) {
     toast((e as ToolError).message, 'error');
   }
