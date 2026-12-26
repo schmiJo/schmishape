@@ -17,6 +17,8 @@ const asm = () => page.evaluate(() => { const a = window.schmishape.assembly, d 
 const tabs = () => page.evaluate(() => window.schmishape.tabs.tabs().map((x) => ({ ...x })));
 const openTab = async (name) => { await run('tab_open', { tab: name }); await t.settle(300); };
 const text = (id) => page.$eval(`[data-testid=${id}]`, (e) => e.textContent).catch(() => null);
+/** What a click on a hole chose, once it's there. Without it in time, the check says what is. */
+const chosen = (kind, size) => page.waitForFunction((kind, size) => document.querySelector('[data-testid=standard-kind]')?.value === kind && document.querySelector('[data-testid=standard-size]')?.value === size, { timeout: 8000 }, kind, size).catch(() => {});
 const value = (id) => page.$eval(`[data-testid=${id}]`, (e) => e.value).catch(() => null);
 const set = async (id, v) => { await page.select(`[data-testid=${id}]`, String(v)); await t.settle(300); };
 const press = async (id) => { await page.$eval(`[data-testid=${id}]`, (e) => e.click()); await t.settle(300); };
@@ -113,6 +115,7 @@ check('Esc leaves nothing behind', (await asm()).instances.length === 4 && (awai
 console.log('By what the hole is');
 await t.command('asm.standard');
 await t.clickWorld(30 + 4.5, 15, 23.6);
+await chosen('iso4762', 'M6');
 check('a counterbored M6 takes an ISO 4762 M6', (await value('standard-kind')) === 'iso4762' && (await value('standard-size')) === 'M6' && /counterbored/.test(await text('standard-place')), `${await value('standard-kind')} ${await value('standard-size')} ${await text('standard-place')}`);
 const lengthSaid = await text('standard-length-why');
 await page.keyboard.press('Enter');
@@ -122,6 +125,7 @@ check('no length is offered where the hole ends in a pocket', !lengthSaid, lengt
 check('with its head at the bottom of the counterbore', at(a.instances[a.instances.length - 1].pose.p, [30, 15, 23.6]), JSON.stringify(a.instances[a.instances.length - 1].pose.p));
 await t.command('asm.standard');
 await t.clickWorld(30 + 4.4, 45, 28.6);
+await chosen('iso10642', 'M5');
 check('a countersunk M5 takes an ISO 10642 M5', (await value('standard-kind')) === 'iso10642' && (await value('standard-size')) === 'M5', `${await value('standard-kind')} ${await value('standard-size')} ${await text('standard-place')}`);
 await page.keyboard.press('Enter');
 await t.settle(300);
@@ -129,6 +133,7 @@ a = await asm();
 check('with its cone on the hole’s, just under the face', at(a.instances[a.instances.length - 1].pose.p, [30, 45, 29.865]), JSON.stringify(a.instances[a.instances.length - 1].pose.p));
 await t.command('asm.standard');
 await t.clickWorld(60 + 8.5, 30, 23);
+await chosen('bearing', '608');
 check('a 22 mm seat takes a 608', (await value('standard-kind')) === 'bearing' && (await value('standard-size')) === '608', `${await value('standard-kind')} ${await value('standard-size')} ${await text('standard-place')}`);
 await page.keyboard.press('Enter');
 await t.settle(300);
