@@ -22,7 +22,7 @@ const isTab = (t: Tab) => t.kind !== 'folder';
 /** All in a folder, as they're shown: its own tabs, then its folders one by one. */
 const under = (folder: string | null): Tab[] => [...childrenOf(folder).filter(isTab), ...childrenOf(folder).filter((t) => !isTab(t)).flatMap((f) => (folded().has(f.id) ? [] : under(f.id)))];
 /** Those with all the words in their name or their folders', or null while nothing is searched for. */
-const found = createMemo(() => {
+function find(): Tab[] | null {
   const words = query().trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return null;
   const within = folderPath(inFolder()).length;
@@ -33,8 +33,7 @@ const found = createMemo(() => {
     const name = [...path.slice(within), t].map((x) => x.name).join(' ').toLowerCase();
     return words.every((w) => name.includes(w));
   });
-});
-const shown = createMemo(() => found() ?? under(inFolder()));
+}
 
 function go(id: string) {
   if (!tabById(id)) return;
@@ -96,6 +95,8 @@ export function TabsLevel(props: { box: () => HTMLElement }) {
   let search!: HTMLInputElement, list!: HTMLDivElement;
   setQuery('');
   setChosen(activeTabId());
+  // Only while the window is open, and inside what notices when the app stops.
+  const found = createMemo(find), shown = createMemo(() => found() ?? under(inFolder()));
   // The first one found is the one Enter goes to.
   createEffect(on(shown, (now) => { if (!now.some((t) => t.id === chosen())) setChosen(now[0]?.id ?? ''); }));
   createEffect(on(query, (q) => { if (q) setChosen(shown()[0]?.id ?? ''); }, { defer: true }));
