@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { loadStudio } from '../assembly/parts';
+import { numberOr } from '../store/doc';
 import { tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
 import { ContextMenu, type MenuItem } from '../ui/ContextMenu';
@@ -545,7 +546,7 @@ function SectionForm() {
     if (b && !typed) setOffset(String(Number(((b.min[k] + b.max[k]) / 2).toFixed(3))));
   });
   const add = async () => {
-    const v = Number(offset());
+    const v = Number(numberOr(offset()));
     if (!Number.isFinite(v)) return;
     const a = AXES[axis()];
     const point: V3 = [0, 0, 0];
@@ -648,7 +649,7 @@ function ViewField(props: { label: string; views: DrawingView[]; value: number; 
 }
 
 /** A number typed in, or null. An empty field is no number, which Number() would make 0. */
-const typedNumber = (s: string) => (s.trim() && Number.isFinite(Number(s)) ? Number(s) : null);
+const typedNumber = (s: string) => { const v = numberOr(s); return typeof v === 'number' ? v : null; };
 const typedPoint = (s: string) => {
   const n = s.split(/[\s,;]+/).filter(Boolean).map(Number);
   return n.length === 3 && n.every(Number.isFinite) ? (n as V3) : null;

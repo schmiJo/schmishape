@@ -289,6 +289,7 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .sketch-pick { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 2px; border-radius: 2px; }
 .sketch-pick:hover { background: var(--alloy-2); }
 .sketch-pick input { margin: 0; accent-color: var(--accent); }
+.field-hint.wrong { color: var(--oxide); }
 .sketch-order { width: 14px; text-align: center; font-size: 11px; font-weight: 600; color: var(--text-2); }
 .pick-box { display: flex; flex: none; flex-direction: column; margin-bottom: 4px; background: #fff7e6; border: 1px solid #c77f0a; border-radius: var(--radius); }
 .pick-box.waiting { background: #fffbf2; border-style: dashed; }

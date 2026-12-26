@@ -4,6 +4,7 @@
 // Studios that don't use it alone. This file has the list and what's done to documents' texts; doc.ts makes the changes.
 import { createSignal } from 'solid-js';
 import { Engine, EngineCrash } from '../engine/client';
+import { plainUnits, unitProblem } from './units';
 
 export type Value = number | string;
 /** A shared variable: what was typed, which may use other shared ones, and what that comes to. */
@@ -84,7 +85,7 @@ const WORDS = new Set(['type', 'name', 'mode', 'side', 'plane', 'plane_type', 'o
 const LISTS = new Set(['faces', 'between', 'ends', 'bodies', 'open', 'points', 'planes', 'regions', 'picked_regions', 'edges', 'any', 'both', 'free', 'of']);
 
 /** Goes through every expression in a feature, or a tool's arguments, putting back what `fn` makes of each. */
-function eachExpression(node: any, fn: (e: string) => string) {
+export function eachExpression(node: any, fn: (e: string) => string) {
   for (const [k, v] of Object.entries(node)) {
     // What the app keeps is no concern of the kernel's.
     if (k === 'app') continue;
@@ -268,6 +269,8 @@ export function applied(list: Shared[], ops: SharedOp[]): { name: string; value:
     }
   }
   for (const v of out) {
+    const wrong = typeof v.value === 'string' ? unitProblem(v.value) : null;
+    if (wrong) throw new Error(wrong);
     for (const n of namesIn(v.value)) {
       if (n === 'pi' || out.some((x) => x.name === n)) continue;
       throw new Error(list.some((x) => x.name === n) ? `${n} can’t be removed while the shared ${v.name} uses it.` : `${v.name} uses ${n}, which isn’t shared. A shared variable can only use other shared ones.`);
@@ -297,7 +300,7 @@ async function evaluateNow(list: { name: string; value: Value }[]): Promise<Map<
       const next = left.find((v) => !namesIn(v.value).some((n) => left.some((x) => x.name === n)));
       if (!next) throw new Error(`${left.map((v) => v.name).join(', ')}: these can’t be worked out, as they use each other.`);
       const r = await e.call('parameter_set', { name: next.name, value: next.value });
-      if (!r.ok) throw new Error(r.text.replace(/^invalid input: /i, ''));
+      if (!r.ok) throw new Error(plainUnits(r.text).replace(/^invalid input: /i, ''));
       left = left.filter((v) => v !== next);
     }
     return new Map(Object.entries(await e.env()));
@@ -317,6 +320,11 @@ export async function workOut(expressions: string[], list = shared()): Promise<M
   const known = new Map(list.map((v) => [v.name, v.now]));
   while (known.has(free)) free += '_';
   for (const e of new Set(expressions)) {
+    const wrong = unitProblem(e);
+    if (wrong) {
+      out.set(e, { why: wrong });
+      continue;
+    }
     const names = [...new Set(namesIn(e))].filter((n) => n !== 'pi');
     const gone = names.find((n) => !known.has(n));
     if (gone) {

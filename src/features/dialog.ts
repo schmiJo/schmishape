@@ -8,6 +8,7 @@ import { view } from '../viewport/instance';
 import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
+import { midUnit, unitProblem, type UnitKind } from '../store/units';
 
 export const [activeDef, setActiveDef] = createSignal<FeatureDef | null>(null);
 export const [values, setValues] = createStore<Values>({});
@@ -106,7 +107,28 @@ export function regionPicksShown(): RegionPick[] {
   return (values.regions ?? []) as RegionPick[];
 }
 /** What the feature still needs before it can be added, if anything. */
-export const dialogMissing = () => activeDef()?.missing?.(values) ?? null;
+export const dialogMissing = () => fieldProblem()?.why ?? activeDef()?.missing?.(values) ?? null;
+/** What was typed into one of the dialog's fields that can't be used, such as an angle for a length. The rest stays as it was. */
+export const [fieldProblem, setFieldProblem] = createSignal<{ key: string; why: string } | null>(null);
+let held: { timer: number; put: () => void } | null = null;
+/**
+ * Takes what's being typed into a field: into the feature at once, unless it has a unit that doesn't fit, or may be about
+ * to have one. The m of 100 mm is a hundred metres, so it waits a moment for the next one.
+ */
+export function typeField(key: string, text: string, takes: UnitKind | undefined, put: () => void) {
+  if (held) clearTimeout(held.timer);
+  held = null;
+  const take = () => {
+    held = null;
+    const why = unitProblem(text, takes);
+    setFieldProblem(why ? { key, why } : null);
+    if (!why) put();
+  };
+  if (midUnit(text)) held = { timer: window.setTimeout(take, 700), put: take };
+  else take();
+}
+/** Takes in what a field was still waiting for more of. */
+export const takeTyped = () => { if (held) { clearTimeout(held.timer); held.put(); } };
 /** The feature the dialog is making or changing, once its preview has put it in the history. */
 const [dialogFeatureId, setDialogFeatureId] = createSignal<number | null>(null);
 export const dialogFeature = dialogFeatureId;
@@ -193,6 +215,9 @@ export function setValueAt(key: string, index: number, field: string, value: unk
 }
 
 function close() {
+  if (held) clearTimeout(held.timer);
+  held = null;
+  setFieldProblem(null);
   setActiveDef(null);
   setActivePick(null);
   setEditingId(null);
@@ -640,6 +665,7 @@ export async function acceptDialog() {
   if (touched) pushUndo(before);
   close();
   if (id !== null) setSelectedFeature(id);
+  takeTyped();
   // An edit goes back to where the bar was. A new feature went in at the bar, so the bar belongs just after it.
   await returnBar(editing || id === null ? held : { ...held, feature: id });
 }

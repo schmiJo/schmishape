@@ -14,7 +14,7 @@ import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
 import type { MeshData } from '../engine/client';
-import { doc, edgeList, faceList, flushAutosave, mesh, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { doc, edgeList, faceList, flushAutosave, mesh, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
@@ -757,8 +757,8 @@ export function Viewport() {
       turn = null;
       const def = activeDef();
       if (def?.id === 'extrude' && (values.end ?? 'blind') === 'blind' && !values.secondOn) {
-        const depth = Number(String(values.length ?? '').trim());
-        const offset = values.offsetOn ? Number(String(values.offset ?? '').trim()) : 0;
+        const depth = Number(numberOr(String(values.length ?? '')));
+        const offset = values.offsetOn ? Number(numberOr(String(values.offset ?? ''))) : 0;
         let from: V3 | null = null;
         let normal: V3 | null = null;
         const picks = regionPicksShown();
@@ -787,7 +787,7 @@ export function Viewport() {
       }
       // A revolve's arc, from the middle of what it turns, round its axis.
       if (def?.id === 'revolve') {
-        const degrees = Number(String(values.degrees ?? '').trim());
+        const degrees = Number(numberOr(String(values.degrees ?? '')));
         const picks = regionPicksShown();
         const sketchId = picks[0]?.sketch ?? (typeof values.sketch === 'number' ? values.sketch : null);
         const f = sketchId !== null ? doc.features.find((x) => x.id === sketchId) : null;
@@ -808,7 +808,7 @@ export function Viewport() {
       }
       // An offset plane's distance, from the plane it's offset from.
       if (def?.id === 'plane' && values.planeType === 'offset') {
-        const distance = Number(String(values.distance ?? '').trim());
+        const distance = Number(numberOr(String(values.distance ?? '')));
         const id = dialogFeature();
         const p = id !== null ? doc.planes.find((x) => x.id === id) : null;
         if (p?.origin && p.normal && Number.isFinite(distance)) {
@@ -818,7 +818,7 @@ export function Viewport() {
       }
       // A thicken's thickness, out of the first face.
       if (def?.id === 'thicken' && (values.faces ?? []).length) {
-        const t = Number(String(values.thickness ?? '').trim());
+        const t = Number(numberOr(String(values.thickness ?? '')));
         const face = pickBase()?.faces.find((x) => x.name === values.faces[0] || x.key === values.faces[0]);
         if (face && Number.isFinite(t)) arrow = { from: face.center, dir: normalize(face.normal), depth: t, symmetric: false, hot: false, key: 'thickness', signed: true };
       }

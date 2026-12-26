@@ -1,6 +1,6 @@
 import { createEffect, createMemo, For, Show } from 'solid-js';
 import { fmtNum } from '../features/words';
-import { mesh } from '../store/doc';
+import { mesh, numberOr } from '../store/doc';
 import { clipPlane, section, SECTION_PLANES, setSection } from '../store/section';
 import { view } from '../viewport/instance';
 import type { V3 } from '../viewport/math';
@@ -60,7 +60,7 @@ export function SectionBar() {
               aria-label="Offset in mm"
               data-testid="section-offset"
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }}
-              onChange={(e) => { const v = Number(e.currentTarget.value.replace(/,/g, '')); if (Number.isFinite(v)) set({ offset: v }); }}
+              onChange={(e) => { const v = Number(numberOr(e.currentTarget.value.replace(/,/g, ''))); if (Number.isFinite(v)) set({ offset: v }); }}
             />
             <span class="unit">mm</span>
           </label>

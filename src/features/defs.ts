@@ -565,7 +565,7 @@ const PLANE_DEF: FeatureDef = {
       case 'tangent': Object.assign(out, { face: v.face }, v.tangentBy === 'point' ? { point: v.point } : { degrees: num(v.degrees) }); break;
     }
     if (v.flip) out.flip = true;
-    const size = Number(v.size);
+    const size = Number(num(str(v.size)));
     const app = { ...v.otherApp, ...(v.sizeOn && size > 0 ? { size } : {}) };
     if (Object.keys(app).length) out.app = app;
     return out;
@@ -1534,7 +1534,7 @@ export const DEFS: FeatureDef[] = ([
       else if (v.keepOpposite && v.flip && !v.symmetric && !v.secondOn) Object.assign(out, { start: offset, length: num(v.length), opposite: true });
       else Object.assign(out, extent(v));
       Object.assign(out, thinJson(v));
-      const dialog = { length: v.length, flip: !!v.flip, symmetric: !!v.symmetric, offsetOn: !!v.offsetOn, offset: v.offset, secondOn: !!v.secondOn, second: v.second };
+      const dialog = { length: str(num(v.length)), flip: !!v.flip, symmetric: !!v.symmetric, offsetOn: !!v.offsetOn, offset: str(num(v.offset)), secondOn: !!v.secondOn, second: str(num(v.second)) };
       out.app = { ...v.otherApp, dialog };
       return out;
     },

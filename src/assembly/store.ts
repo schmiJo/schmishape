@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { returnShared, setDoc, setMesh, storage } from '../store/doc';
+import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
@@ -1050,7 +1050,7 @@ export const whenTyped = (then: () => void) => void typing.then(then);
 /** Takes what was typed in one of the mate dialog's boxes, a number or an expression, or nothing. False if it can't be. */
 export function typeInMate(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), id = mateDraft()?.id;
+    const e = String(numberOr(text)), id = mateDraft()?.id;
     const v = e === '' ? null : Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const draft = mateDraft();
     if (!draft || draft.id !== id) return false;
@@ -1487,7 +1487,7 @@ export function positionPoses(p: PositionData): Map<string, Pose> {
 /** Sets one of a position's joints in its dialog, to a number or an expression. False if it can't be. */
 export function typeInPosition(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const e = String(numberOr(text)), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const d = extraDraft();
     if (d?.kind !== 'position' || e === '') return false;
     if (typeof v !== 'number') {
@@ -1523,7 +1523,7 @@ export function typeInPosition(key: string, text: string): Promise<boolean> {
 /** Takes what was typed for one of a relation's numbers in its dialog. False if it can't be. */
 export function typeInRelation(key: string, text: string): Promise<boolean> {
   const run = (async () => {
-    const e = text.trim(), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
+    const e = String(numberOr(text)), v = Number.isFinite(Number(e)) ? Number(e) : await numberFor(e);
     const d = extraDraft();
     if (d?.kind !== 'relation' || e === '') return false;
     if (typeof v !== 'number' || !(v > 0)) {

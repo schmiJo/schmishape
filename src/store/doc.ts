@@ -7,7 +7,8 @@ import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
 import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
-import { applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
+import { plainUnits, withoutUnits } from './units';
+import { eachExpression, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
 export interface Step { id: number; name: string; type: string; state: string; error?: string; notes?: string[] }
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
@@ -392,7 +393,7 @@ listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash });
 
 /** The kernel's words, without the category it files them under. */
 export function tidyError(text: string) {
-  const t = text.replace(/^invalid (input|profile): /i, '');
+  const t = plainUnits(text).replace(/^invalid (input|profile): /i, '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
@@ -745,8 +746,24 @@ export function returnShared(ops: SharedOp[]): Promise<SharedOp[] | null> {
   });
 }
 
+/** A change's expressions without units, which a person's have lost already and Claude's may have. */
+function plainArgs(tool: string, args: object): object {
+  if (!TAKES_EXPRESSIONS.includes(tool)) return args;
+  const text = JSON.stringify(args);
+  if (!/[\d.)]\s*(mm|cm|m|in|inch|deg|[”″°]|\\")(?![\p{Alphabetic}\p{N}_])/iu.test(text)) return args;
+  const out = JSON.parse(text);
+  const fn = (e: string) => { const plain = withoutUnits(e); return plain === e ? e : (numberOr(plain) as string); };
+  if (tool !== 'parameter_set') eachExpression(out, fn);
+  else {
+    if (typeof out.value === 'string') out.value = fn(out.value);
+    for (const [k, v] of Object.entries(out.values ?? {})) if (typeof v === 'string') out.values[k] = fn(v);
+  }
+  return out;
+}
+
 async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
   {
+    args = plainArgs(tool, args);
     const t0 = performance.now();
     const name = (args as { name?: string }).name;
     if ((tool === 'parameter_set' || tool === 'parameter_remove') && name && copiesIn(doc).includes(name)) throw new ToolError(sharedWords(name));
@@ -1039,8 +1056,9 @@ export function nextName(prefix: string) {
   return `${prefix} ${n}`;
 }
 
+/** What's typed as a number, or else as an expression, with any units turned into millimetres and degrees. */
 export function numberOr(text: string): number | string {
-  const t = text.trim();
+  const t = withoutUnits(text).trim();
   if (t !== '' && Number.isFinite(Number(t))) return Number(t);
   return t;
 }
