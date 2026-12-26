@@ -1,9 +1,9 @@
 import { createSignal } from 'solid-js';
 import { engine } from '../engine/client';
-import { namedValues, numberOr } from '../store/doc';
+import { namedValues, numberOr, tidyError } from '../store/doc';
 import { snapsOn, toast } from '../store/ui';
 import type { Camera } from '../viewport/camera';
-import { bareExpression, defaultPlace, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
+import { bareExpression, defaultPlace, dimLabelText, dimName, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
 import { cornerOf, isPartCorner, isPartEdge, isPartRef, partIndex, type PartGeometry } from './parts';
 import { textOutlinesOf, type SketchText } from './text';
 import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dist2, drawn, isProjected, pointsOf, polyline, segPoints, toLocal, toWorld, type Con, type Ent, type Plane, type SketchData, type V2 } from './geometry';
@@ -58,6 +58,14 @@ type Draft =
 /** A size what was just drawn can be given: its dimension, the point of the shape its box is beside, and which way out. */
 interface Size { con: Omit<Con, 'id'>; label: string; now: number; at: V2; out: V2; text: string }
 export interface Sizing { items: Size[]; hold: string; begun: number | null }
+
+export interface Clash {
+  /** The size typed fits, but says what others say already. */
+  extra: boolean;
+  rows: { id: number; name: string; text: string; typed: boolean }[];
+  /** Does the change after all, with something else changed as well. */
+  retry: (also: (d: SketchData) => void) => Promise<boolean>;
+}
 
 export interface LabelRect { key: string; x: number; y: number; w: number; h: number }
 
@@ -115,6 +123,8 @@ export class SketchSession {
   readonly editing = createSignal<{ id: number; x: number; y: number; text: string; fresh: boolean } | null>(null);
   /** The sizes of what was just drawn, open for a number to be typed. Drawing on, or Esc, leaves it without. */
   readonly sizing = createSignal<Sizing | null>(null);
+  /** Sizes that don't fit together, from a change that was taken back for it. */
+  readonly clash = createSignal<Clash | null>(null);
   /** Where the boxes for those are on screen. */
   readonly sizeSpots = createSignal<[number, number][]>([]);
   /** Where the pointer was last. */
@@ -232,12 +242,16 @@ export class SketchSession {
     return (part && (e as any)[part]) || null;
   }
 
-  private async solve(): Promise<{ ok: boolean; message?: string }> {
+  private async solve(): Promise<{ ok: boolean; message?: string; clash?: number[] }> {
     const r = await engine.call('sketch_solve', { sketch: this.data, parameters: namedValues(), ...this.where() });
     if (!r.ok) {
       let message = r.text;
-      try { message = JSON.parse(r.text).message; } catch { /* It wasn't structured, so say it as it came. */ }
-      return { ok: false, message };
+      try {
+        const said = JSON.parse(r.text);
+        message = said.message;
+        if (said.kind === 'conflict') return { ok: false, message: 'This doesn’t fit the constraints that are there already.', clash: said.constraints };
+      } catch { /* It wasn't structured, so say it as it came. */ }
+      return { ok: false, message: tidyError(message.replace(/^c\d+ \(\w+\): /, '')) };
     }
     const v = JSON.parse(r.text);
     this.data = v.sketch;
@@ -400,6 +414,26 @@ export class SketchSession {
     }
   }
 
+  /** The dimensions among constraints that don't fit together, as they were typed, with the one just typed first. */
+  private clashOf(ids: number[], was: SketchData, extra: boolean): Omit<Clash, 'retry'> | null {
+    const rows = ids.map((id) => this.data.constraints.find((c) => c.id === id)).filter((c): c is Con => !!c && c.value !== undefined && !c.reference && !this.conHidden(c)).map((c) => {
+      const old = was.constraints.find((x) => x.id === c.id);
+      return { id: c.id, name: dimName(c), text: dimLabelText(c), typed: !old || String(old.value) !== String(c.value) };
+    });
+    if (!rows.length) return null;
+    rows.sort((a, b) => Number(b.typed) - Number(a.typed));
+    return { extra, rows };
+  }
+  /** Settles sizes that don't fit together: this one goes, or only follows the others, and what was typed is then done. */
+  settleClash(id: number, how: 'delete' | 'drive') {
+    const c = this.clash[0]();
+    this.clash[1](null);
+    void c?.retry((d) => {
+      if (how === 'delete') d.constraints = d.constraints.filter((x) => x.id !== id);
+      else for (const x of d.constraints) if (x.id === id) x.reference = true;
+    });
+  }
+
   /** A change the solver has to accept, or it's taken back with the reason. */
   change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: (number | string)[] } = {}): Promise<boolean> {
     return this.enqueue(async () => {
@@ -413,14 +447,18 @@ export class SketchSession {
       this.stampIds();
       if (opts.hold?.length) await this.solveHolding(opts.hold);
       const res = await this.solve();
+      const extra = res.ok && opts.refuseRedundant && this.analysis[0]().redundant.length > redundantBefore ? this.analysis[0]().redundant.at(-1)! : null;
+      const clash = this.clashOf(res.clash ?? (extra ? [extra.constraint, ...extra.with] : []), JSON.parse(before).d, !!extra);
       const refuse = !res.ok ? res.message! : opts.refuseRedundant && this.analysis[0]().redundant.length > redundantBefore ? opts.refuseRedundant : null;
       if (refuse) {
         this.restore(before);
         this.analysis[1](analysisBefore);
-        toast(refuse, res.ok ? 'info' : 'error');
+        if (clash) this.clash[1]({ ...clash, retry: (also) => this.change((d) => { edit(d); also(d); }, opts) });
+        else toast(refuse, res.ok ? 'info' : 'error');
         this.invalidate();
         return false;
       }
+      this.clash[1](null);
       this.remember(before);
       await this.refreshRegions();
       this.invalidate();
@@ -473,6 +511,7 @@ export class SketchSession {
 
   undo() {
     this.sizing[1](null);
+    this.clash[1](null);
     return this.enqueue(async () => {
       const prev = this.history.pop();
       if (prev === undefined) return;
@@ -807,6 +846,7 @@ export class SketchSession {
       if (typed === '') continue;
       const con = { ...x.con, id: this.nextConstraint++, value: typeof typed === 'number' ? Math.abs(typed) : typed } as Con;
       const ok = await this.change((d) => d.constraints.push(con), { hold: [s.hold], refuseRedundant: `The ${x.label.toLowerCase()} is already set by other constraints.` });
+      if (!ok && this.clash[0]()) break;
       if (!ok) {
         const left = s.items.slice(s.items.indexOf(x));
         if (!this.sizing[0]() && this.data.entities.some((e) => s.hold.split('.')[0] === String(e.id))) this.sizing[1]({ ...s, items: left, begun: 0 });
@@ -1891,6 +1931,10 @@ export class SketchSession {
   /** One step back: the drawing in progress, then the tool, then the selection. False when there's nothing left to step back from. */
   escape(): boolean {
     this.sizing[1](null);
+    if (this.clash[0]()) {
+      this.clash[1](null);
+      return true;
+    }
     this.snap = null;
     this.invalidate();
     if (this.tool[0]() === 'mirror' && this.mirrorLine[0]() !== null) {
@@ -2338,6 +2382,7 @@ export class SketchSession {
     void this.change((d) => {
       const c = d.constraints.find((x) => x.id === id);
       if (!c) return;
+      delete c.reference;
       // Only the size means anything to you. The direction the geometry already has stays as it is, so 90 on
       // something at -90 keeps it there, and so does typing -90.
       const sign = SIGNED.has(c.type) && (typeof c.value === 'number' ? c.value < 0 : String(c.value).startsWith('-')) ? -1 : 1;

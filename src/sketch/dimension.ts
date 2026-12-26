@@ -14,10 +14,16 @@ export function dimValueText(c: { value?: number | string }) {
   return typeof c.value === 'number' ? fmt(Math.abs(c.value)) : bareExpression(String(c.value ?? ''));
 }
 
-export function dimLabelText(c: { type?: string; value?: number | string }) {
+/** How a dimension reads. One that only follows the rest is in brackets, as on a drawing. */
+export function dimLabelText(c: { type?: string; value?: number | string; reference?: boolean }) {
   const prefix = c.type === 'diameter' ? 'Ø' : c.type === 'radius' ? 'R' : '';
-  return prefix + dimValueText(c) + (c.type === 'angle' ? '°' : '');
+  const text = prefix + dimValueText(c) + (c.type === 'angle' ? '°' : '');
+  return c.reference ? `(${text})` : text;
 }
+
+const MEASURES: Record<string, string> = { diameter: 'Diameter', radius: 'Radius', angle: 'Angle', horizontal_distance: 'Distance across', vertical_distance: 'Distance up' };
+/** What a dimension measures, in a word. */
+export const dimName = (c: { type?: string; a?: string; b?: string }) => MEASURES[c.type ?? ''] ?? (c.b ? 'Distance' : 'Length');
 
 /**
  * Where a dimension's label goes is how you like your drawing, not part of the model, and a .coreshape reader refuses

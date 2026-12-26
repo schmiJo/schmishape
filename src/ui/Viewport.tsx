@@ -9,7 +9,7 @@ import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch,
 import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawSketch } from '../sketch/overlay';
-import { SizeFields } from './SizeFields';
+import { SizeClash, SizeFields } from './SizeFields';
 import { measureLine } from './Measure';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
@@ -1705,6 +1705,7 @@ export function Viewport() {
           // Read once: Enter closes the box, and its blur comes after, when there's no longer one to read.
           const id = ed().id;
           return (
+      <SizeClash />
           <textarea
             ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
             class="dim-input text-input"

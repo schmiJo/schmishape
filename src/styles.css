@@ -185,6 +185,12 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .size-field input::placeholder { color: var(--text-2); opacity: 1; }
 /* While a chain of lines goes on, the next click is meant for the sketch under them. */
 .size-field.waiting { pointer-events: none; }
+.size-clash { position: absolute; top: 54px; left: calc(50% - 38px); transform: translateX(-50%); width: 340px; max-height: 260px; overflow-y: auto; padding: 8px 10px; background: #fff; border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); cursor: default; }
+.stage:has(.section-bar) .size-clash { top: 98px; }
+.size-clash p { margin-bottom: 4px; }
+.size-clash .clash-row { display: flex; align-items: center; gap: 8px; height: 26px; }
+.size-clash .clash-size { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.size-clash .clash-size b { font-weight: 500; color: var(--oxide); }
 .text-input { width: 180px; height: auto; min-height: 22px; margin: 0; padding: 2px 5px; text-align: left; resize: none; font: inherit; line-height: 16px; }
 /* Centred over what's between the panel and the dock, as the tools are. */
 .banner { position: absolute; top: 54px; left: calc(50% - 38px); transform: translateX(-50%); padding: 7px 12px; background: var(--accent); color: #fff; border-radius: var(--radius); white-space: nowrap; }
