@@ -54,7 +54,7 @@ export function same({ was, now }: Item) {
 /** Parts where they are as one mesh, with the colors they were given. */
 export function meshOf(parts: Seen[]) {
   const { mesh } = bakeParts(parts), colors = new Map<number, V3>();
-  for (const p of mesh.parts) { const c = p.color ? hex(p.color) : null; if (c) for (const f of p.faces) colors.set(f, c); }
+  for (const p of mesh.parts) { const c = hex(p.color ?? p.tint ?? ''); if (c) for (const f of p.faces) colors.set(f, c); }
   return { mesh, colors };
 }
 /** What the renderer draws for it, without the parts that are hidden. */

@@ -25,6 +25,7 @@ import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
 import type { MeshData } from '../engine/client';
+import { ALLOY, tintsOf } from '../features/tints';
 import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
@@ -904,10 +905,10 @@ export function Viewport() {
       const looks = partLooks();
       const trying = lookPreview();
       const colorsOf = (md: MeshData | null) => {
-        const out = new Map<number, [number, number, number]>();
+        const out = new Map<number, [number, number, number]>(), tints = inAssembly() ? null : tintsOf(md?.parts ?? []);
         for (const p of md?.parts ?? []) {
-          const hex = trying?.body === p.name ? trying.color : p.color ?? looks[p.name]?.color;
-          const rgb = hex ? hexColor(hex) : null;
+          const hex = (trying?.body === p.name ? trying.color : p.color ?? looks[p.name]?.color) ?? p.tint ?? tints?.get(p.name);
+          const rgb = hex && hex !== ALLOY ? hexColor(hex) : null;
           if (rgb) for (const f of p.faces) out.set(f, rgb);
         }
         return out;

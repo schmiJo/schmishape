@@ -6,6 +6,7 @@ import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
+import { tintsOf } from '../features/tints';
 import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
 import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
@@ -425,10 +426,11 @@ export function Parts() {
   const solids = createMemo(() => listed().filter((x) => !x.p.sheet));
   const sheets = createMemo(() => listed().filter((x) => x.p.sheet));
   const group = (sheet: boolean) => (sheet ? sheets() : solids());
+  const tints = createMemo(() => tintsOf(parts()));
   const row = (item: { p: { name: string; sheet: boolean }; i: number }) => {
     const name = () => partLabel(parts(), item.p.name, partLooks());
     const hidden = () => hiddenParts().has(item.i);
-    const color = () => partLooks()[item.p.name]?.color;
+    const color = () => partLooks()[item.p.name]?.color ?? tints().get(item.p.name);
     const busy = () => !!activeDef() || !!session();
     const sheetMetal = () => sheetParts().some((x) => x.body === item.p.name);
     const rename = (text: string) => {

@@ -7,6 +7,7 @@ import { ownName } from '../assembly/store';
 import type { MeshData } from '../engine/client';
 import { partLabel } from '../features/words';
 import { hex, meshOf, type Seen } from '../preview/scene';
+import { tintsOf } from '../features/tints';
 import type { PartLook, SolidInfo } from '../store/doc';
 import { tabById } from '../store/tabs';
 import { quatRotate, type V3 } from '../viewport/math';
@@ -53,7 +54,7 @@ function model(parts: Placed[], list: ShownPart[], notes: string[]): Shown {
 
 const row = (part: PartMesh, tab: string, name: string): ShownPart => {
   const { box, exact } = boxOf(part, tab);
-  return { name, count: 1, size: span(box), color: part.color, ...(exact ? {} : { about: true }) };
+  return { name, count: 1, size: span(box), color: part.color ?? part.tint, ...(exact ? {} : { about: true }) };
 };
 
 export const studioShown = (tab: string, s: StudioParts): Shown => model(s.parts.map((part) => ({ part, pose: HERE, tab })), s.parts.map((p) => row(p, tab, p.label)), s.failed ? [BROKEN] : []);
@@ -85,9 +86,9 @@ export function shapeShown(mesh: MeshData | null, looks: Record<string, PartLook
   const notes = failed ? [BROKEN] : [];
   if (!mesh?.indices.length) return model([], [], notes);
   if (mesh.indices.length > MOST) throw new Error('It has too many faces to preview. Open it to see it.');
-  const partOf = new Int32Array(mesh.faces).fill(-1), colors: [number, V3][] = [];
+  const partOf = new Int32Array(mesh.faces).fill(-1), colors: [number, V3][] = [], tints = tintsOf(mesh.parts);
   mesh.parts.forEach((p, i) => {
-    const c = hex(looks[p.name]?.color ?? '');
+    const c = hex(looks[p.name]?.color ?? tints.get(p.name) ?? '');
     for (const f of p.faces) { partOf[f] = i; if (c) colors.push([f, c]); }
   });
   const boxes = mesh.parts.map((): [V3, V3] => [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
@@ -97,6 +98,6 @@ export function shapeShown(mesh: MeshData | null, looks: Record<string, PartLook
   }
   // The kernel has said how large all of it is, which for one part is that part's size.
   const exact = !!solid && mesh.parts.every((p) => !p.sheet), all: [V3, V3] = exact ? [solid.bounds_min, solid.bounds_max] : [mesh.min, mesh.max];
-  const parts = mesh.parts.flatMap((p, i): ShownPart[] => (p.faces.length ? [{ name: partLabel(mesh.parts, p.name, looks), count: 1, size: span(exact && mesh.parts.length === 1 ? all : boxes[i]), color: looks[p.name]?.color, ...(exact && mesh.parts.length === 1 ? {} : { about: true }) }] : []));
+  const parts = mesh.parts.flatMap((p, i): ShownPart[] => (p.faces.length ? [{ name: partLabel(mesh.parts, p.name, looks), count: 1, size: span(exact && mesh.parts.length === 1 ? all : boxes[i]), color: looks[p.name]?.color ?? tints.get(p.name), ...(exact && mesh.parts.length === 1 ? {} : { about: true }) }] : []));
   return { kind: 'model', mesh, colors, parts, notes, size: span(all), about: !exact };
 }

@@ -4,6 +4,7 @@ import { doc, documentText, engineUpToDate } from '../store/doc';
 import { readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
 import { findParts, keepParts } from './kept';
+import { tintsOf } from '../features/tints';
 import type { EdgeInfo, FaceInfo, HoleInfo, PartLook, PlaneInfo } from '../store/doc';
 import type { V3 } from '../viewport/math';
 
@@ -17,6 +18,8 @@ export interface PartMesh {
   kernel: string;
   /** Given to it in its Part Studio, and what it's made of, for its mass. */
   color?: string;
+  /** What it's drawn in without one, as in its Part Studio. It isn't written to files. */
+  tint?: string;
   material?: string;
   /** A mass or density given to it instead of a material. */
   mass?: OwnMass;
@@ -54,7 +57,7 @@ function looksIn(text: string): Record<string, PartLook> {
 
 /** Takes the parts out of a whole studio's mesh. Pure, so it doesn't care which kernel made it. */
 export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[], looks: Record<string, PartLook> = {}): PartMesh[] {
-  const out: PartMesh[] = [];
+  const out: PartMesh[] = [], tints = tintsOf(m.parts);
   m.parts.forEach((part, partIndex) => {
     const faceLocal = new Map(part.faces.map((f, i) => [f, i]));
     const edgeLocal = new Map(part.edges.map((e, i) => [e, i]));
@@ -95,6 +98,7 @@ export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[], lo
       label: partLabel(m.parts, part.name, looks),
       kernel: part.name,
       color: looks[part.name]?.color,
+      tint: tints.get(part.name),
       material: looks[part.name]?.material,
       ...(looks[part.name]?.mass && readOwnMass(looks[part.name].mass) ? { mass: looks[part.name].mass } : {}),
       sheet: part.sheet,

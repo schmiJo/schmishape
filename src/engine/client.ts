@@ -39,7 +39,7 @@ export interface MeshData {
   edges: number;
   /** Each separate solid, by index into the faces and edges above. */
   /** Each body, by the kernel's name for it, such as f3 or f3.2. A sheet is a surface, with no inside. */
-  parts: { name: string; label?: string; color?: string; sheet: boolean; faces: number[]; edges: number[] }[];
+  parts: { name: string; label?: string; color?: string; tint?: string; sheet: boolean; faces: number[]; edges: number[] }[];
   min: V3;
   max: V3;
   error?: string;

@@ -1,4 +1,5 @@
 import { createEffect, For, onCleanup, Show } from 'solid-js';
+import { ALLOY, tintsOf } from '../features/tints';
 import { partLabel } from '../features/words';
 import { mesh, partLooks, setPartLook, type ToolError } from '../store/doc';
 import { appearanceFor, lookPreview, setAppearanceFor, setLookPreview, toast } from '../store/ui';
@@ -7,7 +8,7 @@ import { Icon } from './icons';
 
 /** Quiet colors that read as materials, with the default alloy grey first. */
 const SWATCHES: [string, string][] = [
-  ['#c4ccd1', 'Alloy'], ['#e9ecee', 'White'], ['#8a949b', 'Steel'], ['#3d464d', 'Graphite'],
+  [ALLOY, 'Alloy'], ['#e9ecee', 'White'], ['#8a949b', 'Steel'], ['#3d464d', 'Graphite'],
   ['#b5653a', 'Copper'], ['#c9a23f', 'Brass'], ['#b8433a', 'Red'], ['#d9822b', 'Orange'],
   ['#4f8f4a', 'Green'], ['#3a8a8c', 'Teal'], ['#3f6fb0', 'Blue'], ['#6c55a3', 'Violet'],
 ];
@@ -18,17 +19,21 @@ const ALLOY_DARK = '#6b7277';
 export function AppearanceDialog() {
   const body = () => appearanceFor();
   const saved = () => (body() ? partLooks()[body()!]?.color ?? null : null);
-  const current = () => {
+  /** The color it has by itself, which only the first part doesn't. */
+  const own = () => tintsOf(mesh()?.parts ?? []).get(body() ?? '') ?? null;
+  const picked = () => {
     const p = lookPreview();
     return p && p.body === body() ? p.color : saved();
   };
+  const current = () => picked() ?? own();
+  const swatches = (): [string | null, string][] => [...(own() ? [[null, 'Automatic'] as [null, string]] : []), ...SWATCHES.map(([hex, name]): [string | null, string] => [hex === ALLOY && !own() ? null : hex, name])];
   const close = () => {
     setLookPreview(null);
     setAppearanceFor(null);
   };
   const accept = async () => {
     const b = body();
-    const color = current();
+    const color = picked();
     close();
     if (!b || color === saved()) return;
     try {
@@ -65,20 +70,20 @@ export function AppearanceDialog() {
           }
         >
           <div class="swatches" role="radiogroup" aria-label="Color">
-            <For each={SWATCHES}>
-              {([hex, name], i) => {
-                const on = () => (current() ?? SWATCHES[0][0]) === hex && (i() > 0 || !current());
+            <For each={swatches()}>
+              {([hex, name]) => {
+                const on = () => picked() === hex;
                 return (
                   <button
                     class="swatch"
                     classList={{ on: on() }}
-                    style={{ background: i() ? hex : `light-dark(${hex}, ${ALLOY_DARK})` }}
+                    style={{ background: name === 'Alloy' ? `light-dark(${ALLOY}, ${ALLOY_DARK})` : hex ?? own()! }}
                     role="radio"
                     aria-checked={on()}
                     aria-label={name}
                     data-tip={name}
-                    data-color={hex}
-                    onClick={() => tryColor(i() === 0 ? null : hex)}
+                    data-color={hex ?? 'default'}
+                    onClick={() => tryColor(hex)}
                   />
                 );
               }}
@@ -88,7 +93,7 @@ export function AppearanceDialog() {
             <span class="field-label">Custom</span>
             <span class="field-control">
               <input class="color-input" type="color" aria-label="Custom color" value={current() ?? SWATCHES[0][0]} onInput={(e) => tryColor(e.currentTarget.value)} />
-              <span class="color-hex">{current() ? current()!.toUpperCase() : 'Alloy, the default'}</span>
+              <span class="color-hex">{picked() ? picked()!.toUpperCase() : own() ? 'Automatic' : 'Alloy, the default'}</span>
             </span>
           </label>
         </DialogFrame>
