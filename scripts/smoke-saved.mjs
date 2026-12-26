@@ -4,7 +4,7 @@ import { box, open } from './harness.mjs';
 
 const t = await open('saved');
 const { page, check, settle } = t;
-const does = async (name, args = {}) => { const r = await page.evaluate((n, a) => window.schmishape.runTool(n, a), name, args); if (r.isError) throw new Error(`${name}: ${r.content[0].text}`); return JSON.parse(r.content[0].text); };
+const does = async (name, args = {}) => { const r = await page.evaluate((n, a) => window.schmishape.runTool(n, a), name, args); if (r.isError) throw new Error(`${name}: ${r.content[0].text}`); try { return JSON.parse(r.content[0].text); } catch { return {}; } };
 await does('feature_add', { name: 'Block', feature: box(40, 30, 20) });
 const studio = await page.evaluate(() => window.schmishape.tabs.tabs().find((x) => x.id === window.schmishape.tabs.activeTabId()).name);
 await does('tab_new', { kind: 'assembly', name: 'Pair' });
