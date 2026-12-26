@@ -204,35 +204,38 @@ async function lastShape(id: string): Promise<boolean> {
   return true;
 }
 
-async function build(t: Tab) {
+/** Gives whether it came to an end, and wasn't stopped before. */
+async function build(t: Tab): Promise<boolean> {
   const from = here(), key = await contentKey(from, t.id);
-  if (!key) return;
+  if (!key) return true;
   const card = (more: Partial<TabCard>) => { if (tabCards[t.id]?.key === key) setTabCards(t.id, more); };
   card({ busy: true });
   try {
-    if (await take(t.id)) return;
+    if (await take(t.id)) return true;
     if (t.kind !== 'drawing') {
       await gather(t.id);
-      if ((await take(t.id)) || (t.kind === 'part-studio' && (await lastShape(t.id)))) return;
+      if ((await take(t.id)) || (t.kind === 'part-studio' && (await lastShape(t.id)))) return true;
     }
-    if (!may()) return;
-    if (madeFrom(here(), t.id).some((m) => heavyText(m.text))) return card({ why: 'Its large import takes minutes to build. It gets a picture once you’ve opened it.' });
+    if (!may()) return false;
+    if (madeFrom(here(), t.id).some((m) => heavyText(m.text))) { card({ why: 'Its large import takes minutes to build. It gets a picture once you’ve opened it.' }); return true; }
     const entries = snapshot(), of = JSON.stringify(Object.entries(entries).filter(([k]) => !k.includes('dimension-places')).sort()), now: Source = { tabs: tabs(), read: (k) => entries[k] ?? null };
     const mine = contentKey(now, t.id), full = contentKey(now, t.id, true);
     if (!apart || apart.frame.gone || apart.of !== of) {
       endApart();
       const blobs: Record<string, string> = {};
       for (const x of Object.values(entries)) if (!heavyText(x)) Object.assign(blobs, (await blobsFor(x)) ?? {});
-      if (!may()) return;
+      if (!may()) return false;
       apart = { of, frame: new Apart(entries, blobs) };
     }
     const s = await apart.frame.show(t.id, tabPatience.picture);
     await settle(t.id, await mine, await full, s);
+    return true;
   } catch (e) {
-    if (e instanceof Ended) return;
+    if (e instanceof Ended) return false;
     const why = e instanceof TookTooLong ? 'It takes too long to build for a picture. It gets one once you’ve opened it.' : (e as Error).message;
     card({ why });
     if (e instanceof TookTooLong) await keepPicture({ key, why });
+    return true;
   } finally {
     card({ busy: false });
   }
@@ -248,10 +251,10 @@ async function work() {
       if (!next) break;
       tried.add(tabCards[next.id].key!);
       const { key } = tabCards[next.id];
-      await build(next);
+      const ended = await build(next);
       // Whatever it was, it would only be the same again.
       const c = tabCards[next.id];
-      if (shownHere() && c?.key === key && !c?.why && (!c?.picture || c.old)) setTabCards(next.id, { why: 'It couldn’t be drawn.' });
+      if (ended && shownHere() && c?.key === key && !c?.why && (!c?.picture || c.old)) setTabCards(next.id, { why: 'It couldn’t be drawn.' });
       await wait(30);
       await idle();
     }
