@@ -431,6 +431,14 @@ export function refind(part: PartMesh, c: ConnectorRef): ConnectorRef | null {
   return s && { ...c, ref: s.ref, frame: s.frame, ...(s.select === undefined ? {} : { select: s.select }) };
 }
 
+/** The faces a connector is on: its own, or those its edge is between. */
+export function facesAt(part: PartMesh, c: ConnectorRef): FaceData[] {
+  const now = refind(part, c);
+  if (!now || now.kind === 'between') return [];
+  if (now.kind === 'face') return part.faces.filter((f) => f?.key === now.ref);
+  return part.edges.filter((e) => e && written(e.select) === written(now.select)).flatMap((e) => adjacentFaces(part, e));
+}
+
 function spotAgain(part: PartMesh, c: ConnectorRef): Spot | null {
   const off = (s: Spot) => Math.hypot(...sub(s.frame.o, c.frame.o));
   const spotsOf = (i: number) => {

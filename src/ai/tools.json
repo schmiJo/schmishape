@@ -321,7 +321,7 @@
           "instances": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The ids of the instances to copy." },
           "at": {
             "type": "object",
-            "description": "The face they're at, on the part the copies go on: the wall of the hole a screw is in.",
+            "description": "The kind of face they're at, on the part the copies go on, such as the wall of a hole. Any hole like the screw's own does, as the mate says which one the screw is in.",
             "properties": { "instance": { "type": "string" }, "face": { "type": "string", "description": "A face's key, from connectors_list." }, "near": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } },
             "required": ["instance", "face"]
           },

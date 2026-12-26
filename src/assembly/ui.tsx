@@ -14,7 +14,7 @@ import {
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInRelation, reading, unreadable, type RelationDraft,
 } from './store';
 import { activeTab } from '../store/tabs';
-import { replicatePlaces } from './extras';
+import { replicateFrom } from './extras';
 import { StandardDialog } from '../standard/Dialog';
 import { openResize, openStandard } from '../standard/store';
 import { standardOf } from '../standard/parts';
@@ -682,8 +682,9 @@ function ExtraDialog() {
             const places = () => {
               const t = r().target && instanceById(r().target);
               const part = t && partOf(t);
-              return part && r().connector ? replicatePlaces(part, r().connector!, r().whole).length : 0;
+              return part ? replicateFrom(asm(), r(), part) : null;
             };
+            const count = () => places()?.to.length ?? 0;
             return (
               <>
                 <PartsWell of={r().of} prompt="Click the parts to copy, such as a screw" />
@@ -693,7 +694,8 @@ function ExtraDialog() {
                     <div class="pick-rows"><div class="pick-row"><span class="pick-name">{connectorWords({ instance: r().target, connector: r().connector! })}</span></div></div>
                   </Show>
                 </div>
-                <Show when={r().connector}><p class="field-hint" data-testid="replicate-count">{places() ? `${places()} more ${places() === 1 ? 'place' : 'places'} like it, so ${places()} ${places() === 1 ? 'copy' : 'copies'} of each part.` : 'No other face of that part is like this one.'}</p></Show>
+                <Show when={r().connector}><p class="field-hint" data-testid="replicate-count">{count() ? `${count()} more ${count() === 1 ? 'place' : 'places'} like it, so ${count()} ${count() === 1 ? 'copy' : 'copies'} of each part.` : 'No other face of that part is like this one.'}</p></Show>
+                <Show when={r().of.length && count() && !places()?.mated}><p class="field-hint" data-testid="replicate-loose">No mate holds the parts to that one, so the copies are placed as if the parts were at the face you clicked.</p></Show>
               </>
             );
           }}

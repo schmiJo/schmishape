@@ -1,6 +1,6 @@
 import { acrossOf, betweenFrame, connectorAt, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
-import { replicatePlaces } from '../assembly/extras';
+import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { checkTravel, jointWay, positionWay, travel, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
@@ -417,7 +417,8 @@ function addReplicate(a: any) {
   if (!places) throw new Refused(`${instanceName(i)} has no other face like ${at.connector.ref}, so there's nowhere to put copies. Holes are alike if they have the same radius and point the same way, and flat faces if they face the same way.`);
   const id = was?.id ?? `r${asm().next}`;
   setReplicate({ id, name: a.name ?? was?.name ?? '', of, target: at.instance, connector: at.connector, suppressed: a.suppressed ?? was?.suppressed ?? false, ...(whole ? { whole } : {}) });
-  return { replicate: id, places, copies: copies().filter((c) => c.from === id).length };
+  const mated = replicateFrom(asm(), { of, target: at.instance, connector: at.connector, whole }, part)?.mated;
+  return { replicate: id, places, copies: copies().filter((c) => c.from === id).length, ...(mated ? {} : { note: `No mate holds those instances to ${instanceName(i)}, so the copies are placed as if they were at the face you gave.` }) };
 }
 
 const standardKind = (v: unknown) => {

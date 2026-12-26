@@ -6,7 +6,7 @@ import { assemblies, namesIn, pushStep, renameIn, shared, undoStacks, workOut, t
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
-import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
+import { derivedCopies, explodeShifts, replicatePlaces, replicateSpot } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
 import { mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
 import { fmtNum } from '../features/words';
@@ -1344,9 +1344,10 @@ export function pickExtraConnector(picked: PickedConnector) {
     if (d.item.of.includes(picked.instance)) return toast('Click a face of the part the copies go on, not of one being copied.');
     const inst = instanceById(picked.instance);
     const part = inst && partOf(inst);
-    if (picked.connector.kind !== 'face' || !part) return toast('Click a face, such as the hole a screw is in.');
-    if (!replicatePlaces(part, picked.connector, d.item.whole).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
-    updateExtra({ target: picked.instance, connector: picked.connector }, false);
+    const connector = part && replicateSpot(part, picked.connector);
+    if (!connector) return toast('Click a face, such as the hole a screw is in.');
+    if (!replicatePlaces(part, connector, d.item.whole).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
+    updateExtra({ target: picked.instance, connector }, false);
   }
 }
 

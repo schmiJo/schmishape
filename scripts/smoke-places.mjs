@@ -73,6 +73,18 @@ for (const [x, y] of [[15, 12], [40, 28]]) {
   check(`and the side of the mirrored boss at ${x}, ${y}`, first?.kind === 'face' && dist([...s.at.slice(0, 2), 0], [x, y, 0]) < 1e-6 && !s.failed.length, JSON.stringify([first, s.at]));
 }
 
+console.log('Replicate, with a click on another hole than the pin’s');
+await mate([25, 5, 5], [2 * D, -2 * D, 0]);
+await page.evaluate(() => window.schmishape.assembly.selectInstances(['i2']));
+await t.command('asm.replicate');
+await t.clickWorld(50 + 2 * D, 35 - 2 * D, 5);
+await t.shot('replicate');
+const spots = await page.evaluate(() => window.schmishape.assembly.copies().map((c) => { const p = window.schmishape.assembly.instanceById('i2').pose.p; return c.pose.p.map((v, k) => Math.round((v - p[k]) * 1e3) / 1e3 + 0).join(); }).sort().join(' '));
+check('its rim is taken, and a pin goes in each of the other three', spots === '0,30,0 25,0,0 25,30,0', spots);
+await page.$eval('[data-testid=extra-ok]', (e) => e.click());
+await settle();
+await page.evaluate(() => { const a = window.schmishape.assembly; for (const r of [...a.asm().replicates]) a.deleteExtra('replicate', r.id); });
+
 console.log('By Claude');
 const faces = await does('connectors_list', { instance: 'i1' });
 for (const [x, y] of [[25, 35], [50, 5]]) {
