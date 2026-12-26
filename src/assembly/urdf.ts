@@ -14,7 +14,7 @@ export interface UrdfOptions {
   effort: number;
   speed: number;
 }
-export interface ZipFile { name: string; data: Uint8Array }
+export interface ZipFile { name: string; data: Uint8Array; /** The same bytes packed with raw deflate, to keep in their place. */ packed?: Uint8Array }
 
 const text = (s: string) => new TextEncoder().encode(s);
 const plain = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'part';
@@ -139,19 +139,19 @@ export function urdfFiles(m: Mechanism, o: UrdfOptions): { files: ZipFile[]; not
 const CRC = new Uint32Array(256).map((_, i) => { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc32 = (d: Uint8Array) => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 
-/** Files as one .zip, stored as they are. */
+/** Files as one .zip, stored as they are, or `packed` with deflate by whoever gives them. */
 export function zip(files: ZipFile[], when = new Date()): Uint8Array {
   const day = ((Math.max(1980, when.getFullYear()) - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate();
   const time = (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1);
-  const names = files.map((f) => text(f.name));
-  const size = files.reduce((t, f, i) => t + f.data.length + names[i].length * 2 + 76, 22);
+  const names = files.map((f) => text(f.name)), kept = files.map((f) => f.packed ?? f.data);
+  const size = files.reduce((t, _, i) => t + kept[i].length + names[i].length * 2 + 76, 22);
   const out = new Uint8Array(size), v = new DataView(out.buffer);
   let at = 0;
   const put = (...parts: [number, number][]) => { for (const [bytes, x] of parts) { bytes === 4 ? v.setUint32(at, x, true) : v.setUint16(at, x, true); at += bytes; } };
   const starts: number[] = [], sums = files.map((f) => crc32(f.data));
   // What both a file's own header and the list at the end say of it. The names are UTF-8.
-  const about = (i: number): [number, number][] => [[2, 20], [2, 0x800], [2, 0], [2, time], [2, day], [4, sums[i]], [4, files[i].data.length], [4, files[i].data.length], [2, names[i].length], [2, 0]];
-  files.forEach((f, i) => { starts.push(at); put([4, 0x04034b50], ...about(i)); out.set(names[i], at); at += names[i].length; out.set(f.data, at); at += f.data.length; });
+  const about = (i: number): [number, number][] => [[2, 20], [2, 0x800], [2, files[i].packed ? 8 : 0], [2, time], [2, day], [4, sums[i]], [4, kept[i].length], [4, files[i].data.length], [2, names[i].length], [2, 0]];
+  files.forEach((_, i) => { starts.push(at); put([4, 0x04034b50], ...about(i)); out.set(names[i], at); at += names[i].length; out.set(kept[i], at); at += kept[i].length; });
   const list = at;
   files.forEach((_, i) => { put([4, 0x02014b50], [2, 20], ...about(i), [2, 0], [2, 0], [2, 0], [4, 0], [4, starts[i]]); out.set(names[i], at); at += names[i].length; });
   put([4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, at - list], [4, list], [2, 0]);

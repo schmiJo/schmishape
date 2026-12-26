@@ -66,7 +66,7 @@ const asCheck = (d: Draft): Omit<CheckData, 'id'> & { id?: string } => {
     ...(d.id ? { id: d.id } : {}),
     name: d.name.trim() || KIND_NAMES[d.kind],
     kind: d.kind,
-    ...(d.kind === 'size' ? { box: d.box.map((t) => n(t) ?? null) } : d.kind === 'collisions' ? {} : { least: n(d.least), most: n(d.most) }),
+    ...(d.kind === 'size' ? { box: d.box.map((t) => n(t) ?? null) } : d.kind === 'collisions' ? {} : d.kind === 'wall' ? { least: n(d.least) } : { least: n(d.least), most: n(d.most) }),
     ...(d.kind === 'measure' ? { things: d.things, what: d.what } : {}),
     ...(kindOf() === 'part-studio' && d.kind !== 'measure' && d.body ? { body: d.body } : {}),
     ...(d.kind === 'gap' ? { a: d.a, b: d.b } : {}),
@@ -312,7 +312,7 @@ function Fields() {
       </Show>
       <Show when={d().kind !== 'size' && d().kind !== 'collisions'}>
         <Typed label="At least" value={d().least} set={(least) => update({ least })} unit={unit()} testid="check-least" />
-        <Typed label="At most" value={d().most} set={(most) => update({ most })} unit={unit()} testid="check-most" />
+        <Show when={d().kind !== 'wall'}><Typed label="At most" value={d().most} set={(most) => update({ most })} unit={unit()} testid="check-most" /></Show>
       </Show>
       <Show when={d().kind === 'collisions'}>
         <Show when={d().except.length} fallback={<p class="field-hint">Every pair of parts counts. Screws in their threads don’t. Others that may be in the same place can be let be once they’re found: right-click the check.</p>}>

@@ -1,7 +1,7 @@
 /**
  * What the document promises, and whether it holds. A result is kept with a print of everything it was worked out from,
  * and counts only while that's the same, so nothing old is ever shown as holding. What's quick, a Part Studio's own, is
- * checked at once after a change. Gaps, collisions and travels wait until it's quiet, and stop when something changes.
+ * checked at once after a change. Walls, gaps, collisions and travels wait until it's quiet, and stop when something changes.
  */
 import { createEffect, createMemo, createRoot, createSignal, on, untrack } from 'solid-js';
 import { parseAssembly } from '../assembly/model';
@@ -60,7 +60,7 @@ const rows = createRoot(() => createMemo<Row[]>(() => {
     const parts = r.uses.map((id) => { const t = tabById(id); return t ? [id, t.name, textOf(t)] : [id]; });
     return r.checks.map((check): Row => {
       const { name: _, ...what } = check;
-      return { key: `${tab.id}.${check.id}`, tab, check, print: JSON.stringify([what, r.state, parts, vars]), slow: tab.kind === 'assembly' };
+      return { key: `${tab.id}.${check.id}`, tab, check, print: JSON.stringify([what, r.state, parts, vars]), slow: tab.kind === 'assembly' || check.kind === 'wall' };
     });
   });
 }));
@@ -222,6 +222,7 @@ export function checkAgain(key: string) {
 export async function wrongCheck(tab: string, c: CheckData): Promise<string | null> {
   const has = (v: unknown) => v !== undefined && v !== null && v !== '';
   if (c.kind === 'size' ? !c.box?.some(has) : c.kind !== 'collisions' && !has(c.least) && !has(c.most)) return c.kind === 'size' ? 'Say the most it may be along X, Y or Z.' : 'Say the least or the most it may be.';
+  if (c.kind === 'wall' && !has(c.least)) return 'Say the least a wall may be.';
   if (c.kind === 'measure' && !(c.things?.length === 1 || c.things?.length === 2)) return 'Select one or two faces or edges.';
   if (c.kind === 'gap' && (!c.a?.length || !c.b?.length)) return 'Say which parts it’s between.';
   if (c.over && !(Number.isInteger(c.over.places) && c.over.places >= 2 && c.over.places <= 200)) return 'Take 2 to 200 places on the way.';

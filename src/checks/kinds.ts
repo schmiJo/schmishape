@@ -11,6 +11,7 @@ import { asm, mateFailures, partOf, suppose } from '../assembly/store';
 import type { Engine } from '../engine/client';
 import { jointWay, positionWay, sweep, type Way } from '../assembly/travel';
 import { MATERIALS } from '../features/mass';
+import { thinnestOf } from '../print/check';
 import { measure } from '../features/measure';
 import { edgesPicked } from '../features/refs';
 import type { EdgeInfo, FaceInfo, HoleInfo } from '../store/doc';
@@ -211,7 +212,7 @@ async function wayOf(w: World, tab: string, s: Stand, c: CheckData, limit: Limit
   return way;
 }
 
-/** Gaps this much too small are only rounding. */
+/** Gaps and walls this much too small are only rounding. */
 const HAIR = 1e-4;
 
 async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): Promise<Verdict> {
@@ -362,6 +363,27 @@ export const KINDS: Record<CheckKind, Kind> = {
       // Parts with no material only add to it.
       if (bare && !(v.state === 'broken' && most !== null && grams - off > most)) throw new Unsure(`${bare.mesh.label} has no material, so what it weighs isn’t known.`);
       return unless(wrong, v);
+    },
+  },
+  wall: {
+    async run(w, tab, c, limit) {
+      const least = limit(c.least)!, parts = partsFor(await solidStudio(w, tab), c);
+      let v: Verdict | null = null, span = 0;
+      for (const p of parts) {
+        const t = await thinnestOf(p, least), who = parts.length > 1 ? `${p.label}’s thinnest wall` : 'The thinnest wall';
+        goOn(w);
+        if (!t.at || !Number.isFinite(t.most)) throw new Unsure(`${p.label} has no wall that could be measured.`);
+        span = Math.max(span, t.span);
+        const at = `, at ${t.at.from.map((x) => num(Math.round(x * 10) / 10)).join(', ')}`;
+        const one = say(t, ' mm', least, null, HAIR);
+        if (t.at.runsOut) one.why = `${parts.length > 1 ? p.label : 'The part'} runs out to a sharp edge${at}, and walls have to be ${limitWords(least, null, ' mm')}.`;
+        else if (one.why) one.why = one.why.replace(/^It’s [^,]*/, `${who} is ${one.now}${at}`);
+        // A ray through a gap in the mesh could miss a thinner one.
+        const sure: Verdict = !t.closed && one.state === 'holds' ? { ...one, state: 'unsure', why: `${p.label} isn’t drawn closed, so a thinner wall could be missed.` } : one;
+        const rank = { broken: 0, unsure: 1, holds: 2 };
+        if (!v || rank[sure.state] < rank[v.state] || (sure.state === v.state && parseFloat(sure.now!) < parseFloat(v.now!))) v = sure;
+      }
+      return { ...v!, note: `Only walls whose sides are within 30° of parallel count, so not the tip of a tooth with steeper flanks. A thin spot less than ${num(Math.round(span * 100) / 100)} mm across could be missed.` };
     },
   },
   gap: { run: gapVerdict },
