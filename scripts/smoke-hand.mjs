@@ -390,6 +390,8 @@ await section('hide', async () => {
   await page.evaluate(() => window.schmishape.assembly.updateDraft({ flip: true }));
   await settle(300);
   check('what’s hidden or shown with a mate’s dialog open isn’t undone by the next change', (await hidden()) === 'true,false', await hidden());
+  const offset = await page.evaluate(async () => { const a = window.schmishape.assembly; await a.typeInMate('offset.z', '1.5 cm'); return a.mateDraft().offset.z; });
+  check('a mate’s offset takes units', offset === 15, `${offset}`);
   await key('Escape');
   check('nor by Cancel', (await hidden()) === 'true,false' && !(await page.evaluate(() => !!window.schmishape.assembly.mateDraft())), await hidden());
 });
