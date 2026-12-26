@@ -572,7 +572,7 @@ function SharedRow(props: { v: Shared }) {
   );
 }
 
-/** Two boxes for a new variable: Enter goes from its name to its value, and then adds it. */
+/** Two boxes for a new variable: Enter goes from its name to its value, then adds it and is ready for the next. With nothing typed, Enter closes them, as Esc does. */
 function NewVariable(props: { what: string; add: (name: string, value: number | string) => Promise<unknown>; close: () => void }) {
   let nameEl!: HTMLInputElement;
   let valueEl!: HTMLInputElement;
@@ -584,11 +584,20 @@ function NewVariable(props: { what: string; add: (name: string, value: number | 
   const add = () => {
     const name = nameEl.value.trim();
     const value = numberOr(valueEl.value);
-    if (name && value !== '') props.add(name, value).then(props.close).catch(fail);
+    if (!name || value === '') return (name ? valueEl : nameEl).focus();
+    const typed = valueEl.value;
+    props.add(name, value).then(() => {
+      // Unless the next was begun while this one was added.
+      if (nameEl.value.trim() !== name || valueEl.value !== typed) return;
+      nameEl.value = valueEl.value = '';
+      nameEl.focus();
+      row.scrollIntoView({ block: 'nearest' });
+    }).catch(fail);
   };
+  let row!: HTMLDivElement;
   return (
-    <div class="variable-row adding">
-      <input ref={(el) => { nameEl = el; queueMicrotask(() => el.focus()); }} placeholder="width" aria-label={`New ${props.what} name`} onKeyDown={key(() => valueEl.focus())} />
+    <div class="variable-row adding" ref={row}>
+      <input ref={(el) => { nameEl = el; queueMicrotask(() => el.focus()); }} placeholder="width" aria-label={`New ${props.what} name`} onKeyDown={key(() => (nameEl.value.trim() ? valueEl.focus() : props.close()))} />
       <input ref={valueEl} placeholder="40" aria-label={`New ${props.what} value`} onKeyDown={key(add)} />
     </div>
   );

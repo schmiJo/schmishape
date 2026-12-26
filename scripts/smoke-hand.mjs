@@ -7,7 +7,7 @@ const { page, check, settle, wait, mutate, state } = t;
 const only = process.env.ONLY?.split(',');
 const section = async (name, run) => { if (only && !only.includes(name)) return; console.log(name); await run(); };
 /** Presses something with the mouse, where it is on the screen. */
-const press = async (selector) => { await (await page.$(selector)).click(); await settle(300); };
+const press = async (selector) => { await page.locator(selector).click(); await settle(300); };
 const key = async (k, ms = 300) => { await page.keyboard.press(k); await settle(ms); };
 const focused = () => page.evaluate(() => { const e = document.activeElement; return e === document.body ? 'body' : `${e.tagName} ${e.getAttribute('aria-label') ?? ''}`; });
 const undo = async () => { await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control'); await settle(300); };
@@ -93,6 +93,190 @@ await section('ring', async () => {
   await t.clickWorld(17.5, 30, 20);
   check('with the sketch hidden by its eye, the face under it', (await rows()).length === 1 && (await rows())[0].startsWith('Flat face'), (await rows()).join());
   await t.shot('ring');
+  await key('Escape');
+});
+
+/** Opens an empty sketch to draw in, and what there is to draw with. */
+const draw = async () => {
+  await add(sketch([]), 'Drawn');
+  await settle();
+  await page.evaluate(() => { const b = [...document.querySelectorAll('[data-feature]')].pop(); b.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  await page.waitForFunction(() => !!window.schmishape.session());
+  await settle(500);
+};
+const at = (x, y) => page.evaluate((x, y) => { const s = window.schmishape.session(), b = document.querySelector('[data-testid=viewport]').getBoundingClientRect(), p = s.screen([x, y]); return [p[0] + b.left, p[1] + b.top]; }, x, y);
+const move = async (x, y) => { const [a, b] = await at(x, y); await page.mouse.move(a, b, { steps: 2 }); await wait(60); };
+const click = async (x, y) => { await move(x, y); await page.mouse.down(); await page.mouse.up(); await wait(120); };
+const drawnNow = () => page.evaluate(async () => { const s = window.schmishape.session(), d = await s.settled(); return { ents: d.entities, cons: d.constraints, tool: s.tool[0](), sizes: s.sizing[0]()?.items.map((x) => x.label) ?? null, draft: s.draft?.kind ?? null, start: s.draft?.start ?? null }; });
+const type = async (text) => { for (const k of text) { await (/[ -~]/.test(k) ? page.keyboard.press(k) : page.keyboard.sendCharacter(k)); await wait(30); } };
+const dims = (d) => d.cons.filter((c) => ['distance', 'diameter', 'radius'].includes(c.type)).map((c) => `${c.type} ${c.value}`).join(', ');
+const len = (l) => Math.hypot(l.end[0] - l.start[0], l.end[1] - l.start[1]);
+
+await section('sizes', async () => {
+  await t.fresh();
+  await mutate('parameter_set', { name: 'mark', value: 12 });
+  await draw();
+  await key('r');
+  await click(6, 4);
+  await click(31, 19);
+  await t.shot('sizes-open');
+  check('a rectangle just drawn has its width and height open', (await drawnNow()).sizes?.join() === 'Width,Height', String((await drawnNow()).sizes));
+  await type('40');
+  await key('Tab', 50);
+  await type('mark*2');
+  await t.shot('sizes-typed');
+  await key('Enter');
+  let d = await drawnNow();
+  check('a number goes to the first, Tab and an expression to the second, letters and all', dims(d) === 'distance 40, distance mark*2' && d.tool === 'rect', `${dims(d)}, ${d.tool}`);
+  check('its first corner stays where it was clicked', t.near(d.ents[0].start[0], 6) && t.near(d.ents[0].start[1], 4) && t.near(len(d.ents[0]), 40) && t.near(len(d.ents[1]), 24), JSON.stringify(d.ents[0]));
+
+  await key('l');
+  await click(-40, 10);
+  await click(-20, 22);
+  await click(-10, 40);
+  d = await drawnNow();
+  const a = d.ents.at(-2), b = d.ents.at(-1);
+  await type('3 cm');
+  await key('Enter');
+  d = await drawnNow();
+  const c = d.ents.find((e) => e.id === b.id);
+  const way = (l) => Math.atan2(l.end[1] - l.start[1], l.end[0] - l.start[0]);
+  check('after a line of a chain a number is that line’s, and units are taken', t.near(len(c), 30) && t.near(way(c), way(b), 0.05) && len(a) > 0, `${len(c)}, turned ${way(c) - way(b)}`);
+  check('and the chain goes on from its new end', d.draft === 'line' && t.near(d.start[0], c.end[0]) && t.near(d.start[1], c.end[1]), JSON.stringify([d.start, c.end]));
+  await move(-40, 45);
+  await type('20');
+  await key('Enter');
+  d = await drawnNow();
+  check('a number typed while the next is drawn ends it at the pointer, that long', d.ents.length === c.id - d.ents[0].id + 2 && t.near(len(d.ents.at(-1)), 20), `${d.ents.length} ${len(d.ents.at(-1))}`);
+  await key('Escape');
+  check('Esc then ends the chain', (await drawnNow()).draft === null);
+
+  await key('c');
+  await click(-30, -25);
+  await click(-20, -25);
+  await type('1');
+  await key('Escape');
+  d = await drawnNow();
+  check('Esc leaves a circle without a dimension, and the tool on', !dims(d).includes('diameter') && d.sizes === null && d.tool === 'circle', `${dims(d)} ${d.tool}`);
+  await click(0, -30);
+  await click(8, -30);
+  await click(20, -30);
+  await click(25, -30);
+  await type('9.5');
+  await key('Enter');
+  d = await drawnNow();
+  check('drawing on leaves the one before without', dims(d).match(/diameter/g)?.length === 1 && d.ents.at(-1).radius === 4.75 && t.near(d.ents.at(-2).radius, 8, 0.02), dims(d));
+
+  await key('a');
+  await click(40, -10);
+  await click(60, -10);
+  await click(50, -2);
+  await type('15');
+  await key('Enter');
+  d = await drawnNow();
+  check('an arc takes its radius', dims(d).includes('radius 15') && t.near(d.ents.at(-1).radius, 15), dims(d));
+
+  await key('o');
+  await click(-60, -40);
+  await click(-35, -40);
+  await click(-45, -36);
+  d = await drawnNow();
+  const centre = d.ents.at(-5);
+  check('a slot drawn level is told to stay level', d.cons.some((x) => x.type === 'horizontal' && x.a === `${centre.id}`));
+  await type('32');
+  await key('Tab', 50);
+  await type('5 mm');
+  await key('Enter');
+  d = await drawnNow();
+  const now = d.ents.find((e) => e.id === centre.id);
+  check('a slot takes its length and width, and stays level', t.near(len(now), 32) && t.near(now.end[1], now.start[1]) && t.near(d.ents.at(-1).radius, 2.5), `${dims(d)} ${JSON.stringify(now)}`);
+  await t.shot('sizes');
+  await key('r');
+  await click(50, 20);
+  await click(70, 30);
+  await type('nothing'.slice(0, 0) + '2*nowhere');
+  await key('Enter', 600);
+  d = await drawnNow();
+  check('one that can’t be worked out stays open', d.sizes?.length === 2, `${d.sizes}`);
+  await key('Escape');
+  await key('Escape');
+  await key('Escape');
+});
+
+const said = () => page.evaluate(() => { const all = [...document.querySelectorAll('.toast')].map((e) => e.textContent); document.querySelectorAll('.toast button').forEach((b) => b.click()); return all.join(' '); });
+const fill = async (selector, text) => { await page.click(selector, { count: 3 }); await page.keyboard.press('Backspace'); await page.type(selector, text, { delay: 25 }); };
+
+await section('units', async () => {
+  await t.fresh();
+  await press('[aria-label="Add a variable"]');
+  const wrong = [];
+  const cases = [['100 mm', 100], ['2.5cm', 25], ['1 m', 1000], ['1/2 in', 12.7], ['3"', 76.2], ['45°', 45], ['30 deg', 30], ['(v1 + 1) cm', 1010]];
+  for (const [i, [typed]] of cases.entries()) {
+    await type(`v${i + 1}`);
+    await key('Enter', 60);
+    await type(typed);
+    await key('Enter', 400);
+  }
+  const env = await page.evaluate(() => ({ ...window.schmishape.doc.env }));
+  for (const [i, [typed, want]] of cases.entries()) if (!t.near(env[`v${i + 1}`], want, 1e-9)) wrong.push(`${typed} came to ${env[`v${i + 1}`]}`);
+  check('variables take units, one after another by Enter', !wrong.length, wrong.join('; ') || `${cases.length}`);
+  await type('bad');
+  await key('Enter', 60);
+  await type('5 foo');
+  await key('Enter', 500);
+  const why = await said();
+  check('an unknown unit is called one', why.includes('“foo” isn’t a unit') && !why.includes('unexpected'), why);
+  await key('Escape');
+  check('Esc closes the row for a new one', !(await page.$('.variable-row.adding')));
+
+  await add(sketch([...rect(1, 0, 0, 40, 30)]), 'Sketch 1');
+  await settle();
+  await press(`[data-feature="${last(await state()).id}"]`);
+  await press('.toolbar [data-command="extrude"]');
+  await fill('[data-field=length]', '3 cm');
+  await key('Enter', 600);
+  const f = last(await state());
+  check('a dialog’s length too, kept in mm', f.type === 'extrude' && f.length === 30, JSON.stringify(f).slice(0, 200));
+  await page.evaluate(() => { const b = [...document.querySelectorAll('[data-feature]')].pop(); b.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  await settle(500);
+  await fill('[data-field=length]', '10 m');
+  await wait(100);
+  const during = (await state()).size ?? null;
+  await type('m');
+  await settle(500);
+  await fill('[data-field=length]', '20°');
+  await settle(300);
+  const hint = await page.$eval('[data-testid=field-problem]', (e) => e.textContent).catch(() => null);
+  check('an angle for a length is refused, beside the field', hint?.includes('can’t be an angle') ?? false, `${hint}, ${during}`);
+  await fill('[data-field=length]', '10 mm');
+  await key('Enter', 600);
+  check('and 10 mm is ten', last(await state()).length === 10 && (await dialog()) === null, `${last(await state()).length}`);
+  const r = await page.evaluate(() => window.schmishape.runTool('feature_add', { feature: { type: 'solid', shape: 'box', dx: '2 cm', dy: '1 in', dz: 'v1 / 2 mm', mode: 'new_body' } }));
+  const b = last(await state());
+  check('Claude’s tools take them as well', b.dx === 20 && b.dy === 25.4, JSON.stringify(b).slice(0, 200) + JSON.stringify(r).slice(0, 200));
+});
+
+
+await section('holes', async () => {
+  await t.fresh();
+  await add(box(60, 40, 10));
+  const P = (id, x, y, construction) => ({ id, type: 'point', at: [x, y], ...(construction ? { construction } : {}) });
+  await add(sketch([P(1, 10, 10), P(2, 50, 10), P(3, 30, 20, true), P(4, 90, 10)], { origin: [0, 0, 10] }), 'Spots');
+  await settle();
+  await t.fit();
+  const rows = () => page.$$eval('[data-pick=at] .pick-row', (r) => r.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
+  await press('.toolbar [data-command="hole"]').catch(() => t.command('hole'));
+  if ((await dialog()) === null) await t.command('hole');
+  check('a hole takes no points by itself', (await rows()).length === 0, (await rows()).join());
+  await press('[data-feature="2"]');
+  check('a sketch picked in the list gives the points drawn in it, not a rectangle’s middle', (await rows()).length === 3, (await rows()).join());
+  await settle(500);
+  const error = () => page.$eval('[data-testid=dialog] .dialog-error', (e) => e.textContent).catch(() => null);
+  check('a hole that misses says which point, and what to press', /point 3, \(90, 10, 10\)/.test((await error()) ?? '') && /Flip direction, beside Termination/.test(await error()) && !/opposite/.test(await error()), `${await error()}`);
+  await t.shot('hole-misses');
+  await page.$$eval('[data-pick=at] .pick-row button', (b) => b.at(-1).click());
+  await settle(500);
+  check('without that one it drills the two', (await error()) === null && t.near((await state()).volume, 24000 - 2 * Math.PI * 3.3 ** 2 * 10, 5e-3), `${await error()} ${(await state()).volume}`);
   await key('Escape');
 });
 
