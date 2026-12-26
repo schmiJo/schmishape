@@ -130,7 +130,7 @@ async function call(name, args) {
 }
 
 /** Writes a file the app made, inside the folder Claude Code was started in. */
-function save(path, file) {
+function save(path, file, notes = []) {
   const root = realpathSync(process.cwd());
   const asked = resolve(root, path);
   let to;
@@ -147,7 +147,9 @@ function save(path, file) {
   } catch (e) {
     return text(`It couldn't be saved. ${e.message}`, true);
   }
-  return text(`Saved ${to}, ${(data.length / 1024).toFixed(1)} KiB.`);
+  // What had to be left out or assumed belongs to the answer.
+  const said = notes.flatMap((c) => c.text ?? []).join('\n');
+  return text(`Saved ${to}, ${(data.length / 1024).toFixed(1)} KiB.${said ? `\n${said}` : ''}`);
 }
 
 // Claude Code's end: JSON-RPC, one message a line.
@@ -163,7 +165,7 @@ async function handle(m) {
     case 'tools/call': {
       const { name, arguments: args = {} } = m.params ?? {};
       const { file, ...result } = await call(name, args);
-      return file && ['export_file', 'document_save'].includes(name) ? save(String(args.path), file) : result;
+      return file && ['export_file', 'document_save'].includes(name) ? save(String(args.path), file, result.content) : result;
     }
   }
   throw Object.assign(new Error(`There's no method ${m.method}`), { code: -32601 });
