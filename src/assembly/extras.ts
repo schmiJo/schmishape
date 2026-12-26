@@ -4,7 +4,7 @@
  * only move what's shown. Plain math, given a way to find each instance's part.
  */
 import { add, cross, dot, quatFromBasis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
-import { connectorAt, faceSpots, facesAt, findSpot, refind } from './connectors';
+import { faceSpots, facesAt, findSpot, pointedAt, refind, spotsHad } from './connectors';
 import type { AssemblyData, ConnectorRef, InstanceData, ReplicateData } from './model';
 import type { PartMesh } from './parts';
 import { isHollow, outerShape } from '../standard/site';
@@ -68,7 +68,7 @@ function likePlaces(part: PartMesh, kept: ConnectorRef, whole = false): { keys: 
   const other: V3[] = [];
   for (const k of keys) {
     const i = part.faces.findIndex((f) => f.key === k);
-    const spots = faceSpots(part, i).filter((s) => s.how === c.how);
+    const spots = spotsHad(part, i, c.how);
     // The spot on this face where the connector's is on its own: for a hole, the same end of its axis.
     let best: Frame | null = null, score = -Infinity;
     for (const s of spots) {
@@ -119,7 +119,7 @@ export function replicateSpot(part: PartMesh, c: ConnectorRef): ConnectorRef | n
   const spots = faces.flatMap((f) => {
     const off = (s: { frame: Frame }) => Math.hypot(...sub(s.frame.o, c.frame.o));
     const best = [...faceSpots(part, part.faces.indexOf(f))].sort((a, b) => off(a) - off(b))[0];
-    return best ? [connectorAt(best)] : [];
+    return best ? [pointedAt(best)] : [];
   });
   return spots.find((s) => replicatePlaces(part, s).length) ?? spots[0] ?? null;
 }

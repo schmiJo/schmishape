@@ -4,7 +4,7 @@ import { setHoverText, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type V3 } from '../viewport/math';
 import type { MenuItem } from '../ui/ContextMenu';
-import { connectorAt, edgeSpots, faceSpots, type Spot } from './connectors';
+import { edgeSpots, faceSpots, pointedAt, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
@@ -12,6 +12,7 @@ import {
 } from './store';
 import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
 import { standardOf } from '../standard/parts';
+import { isInner } from './sub';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
 
 const ARROW = 62, ARC = 40, GRAB = 7;
@@ -251,7 +252,7 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
     const s = closest(x, y);
     if (!s) return;
-    pickConnector({ instance: spots.instance, connector: connectorAt(s) });
+    pickConnector({ instance: spots.instance, connector: pointedAt(s) });
     invalidate();
     return;
   }
@@ -268,7 +269,7 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
     const s = closest(x, y);
     if (!s) return;
-    pickExtraConnector({ instance: spots.instance, connector: connectorAt(s) });
+    pickExtraConnector({ instance: spots.instance, connector: pointedAt(s) });
     spots = null;
     nearest = null;
     invalidate();
@@ -332,6 +333,7 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
   return [
     ...(tabById(i.tab) && !standardOf(i.tab) ? [{ label: `Edit in ${tabById(i.tab)!.name}`, run: () => void activateTab(i.tab) }] : []),
     ...(standardOf(i.tab) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
+    ...(isInner(i.id) ? [] : [{ label: 'Replace with…', run: () => void openInsert(i.id) }]),
     { label: 'Rename', run: () => setRenamingInstance(i.id) },
     null,
     { label: several.length > 1 ? `Insert another ${several.length} parts` : 'Insert another', keys: 'Ctrl C, Ctrl V', run: () => said(insertAnother(several)) },

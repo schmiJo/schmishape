@@ -92,7 +92,7 @@ export interface Studio { id: string; name: string; text: string; put: (text: st
 export interface Outside { midway: () => string | null; follow: (undoing: SharedOp[]) => Promise<void> }
 export const studios = { others: (): Studio[] => [], here: () => 'This Part Studio', outside: (): Outside | null => null };
 /** The assemblies, whose mates and named positions can use shared variables. The assembly code fills this in. */
-export const assemblies = { using: (_name: string): { id: string; name: string }[] => [], renamed: (_from: string, _to: string) => {} };
+export const assemblies = { using: (_name: string): { id: string; name: string }[] => [], renamed: (_from: string, _to: string) => {}, /** Before parts change with them: what each mate is on is made sure of, for assemblies kept before that was. */ remember: async () => {} };
 
 // Expressions, read as the kernel reads them: a number may have an exponent, and a name before a bracket is a function.
 const TOKEN = /[\d.](?:[eE][+-]?|[\d.])*|([\p{Alphabetic}_][\p{Alphabetic}\p{N}_]*)(?=(\s*\()?)/gu;

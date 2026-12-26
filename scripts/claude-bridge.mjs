@@ -141,7 +141,7 @@ function save(path, file, notes = []) {
     return text(`There's no folder ${dirname(asked)}.`, true);
   }
   if (!to.startsWith(root + sep) || lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) return text(`Files can only be saved inside ${root}.`, true);
-  if (!/^\.(step|stp|stl|zip|pdf|svg|dxf|png|coreshape|schmishape)$/i.test(extname(to))) return text('The path has to end in step, stl, coreshape, schmishape, zip, pdf, svg, dxf or png.', true);
+  if (!/^\.(step|stp|stl|3mf|zip|pdf|svg|dxf|png|coreshape|schmishape)$/i.test(extname(to))) return text('The path has to end in step, stl, 3mf, coreshape, schmishape, zip, pdf, svg, dxf or png.', true);
   const data = file.base64 !== undefined ? Buffer.from(file.base64, 'base64') : Buffer.from(file.text, 'utf8');
   try {
     writeFileSync(to, data);

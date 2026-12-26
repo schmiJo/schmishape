@@ -7,7 +7,7 @@ import { boxGap, fineTreeOf, gapBetween, mayBeInside, treeOf } from '../assembly
 import { parseAssembly, type AssemblyData, type InstanceData, type JointValue } from '../assembly/model';
 import type { PartMesh, StudioParts } from '../assembly/parts';
 import { apply, MATE_LIMITS, poseFrom, type Pose } from '../assembly/solver';
-import { asm, mateFailures, partOf, suppose } from '../assembly/store';
+import { asm, everything, mateFailures, partOf, suppose } from '../assembly/store';
 import type { Engine } from '../engine/client';
 import { jointWay, positionWay, sweep, type Way } from '../assembly/travel';
 import { MATERIALS } from '../features/mass';
@@ -163,7 +163,7 @@ async function stand(w: World, tab: string): Promise<Stand> {
   const partOf = (i: InstanceData) => studios.get(i.tab)?.parts.find((p) => p.body === i.body);
   const { failures, patterns, gone, names } = await suppose(data, partOf, w.shared);
   for (const [id, s] of studios) if (s.failed || s.error) wrong ??= `${tabById(id)?.name} isn’t built to the end. ${tidyError(s.failed ?? s.error ?? '')}`;
-  for (const [id, why] of failures) wrong ??= `${[...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((m) => m.id === id)?.name ?? id} can’t hold, so the parts may not be where they should. ${why}`;
+  for (const [id, why] of failures) wrong ??= `${everything(data).find((m) => m.id === id)?.name ?? id} can’t hold, so the parts may not be where they should. ${why}`;
   return { data, partOf, names, holesOf: (id) => studios.get(id)?.holes, wrong, gone, failures: new Map([...failures, ...patterns]) };
 }
 /** A verdict that holds only holds if the parts are where they should be. */

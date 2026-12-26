@@ -111,7 +111,7 @@
     },
     {
       "name": "shared_variables",
-      "description": "The variables shared by the whole document, which every Part Studio's features, sketches and variables can use by name, and what uses each. used_in has the Part Studios that name it, and the assemblies whose mates' limits or offsets, relations or saved positions do, used_by the shared variables that do, and further what follows through those: more variables, and other tabs, assemblies and drawings included. Use one for a size that parts in different Part Studios have in common, such as a bore. With set, remove or share it changes them first, whichever tab is open, all at once and as one step to undo in that tab, and every Part Studio that uses one follows, with what's made from it. what_if says beforehand what a value would do. parameter_set is for the open Part Studio's own variables, which win over a shared one of the same name. uses tells every place a variable is used, and folders puts them in order.",
+      "description": "The variables shared by the whole document, which every Part Studio's features, sketches and variables can use by name, and what uses each. used_in has the Part Studios that name it, and the assemblies whose mates' limits or offsets, relations or saved positions do, used_by the shared variables that do, and further what follows through those: more variables, and other tabs, assemblies and drawings included. Use one for a size that parts in different Part Studios have in common, such as a bore. With set, remove or share it changes them first, whichever tab is open, all at once and as one step to undo in that tab, and every Part Studio that uses one follows, with what's made from it. Where new values reach an assembly, what_it_did comes after the list: mates that no longer hold, parts that now run into each other, standard parts left behind with a size that no longer fits, connectors that moved on their parts, and what moved. what_if says beforehand what a value would do. parameter_set is for the open Part Studio's own variables, which win over a shared one of the same name. uses tells every place a variable is used, and folders puts them in order.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -126,7 +126,7 @@
     },
     {
       "name": "what_if",
-      "description": "What would happen if variables had other values, worked out on a copy: nothing in the document changes. Ask before a change that reaches far. It says which features would fail, how each part's volume and size would change as [now, then], which mates couldn't hold and which instances would move, and which of a drawing's dimensions would change or be lost. stays_as_it_is lists what doesn't follow a variable and may need changing by hand: sizes of holes, limits and offsets of mates, relations and saved positions given as numbers, places of sections that aren't tied to the model and typed texts. A drawing's breaks also has the sections that would lose a hole they're cut through and typed texts that would be wrong, and views_moved the sections and details that go along. not_looked_at is what it can't tell, such as parts that would run into each other.",
+      "description": "What would happen if variables had other values, worked out on a copy: nothing in the document changes. Ask before a change that reaches far. It says which features would fail, how each part's volume and size would change as [now, then], which mates couldn't hold, which parts would come to run into each other, which standard parts would keep a size that no longer fits, with the size to give them, which connectors would move on their parts and which instances would move, those that go as one told as one, and which of a drawing's dimensions would change or be lost. stays_as_it_is lists what doesn't follow a variable and may need changing by hand: sizes of holes, limits and offsets of mates, relations and saved positions given as numbers, places of sections that aren't tied to the model and typed texts. A drawing's breaks also has the sections that would lose a hole they're cut through and typed texts that would be wrong, and views_moved the sections and details that go along. What goes on inside a subassembly is told with its own assembly. not_looked_at is what it can't tell, and what there wasn't time for.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -242,7 +242,7 @@
     },
     {
       "name": "standard_part_add",
-      "description": "Inserts a standard part into the open assembly, and into a hole if one is given: on its axis, with its head, nut or ring against the face around it, held by one fastened mate. With every_like_hole it's in all the holes like that one too, as a replicate. Left out, the size is the one the hole takes, and a screw's length goes a diameter deep into the thread it meets, or through everything and a nut. A tapped or clearance hole made by a hole feature says its size best. A bearing is two parts with a revolute mate between them: its outer ring, held by a hole, and its inner ring, held by a shaft. added has the outer one first. It's an ordinary part in a Part Studio of its own, used again when the same is inserted again. Threads aren't modelled, and assembly_check leaves out what a screw shares with a thread of its size, and says how many it left out.",
+      "description": "Inserts a standard part into the open assembly, and into a hole if one is given: on its axis, with its head, nut or ring against the face around it, held by one fastened mate. With every_like_hole it's in all the holes like that one too, as a replicate. It's checked against the parts around it: in a hole open at both ends it goes on the side that has room if only the other hasn't, which side says, and otherwise runs_into says what it's inside of, with a remedy. Left out, the size is the one the hole takes, and a screw's length goes a diameter deep into the thread it meets, or through everything and a nut. A tapped or clearance hole made by a hole feature says its size best. A bearing is two parts with a revolute mate between them: its outer ring, held by a hole, and its inner ring, held by a shaft. added has the outer one first. It's an ordinary part in a Part Studio of its own, used again when the same is inserted again. Threads aren't modelled, and assembly_check leaves out what a screw shares with a thread of its size, and says how many it left out.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -251,10 +251,31 @@
           "length": { "type": "number", "description": "A screw's length in mm, for a countersunk one with its head." },
           "instance": { "type": "string", "description": "The instance with the hole or shaft." },
           "face": { "type": "string", "description": "The key of the hole's round wall, or of a shaft's, from connectors_list. A flat face with one hole in it does too." },
-          "other_side": { "type": "boolean", "description": "From the hole's other end, as a nut on the far side of a screw. A hole's near end is its wide one, or the one that faces up in its Part Studio." },
+          "other_side": { "type": "boolean", "description": "From the hole's other end, as a nut on the far side of a screw. Given as false, it stays on the near side even where that has no room. A hole's near end is its wide one, or the one that faces up in its Part Studio." },
           "every_like_hole": { "type": "boolean", "description": "In every hole of that part with the same radius and direction as well." }
         },
         "required": ["kind"]
+      }
+    },
+    {
+      "name": "instance_replace",
+      "description": "Puts another part in an instance's place, as one step to undo. It stays the same instance where it is, with its mates, relations, groups, patterns and named positions. A mate's place is carried over only where it's certain which face or edge of the new part it is: it's at the very same place, or the new part's Part Studio is a copy of the old one's. The others are listed under need_a_new_place and hold nothing until they're given one.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance": { "type": "string" },
+          "with": {
+            "type": "object",
+            "description": "The new part.",
+            "properties": {
+              "tab": { "type": "string", "description": "The Part Studio it's from, by its name or id." },
+              "part": { "type": "string", "description": "Its name or body there. Not needed where there's one part." }
+            },
+            "required": ["tab"]
+          },
+          "all_of_this_part": { "type": "boolean", "description": "Every instance in this assembly of the same part, not just this one." }
+        },
+        "required": ["instance", "with"]
       }
     },
     {

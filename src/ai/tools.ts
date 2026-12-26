@@ -1,4 +1,4 @@
-import { acrossOf, betweenFrame, connectorAt, faceSpots, type Spot } from '../assembly/connectors';
+import { acrossOf, betweenFrame, connectorAt, faceSpots, pointedAt, type Spot } from '../assembly/connectors';
 import { assemblyOf } from '../assembly/source';
 import { isInner, partsUnder, topOf } from '../assembly/sub';
 import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assembly/store';
@@ -9,16 +9,16 @@ import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, limitedHere, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, theirLimits, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { parseAssembly } from '../assembly/model';
-import { loadStudio } from '../assembly/parts';
+import { isPart, loadStudio } from '../assembly/parts';
 import { placedParts } from '../assembly/placed';
 import { notNumbered } from '../drawing/extras';
 import { wrongBalloon, wrongDimension, wrongList, wrongSheet, wrongView } from '../drawing/form';
 import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, numberParts, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
-import { engine, type ToolResult } from '../engine/client';
+import { engine, Engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
-import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard } from '../standard/store';
+import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, seatOf, type Place } from '../standard/store';
 import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
@@ -35,7 +35,7 @@ import { foldersIn, pathOf, pathTo } from '../store/folders';
 import { usesOf, worth } from '../store/uses';
 import { asOneStep, itemsOf, putInFolders, type Scope } from '../store/varfolders';
 import { allWorkedOut } from '../store/worked';
-import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
+import { sharedByName, assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
 import { createVersion, documentFile, loadVersions, versionEntries, versions } from '../store/versions';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatFromBasis, quatRotate, type V3 } from '../viewport/math';
@@ -47,7 +47,11 @@ import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
 import { findFor } from '../variants/tool';
-import { madeFrom, whatIf } from './whatif';
+import { SOME } from '../assembly/aftermath';
+import { replacePart } from '../assembly/replace';
+import { blockedBy } from '../standard/clear';
+import { lookingAt } from '../assembly/notice';
+import { madeFrom, matedBy, supposing, whatIf } from './whatif';
 
 /** What an AI gets back, as an MCP server gives it, and a file for the bridge to save, which isn't sent on. */
 export interface Answer {
@@ -125,8 +129,7 @@ function connectorFrom(c: any): PickedConnector {
   }
   const near = c.near as V3 | undefined;
   const away = (s: Spot) => Math.hypot(s.frame.o[0] - near![0], s.frame.o[1] - near![1], s.frame.o[2] - near![2]);
-  const spot = near ? spots.reduce((a, b) => (away(b) < away(a) ? b : a)) : spots[0];
-  return { instance: i.id, connector: connectorAt(spot) };
+  return { instance: i.id, connector: near ? pointedAt(spots.reduce((a, b) => (away(b) < away(a) ? b : a))) : connectorAt(spots[0]) };
 }
 
 /** A mate's end as mate_set takes it, so it can be given back. One the person put on an edge has that in place of a face. */
@@ -163,8 +166,8 @@ function showPosition(p: PositionData) {
 
 const axisOf = (a: PatternData['axis']) => (typeof a === 'string' ? a : endOf(a.instance, a.connector));
 const showPatterns = () => [
-  ...(asm().patterns ?? []).map((p) => ({ id: p.id, name: p.name, type: p.type, instances: p.of, axis: axisOf(p.axis), ...(p.type === 'linear' ? { spacing: p.typed?.spacing ?? p.spacing } : { degrees: p.typed?.degrees ?? p.degrees }), count: p.typed?.count ?? p.count, ...(p.typed ? { now: { count: p.count, ...(p.type === 'linear' ? { spacing: p.spacing } : { degrees: p.degrees }) } } : {}), ...(patternProblem(p) ? { problem: patternProblem(p) } : {}), ...(p.suppressed ? { suppressed: true } : {}) })),
-  ...(asm().replicates ?? []).map((r) => ({ id: r.id, name: r.name, type: 'replicate', instances: r.of, at: endOf(r.target, r.connector), copies: copies().filter((c) => c.from === r.id).length, ...(r.suppressed ? { suppressed: true } : {}) })),
+  ...(asm().patterns ?? []).map((p) => ({ id: p.id, name: p.name, type: p.type, instances: p.of, axis: axisOf(p.axis), ...(p.type === 'linear' ? { spacing: p.typed?.spacing ?? p.spacing } : { degrees: p.typed?.degrees ?? p.degrees }), count: p.typed?.count ?? p.count, ...(p.typed ? { now: { count: p.count, ...(p.type === 'linear' ? { spacing: p.spacing } : { degrees: p.degrees }) } } : {}), ...(patternProblem(p) ?? mateFailures().get(p.id) ? { problem: patternProblem(p) ?? mateFailures().get(p.id) } : {}), ...(p.suppressed ? { suppressed: true } : {}) })),
+  ...(asm().replicates ?? []).map((r) => ({ id: r.id, name: r.name, type: 'replicate', instances: r.of, at: endOf(r.target, r.connector), copies: copies().filter((c) => c.from === r.id).length, ...(mateFailures().get(r.id) ? { problem: mateFailures().get(r.id) } : {}), ...(r.suppressed ? { suppressed: true } : {}) })),
 ];
 
 /** A subassembly by its id or name. */
@@ -510,7 +513,7 @@ async function addStandard(a: any) {
   const spec: StandardSpec = { kind, size: size ?? (fits && sizesOf(kind).includes(fits.size) ? fits.size : '') };
   if (!spec.size) throw new Refused(place ? `No size can be told from that hole${hole?.words ? `, ${hole.words}` : ''}. Give one: ${sizesOf(kind).join(', ')}.` : `Give a size: ${sizesOf(kind).join(', ')}.`);
   if (!sizesOf(kind).includes(spec.size)) throw new Refused(specProblem(spec)!);
-  let why: string | undefined;
+  let why: string | undefined, where = place;
   if (a.length !== undefined) spec.length = Number(a.length);
   else if (isScrew(kind)) {
     const found = place && lengthAt(place, spec);
@@ -518,13 +521,41 @@ async function addStandard(a: any) {
     spec.length = found.length;
     why = found.words;
   }
-  const like = place ? placesLike({ spec, place }) : 0;
-  const made = await insertStandard(spec, place, !!a.every_like_hole);
+  const clear = place && !specProblem(spec) && typeof seatOf({ spec, place }) !== 'string' ? await sideFor(a, spec, place) : null;
+  if (clear?.place) { where = clear.place; spec.length = clear.length ?? spec.length; if (clear.words) why = clear.words; }
+  const like = where ? placesLike({ spec, place: where }) : 0;
+  const made = await insertStandard(spec, where, !!a.every_like_hole);
   if (typeof made === 'string') throw new Refused(made);
   return {
     added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec),
     ...(hole?.words ? { hole: hole.words } : {}), ...(why ? { length_picked: why } : {}), ...(like && !made.replicate ? { like_holes: like } : {}), ...(made.note ? { note: made.note } : {}),
+    ...clear?.said,
   };
+}
+
+/**
+ * Whether a standard part has room where it's to go. A hole that's open at both ends takes it from either side: with
+ * something in the way on the one it would go on, and nothing on the other, it goes there. Otherwise it's said.
+ */
+async function sideFor(a: any, spec: StandardSpec, place: Place): Promise<{ place?: Place; length?: number; words?: string; said: object }> {
+  let engine: Engine | null = null;
+  const look = (s: StandardSpec, p: Place) => blockedBy(s, p, !!a.every_like_hole, () => (engine ??= new Engine()));
+  try {
+    const here = await look(spec, place);
+    if (!here.by.length) return { said: here.unknown ? { could_not_be_checked: `${here.unknown} ${here.unknown === 1 ? 'pair' : 'pairs'} with what's around it. assembly_check says more.` } : {} };
+    const other = placeOn(findInstance(a.instance).id, a.face, !a.other_side), into = here.by.slice(0, SOME), there = a.other_side ? 'without other_side' : 'with other_side';
+    let found: ReturnType<typeof lengthAt> = null, free: Awaited<ReturnType<typeof look>> | null = null;
+    if (typeof other !== 'string') {
+      // From the other end there's another way for it to go, so it may take another length.
+      found = a.length === undefined && isScrew(spec.kind) ? lengthAt(other, spec) : null;
+      if (typeof seatOf({ spec, place: other }) !== 'string') free = await look({ ...spec, ...(found ? { length: found.length } : {}) }, other);
+    }
+    const open = !!free && !free.by.length && !free.unknown;
+    if (open && a.other_side === undefined) return { place: other as Place, ...(found ? { length: found.length, words: found.words } : {}), said: { side: `It's on the hole's other side, as on this one it would run into ${listed(into.map((x) => x.name))}. Give other_side: false to have it here all the same.` } };
+    return { said: { runs_into: into, remedy: open ? `It has room on the hole's other side: undo this and add it ${there}.` : free ? 'It has no room on the hole\'s other side either, so give another size or length, or make room.' : 'The hole is only open at this end, so give another size or length, or make room.' } };
+  } finally {
+    (engine as Engine | null)?.dispose();
+  }
 }
 
 /** How long a check over a travel may take when Claude asks for it, in ms, as it waits for the answer. */
@@ -709,7 +740,10 @@ async function formatGuide(section?: string) {
   // The app's own is named in the tool's description, as this is as long as it may be.
   const others = guide.filter((x) => !BASICS.includes(x.title) && x.text !== defs.kernel.curves).map((x) => x.title);
   if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${others.join(', ')}.`;
-  const found = guide.find((x) => x.title.toLowerCase() === section.trim().toLowerCase()) ?? guide.find((x) => x.title.toLowerCase().includes(section.trim().toLowerCase()));
+  // The text points to parts of its sections by name too, such as Lofts and Thin walls.
+  const inside = guide.flatMap((x) => x.text.split(/^(?=### )/m).slice(1)).map((text) => ({ title: /^#+ (.*)/.exec(text)![1].trim(), text: text.trim() }));
+  const asked = section.trim().toLowerCase(), is = (x: { title: string }) => x.title.toLowerCase() === asked, has = (x: { title: string }) => x.title.toLowerCase().includes(asked);
+  const found = guide.find(is) ?? inside.find(is) ?? guide.find(has) ?? inside.find(has);
   if (!found) throw new Refused(`The sections are ${guide.map((x) => x.title).join(', ')}.`);
   return found.text;
 }
@@ -920,6 +954,12 @@ function base64(bytes: Uint8Array) {
   return btoa(chars);
 }
 
+/** The assemblies that other values of shared variables reach, or none where a value can't be: changing it says why. */
+async function assembliesReached(values: Record<string, number | string>): Promise<string[]> {
+  const to = await supposing(values, null).catch(() => null);
+  return to ? madeFrom(new Set([...to.changed.map((c) => c.t.id), ...to.heavy.map((t) => t.id)]), matedBy(Object.keys(to.took))).filter((t) => t.kind === 'assembly').map((t) => t.id) : [];
+}
+
 /** Every shared variable, with what uses it: Part Studios and other shared ones, and what follows through those. */
 function showShared() {
   const open = activeTab(), known = new Map<string, { name: string; copies: string[]; own: string[] }>();
@@ -1045,16 +1085,22 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'shared_variables': {
       if (a.folders && (typeof a.folders !== 'object' || Array.isArray(a.folders) || !Object.values(a.folders).every((v) => typeof v === 'string'))) throw new Refused('Give folders as names and folders, like {"bore_d": "Motor / Gears", "wall": ""}.');
       if (a.uses && !(Array.isArray(a.uses) && a.uses.every((n: unknown) => typeof n === 'string'))) throw new Refused('Give uses as a list of names.');
+      let did: object | null = null;
       if (a.set || a.remove || a.share) {
         if (a.set && (typeof a.set !== 'object' || Array.isArray(a.set) || !Object.values(a.set).every((v) => Number.isFinite(v) || (typeof v === 'string' && v.trim())))) throw new Refused('Give set as names and values, like {"bore_d": 22, "wall": "bore_d / 4"}.');
         for (const k of ['remove', 'share']) if (a[k] && !(Array.isArray(a[k]) && a[k].every((n: unknown) => typeof n === 'string'))) throw new Refused(`Give ${k} as a list of names.`);
         const set = a.set && Object.fromEntries(Object.entries(a.set).map(([k, v]) => [k, numberOr(String(v))]));
         const change = { set, remove: a.remove, share: a.share };
-        if (a.folders && Object.keys(a.folders).length) await asOneStep(async () => { await changeShared(change); await putAway(a.folders); });
-        else await changeShared(change);
+        const run = async () => {
+          if (a.folders && Object.keys(a.folders).length) await asOneStep(async () => { await changeShared(change); await putAway(a.folders); });
+          else await changeShared(change);
+        };
+        // Which assemblies other values reach is known before, and how they are has to be.
+        const values: Record<string, number | string> = Object.fromEntries(Object.entries((set ?? {}) as Record<string, number | string>).filter(([k, v]) => { const was = sharedByName(k); return was && was.value !== v; }));
+        did = await lookingAt(Object.keys(values).length ? await assembliesReached(values) : [], run);
       } else if (a.folders && Object.keys(a.folders).length) await asOneStep(() => putAway(a.folders));
-      if (a.uses) return say({ uses: await showUses(a.uses), ...(a.folders ? { folders: showFolders() } : {}) });
-      return say(a.folders ? { variables: showShared(), folders: showFolders() } : showShared());
+      const said = say(a.uses ? { uses: await showUses(a.uses), ...(a.folders ? { folders: showFolders() } : {}) } : a.folders ? { variables: showShared(), folders: showFolders() } : showShared());
+      return did ? { ...said, content: [...said.content, ...say(did).content] } : said;
     }
     case 'what_if': {
       const { values } = a, of = a.tab === undefined ? undefined : findTab(a.tab);
@@ -1142,6 +1188,23 @@ async function runApp(name: string, a: any): Promise<Answer> {
       }
       if (position && !(Array.isArray(position) && position.length === 3 && position.every(Number.isFinite))) throw new Refused('A position is [x, y, z] in mm.');
       return assemblyChange(() => editInstance(i.id, { name, fixed, hidden, position }));
+    }
+    case 'instance_replace': {
+      needs('assembly');
+      if (findSub(a.instance)) throw new Refused('A subassembly can\'t be replaced, only a part.');
+      const i = findInstance(a.instance);
+      if (a.with === null || typeof a.with !== 'object' || a.with.tab === undefined) throw new Refused('Give with, the Part Studio the new part is from and which it is, like {"tab": "Bracket", "part": "Part 1"}.');
+      const t = findTab(a.with.tab);
+      if (t.kind !== 'part-studio') throw new Refused(`${t.name} is ${KINDS[t.kind]}. The new part has to come from a Part Studio.`);
+      const { parts, error } = await loadStudio(t.id, tabDocumentText(t.id)), named = a.with.part;
+      if (!parts.length) throw new Refused(error ? `${t.name} couldn't be read. ${error}` : `${t.name} has no parts yet.`);
+      const part = named === undefined ? (parts.length === 1 ? parts[0] : null) : parts.find((p) => isPart(p, named) || p.label.toLowerCase() === String(named).toLowerCase());
+      if (!part) throw new Refused(`${named === undefined ? `Say which part of ${t.name}` : `${t.name} has no part ${named}`}. It has ${parts.map((p) => p.label).join(', ')}.`);
+      return assemblyChange(async () => {
+        const done = await replacePart(i.id, t.id, part.body, !!a.all_of_this_part);
+        if (typeof done === 'string') throw new Refused(done);
+        return { replaced: done.replaced, ...(done.lost.length ? { need_a_new_place: done.lost, note: 'It can\'t be told for certain where on the new part these go, so they hold nothing until mate_set, pattern_set or replicate_set gives them a place there.' } : { kept: 'Everything that held it holds the new part.' }) };
+      });
     }
     case 'instance_delete': needs('assembly'); {
       const whole = findSub(a.instance), i = whole ? null : findInstance(a.instance);
