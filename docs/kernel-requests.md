@@ -19,6 +19,9 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
 - **Overlaps, drawings, STEP and tools:** `overlap` tells touching from overlapping, drawings take faces and edges as
   points, draw threads, speak German and cut an assembly where its parts touch, STEP files have part names and colors, tools refuse unknown fields, and
   `parameter_set` takes several values (2026-12-25).
+- **Gears, holes' numbers and drawings:** involute gears with `gears_list`, holes that keep their numbers when others go,
+  umlauts in STEP files, true circles and arcs in drawings and their files, and sections that leave parts whole
+  (f0d8ca9, 2026-12-26).
 
 ## Large imports
 
