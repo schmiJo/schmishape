@@ -190,6 +190,9 @@ function showAssembly() {
 const LISTS = ['instances', 'mates', 'groups', 'relations', 'patterns', 'positions', 'exploded_views'] as const;
 /** More of one list than this isn't told one by one. */
 const MANY = 40;
+/** What there is to say of the model besides failures. Of a feature that left no faces, whether it changed anything is what's said. */
+const notesOf = (list: string[]) => [...list.filter((n) => !/^f\d+ .*left no faces on the solid/.test(n)), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
+
 /**
  * A change's answer: what was done, what's different for it, and what's wrong. assembly_show gives all there is, which is
  * a lot to read after each step. Something new is told whole, and of the rest only what changed, with null for what it
@@ -923,7 +926,7 @@ async function setSeveral(a: any): Promise<Answer> {
   if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) throw new Refused('values is like {"width": 40, "half": "width / 2"}.');
   const wrong = Object.entries(values).find(([, v]) => typeof v !== 'string' && !Number.isFinite(v));
   if (wrong) throw new Refused(`${wrong[0]} has to be a number or an expression.`);
-  const notes = [...doc.notes];
+  const notes = modelNotes(doc.notes);
   const r = await setParameters(values);
   return r ? changed(r, `Set ${Object.entries(values).map(([k, v]) => `${k} to ${v}`).join(', ')}.`, notes) : say('They have those values already, so nothing changed.');
 }
@@ -943,6 +946,9 @@ function deedOf(name: string, a: any): string {
   return '';
 }
 
+/** What there is to say of the model besides failures. Of a feature that left no faces, whether it changed anything is what's said. */
+const modelNotes = (list: string[]) => [...list.filter((n) => !/^f\d+ .*left no faces on the solid/.test(n)), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
+
 /**
  * A change's answer: what was done, what's wrong, and the parts it left. The kernel's own lists every step of the history
  * each time, which features_list gives when it's wanted. `before` is the notes there were, which aren't said again.
@@ -955,7 +961,7 @@ function changed(r: ToolResult, did: string, before: string[]): Answer {
   const { solid } = summary;
   // The kernel leaves the built part as it was before the first feature that failed.
   const waiting = summary.features.filter((s: any) => s.state === 'blocked').length;
-  const notes = (summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n));
+  const notes = modelNotes(summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n));
   return say([...words, did, JSON.stringify({
     ...(summary.failed ? { failed: summary.failed } : {}),
     ...(waiting ? { not_built_after_it: waiting } : {}),
@@ -1030,7 +1036,7 @@ export async function runTool(name: string, args: any): Promise<Answer> {
     }
     if (changes) {
       if (name === 'feature_add') given.position ??= insertPosition();
-      const did = deedOf(name, given), notes = [...doc.notes];
+      const did = deedOf(name, given), notes = modelNotes(doc.notes);
       const answer = changed(await commit(name, given), did, notes);
       showNew(before);
       return answer;

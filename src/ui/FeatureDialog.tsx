@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
-import { clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogMissing, dialogName, editingId, hasLaterFeatures, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
@@ -525,7 +525,12 @@ export function FeatureDialog() {
               <button class="dialog-action" aria-label="Cancel" data-tip="Cancel" data-keys="Esc" onClick={() => void cancelDialog()}><Icon name="close" /></button>
             </>
           }
-          below={<Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>}
+          below={
+            <>
+              <Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
+              <Show when={!dialogError() && dialogIdle()}><p class="dialog-note" role="status" data-testid="dialog-idle">{dialogIdle()}</p></Show>
+            </>
+          }
           footer={
             seeThrough() || hasLaterFeatures() ? (
               <>

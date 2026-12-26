@@ -8,7 +8,7 @@ import { view } from '../viewport/instance';
 import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
 import { canonical } from './refs';
-import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
+import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
 
 export const [activeDef, setActiveDef] = createSignal<FeatureDef | null>(null);
 export const [values, setValues] = createStore<Values>({});
@@ -122,10 +122,42 @@ export async function toggleFinal() {
   await setRollback(next ? null : featureId !== null ? doc.features.findIndex((f) => f.id === featureId) : position - 1);
 }
 
+/** Whether the person has turned the direction themselves. Until then a cut goes into the part. */
+let aimed = false;
+/** The result and direction the feature had when its dialog opened, for one that's being edited. */
+let aimedWith: { mode: string; flip: boolean } | null = null;
+const cuts = () => values.mode === 'remove' || values.mode === 'intersect';
+
+/** Whether an extrude has to go against its sketch, or the faces it takes, to go into the part. Null if that isn't plain. */
+function inward(): boolean | null {
+  const base = pickBase(), sketch = doc.features.find((f) => f.id === ((values.regions ?? []) as RegionPick[])[0]?.sketch);
+  if (!base) return null;
+  if (!sketch) return values.faces?.length ? true : null;
+  const { origin, z } = sketchPlane(sketch);
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const ways = new Set(base.faces.filter((f) => f.surface === 'plane' && Math.abs(dot(f.normal, z)) > 1 - 1e-9 && Math.abs(dot(z, [f.center[0] - origin[0], f.center[1] - origin[1], f.center[2] - origin[2]])) < 1e-6).map((f) => dot(f.normal, z) > 0));
+  return ways.size === 1 ? [...ways][0] : null;
+}
+
+/** Whether the dialog may turn an extrude itself: nobody has, and it doesn't run up to something on one side. */
+const mayAim = () => activeDef()?.id === 'extrude' && !aimed && values.body !== 'surface' && !values.symmetric && ['blind', 'through_all', 'up_to_next'].includes(values.end);
+/** Points a cut into the part, as Onshape does, and anything else back along its sketch. */
+function aim() {
+  if (!mayAim()) return;
+  const flip = aimedWith && values.mode === aimedWith.mode ? aimedWith.flip : cuts() ? inward() : false;
+  if (flip !== null && flip !== !!values.flip) setValues('flip', flip);
+}
+
+const featureJson = (def: FeatureDef) => def.make(JSON.parse(JSON.stringify(values)));
+const idleNow = () => doc.steps.find((s) => s.id === featureId)?.idle;
+/** What the dialog says of a feature that changes nothing. */
+export const dialogIdle = () => (dialogFeature() === null || dialogMissing() ? null : doc.steps.find((s) => s.id === dialogFeature())?.idle ?? null);
+
 async function applyOnce() {
   const def = activeDef();
   if (!def) return;
-  const json = def.make(JSON.parse(JSON.stringify(values)));
+  aim();
+  const json = featureJson(def);
   if (!json) {
     if (featureId !== null && editingId() === null) {
       await mutate('feature_delete', { id: featureId });
@@ -148,6 +180,13 @@ async function applyOnce() {
     await mutate('feature_edit', { id: featureId, feature: { ...json, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
   }
   touched = true;
+  // A cut into the air goes the other way, if that cuts anything.
+  if (values.mode === 'remove' && mayAim() && !(aimedWith && values.mode === aimedWith.mode) && idleNow()) {
+    for (let turn = 0; turn < 2 && (turn === 0 || idleNow()); turn++) {
+      setValues('flip', !values.flip);
+      await mutate('feature_edit', { id: featureId, feature: featureJson(def) });
+    }
+  }
   const step = doc.steps.find((s) => s.id === featureId);
   setDialogError(step?.state === 'failed' ? tidyError(step.error ?? 'This feature failed.') : null);
 }
@@ -176,6 +215,7 @@ export function applyPreview() {
 }
 
 export function setValue(key: string, value: unknown) {
+  if (key === 'flip') aimed = true;
   // Put in whole: the store would merge an object into the one there, and a line picked after another would be both.
   setValues(produce((v) => { v[key] = value; }));
   followPickFields();
@@ -249,6 +289,8 @@ export async function openDialog(defId: string, editId: number | null = null, pr
   setHasBase(base);
   const initial = { ...(existing ? def.read(existing) : def.defaults()), ...preset };
   if (!base && initial.mode === 'add') initial.mode = 'new_body';
+  aimed = false;
+  aimedWith = existing ? { mode: initial.mode, flip: !!initial.flip } : null;
   setValues(reconcile(initial));
   setActiveDef(def);
   lastShown = new Set(pickFields(def).filter(shown).map((f) => f.key));

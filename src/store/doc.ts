@@ -10,7 +10,11 @@ import { loadSheetParts, setSheetParts } from './sheetmetal';
 import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
 import { applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
-export interface Step { id: number; name: string; type: string; state: string; error?: string; notes?: string[] }
+export interface Step {
+  id: number; name: string; type: string; state: string; error?: string; notes?: string[];
+  /** It left the parts as they were, such as a cut into the air, and this says so. */
+  idle?: string;
+}
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
 export interface HoleInfo { feature: number; number: number; start: V3; direction: V3; callout: string; bore: string; thread?: { size: string; major: number; pitch: number; depth: number | string } }
 export interface SolidInfo {
@@ -244,6 +248,32 @@ function plainRegionErrors(features: any[], summary: any) {
   }
 }
 
+const known = new Map<number, { from: string; idle: boolean }>();
+const IDLE_WORDS: Record<string, string> = { remove: 'It cuts nothing', add: 'It adds nothing', intersect: 'It takes nothing away' };
+/**
+ * Says on its step when a feature has changed nothing. The kernel notes which left no faces of their own, but such a one
+ * may still have cut a boss off flush, and it doesn't look at copies. So for those the parts before and after are compared.
+ */
+async function noteIdle(parsed: any, summary: any) {
+  const features: any[] = parsed.features ?? [], steps: any[] = summary?.features ?? [];
+  const noted = new Set((summary?.notes ?? []).map((n: string) => Number(/^f(\d+) .*left no faces/.exec(n)?.[1])));
+  let looked = false;
+  const parts = async (upto: number) => {
+    looked = true;
+    const r = readSummary((await engine.call('rebuild', { upto })).text);
+    return JSON.stringify([r?.solid, r?.bodies]);
+  };
+  for (const [i, f] of features.entries()) {
+    const step = steps.find((x) => x.id === f.id);
+    if (!i || !step || f.suppressed || !['rebuilt', 'reused'].includes(step.state) || !(noted.has(f.id) || copiesFeatures(f))) continue;
+    const from = JSON.stringify([parsed.parameters, features.slice(0, i + 1)]);
+    if (known.get(f.id)?.from !== from) known.set(f.id, { from, idle: (await parts(i - 1)) === (await parts(i)) });
+    if (known.get(f.id)!.idle) step.idle = `${IDLE_WORDS[f.mode] ?? 'It changes nothing'}: the parts are the same with and without it.`;
+  }
+  // What's listed next follows the last rebuild.
+  if (looked) await engine.call('rebuild', rollbackArgs());
+}
+
 /** Top, Front and Right, as the kernel places them. */
 let basePlanes: PlaneInfo[] | null = null;
 
@@ -260,6 +290,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   let summary = r && rollback === null ? readSummary(r.text) : null;
   if (!summary) summary = readSummary((await engine.call('rebuild', rollbackArgs())).text);
   plainRegionErrors(parsed.features ?? [], summary);
+  await noteIdle(parsed, summary);
   const env = await engine.env();
   const regions = await loadRegions(parsed.features ?? [], env);
   // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the
