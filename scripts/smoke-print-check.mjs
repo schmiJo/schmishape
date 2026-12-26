@@ -168,6 +168,7 @@ await page.evaluate(() => window.schmishape.mutate('feature_delete', { id: windo
 await t.settle(300);
 
 console.log('In an assembly');
+await does('print_check', { body: 'f1', up: 'z', wall: 1.2, keep: true });
 await page.evaluate(() => {
   const inst = (id, body, p, q, number) => ({ id, tab: 't1', body, number, name: null, pose: { p, q }, fixed: true, hidden: false });
   localStorage.setItem('schmishape.assembly.t2', JSON.stringify({ format: 'schmishape-assembly', version: 1, next: 9, instances: [inst('i1', 'f1', [0, 0, 0], [0, 0, 0, 1], 1), inst('i2', 'f1', [100, 0, 0], [Math.SQRT1_2, 0, 0, Math.SQRT1_2], 2)], mates: [] }));
@@ -182,7 +183,7 @@ await t.settle(300);
 check('it asks for a part', /Select a part/.test(await text('print-scope')));
 await page.evaluate(() => window.schmishape.assembly.selectInstances(['i2']));
 await checked();
-check('and checks it by its Part Studio\'s settings', /walls from 0.5 mm/.test(await page.$eval('[data-testid=print-panel]', (e) => e.textContent)) && (await text('print-size')).endsWith('× 20 mm'), await text('print-size'));
+check('and checks it by its Part Studio\'s settings', /walls from 1.2 mm/.test(await page.$eval('[data-testid=print-panel]', (e) => e.textContent)) && (await text('print-size')).endsWith('× 21 mm'), await text('print-size'));
 await page.evaluate(() => window.schmishape.assembly.selectInstances([]));
 await t.settle(300);
 check('it stays on that part, marked where it stands', /<2>/.test(await text('print-scope')) && (await amber()) > 100, `${await amber()} px`);

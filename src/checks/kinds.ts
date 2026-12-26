@@ -212,7 +212,7 @@ async function wayOf(w: World, tab: string, s: Stand, c: CheckData, limit: Limit
   return way;
 }
 
-/** Gaps this much too small are only rounding. */
+/** Gaps and walls this much too small are only rounding. */
 const HAIR = 1e-4;
 
 async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): Promise<Verdict> {
@@ -369,7 +369,7 @@ export const KINDS: Record<CheckKind, Kind> = {
         if (!t.at || !Number.isFinite(t.most)) throw new Unsure(`${p.label} has no wall that could be measured.`);
         span = Math.max(span, t.span);
         const at = `, at ${t.at.from.map((x) => num(Math.round(x * 10) / 10)).join(', ')}`;
-        const one = say(t, ' mm', least, null, 1e-6);
+        const one = say(t, ' mm', least, null, HAIR);
         if (t.at.runsOut) one.why = `${parts.length > 1 ? p.label : 'The part'} runs out to a sharp edge${at}, and walls have to be ${limitWords(least, null, ' mm')}.`;
         else if (one.why) one.why = one.why.replace(/^It’s [^,]*/, `${who} is ${one.now}${at}`);
         // A ray through a gap in the mesh could miss a thinner one.
