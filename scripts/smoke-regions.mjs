@@ -166,7 +166,7 @@ check('another region, at another length', near((await state()).volume, RECT * 2
 await accept();
 check('a region down inside a pocket can’t be clicked through its wall', (await regionAt(-30, 0)) === 'face');
 await page.keyboard.press('1');
-await wait(500);
+await settle(500);
 check('looking straight down it can', (await regionAt(-30, 0)) === 'region');
 await clickWorld(-30, 0);
 await cmd('extrude');

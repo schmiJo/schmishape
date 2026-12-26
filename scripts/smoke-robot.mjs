@@ -26,10 +26,16 @@ check('the example robot arm opens', near((await joints()).Shoulder, 118, 1e-3),
 
 console.log('between named positions');
 const ready = await joints();
+// Noted in the page at every picture it draws, as asking from here can take longer than the way does.
+await page.evaluate(() => {
+  const seen = (window.__shoulder = []), end = performance.now() + 5000;
+  const note = () => { seen.push((window.schmishape.robot.mechanism().joints.find((j) => j.name === 'Shoulder').value * 180) / Math.PI); if (performance.now() < end) requestAnimationFrame(note); };
+  note();
+});
 await row('Upright');
-let midway = ready;
-for (const until = Date.now() + 1500; midway.Shoulder > ready.Shoulder - 0.5 && Date.now() < until; await wait(30)) midway = await joints();
-check('the parts are on their way, not there at once', midway.Shoulder < ready.Shoulder - 0.5 && midway.Shoulder > 90.5, `${midway.Shoulder}`);
+await page.waitForFunction(() => Math.abs(window.__shoulder.at(-1) - 90) < 1e-3, { timeout: 5000, polling: 50 }).catch(() => {});
+const way = await page.evaluate(() => window.__shoulder);
+check('the parts are on their way, not there at once', way.some((x) => x < ready.Shoulder - 0.5 && x > 90.5), `${way.length} pictures, ${[...new Set(way.map((x) => x.toFixed(1)))].slice(0, 8)}`);
 const w = await wrist();
 check('and stay together while they move', near(Math.hypot(w[0], w[1], w[2] - 0.144) > 0.2 ? 1 : 0, 1), w.join());
 await wait(2200);

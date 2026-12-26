@@ -497,8 +497,6 @@ await finish();
 await cmd('extrude');
 await settle(400);
 await page.$$eval('[aria-label=Result] button', (b) => b.find((x) => x.textContent === 'Remove').click());
-await settle(250);
-await page.$eval('[data-testid=dialog] .field-flip', (e) => e.click());
 await settle(350);
 s = await docState();
 check('cutting a hole from that sketch', s.solid?.valid && s.solid.volume < 20 * 30 * 20 && !s.failed, `${s.solid?.volume} ${s.failed ?? ''}`);

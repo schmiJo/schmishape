@@ -15,7 +15,7 @@ const kept = () => page.evaluate(() => JSON.parse(JSON.stringify(window.schmisha
 const does = async (name, args = {}) => { const r = await page.evaluate((n, a) => window.schmishape.runTool(n, a), name, args); const said = r.content.map((c) => c.text ?? '').join('\n'); let json = null; try { json = JSON.parse(said); } catch { /* Words. */ } return { ok: !r.isError, text: said, json, file: r.file }; };
 const amber = () => page.evaluate(async () => {
   const img = new Image();
-  img.src = `data:image/png;base64,${window.schmishape.view.renderer.picture(null)}`;
+  img.src = `data:image/png;base64,${window.schmishape.view.renderer.picture()}`;
   await img.decode();
   const c = document.createElement('canvas');
   c.width = img.width; c.height = img.height;
