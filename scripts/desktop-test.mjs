@@ -21,7 +21,7 @@ const check = (name, ok, detail = '') => { ok ? passed++ : failures.push(name); 
 // The sandbox needs the installed package's rights, which a test has no way to have.
 const flags = ['--no-sandbox', '--ozone-platform=headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--user-data-dir=${join(dir, 'profile')}`];
 const [bin, args] = packaged ? [packaged, []] : [createRequire(import.meta.url)('electron'), [join(root, 'desktop/test-main.mjs')]];
-const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer') };
+const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_DOCUMENTS: join(dir, 'documents'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer') };
 delete env.ELECTRON_RUN_AS_NODE;
 const problems = [];
 
@@ -106,21 +106,52 @@ async function manyWindows() {
   check('settings are the same in all of them', (await one.evaluate(() => document.documentElement.dataset.theme)) === 'light');
   await close(await another(a, () => pass()));
   check('an empty one closes without a question', asked() === 0 && (await windows(a)).length === 3, `${asked()} asked, ${(await windows(a)).length} open`);
-  answer('cancel');
+  const made = (name) => join(dir, 'documents/schmishape', `${name}.schmishape`);
+  const holdsOf = (path) => { try { const e = JSON.parse(readFileSync(path, 'utf8')).entries; return Object.entries(e).filter(([k]) => k.startsWith('schmishape.document.')).reduce((n, [, v]) => n + (JSON.parse(v).features?.length ?? 0), 0); } catch { return -1; } };
+  const names = () => readdirSync(join(dir, 'documents/schmishape')).sort();
+  check('each was saved by itself, into a file of its own', await until(() => existsSync(join(dir, 'documents/schmishape')) && names().length === 3, 15_000), JSON.stringify(existsSync(join(dir, 'documents/schmishape')) && names()));
+  await two.evaluate(() => { const t = document.querySelector('input.title'); t.value = 'Bracket / left'; t.dispatchEvent(new Event('change', { bubbles: true })); });
+  check('a new name for the document is one for its file', await until(() => existsSync(made('Bracket left')) && names().length === 3, 10_000), names().join());
+  await box(two, 4);
   await close(two);
-  check('one with something in no file asks first, and stays if that’s called off', asked() === 1 && (await windows(a)).length === 3, `${asked()} asked`);
-  answer('save');
-  await close(two);
-  check('it’s saved if that’s the answer, and closes', asked() === 2 && (await windows(a)).length === 2 && JSON.parse(readFileSync(join(dir, 'picked.schmishape'), 'utf8')).entries, `${asked()} asked`);
-  const opened = await another(a, () => pass(join(dir, 'picked.schmishape')));
-  check('that file opens in a window, with what was in it', near((await state(opened)).volume, 343));
-  await wait(1500);
+  check('it closes without a question, with the last change in the file', asked() === 0 && (await windows(a)).length === 2 && holdsOf(made('Bracket left')) === 2, `${asked()} asked, ${holdsOf(made('Bracket left'))} features`);
+  const opened = await another(a, () => pass(made('Bracket left')));
+  check('that file opens in a window, with what was in it', (await state(opened)).n === 2);
+
+  // Another program, such as Claude Code, writes into the file of an open document.
+  const outside = (change) => { const d = JSON.parse(readFileSync(made('Bracket left'), 'utf8')); change(d); writeFileSync(made('Bracket left'), JSON.stringify(d)); };
+  const studio = (d) => Object.keys(d.entries).find((k) => k.startsWith('schmishape.document.'));
+  await wait(2500);
+  await opened.evaluate(() => { window.stillHere = true; window.schmishape.view.renderer.camera.halfH = 33; });
+  outside((d) => { const k = studio(d), t = JSON.parse(d.entries[k]); t.features.pop(); d.entries[k] = JSON.stringify(t); });
+  const t0 = Date.now();
+  check('a change from outside shows by itself', await until(async () => (await state(opened)).n === 1, 15_000), `${Date.now() - t0} ms, ${JSON.stringify(await state(opened))}`);
+  check('without the page opening anew or the view moving', await opened.evaluate(() => window.stillHere === true && window.schmishape.view.renderer.camera.halfH === 33));
+  await opened.bringToFront(); await opened.keyboard.down('Control'); await opened.keyboard.press('z'); await opened.keyboard.up('Control');
+  check('and can be undone, which goes into the file', await until(async () => (await state(opened)).n === 2 && holdsOf(made('Bracket left')) === 2, 15_000), `${holdsOf(made('Bracket left'))}`);
+  await wait(2500);
+  outside((d) => { const t = JSON.parse(d.entries['schmishape.tabs']); t.tabs.find((x) => x.kind === 'part-studio').name = 'Renamed outside'; d.entries['schmishape.tabs'] = JSON.stringify(t); });
+  check('so does a tab renamed outside', await until(() => state(opened).then((x) => x.tabs.includes('Renamed outside'), () => false), 20_000));
+  await up(opened); await wait(1500);
+  check('with the view as it was', await opened.evaluate(() => Math.abs(window.schmishape.view.renderer.camera.halfH - 33) < 0.01), String(await opened.evaluate(() => window.schmishape.view.renderer.camera.halfH)));
+  // Both at once: neither is lost.
+  await wait(2500);
+  outside((d) => { const k = studio(d), t = JSON.parse(d.entries[k]); t.features.pop(); d.entries[k] = JSON.stringify(t); });
+  await box(opened, 3);
+  check('changed on both sides, the file’s is shown', await until(() => state(opened).then((x) => x.n === 1, () => false), 15_000), JSON.stringify(await state(opened)));
+  check('and what was here is in Versions', await until(() => opened.evaluate(() => new Promise((r) => { const q = indexedDB.open('schmishape-versions'); q.onsuccess = () => { const g = q.result.transaction('versions').objectStore('versions').getAll(); g.onsuccess = () => { q.result.close(); r(g.result.some((v) => /changed from outside/.test(v.name) && Object.entries(v.entries).some(([k, t]) => k.startsWith('schmishape.document.') && JSON.parse(t).features?.length === 3))); }; }; })), 5000));
   await close(opened);
-  check('and closes without a question when nothing was changed', asked() === 2 && (await windows(a)).length === 2, `${asked()} asked`);
-  answer('drop');
+  check('and closes without a question', asked() === 0 && (await windows(a)).length === 2, `${asked()} asked`);
+  // Only when it can't be saved is there something to ask.
+  rmSync(join(dir, 'documents'), { recursive: true }); writeFileSync(join(dir, 'documents'), 'in the way');
+  await box(one, 5);
+  answer('cancel');
   await close(one);
+  check('one that can’t be saved asks, and stays if that’s called off', asked() === 1 && (await windows(a)).length === 2, `${asked()} asked`);
+  rmSync(join(dir, 'documents'));
+  await close(one);
+  check('and closes once it can be', asked() === 1 && (await windows(a)).length === 1, `${asked()} asked`);
   const asks = asked();
-  check('or closed without, if that’s the answer', asks === 3 && (await windows(a)).length === 1, `${asks} asked`);
   const ended = new Promise((r) => a.child.once('exit', r));
   await close(three);
   await Promise.race([ended, wait(8000)]);

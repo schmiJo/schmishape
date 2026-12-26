@@ -70,7 +70,7 @@ const say = (v: unknown): Answer => ({ content: [{ type: 'text', text: typeof v 
 const r3 = (v: readonly number[]) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
 
 /** Why the model can't be changed just now: the person is in the middle of something a change would pull from under them. */
-function inTheWay(): string | null {
+export function inTheWay(): string | null {
   if (importRunning()) return 'A STEP file is being imported.';
   const s = session();
   if (s) return `The person is editing ${s.name}. They have to finish that sketch first.`;

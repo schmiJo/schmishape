@@ -3,7 +3,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, nativeTheme, protocol, session, shell, utilityProcess } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { chmod, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -240,10 +240,11 @@ ipcMain.handle('read', async (e, id) => {
   return readFile(path);
 });
 ipcMain.handle('write', async (e, id, data) => {
-  mine(e);
+  const w = mine(e);
   const path = pathOf(id);
   if (listed.has(id)) throw new Error('That file is only in the list of documents, and isn’t open.');
   await save(path, typeof data === 'string' ? data : Buffer.from(data));
+  if (path === pathIn(w)) keepWindow(w.n, { stamp: await stampOf(path) });
   used(path);
 });
 // The page gets a line to a kernel, and has no say in which program that is.
@@ -279,7 +280,69 @@ async function opened(id) {
   used(path);
   return path;
 }
-ipcMain.handle('set-document', async (e, id) => { const w = mine(e); keepWindow(w.n, { path: await opened(id) }); w.given = null; });
+ipcMain.handle('set-document', async (e, id) => { const w = mine(e), path = await opened(id); keepWindow(w.n, { path, stamp: await stampOf(path), auto: false }); w.given = null; });
+
+// The document's file is saved by the page itself, and watched for what other programs write into it. The stamp says how
+// the file was when this window last read or wrote it.
+const stampOf = (path) => stat(path).then((s) => `${s.mtimeMs}-${s.size}`, () => null);
+const PLACE = () => join(app.getPath('documents'), 'schmishape');
+/** A path in there for a document of this name, that no file has yet and no window. */
+async function freePath(name, folder = PLACE(), own = null) {
+  const plain = String(name).replace(/[\u0000-\u001f/\\:*?"<>|]+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 80) || 'Untitled document';
+  for (let i = 1; ; i++) {
+    const path = join(folder, `${plain}${i > 1 ? ` ${i}` : ''}.schmishape`);
+    if (path === own || (!holds(path) && (await stampOf(path)) === null)) return path;
+  }
+}
+ipcMain.handle('file-state', async (e) => {
+  const w = mine(e), path = pathIn(w);
+  if (!path) return null;
+  const now = await stampOf(path), was = kept()[w.n].stamp;
+  // One that's gone is made again.
+  return { name: basename(path), known: !!was, changed: now !== null && now !== was };
+});
+ipcMain.handle('file-read', async (e) => {
+  const path = pathIn(mine(e)), stamp = await stampOf(path);
+  return { name: basename(path), stamp, text: await readFile(path, 'utf8') };
+});
+ipcMain.handle('file-took', (e, stamp) => { keepWindow(mine(e).n, { stamp: String(stamp) }); });
+ipcMain.handle('file-write', async (e, text) => {
+  const w = mine(e), path = pathIn(w), was = await stampOf(path);
+  if (was !== null && was !== kept()[w.n].stamp) return 'changed';
+  await mkdir(dirname(path), { recursive: true });
+  w.writing = true;
+  try {
+    await save(path, String(text));
+    keepWindow(w.n, { stamp: await stampOf(path) });
+  } finally { w.writing = false; }
+  used(path);
+  return 'saved';
+});
+/** Names are given one after the other, so that two windows never get the same. */
+let naming = Promise.resolve();
+const named = (f) => { const run = naming.then(f); naming = run.catch(() => {}); return run; };
+ipcMain.handle('file-make', (e, name) => { const w = mine(e); return named(async () => { if (!pathIn(w)) keepWindow(w.n, { path: await freePath(name), stamp: undefined, auto: true }); }); });
+ipcMain.handle('file-name', (e, name) => { const w = mine(e); return named(async () => {
+  const k = kept()[w.n];
+  if (!k?.auto || !k.path) return;
+  const to = await freePath(name, dirname(k.path), k.path);
+  if (to === k.path) return;
+  if ((await stampOf(k.path)) !== null) await rename(k.path, to);
+  remember({ recent: (state.recent ?? []).map((p) => (p === k.path ? to : p)) });
+  keepWindow(w.n, { path: to });
+}); });
+/** Tells a window once its file has been changed by another program and has stayed so for a moment. */
+async function watch(w) {
+  const path = pathIn(w), was = kept()[w.n]?.stamp;
+  if (!path || !was || w.writing) return;
+  const now = await stampOf(path);
+  if (now !== null && now !== was && now === w.seen && now !== w.told && !w.writing && kept()[w.n]?.stamp === was && !w.win.isDestroyed()) {
+    w.told = now;
+    w.win.webContents.send('file-changed');
+  }
+  w.seen = now;
+}
+setInterval(() => { for (const w of windows) void watch(w).catch(() => {}); }, 500);
 ipcMain.handle('opened', async (e, id) => { mine(e); await opened(id); });
 ipcMain.handle('documents', async (e) => {
   const open = pathIn(mine(e)), found = new Set([...(open ? [open] : []), ...(state.recent ?? [])]);
@@ -387,9 +450,16 @@ function closeSoon(w) {
  */
 async function leave(w) {
   if (w.win.isDestroyed()) return;
-  const unsaved = await ask(w, UNSAVED, 4000);
+  let unsaved = await ask(w, UNSAVED, 4000);
   if (w.win.isDestroyed() || (w.asking && unsaved !== null)) return;
   let keep = windows.size < 2 || unsaved === null;
+  if (unsaved) {
+    // It goes into its file. Only if that can't be is there anything to ask.
+    w.asking = true;
+    unsaved = !(await w.win.webContents.executeJavaScript('window.schmishape.finish()').catch(() => false));
+    w.asking = false;
+    if (w.win.isDestroyed()) return;
+  }
   if (!keep && unsaved) {
     w.asking = true;
     // It may take as long as it likes. A page that's gone meanwhile has said nothing, and its document is kept.

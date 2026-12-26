@@ -1,6 +1,8 @@
 // The desktop app with its file dialogs answered by a script, for scripts/desktop-test.mjs. It isn't in the package.
 import { app, BrowserWindow, dialog, shell } from 'electron';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+// Never the person's own Documents.
+app.setPath('documents', process.env.SCHMISHAPE_TEST_DOCUMENTS);
 const next = () => process.env.SCHMISHAPE_TEST_SAVE;
 dialog.showSaveDialog = async () => ({ canceled: !next(), filePath: next() });
 dialog.showOpenDialog = async (_win, options) => {

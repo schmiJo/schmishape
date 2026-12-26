@@ -46,6 +46,7 @@ import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './S
 import { Settings, watchSettingsKeys } from './Settings';
 import { Shortcuts } from './Shortcuts';
 import { Closing } from './Closing';
+import { bootFiled } from '../store/filed';
 import { Readout } from './StatusBar';
 import { Toasts } from './Toasts';
 import { ToolBar } from './ToolBar';
@@ -81,7 +82,7 @@ export function App() {
     for (const type of SIDE_EVENTS) window.addEventListener(type, sideButton, true);
     window.addEventListener('click', letGo);
     window.addEventListener('change', letGo);
-    bootTabs().then(bootBridge).then(takeOpened).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
+    bootTabs().then(bootBridge).then(takeOpened).then(bootFiled).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
     onCleanup(() => {
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keydown', escapeTyping, true);

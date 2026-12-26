@@ -249,6 +249,13 @@ async function enterTab(t: Tab) {
   else if (t.kind === 'assembly' && ((asked && asked.id !== t.id) || !(await assemblyHooks.enter(t.id)))) unopened = t.id;
 }
 
+/** Another program changed a Part Studio that isn't open. It's there as it is now when it's next opened. */
+export function setTabText(id: string, text: string) {
+  storage.set(docKey(id), text);
+  const m = memory.get(id);
+  if (m) m.doc = { text, rollback: null, undo: [], redo: [] };
+}
+
 let queue: Promise<unknown> = Promise.resolve();
 /** Tab changes happen one at a time, however fast the clicks come. */
 function inTurn<T>(fn: () => Promise<T>): Promise<T> {

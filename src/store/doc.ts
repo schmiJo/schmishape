@@ -1229,6 +1229,16 @@ function takeStep(from: () => UndoStep[], to: () => UndoStep[]) {
 export const undo = () => takeStep(() => undoStack, () => redoStack);
 export const redo = () => takeStep(() => redoStack, () => undoStack);
 
+/** Takes this Part Studio as another program left it in the file, as a step that can be undone. */
+export function takeOutside(text: string) {
+  return change(async () => {
+    const before = lastGood;
+    await returnNow(upToDate(text), true);
+    pushUndo(before);
+    saveSoon();
+  });
+}
+
 /** Writes the autosave now, for when the page is about to go away. */
 export function flushAutosave() {
   clearTimeout(saveTimer);

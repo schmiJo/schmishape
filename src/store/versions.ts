@@ -95,8 +95,8 @@ export function nextVersionName() {
   return `V${n}`;
 }
 
-export async function createVersion(name: string, description = '', auto = false): Promise<VersionInfo> {
-  const v: Version = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: name.trim() || nextVersionName(), description: description.trim(), created: Date.now(), auto, entries: snapshot() };
+export async function createVersion(name: string, description = '', auto = false, entries = snapshot()): Promise<VersionInfo> {
+  const v: Version = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: name.trim() || nextVersionName(), description: description.trim(), created: Date.now(), auto, entries };
   await request('readwrite', (s) => s.put(v));
   await loadVersions();
   return info(v);
@@ -120,8 +120,8 @@ export async function renameVersion(id: string, name: string, description?: stri
  * Puts a document in place of this one and opens it. What's here now is kept as a version first, so going back is
  * never a loss. Opening it fresh, as the page does at the start, is what makes every tab read it.
  */
-async function replaceWith(entries: Record<string, string>, before: string, blobs: Record<string, string> = {}, from?: string, saved = false) {
-  await createVersion(before, '', true);
+export async function replaceWith(entries: Record<string, string>, before: string | null, blobs: Record<string, string> = {}, from?: string, saved = false) {
+  if (before !== null) await createVersion(before, '', true);
   for (const [hash, text] of Object.entries(blobs)) await storeBlob(hash, text);
   // Nothing of the old document may be written back over the new one before the page opens it.
   replaced = true;
@@ -142,6 +142,7 @@ async function replaceWith(entries: Record<string, string>, before: string, blob
 
 /** What the document was when it was last opened from a file or saved into one. */
 const SAVED = 'schmishape.saved';
+export { SAVED as WAS_SAVED };
 /**
  * The same whichever way it's written: opening a document may space it differently, order it differently, and note which
  * edges a mate's place is at, and which way it faces, in one from before that was kept, all without anything having changed.
@@ -152,9 +153,9 @@ export function plain(v: any): any {
   return Object.fromEntries(Object.keys(v).sort().filter((k) => !((k === 'at' || k === 'way') && 'frame' in v)).map((k) => [k, plain(v[k])]));
 }
 /** A short word for everything in the document, but for which tab is open and where dimensions sit. */
-function fingerprint(): string {
+export function fingerprint(entries = snapshot()): string {
   let a = 0x811c9dc5, b = 0x9e3779b9;
-  const all = Object.entries(snapshot()).filter(([k]) => !k.startsWith('schmishape.dimension-places')).sort(([x], [y]) => (x < y ? -1 : 1));
+  const all = Object.entries(entries).filter(([k]) => !k.startsWith('schmishape.dimension-places')).sort(([x], [y]) => (x < y ? -1 : 1));
   for (let [k, v] of all) {
     try { v = JSON.stringify(k === 'schmishape.tabs' ? { ...plain(JSON.parse(v)), active: null } : plain(JSON.parse(v))); } catch { /* Then as it is, like the title. */ }
     for (const text of [k, '\u0000', v, '\u0001']) for (let i = 0; i < text.length; i++) {

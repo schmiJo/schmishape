@@ -28,6 +28,13 @@ contextBridge.exposeInMainWorld('schmishapeDesktop', {
   opened: (id) => ipcRenderer.invoke('opened', id),
   /** A port to a kernel that runs as a program. Ports can't be handed over here, so it comes as a message to the window. */
   kernel: (key) => ipcRenderer.invoke('kernel', String(key)),
+  fileState: () => ipcRenderer.invoke('file-state'),
+  fileRead: () => ipcRenderer.invoke('file-read'),
+  fileTook: (stamp) => ipcRenderer.invoke('file-took', stamp),
+  fileWrite: (text) => ipcRenderer.invoke('file-write', text),
+  fileMake: (name) => ipcRenderer.invoke('file-make', name),
+  fileName: (name) => ipcRenderer.invoke('file-name', name),
+  onFileChanged: (f) => { ipcRenderer.on('file-changed', () => f()); },
   /** Calls back with each file opened with the app, from now on and from before. */
   onOpen: (f) => {
     ipcRenderer.on('open', (_e, file) => f(file));

@@ -22,6 +22,18 @@ interface Desktop {
   /** Has a port to a native kernel sent to the page, as a message with this key. A package from before 2026-12-26 hasn't got it. */
   kernel?: (key: string) => Promise<void>;
   onOpen: (f: (file: Given) => void) => Promise<void>;
+  // The file saves by itself, and is watched. A package from before 2026-12-27 hasn't got these.
+  /** The document's file: whether it isn't as it was when last read or written here, and whether that's known. */
+  fileState?: () => Promise<{ name: string; changed: boolean; known: boolean } | null>;
+  fileRead?: () => Promise<{ name: string; text: string; stamp: string }>;
+  /** Says that what was read, as of this stamp, is what the window has now. */
+  fileTook?: (stamp: string) => Promise<void>;
+  fileWrite?: (text: string) => Promise<'saved' | 'changed'>;
+  /** Gives a document that has no file one in the person's Documents. */
+  fileMake?: (name: string) => Promise<void>;
+  /** Renames a file made so, and does nothing to any other. */
+  fileName?: (name: string) => Promise<void>;
+  onFileChanged?: (f: () => void) => void;
   // The list of documents. A package from before 2026-12-26 hasn't got these.
   /** The documents used with the app, and those in the folders added to it, which can be read by their ids. */
   documents?: () => Promise<Listing>;
