@@ -67,7 +67,8 @@ export interface Clash {
   retry: (also: (d: SketchData) => void) => Promise<boolean>;
 }
 
-export interface LabelRect { key: string; x: number; y: number; w: number; h: number }
+/** A label on screen, and for a dimension what it says and what that comes to. */
+export interface LabelRect { key: string; x: number; y: number; w: number; h: number; text?: string; worked?: string }
 
 const POINT_HIT = 9;
 /** What was copied in a sketch, kept while the app is open so it can go into another sketch. */
@@ -203,6 +204,15 @@ export class SketchSession {
     const run = this.queue.then(fn, fn);
     this.queue = run.catch(() => {});
     return run;
+  }
+
+  /** The variables have other values now, and what goes by them moves. That's no step of the sketch's own. */
+  follow() {
+    return this.enqueue(async () => {
+      await this.solve();
+      await this.refreshRegions();
+      this.invalidate();
+    });
   }
 
   /** Waits for everything queued, then gives the sketch as it stands. */

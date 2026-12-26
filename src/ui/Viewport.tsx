@@ -1,3 +1,4 @@
+import './variables.css';
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { fitView, setView } from '../commands';
 import { covered } from './layout';
@@ -8,7 +9,9 @@ import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
+import { dimWorked } from '../sketch/dimension';
 import { drawSketch } from '../sketch/overlay';
+import { workedOut } from '../store/worked';
 import { SizeClash, SizeFields } from './SizeFields';
 import { measureLine } from './Measure';
 import { printMarks } from '../print/check';
@@ -16,7 +19,7 @@ import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
 import type { MeshData } from '../engine/client';
-import { doc, edgeList, faceList, flushAutosave, mesh, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { doc, edgeList, faceList, flushAutosave, mesh, namedValues, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
@@ -1690,6 +1693,15 @@ export function Viewport() {
   };
 
   const editing = () => session()?.editing[0]();
+  /** What's typed for the dimension that's open, and what it comes to so far. */
+  const [typed, setTyped] = createSignal<{ id: number; text: string } | null>(null);
+  createEffect(() => { editing(); setTyped(null); });
+  const typedWorth = () => {
+    const ed = editing(), c = ed && session()!.data.constraints.find((x) => x.id === ed.id);
+    if (!c) return '';
+    workedOut();
+    return dimWorked({ type: c.type, value: numberOr(typed()?.id === ed.id ? typed()!.text : ed.text) }, namedValues());
+  };
 
   return (
     <div class="viewport" ref={host} style={{ cursor: cursor() }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onLeave} onContextMenu={(e) => e.preventDefault()} data-testid="viewport">
@@ -1698,20 +1710,23 @@ export function Viewport() {
       <Show when={!glProblem()}><ViewCube onEnter={onLeave} /></Show>
       <Show when={editing()}>
         {(ed) => (
-          <input
-            ref={dimInput}
-            class="dim-input"
-            style={{ left: `${ed().x}px`, top: `${ed().y}px` }}
-            value={ed().text}
-            data-testid="dim-input"
-            aria-label="Dimension value"
-            onPointerDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') session()?.setDimension(ed().id, e.currentTarget.value);
-              if (e.key === 'Escape') session()?.editing[1](null);
-            }}
-          />
+          <div class="dim-edit" style={{ left: `${ed().x}px`, top: `${ed().y}px` }}>
+            <input
+              ref={dimInput}
+              class="dim-input"
+              value={ed().text}
+              data-testid="dim-input"
+              aria-label="Dimension value"
+              onPointerDown={(e) => e.stopPropagation()}
+              onInput={(e) => setTyped({ id: ed().id, text: e.currentTarget.value })}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') session()?.setDimension(ed().id, e.currentTarget.value);
+                if (e.key === 'Escape') session()?.editing[1](null);
+              }}
+            />
+            <Show when={typedWorth()}><span class="dim-worth" data-testid="dim-worth">{typedWorth()}</span></Show>
+          </div>
         )}
       </Show>
       <SizeFields />

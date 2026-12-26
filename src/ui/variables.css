@@ -1,0 +1,4 @@
+/* What a dimension that's being typed comes to, beside its box. */
+.dim-edit { position: absolute; margin: -11px 0 0; transform: translateX(-50%); }
+.dim-edit .dim-input { position: static; display: block; margin: 0; transform: none; }
+.dim-worth { position: absolute; top: 3px; left: calc(100% + 4px); padding: 0 4px; color: var(--text-2); background: var(--alloy-0); border-radius: var(--radius); white-space: nowrap; pointer-events: none; }

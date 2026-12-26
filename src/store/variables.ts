@@ -325,6 +325,37 @@ async function evaluateNow(list: { name: string; value: Value }[]): Promise<Map<
   }
 }
 
+/** What each of these expressions comes to with the values of the names they use, or null for one that can't be worked out. */
+export function valuesWith(expressions: string[], env: Record<string, number>): Promise<(number | null)[]> {
+  const run = scratchTail.then(async () => {
+    const e = (scratch ??= new Engine()), out: (number | null)[] = expressions.map(() => null);
+    let free = 'value_';
+    while (Object.keys(env).some((n) => n.startsWith(free))) free += '_';
+    try {
+      await e.call('document_new');
+      if (Object.keys(env).length) await e.call('parameter_set', { values: env });
+      const done: number[] = [];
+      // All at once, and by halves where one of them is refused.
+      const set = async (list: number[]): Promise<void> => {
+        if (!list.length) return;
+        const r = await e.call('parameter_set', { values: Object.fromEntries(list.map((i) => [`${free}${i}`, expressions[i]])) });
+        if (r.ok) done.push(...list);
+        else if (list.length > 1) for (const half of [list.slice(0, list.length >> 1), list.slice(list.length >> 1)]) await set(half);
+      };
+      await set(expressions.map((_, i) => i));
+      const now = await e.env();
+      for (const i of done) { const v = now[`${free}${i}`]; if (Number.isFinite(v)) out[i] = v; }
+    } catch (x) {
+      if (!(x instanceof EngineCrash)) throw x;
+      e.dispose();
+      scratch = null;
+    }
+    return out;
+  });
+  scratchTail = run.catch(() => {});
+  return run;
+}
+
 /** What expressions of the shared variables come to now, or for one that can't be worked out, why. */
 export async function workOut(expressions: string[], list = shared()): Promise<Map<string, number | { why: string }>> {
   const out = new Map<string, number | { why: string }>();

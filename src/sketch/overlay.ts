@@ -1,6 +1,10 @@
 import { angleOf, arcPoints, circleThrough, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, type Con, type Ent, type V2 } from './geometry';
 import { FONT } from '../viewport/font';
-import { dimLabelText, layoutDimension, type DimLayout } from './dimension';
+import { createEffect, createRoot, on } from 'solid-js';
+import { namedValues } from '../store/doc';
+import { workedOut, type Env } from '../store/worked';
+import { view } from '../viewport/instance';
+import { dimLabelText, dimWorked, layoutDimension, shortened, type DimLayout } from './dimension';
 import { fmt, type SketchSession, type Snap } from './session';
 import { isPartEdge, isPartRef, partIndex } from './parts';
 
@@ -11,6 +15,8 @@ const OXIDE = '#B5321A';
 const MARKER_SOFT = '#F0A63C';
 /** Geometry linked to a part: it's fixed, so never loose, and this says where it came from. */
 const LINKED = '#7A4E9E';
+/** What an expression comes to, beside it. */
+const WORKED = '#7C858C';
 const GLYPH_BG = 'rgba(255,255,255,0.94)';
 const GLYPH_LINE = 'rgba(120,132,144,0.6)';
 
@@ -202,10 +208,12 @@ function drawLayout(ctx: CanvasRenderingContext2D, s: SketchSession, l: DimLayou
   }
 }
 
-function drawLabel(ctx: CanvasRenderingContext2D, s: SketchSession, at: V2, text: string, color: string, key?: string) {
+/** `worked` is what the text comes to, if it's an expression, and goes after it in a quieter colour. */
+function drawLabel(ctx: CanvasRenderingContext2D, s: SketchSession, at: V2, text: string, color: string, key?: string, worked = '') {
   const [x, y] = s.screen(at);
   ctx.font = `500 11px ${FONT}`;
-  const w = ctx.measureText(text).width + 8;
+  const own = ctx.measureText(text).width, more = worked ? ctx.measureText(` ${worked}`).width : 0;
+  const w = own + more + 8;
   const h = 15;
   ctx.fillStyle = GLYPH_BG;
   ctx.beginPath();
@@ -217,11 +225,16 @@ function drawLabel(ctx: CanvasRenderingContext2D, s: SketchSession, at: V2, text
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, x, y + 0.5);
-  if (key) s.labels.push({ key, x: x - w / 2, y: y - h / 2, w, h });
+  ctx.fillText(text, x - more / 2, y + 0.5);
+  if (worked) {
+    ctx.fillStyle = WORKED;
+    ctx.textAlign = 'right';
+    ctx.fillText(worked, x + w / 2 - 4, y + 0.5);
+  }
+  if (key) s.labels.push({ key, x: x - w / 2, y: y - h / 2, w, h, text, worked });
 }
 
-function drawDimension(ctx: CanvasRenderingContext2D, s: SketchSession, c: Con) {
+function drawDimension(ctx: CanvasRenderingContext2D, s: SketchSession, c: Con, env: Env) {
   const place = s.placeOf(c);
   const layout = place ? layoutDimension(s, c, place) : null;
   if (!layout) return;
@@ -230,7 +243,9 @@ function drawDimension(ctx: CanvasRenderingContext2D, s: SketchSession, c: Con) 
   const clashes = !!s.clash[0]()?.rows.some((r) => r.id === c.id);
   drawLayout(ctx, s, layout, on ? MARKER : clashes ? OXIDE : 'rgba(31,36,40,0.62)');
   // While its box is open, the box is the label.
-  if (s.editing[0]()?.id !== c.id) drawLabel(ctx, s, layout.label, dimLabelText(c), on ? MARKER : clashes ? OXIDE : c.reference ? 'rgba(31,36,40,0.62)' : INK, key);
+  if (s.editing[0]()?.id === c.id) return;
+  const text = dimLabelText(c);
+  drawLabel(ctx, s, layout.label, on ? text : shortened(text), on ? MARKER : clashes ? OXIDE : c.reference ? 'rgba(31,36,40,0.62)' : INK, key, dimWorked(c, env));
 }
 
 function readout(ctx: CanvasRenderingContext2D, x: number, y: number, text: string) {
@@ -585,6 +600,9 @@ function drawPartPicks(ctx: CanvasRenderingContext2D, s: SketchSession, selected
   }
 }
 
+// An expression's value is drawn once it's known.
+createRoot(() => createEffect(on(workedOut, () => view.redraw(), { defer: true })));
+
 export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
   s.labels = [];
   const selected = new Set(s.selection[0]());
@@ -623,7 +641,8 @@ export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
   }
   drawGlyphs(ctx, s, selected);
   // Last, so a value is never hidden behind an icon.
-  for (const c of s.data.constraints) if (c.value !== undefined && !s.conHidden(c)) drawDimension(ctx, s, c);
+  const env = namedValues();
+  for (const c of s.data.constraints) if (c.value !== undefined && !s.conHidden(c)) drawDimension(ctx, s, c, env);
   drawDraft(ctx, s);
   drawTrim(ctx, s);
   drawExtend(ctx, s);

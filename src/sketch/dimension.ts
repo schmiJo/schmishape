@@ -1,5 +1,6 @@
 import { dist2, type Con, type V2 } from './geometry';
 import type { SketchSession } from './session';
+import { valueOf, type Env } from '../store/worked';
 
 export const fmt = (v: number) => String(Number(v.toFixed(3)));
 
@@ -20,6 +21,20 @@ export function dimLabelText(c: { type?: string; value?: number | string; refere
   const text = prefix + dimValueText(c) + (c.type === 'angle' ? '°' : '');
   return c.reference ? `(${text})` : text;
 }
+
+/**
+ * What a dimension typed as an expression comes to, such as "= 5.3 mm", to go beside it. A plain number says it itself, and
+ * for one that can't be worked out, or isn't yet, there's nothing.
+ */
+export function dimWorked(c: { type?: string; value?: number | string }, env: Env): string {
+  if (typeof c.value !== 'string') return '';
+  const text = bareExpression(c.value);
+  if (text.trim() !== '' && Number.isFinite(Number(text))) return '';
+  const v = valueOf(text, env);
+  return typeof v !== 'number' ? '' : `= ${fmt(SIGNED.has(c.type ?? '') ? Math.abs(v) : v)}${c.type === 'angle' ? '°' : ' mm'}`;
+}
+/** A long expression with its middle left out, so that a label doesn't cover the sketch. */
+export const shortened = (text: string, most = 30) => (text.length <= most ? text : `${text.slice(0, Math.ceil(most * 0.6))}…${text.slice(-Math.floor(most * 0.3))}`);
 
 const MEASURES: Record<string, string> = { diameter: 'Diameter', radius: 'Radius', angle: 'Angle', horizontal_distance: 'Distance across', vertical_distance: 'Distance up' };
 /** What a dimension measures, in a word. */
