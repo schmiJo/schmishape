@@ -5,7 +5,7 @@ import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, 
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
-import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { failureWords, pointsForHoles, defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
 import { midUnit, unitProblem, type UnitKind } from '../store/units';
@@ -175,7 +175,7 @@ async function applyOnce() {
   }
   touched = true;
   const step = doc.steps.find((s) => s.id === featureId);
-  setDialogError(step?.state === 'failed' ? tidyError(step.error ?? 'This feature failed.') : null);
+  setDialogError(step?.state === 'failed' ? failureWords(step.error ?? 'This feature failed.', json, values.at) : null);
 }
 
 /** Builds the feature as it stands, for a live preview. Changes made meanwhile collapse into one more run. */
@@ -353,6 +353,17 @@ export function refPicked(ref: unknown) {
  * it had, or lets it go if it's clicked again. A list adds it, or drops it if it's in, and stops at as many as it takes.
  * Says whether it went in.
  */
+/** Whether the box taking clicks is a hole's points, which a sketch in the list gives all of its own to. */
+export const takesSketchPoints = () => activeField()?.kind === 'points' && !!activeField()?.sketchOnly;
+/** Takes every point drawn as one in a sketch, in place of another sketch's. With all of them in already, it takes them out. */
+export function pickSketchPoints(sketch: number) {
+  const all = pointsForHoles(sketch), list = (values.at ?? []) as typeof all;
+  if (!all.length) return toast('No points are drawn in that sketch. Click the ends or centres of its curves in the view.');
+  const allIn = all.every((p) => list.some((x) => canonical(x) === canonical(p)));
+  const kept = list.filter((x) => x.sketch === sketch);
+  setValue('at', allIn ? kept.filter((x) => !all.some((p) => canonical(p) === canonical(x))) : [...kept, ...all.filter((p) => !kept.some((x) => canonical(x) === canonical(p)))]);
+}
+
 export function pickRef(ref: unknown): boolean {
   const field = activeField();
   if (!field || ref === null || ref === undefined) return false;
@@ -654,6 +665,7 @@ export function addPicks(found: { faces: number[]; edges: number[] }) {
 }
 
 export async function acceptDialog() {
+  takeTyped();
   const def = activeDef();
   if (!def || dialogMissing()) return;
   await applyPreview();
@@ -665,7 +677,6 @@ export async function acceptDialog() {
   if (touched) pushUndo(before);
   close();
   if (id !== null) setSelectedFeature(id);
-  takeTyped();
   // An edit goes back to where the bar was. A new feature went in at the bar, so the bar belongs just after it.
   await returnBar(editing || id === null ? held : { ...held, feature: id });
 }
@@ -714,6 +725,7 @@ export async function startFeature(defId: string) {
   await openDialog(defId, null, regionField(def) ? regionsFromSelection() : undefined);
   const sketchField = def.fields.find((f) => f.kind === 'sketch');
   if (sketchField && chosenSketch !== null && activeDef()) setValue(sketchField.key, chosenSketch);
+  if (defId === 'hole' && chosenSketch !== null && activeDef()) pickSketchPoints(chosenSketch);
   const base = pickBase();
   const field = activeField();
   if (!field || !activeDef()) return;

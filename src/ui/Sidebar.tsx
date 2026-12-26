@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
-import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, pickFeature, pickKind, pickLimit, pickRef, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions } from '../features/dialog';
+import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, pickFeature, pickKind, pickLimit, pickRef, pickSketchPoints, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
+import { failureWords } from '../features/defs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
@@ -19,7 +20,7 @@ const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  * counted) and anything the kernel noted, such as a blind hole that went right through.
  */
 function rowTip(id: number, step: { state: string; error?: string; notes?: string[] } | undefined): string | undefined {
-  if (step?.state === 'failed') return step.error;
+  if (step?.state === 'failed') return failureWords(step.error ?? '', doc.features.find((f) => f.id === id));
   const lines: string[] = [];
   const counts = new Map<string, number>();
   for (const h of holes().get(id) ?? []) counts.set(h.callout, (counts.get(h.callout) ?? 0) + 1);
@@ -296,6 +297,7 @@ export function Features() {
                     if (justDragged) return;
                     // With a dialog waiting for regions, a sketch in the list brings all of its regions.
                     if (takesRegions() && isSketchFeature(item.f) && item.index < pickLimit()) return pickWholeSketch(item.f.id);
+                    if (takesSketchPoints() && isSketchFeature(item.f) && item.index < pickLimit()) return pickSketchPoints(item.f.id);
                     // A mirror or pattern waiting for features takes them from the list, as in Onshape.
                     if (pickKind() === 'features') return pickFeature(item.f.id);
                     // So does a box waiting for a plane, from the planes before the feature.
@@ -321,7 +323,7 @@ export function Features() {
                     // The two clicks of this have already chosen the sketch for the waiting dialog.
                     if (pickKind() === 'features' && featurePickable(item.f.id)) return;
                     if (pickTakesPlanes() && isPlaneFeature(item.f)) return;
-                    if (!(takesRegions() && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
+                    if (!((takesRegions() || takesSketchPoints()) && isSketchFeature(item.f) && item.index < pickLimit())) void open(item.f);
                   }}
                   onKeyDown={(e) => {
                     // With a dialog open, it does what a click would.
