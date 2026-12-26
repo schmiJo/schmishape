@@ -11,18 +11,25 @@ const does = async (name, args = {}) => {
   try { return JSON.parse(r.content[0].text); } catch { return {}; }
 };
 const at = (z) => ({ origin: [0, 0, z], z: [0, 0, 1], x: [1, 0, 0] });
-await does('feature_add', { name: 'Low', feature: { type: 'sketch', plane: at(0), regions: [{ outer: { type: 'ellipse', rx: 16, ry: 12 } }] } });
-await does('feature_add', { name: 'Middle', feature: { type: 'sketch', plane: at(25), regions: [{ outer: { type: 'circle', r: 11 } }] } });
-await does('feature_add', { name: 'High', feature: { type: 'sketch', plane: at(50), regions: [{ outer: { type: 'ellipse', rx: 14, ry: 17 } }] } });
+await does('feature_add', { name: 'Low', feature: { type: 'sketch', plane: at(0), regions: [{ outer: { type: 'rect', x: -30, y: -22.5, w: 60, h: 45 } }] } });
+await does('feature_add', { name: 'Middle', feature: { type: 'sketch', plane: at(25), regions: [{ outer: { type: 'circle', r: 14 } }] } });
+await does('feature_add', { name: 'High', feature: { type: 'sketch', plane: at(50), regions: [{ outer: { type: 'ellipse', rx: 22, ry: 15.4 } }] } });
 await does('feature_add', { name: 'Grip', feature: { type: 'loft', sections: [1, 2, 3] } });
 await does('feature_add', { name: 'Hollow', feature: { type: 'shell', thickness: 2, open: [] } });
 await settle(500);
 
-const now = () => page.evaluate(async () => {
+/** The part's volume to the last digit, which the kernel's own lists round. */
+const exactly = (text) => page.evaluate(async (text) => {
+  const s = window.schmishape, r = await s.engine.assembly({ do: 'parts', name: 'P', docs: [text], parts: [{ doc: 0, body: 'f4', name: 'P' }], uses: [] });
+  return r.parts?.[0].volume ?? r.error;
+}, text);
+const text = await page.evaluate(async () => (await window.schmishape.engine.call('document_show')).text);
+const shown = () => page.evaluate(async () => {
   const s = window.schmishape, sum = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
-  const of = await s.engine.call('bodies_list'), m = s.mesh();
-  return { volume: s.doc.solid?.volume, body: JSON.parse(of.text)[0].volume, failed: s.doc.failed, stl: await sum(await s.engine.stl()), mesh: await sum(m.positions.slice().buffer), sources: JSON.stringify((await s.engine.stepSources()).map((x) => [x.feature, x.key])) };
+  const m = s.mesh();
+  return { volume: s.doc.solid?.volume, failed: s.doc.failed, stl: await sum(await s.engine.stl()), mesh: await sum(m.positions.slice().buffer), sources: JSON.stringify((await s.engine.stepSources()).map((x) => [x.feature, x.key])) };
 });
+const now = async () => { const exact = await exactly(text); return { exact, ...(await shown()) }; };
 const setTo = async (on) => {
   await page.keyboard.down('Control'); await page.keyboard.press(','); await page.keyboard.up('Control');
   await page.waitForSelector('[data-testid=setting-volumes]');
@@ -43,8 +50,8 @@ await shot('explained');
 await page.click('[data-testid=setting-volumes]');
 await close();
 const before = await now();
-check('the other way differs only in the last digits', close_to(before.volume, quick.volume, 1e-7), `${before.volume} and ${quick.volume}`);
-check('each body’s volume goes along with it', before.body !== quick.body && before.body === before.volume, `${before.body} and ${before.volume}`);
+check('the other way differs only in the last digits', close_to(before.exact, quick.exact, 1e-7) && Math.abs(before.volume - quick.volume) < 1e-3, `${before.exact} and ${quick.exact}`);
+check('the view’s mesh goes along with it', before.mesh !== quick.mesh);
 check('and the STL file', before.stl !== quick.stl);
 check('without the document being opened or a step built again', (await page.evaluate(() => window.opened)) === 0 && before.sources === quick.sources, `${before.sources} / ${quick.sources}`);
 await setTo(true);
@@ -57,25 +64,21 @@ const studio = await page.evaluate(() => { const s = window.schmishape.tabs; ret
 await does('tab_new', { kind: 'assembly', name: 'Pair' });
 await does('instance_add', { tab: studio });
 await settle(500);
-const listed = () => page.evaluate(async () => {
-  const s = window.schmishape, d = JSON.parse(await s.documentFile()), text = Object.values(d.entries).find((v) => { try { return JSON.parse(v).features?.length === 5; } catch { return false; } });
-  const r = await s.engine.assembly({ do: 'parts', name: 'P', docs: [text], parts: [{ doc: 0, body: JSON.parse((await s.engine.call('bodies_list')).text)[0]?.body ?? 'f5', name: 'P' }], uses: [] });
-  return r.parts?.[0].volume ?? r.error;
-});
-check('a parts list takes the faster way too', (await listed()) === quick.volume, `${await listed()} and ${quick.volume}`);
+const listed = () => exactly(text);
+check('a parts list takes the faster way too', (await listed()) === quick.exact, `${await listed()} and ${quick.exact}`);
 await setTo(false);
 await close();
-check('and the other one when that’s chosen', (await listed()) === before.volume, `${await listed()} and ${before.volume}`);
+check('and the other one when that’s chosen', (await listed()) === before.exact, `${await listed()} and ${before.exact}`);
 await page.evaluate(() => { const { tabs, activateTab } = window.schmishape.tabs; activateTab(tabs().find((x) => x.name !== 'Pair').id); });
 await settle(600);
-check('coming back to the part shows it as it’s chosen now', (await now()).volume === before.volume, String((await now()).volume));
+check('coming back to the part shows it as it’s chosen now', (await now()).mesh === before.mesh, (await now()).mesh);
 await page.reload();
 await page.waitForFunction(() => window.schmishape?.engine && !window.schmishape.opens() && window.schmishape.doc.solid);
 await settle(600);
 const later = await now();
-check('it’s kept, and a new engine follows it', later.volume === before.volume && later.stl === before.stl, `${later.volume}`);
+check('it’s kept, and a new engine follows it', later.exact === before.exact && later.mesh === before.mesh && later.stl === before.stl, `${later.volume}`);
 await page.evaluate(() => { localStorage.removeItem('schmishape.faster-volumes'); window.dispatchEvent(new StorageEvent('storage', { key: 'schmishape.faster-volumes' })); });
 await wait(100);
 await settle(600);
-check('a change in another window counts here', (await now()).volume === quick.volume, String((await now()).volume));
+check('a change in another window counts here', (await now()).mesh === quick.mesh, (await now()).mesh);
 await t.done();

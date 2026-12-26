@@ -59,12 +59,12 @@ await k.call('document_open', { text: plate(6, 4) });
 console.log('the two ways of measuring');
 const level = (z) => ({ origin: [0, 0, z], z: [0, 0, 1], x: [1, 0, 0] });
 const grip = doc([
-  { type: 'sketch', plane: level(0), regions: [{ outer: { type: 'ellipse', rx: 16, ry: 12 } }] }, { type: 'sketch', plane: level(25), regions: [{ outer: { type: 'circle', r: 11 } }] },
-  { type: 'sketch', plane: level(50), regions: [{ outer: { type: 'ellipse', rx: 14, ry: 17 } }] }, { type: 'loft', sections: [1, 2, 3] }, { type: 'shell', thickness: 2, open: [] },
+  { type: 'sketch', plane: level(0), regions: [{ outer: { type: 'rect', x: -30, y: -22.5, w: 60, h: 45 } }] }, { type: 'sketch', plane: level(25), regions: [{ outer: { type: 'circle', r: 14 } }] },
+  { type: 'sketch', plane: level(50), regions: [{ outer: { type: 'ellipse', rx: 22, ry: 15.4 } }] }, { type: 'loft', sections: [1, 2, 3] }, { type: 'shell', thickness: 2, open: [] },
 ]);
 for (const [name, x] of [['the program', k], ['WebAssembly', w]]) {
   await x.call('document_open', { text: grip });
-  const seen = async () => { const [b] = JSON.parse(await x.call('bodies_list')); return { volume: b.volume, mesh: Buffer.from((await x.mesh()).positions), stl: Buffer.from(await x.send('stl')) }; };
+  const seen = async () => { const r = JSON.parse(words(await x.send('assembly', { message: JSON.stringify({ do: 'parts', name: 'P', docs: [grip], parts: [{ doc: 0, body: 'f4', name: 'P' }], uses: [] }) }))); return { volume: r.parts?.[0].volume ?? r.error, mesh: Buffer.from((await x.mesh()).positions), stl: Buffer.from(await x.send('stl')) }; };
   const quick = await seen();
   await x.send('saved-version', { a: 0, b: 2 });
   const before = await seen();
