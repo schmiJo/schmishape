@@ -178,6 +178,13 @@ function aim() {
 const featureJson = (def: FeatureDef) => def.make(JSON.parse(JSON.stringify(values)));
 const idleNow = () => doc.steps.find((s) => s.id === featureId)?.idle;
 /** What the dialog says of a feature that changes nothing. */
+/** The feature before this one that keeps it from being built, and why, as this one's own step says nothing of it. */
+export const dialogBlocked = () => {
+  const own = dialogFeature();
+  if (own === null || doc.steps.find((s) => s.id === own)?.state !== 'blocked') return null;
+  const at = doc.steps.find((s) => s.state === 'failed'), f = at && doc.features.find((x) => x.id === at.id);
+  return f ? { id: f.id, name: f.name, why: failureWords(at.error ?? '', f) } : null;
+};
 export const dialogIdle = () => (dialogFeature() === null || dialogMissing() ? null : doc.steps.find((s) => s.id === dialogFeature())?.idle ?? null);
 
 /** The parts the preview makes one, by the kernel's names, each list in the order of the parts. */

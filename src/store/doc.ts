@@ -541,7 +541,8 @@ listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash });
 
 /** The kernel's words, without the category it files them under. */
 export function tidyError(text: string) {
-  const t = plainUnits(text).replace(/^invalid (input|profile): /i, '');
+  const t = plainUnits(text).replace(/^invalid (input|profile): /i, '')
+    .replace(/^(?:(?:outer|inner|hole \d+) wire: )?segment \d+(?: of an open curve)? is too short \([^)]*\)/i, 'two of the sketch’s curves meet so closely that the piece between them is too short to build. Move one of them a little, or trim it where they meet');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 

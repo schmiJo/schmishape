@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
-import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
@@ -541,6 +541,7 @@ export function FeatureDialog() {
           below={
             <>
               <Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
+              <Show when={!dialogError() && dialogBlocked()}>{(b) => <p class="dialog-error" role="alert" data-testid="dialog-blocked">{b().name} can’t be built, so this can’t either. {b().why}</p>}</Show>
               <Show when={!dialogError() && dialogIdle()}><p class="dialog-note" role="status" data-testid="dialog-idle">{dialogIdle()}</p></Show>
               <Show when={!dialogError() && merged().length}>
                 <p class="dialog-note" role="status" data-testid="dialog-merges">

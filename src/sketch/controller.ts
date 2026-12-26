@@ -1,6 +1,6 @@
 import { batch, createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
 import { partGeometry } from './parts';
-import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
+import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, tidyError, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
 import { emptyLinks, readLinks, type SketchLinks } from './links';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -147,7 +147,10 @@ export async function finishSketch() {
     }
     if (s.featureId === null || s.canUndo[0]()) pushUndo(before);
     await leave();
-    if (s.featureId === null && !s.regions.length) toast('This sketch has no closed area yet, so it can’t be extruded.');
+    const step = doc.steps.find((x) => x.id === (s.featureId ?? selectedFeature()));
+    // Said at once, rather than by whatever is made from it next.
+    if (step?.state === 'failed') toast(`${s.name} can’t be used as it is. ${tidyError(step.error ?? '')}`, 'error');
+    else if (s.featureId === null && !s.regions.length) toast('This sketch has no closed area yet, so it can’t be extruded.');
   } catch (e) {
     toast((e as ToolError).message, 'error');
   }
