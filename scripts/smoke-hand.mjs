@@ -439,4 +439,37 @@ await section('small', async () => {
   await key('Escape');
 });
 
+await section('enter-elsewhere', async () => {
+  await t.fresh();
+  await add(box(20, 20, 10));
+  await add(box(20, 20, 10, [40, 0, 0]));
+  await settle();
+  await page.evaluate(async () => {
+    const s = window.schmishape, studio = s.tabs.activeTabId();
+    await s.tabs.activateTab(s.tabs.tabs().find((x) => x.kind === 'assembly').id);
+    await s.assembly.assemblyRead();
+    if (!s.assembly.asm().instances.length) await s.assembly.insertParts(studio, null);
+  });
+  await settle(600);
+  const open = () => page.evaluate(() => { const a = window.schmishape.assembly; return a.mateDraft() ? a.mateDraft().type : a.extraDraft()?.kind ?? null; });
+  const wrong = [];
+  const tools = await page.$$eval('.toolbar [data-command^="asm."]:not(:disabled)', (all) => all.filter((e) => e.offsetParent).map((e) => e.dataset.command).filter((c) => /mate|pattern|replicate|relation|explode/.test(c)));
+  let opened = 0;
+  for (const id of tools) {
+    await page.evaluate(() => window.schmishape.assembly.selectInstances([window.schmishape.assembly.asm().instances[0].id]));
+    await press(`.toolbar [data-command="${id}"]`);
+    const kind = await open();
+    if (!kind) { await key('Escape'); continue; }
+    opened++;
+    if ((await focused()) !== 'body' && !(await focused()).startsWith('INPUT')) wrong.push(`${id}: focus on ${await focused()}`);
+    const before = await page.evaluate(() => window.schmishape.assembly.asm().next);
+    await key('Enter');
+    const after = await open();
+    if (after !== null && (after !== kind || before !== (await page.evaluate(() => window.schmishape.assembly.asm().next)))) wrong.push(`${id}: Enter made it ${after}`);
+    if (after !== null) await key('Escape');
+    if ((await open()) !== null) { wrong.push(`${id}: Escape didn’t close`); await key('Escape'); }
+  }
+  check('in an assembly Enter and Esc go to the dialog a tool opened too', !wrong.length && opened > 5, wrong.join('; ') || `${opened} of ${tools.length}`);
+});
+
 await t.done();
