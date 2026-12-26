@@ -11,6 +11,7 @@ import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, qu
 import { drawSketch } from '../sketch/overlay';
 import { SizeClash, SizeFields } from './SizeFields';
 import { measureLine } from './Measure';
+import { printMarks } from '../print/check';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
@@ -21,7 +22,8 @@ import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
 import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { FONT } from '../viewport/font';
-import { view } from '../viewport/instance';
+import { previewOpen } from '../preview/store';
+import { setFrame, view } from '../viewport/instance';
 import { Renderer, type PickHit } from '../viewport/renderer';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
 import { ContextMenu, type MenuItem } from './ContextMenu';
@@ -547,11 +549,12 @@ export function Viewport() {
     let painted = false;
     let wasSketching = false;
     renderer.afterRender = () => {
+      setFrame((n) => n + 1);
       const s = session();
       const origin = !geometryHidden().has('origin');
       if (wasSketching && !s) overlay.width = Math.round(renderer.camera.width * renderer.dpr);
       wasSketching = !!s;
-      const measured = !s && !activeDef() ? measureLine() : null;
+      const measured = !s && !activeDef() ? printMarks()?.line ?? measureLine() : null;
       if (s || labels.length || origin || inAssembly() || marks || arrow || turn || measured) {
         const d = renderer.dpr;
         overlay.style.display = '';
@@ -836,6 +839,8 @@ export function Viewport() {
       measureLine();
       renderer.invalidate();
     });
+
+    createEffect(() => renderer.setMarks(printMarks()));
 
     createEffect(() => {
       renderer.displayMode = displayMode();
@@ -1274,6 +1279,7 @@ export function Viewport() {
   };
 
   const click = async (x: number, y: number, shift: boolean) => {
+    if (previewOpen()) return;
     const hit = renderer.pick(x, y);
     if (inAssembly()) return asmClick(hit, x, y, shift);
     // Waiting for a plane is the one time a click starts a sketch.
@@ -1444,6 +1450,7 @@ export function Viewport() {
       return;
     }
     if (activeDef()) return;
+    if (previewOpen()) return setContext({ x: cx, y: cy, items: [fit, iso] });
     const hit = renderer.pick(x, y);
     if (inAssembly()) return setContext({ x: cx, y: cy, items: asmMenu(hit, fit, iso) });
     if (hit?.kind === 'region') {
@@ -1557,7 +1564,7 @@ export function Viewport() {
       drag.grab = (arrowDepth(arrow, x, y) ?? arrow.depth) - arrow.depth;
     }
     if (sketch) s!.pointerDown(x, y, e.shiftKey, e.timeStamp);
-    if (inAssembly() && e.button === 0) drag.assembly = asmDown(renderer, x, y, e.shiftKey);
+    if (inAssembly() && e.button === 0 && !previewOpen()) drag.assembly = asmDown(renderer, x, y, e.shiftKey);
     e.preventDefault();
   };
 
@@ -1589,6 +1596,8 @@ export function Viewport() {
       if (!drag.moved) return;
       // Left selects, so its drag draws a box. Right drag rotates. Middle drag pans, and so does Ctrl with right.
       if (drag.button === 0) {
+        // What's drawn in a preview isn't there to be picked.
+        if (previewOpen()) return;
         if (mode() !== 'pick-plane') setBox({ x: Math.min(drag.x, x), y: Math.min(drag.y, y), w: Math.abs(x - drag.x), h: Math.abs(y - drag.y) });
         return;
       }
@@ -1603,6 +1612,7 @@ export function Viewport() {
       setCursor(tool === 'select' ? (s.hover ? 'pointer' : '') : 'crosshair');
       return;
     }
+    if (previewOpen()) return;
     const hot = onArrow(x, y);
     const turning = !hot && onTurn(x, y);
     if (hot !== arrowHot || turning !== turnHot) {

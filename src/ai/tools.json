@@ -442,6 +442,23 @@
       }
     },
     {
+      "name": "print_check",
+      "description": "Whether a part can be 3D printed as it is: walls that are too thin, with how thick they are, between which faces and where, what overhangs and needs support, how much it stands on, whether it fits the bed, and the flat faces that are best to lay it on. In a Part Studio it takes a body, in an assembly an instance. It goes by the settings kept with the Part Studio, and what's given here counts for this check only unless keep is true. Walls are measured straight through between surfaces that face away from each other, so corners and fillets aren't thin places, and an outside edge sharper than 30° is a wall of 0. What tapers by 30° to 60°, such as a gear's teeth, is in narrow_tips instead, with how wide it is at its end. A surface at just the overhang's limit, a ceiling or a hole's top held on both sides within the bridge, and the first 0.3 mm over the bed need no support. All of it is in mm, mm² and degrees, and places are in the part's own coordinates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": { "type": "string", "description": "Which part of the Part Studio, by its body, like f1, or its name. Not needed if there's one." },
+          "instance": { "type": "string", "description": "Which part of the assembly, by its id or name." },
+          "up": { "type": "string", "description": "Which way is up on the bed: z, -z, x, -x, y or -y, or the key of the flat face that goes on the bed, from faces_list. Z if neither this nor a kept one says otherwise." },
+          "wall": { "type": "number", "description": "The thinnest wall allowed, in mm. 1.2 by default, three lines of a 0.4 mm nozzle." },
+          "overhang": { "type": "number", "minimum": 0, "maximum": 89, "description": "How far a surface may lean from the vertical without support, in degrees. 45 by default." },
+          "bridge": { "type": "number", "minimum": 0, "description": "How far the printer may go in the air between two sides, in mm. 10 by default, 0 for not at all." },
+          "bed": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The printer's width, depth and height, in mm. 220, 220 and 250 by default." },
+          "keep": { "type": "boolean", "description": "Keeps what's given as the Part Studio's settings, as one step to undo, so the person's Print check goes by them too." }
+        }
+      }
+    },
+    {
       "name": "checks_list",
       "description": "The document's checks: what has been said has to hold, which the app looks at again after every change, in whichever tab. Each has its state: holds, broken, can't tell, which is never as good as holding and says why, or not checked since the last change. Gaps, collisions and travels are looked at only once it's been quiet for a moment.",
       "inputSchema": {
@@ -454,19 +471,20 @@
     },
     {
       "name": "check_set",
-      "description": "Adds something that has to hold in the open tab, or changes one with check, and says whether it holds. Use it for what must stay true whatever changes later, such as the play between gears or a wall's thickness: every answer after a change says when one has broken. In a Part Studio the kinds are measure (between two faces or edges, or of one, as the Measure tool says it), size (the outer box), volume in mm³ and mass in grams. In an assembly they're gap (the smallest between some instances and others), collisions (no two parts in the same place, but for screws in their threads, which it counts in a note) and mass. Numbers can be expressions of the variables. A gap is measured on the parts' display meshes, so on round faces it's known only to a few hundredths of a millimetre, and one too close to its limit says can't tell.",
+      "description": "Adds something that has to hold in the open tab, or changes one with check, and says whether it holds. Use it for what must stay true whatever changes later, such as the play between gears or a wall's thickness: every answer after a change says when one has broken. In a Part Studio the kinds are measure (between two faces or edges, or of one, as the Measure tool says it), size (the outer box), volume in mm³, mass in grams, and wall (no wall thinner than least, measured as print_check does, whose note says how small a thin spot could be missed, and which can't tell if a tip is narrower, as a tooth's, unless tips_matter is false; walls are looked at once it's been quiet for a moment). In an assembly they're gap (the smallest between some instances and others), collisions (no two parts in the same place, but for screws in their threads, which it counts in a note) and mass. Numbers can be expressions of the variables. A gap is measured on the parts' display meshes, so on round faces it's known only to a few hundredths of a millimetre, and one too close to its limit says can't tell.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "check": { "type": "string", "description": "The one to change, like t2.c1. What isn't given stays." },
           "name": { "type": "string", "description": "What the person reads, such as Play between the gears." },
-          "kind": { "type": "string", "enum": ["measure", "size", "volume", "mass", "gap", "collisions"] },
+          "kind": { "type": "string", "enum": ["measure", "size", "volume", "mass", "wall", "gap", "collisions"] },
           "least": { "type": ["number", "string", "null"] },
           "most": { "type": ["number", "string", "null"] },
           "most_size": { "type": "array", "description": "For size: the most along X, Y and Z, with null for any, such as [100, 60, null]." },
           "of": { "type": "array", "items": { "type": "object" }, "description": "For measure: one or two of {\"face\": key in faces_list} or {\"edge\": select in edges_list}." },
           "what": { "type": "string", "description": "For measure: which measurement, as the Measure tool calls it, such as Distance, Diameter or Angle. The diameter of something round and otherwise the first if left out." },
-          "body": { "type": ["string", "null"], "description": "For size, volume and mass in a Part Studio: one part, by its body in bodies_list. All of them if left out." },
+          "body": { "type": ["string", "null"], "description": "For size, volume, mass and wall in a Part Studio: one part, by its body in bodies_list. All of them if left out." },
+          "tips_matter": { "type": "boolean", "description": "For wall: false if narrow tips, as of teeth, are fine. True if left out." },
           "between": { "type": "array", "description": "For gap: two lists of instances, such as [[\"i1\"], [\"i2\", \"i3\"]]. A pattern's copies count with what they're copies of." },
           "except": { "type": "array", "description": "For collisions: pairs of instances that may be in the same place, such as a pin pressed into its hole." },
           "over": {
@@ -520,8 +538,8 @@
     },
     {
       "name": "export_file",
-      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, a Part Studio as a .coreshape file with its history, a sheet metal part's flat pattern as DXF, with OUTLINE, HOLES, BEND_UP, BEND_DOWN and BEND_NOTES as its layers, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
-      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." }, "body": { "type": "string", "description": "Only for a flat pattern: which part, like f2, where the Part Studio has several sheet metal parts." } }, "required": ["path"] }
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP, STL or 3MF, which is what to give a slicer, with each part's name and color, a Part Studio as a .coreshape file with its history, a sheet metal part's flat pattern as DXF, with OUTLINE, HOLES, BEND_UP, BEND_DOWN and BEND_NOTES as its layers, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." }, "body": { "type": "string", "description": "For a flat pattern: which part, like f2, where the Part Studio has several sheet metal parts. For a 3MF: the one part to save, all of them if left out." }, "instance": { "type": "string", "description": "For a 3MF of one part of an assembly, by its id or name." }, "up": { "type": "string", "description": "For a 3MF of one part: turns it to lie on the bed this way up, said as in print_check. As it's modelled if left out." } }, "required": ["path"] }
     }
   ]
 }

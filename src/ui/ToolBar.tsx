@@ -13,6 +13,7 @@ import { DrawingTools } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
 import { section } from '../store/section';
 import { massOpen } from './MassPanel';
+import { printOpen } from '../print/check';
 import { snapsOn, toggleSnaps } from '../store/ui';
 import { closeOnEscape } from './ContextMenu';
 import { Icon } from './icons';
@@ -143,10 +144,10 @@ const PART_GROUPS: ToolGroup[] = [
   { label: 'Surfaces', ids: ['fill', 'sew', 'trim-surface'] },
   { label: 'Trim and extend surfaces', ids: ['mutual-trim', 'extend-surface'] },
   { label: 'Sheet metal', ids: ['sheet-metal', 'convert', 'flange', 'hem', 'tab', 'bend', 'join', 'rip', 'flat-pattern'] },
-  { label: 'Inspect', ids: ['view.section', 'mass'] },
+  { label: 'Inspect', ids: ['view.section', 'mass', 'print'] },
 ];
 /** Tools that show something stay pressed in while it's on show. */
-const HELD: Record<string, () => boolean> = { 'flat-pattern': flatOpen, 'view.section': () => !!section(), mass: massOpen };
+const HELD: Record<string, () => boolean> = { 'flat-pattern': flatOpen, 'view.section': () => !!section(), mass: massOpen, print: () => printOpen() };
 
 /**
  * A row of tool groups. Groups that don't fit go, from the end, into a menu at the end of the row,
@@ -250,7 +251,7 @@ export function ToolBar() {
             <div class="tool-group"><For each={MATE_TYPES}>{(t) => <ToolButton id={`asm.mate.${t}`} />}</For><ToolButton id="asm.relation" /><ToolButton id="asm.group" /></div>
             <div class="tool-group"><ToolButton id="asm.pattern.linear" /><ToolButton id="asm.pattern.circular" /><ToolButton id="asm.replicate" /></div>
             <div class="tool-group"><ToolButton id="asm.explode" /><ToolButton id="asm.position" /></div>
-            <div class="tool-group"><ToolButton id="asm.parts" held={() => report() === 'parts'} /><ToolButton id="asm.interference" held={() => report() === 'interference'} /></div>
+            <div class="tool-group"><ToolButton id="asm.parts" held={() => report() === 'parts'} /><ToolButton id="asm.interference" held={() => report() === 'interference'} /><ToolButton id="print" held={printOpen} /></div>
             <div class="tool-group"><ToolButton id="asm.simulate" held={simulating} /></div>
             <AssemblyStatus />
           </div>

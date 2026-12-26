@@ -5,7 +5,7 @@
  */
 type Value = number | string;
 
-export type CheckKind = 'measure' | 'size' | 'volume' | 'mass' | 'gap' | 'collisions';
+export type CheckKind = 'measure' | 'size' | 'volume' | 'mass' | 'wall' | 'gap' | 'collisions';
 /** A face by its key, or an edge by its selection, as features name them. */
 export type Thing = { face: string } | { edge: unknown };
 /** A joint's way, from limit to limit if it isn't said, or the way between two named positions, by their ids. */
@@ -23,8 +23,10 @@ export interface CheckData {
   /** For a measure, one or two things, and which of what the Measure tool says of them, by its label. */
   things?: Thing[];
   what?: string;
-  /** For a size, volume or mass in a Part Studio, the kernel's name of the part. All of them if it's left out. */
+  /** For a size, volume, mass or wall in a Part Studio, the kernel's name of the part. All of them if it's left out. */
   body?: string;
+  /** For a wall, that narrow tips, as of teeth, don't matter. */
+  tips?: 'any';
   /** For a gap, the instances on either side. A pattern's copies go with their instances. */
   a?: string[];
   b?: string[];
@@ -34,8 +36,8 @@ export interface CheckData {
   over?: Over;
 }
 
-export const KIND_NAMES: Record<CheckKind, string> = { measure: 'Measure', size: 'Outer size', volume: 'Volume', mass: 'Mass', gap: 'Smallest gap', collisions: 'No collisions' };
-export const KINDS_IN: Record<'part-studio' | 'assembly', CheckKind[]> = { 'part-studio': ['measure', 'size', 'volume', 'mass'], assembly: ['gap', 'collisions', 'mass'] };
+export const KIND_NAMES: Record<CheckKind, string> = { measure: 'Measure', size: 'Outer size', volume: 'Volume', mass: 'Mass', wall: 'Thinnest wall', gap: 'Smallest gap', collisions: 'No collisions' };
+export const KINDS_IN: Record<'part-studio' | 'assembly', CheckKind[]> = { 'part-studio': ['measure', 'size', 'volume', 'mass', 'wall'], assembly: ['gap', 'collisions', 'mass'] };
 
 /** What was found: it holds, it's broken, or it can't be told, which is never taken for holding. */
 export interface Verdict {

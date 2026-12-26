@@ -1,5 +1,6 @@
 // The closed regions of a sketch, each extruded on its own, driven with the mouse in the real app.
 // Usage: node scripts/smoke-regions.mjs <url> <screenshot folder>
+import { quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -26,7 +27,7 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 250) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(60); };
+const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const cmd = (id) => page.$eval(`[data-command="${id}"]`, (e) => e.click());
 const clickAt = async (x, y) => { await page.mouse.move(x, y); await wait(16); await page.mouse.down(); await page.mouse.up(); await wait(40); };
@@ -166,7 +167,7 @@ check('another region, at another length', near((await state()).volume, RECT * 2
 await accept();
 check('a region down inside a pocket can’t be clicked through its wall', (await regionAt(-30, 0)) === 'face');
 await page.keyboard.press('1');
-await wait(500);
+await settle(500);
 check('looking straight down it can', (await regionAt(-30, 0)) === 'region');
 await clickWorld(-30, 0);
 await cmd('extrude');

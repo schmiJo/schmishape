@@ -37,6 +37,7 @@ import { findCheck, listChecks, newsOfChecks, setFrom } from '../checks/tool';
 import { checkDraft } from '../checks/ui';
 import { runBatch, wrongSteps } from './batch';
 import { difference } from './diff';
+import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
 import { madeFrom, whatIf } from './whatif';
 
@@ -834,12 +835,19 @@ function flatOf(body?: string) {
   return part.flat;
 }
 
-const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', 'dxf', 'coreshape'], assembly: ['step', 'stl', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
-async function exportFile(path: string, body?: string): Promise<Answer> {
+const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', '3mf', 'dxf', 'coreshape'], assembly: ['step', 'stl', '3mf', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
+async function exportFile(a: any): Promise<Answer> {
+  const path = String(a.path ?? ''), body: string | undefined = a.body;
   const kind = activeTab()?.kind ?? 'folder';
   const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
   if (!FILES[kind]?.includes(format)) throw new Refused(`${activeTab()?.name} can be saved as ${FILES[kind]?.join(', ')}, by what the path ends in.`);
-  if (body !== undefined && !(kind === 'part-studio' && format === 'dxf')) throw new Refused('Only a flat pattern, a Part Studio\'s .dxf, takes a body. Anything else is saved whole.');
+  if (format === '3mf') {
+    const made = await threeMfFor(a);
+    if (typeof made === 'string') throw new Refused(made);
+    return { content: [], file: { base64: base64(made) } };
+  }
+  if (a.instance !== undefined || a.up !== undefined) throw new Refused('instance and up are for a .3mf file.');
+  if (body !== undefined && !(kind === 'part-studio' && format === 'dxf')) throw new Refused('Only a 3MF, or a flat pattern, a Part Studio\'s .dxf, takes a body. Anything else is saved whole.');
   if (kind === 'drawing') {
     const data = await drawingFile(format as DrawingFormat);
     return { content: [], file: format === 'pdf' || format === 'png' ? { base64: data } : { text: data } };
@@ -1106,19 +1114,25 @@ async function runApp(name: string, a: any): Promise<Answer> {
         ...massWords(),
       });
     }
+    case 'print_check': {
+      if (activeTab()?.kind !== 'assembly') needs('part-studio');
+      const found = await printCheck(a);
+      if (typeof found === 'string') throw new Refused(found);
+      return say(found);
+    }
     case 'drawing_show': needs('drawing'); return say(await showDrawing());
     case 'drawing_edit': needs('drawing'); return say(await editDrawing(a));
     case 'document_save': {
       if (!/\.schmishape$/i.test(String(a.path ?? ''))) throw new Refused('The whole document is saved as a .schmishape file, so the path has to end in that.');
       return { content: [], file: { text: await documentFile() } };
     }
-    case 'export_file': return exportFile(String(a.path ?? ''), a.body);
+    case 'export_file': return exportFile(a);
   }
   throw new Refused(`There's no tool ${name}.`);
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'assembly_check', 'what_if', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'assembly_check', 'print_check', 'what_if', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);
@@ -1245,7 +1259,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;
-    if (!reads && !lists && !LOOKING.has(name)) {
+    if (!reads && !lists && (!LOOKING.has(name) || (name === 'print_check' && a.keep))) {
       const busy = inTheWay();
       if (busy) throw new Refused(busy);
     }

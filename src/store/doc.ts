@@ -523,8 +523,10 @@ function stepsBetween(fromText: string, toText: string): Change[] | null {
     const { app: oldApp, ...oldOp } = opOf(old);
     const { app: newApp, ...newOp } = opOf(f);
     if (!sameJson(oldOp, newOp)) {
-      // An edit keeps the parts it doesn't mention, so going back to all of them says so.
-      steps.push({ tool: 'feature_edit', args: { id: f.id, feature: { ...newOp, ...(newOp.bodies ? {} : { bodies: [] }) } }, rebuilds: true });
+      // An edit keeps the parts it doesn't mention, so going back to all of them says so. The same goes for the numbers its
+      // holes have, and those that are gone.
+      const cleared = Object.fromEntries(['numbers', 'gone'].filter((k) => k in oldOp && !(k in newOp)).map((k) => [k, null]));
+      steps.push({ tool: 'feature_edit', args: { id: f.id, feature: { ...newOp, ...cleared, ...(newOp.bodies ? {} : { bodies: [] }) } }, rebuilds: true });
     }
     if (!sameJson(oldApp, newApp)) steps.push({ tool: 'app_set', args: newApp === undefined ? { id: f.id } : { id: f.id, app: newApp }, rebuilds: false });
     if (!!old.suppressed !== !!f.suppressed) steps.push({ tool: 'feature_suppress', args: { id: f.id, suppressed: !!f.suppressed }, rebuilds: true });
@@ -728,7 +730,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
 }
 
 /** What can be asked of the shared variables at once, as one step to undo. `share` takes names of the open Part Studio's own. */
-export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string } }
+export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string }; /** The open Part Studio's own variables, changed in the same step. */ own?: Record<string, Value> }
 export function changeShared(c: SharedChange): Promise<void> {
   return serial(async () => {
     const before = lastGood;
@@ -744,6 +746,13 @@ export function changeShared(c: SharedChange): Promise<void> {
       ops.push({ name, from: null, to: p.value });
       goal = madeCopy(goal, name);
     }
+    if (c.own && Object.keys(c.own).length) {
+      const names = ownParameters().map((p) => p.name), gone = Object.keys(c.own).find((n) => !names.includes(n));
+      if (outside || gone) throw new ToolError(`This Part Studio has no variable ${gone ?? listed(Object.keys(c.own))} of its own.`);
+      const d = JSON.parse(goal);
+      for (const p of d.parameters) if (Object.hasOwn(c.own, p.name)) p.value = c.own[p.name];
+      goal = JSON.stringify(d, null, 2);
+    }
     for (const [name, to] of Object.entries(c.set ?? {})) {
       const from = sharedByName(name)?.value ?? null;
       if (from !== to) ops.push({ name, from, to });
@@ -754,7 +763,7 @@ export function changeShared(c: SharedChange): Promise<void> {
       ops.push({ name, from: v.value, to: null });
     }
     if (c.rename && c.rename.from !== c.rename.to) ops.push({ rename: c.rename.from, to: c.rename.to });
-    if (!ops.length) return;
+    if (!ops.length && !c.own) return;
     await shareNow(ops, goal);
     if (outside) await outside.follow(inverse(ops));
     else pushUndo(renamed(before, ops), inverse(ops));

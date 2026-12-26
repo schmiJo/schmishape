@@ -23,6 +23,9 @@ import { section, SECTION_PLANES, setSection } from './store/section';
 import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
 import { buttonHas } from './ui/focus';
+import { export3mf, printOpen, setPrintOpen, solidParts } from './print/check';
+import { applying, closePreview, openPreview, previewOpen } from './preview/store';
+import { shared } from './store/variables';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
 
@@ -193,6 +196,7 @@ export const COMMANDS: Command[] = [
   { id: 'import', title: 'Import STEP', icon: 'import', group: 'File', enabled: inPart, run: importStep },
   { id: 'export.step', title: 'Export STEP', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('step') : exportStep()) },
   { id: 'export.stl', title: 'Export STL', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('stl') : exportStl()) },
+  { id: 'export.3mf', title: 'Export 3MF', icon: 'download', group: 'File', enabled: canExport, run: () => export3mf() },
   { id: 'export.urdf', title: 'Export robot (URDF)', icon: 'download', group: 'File', enabled: () => inAsm() && asm().instances.length >= 1, checked: () => robotOpen(), run: () => { setRobotOpen(!robotOpen()); } },
   { id: 'export.dxf', title: 'Export flat pattern as DXF', icon: 'download', group: 'File', enabled: () => inPart() && !!shownSheet()?.flat, run: exportFlatDxf },
   { id: 'example', title: 'Open the example bracket', icon: 'iso', group: 'File', enabled: notSketching, run: async () => { await openBlankStudio('Angle bracket'); await loadExample(); setView('iso'); } },
@@ -209,6 +213,8 @@ export const COMMANDS: Command[] = [
     ([m, title]): Command => ({ id: `display.${m}`, title, icon: 'iso', group: 'View', checked: () => displayMode() === m, run: () => setDisplayMode(m) }),
   ),
   { id: 'mass', title: 'Mass properties', icon: 'mass', group: 'Inspect', enabled: () => inPart() && !!mesh()?.parts.some((p) => !p.sheet), checked: massOpen, run: () => { setMassOpen(!massOpen()); } },
+  { id: 'print', title: 'Print check', icon: 'print', group: 'Inspect', enabled: () => (inPart() && solidParts().length > 0) || (inAsm() && asm().instances.length > 0), checked: () => printOpen(), run: () => { setPrintOpen(!printOpen()); } },
+  { id: 'preview', title: 'Preview other values', icon: 'preview', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), checked: () => previewOpen(), run: () => (previewOpen() ? closePreview() : openPreview()) },
   { id: 'check.add', title: 'Add a check', icon: 'check', group: 'Inspect', enabled: canCheck, run: () => startCheck() },
   { id: 'view.section', title: 'Section view', icon: 'section', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
@@ -344,6 +350,7 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'n') return looksAtSketch();
     return;
   }
+  if (key === 'escape' && previewOpen()) return void (applying() || closePreview());
   if (inAssembly() && asmKey(key)) {
     e.preventDefault();
     return;

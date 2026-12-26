@@ -40,17 +40,18 @@ export async function setFrom(a: any) {
   const old: Partial<CheckData> = was && was.check.kind === kind ? was.check : {};
   const c: Omit<CheckData, 'id'> & { id?: string } = { ...old, kind, name: String(a.name ?? was?.check.name ?? '').trim() || KIND_NAMES[kind], ...(was ? { id: was.check.id } : {}) };
   const only = (k: string, kinds: CheckKind[]) => { if (a[k] !== undefined && !kinds.includes(kind)) throw new Error(`${k} is for ${kinds.join(' and ')}, not ${kind}.`); return a[k] !== undefined; };
-  for (const k of ['least', 'most'] as const) if (only(k, ['measure', 'volume', 'mass', 'gap'])) c[k] = limit(a[k]);
+  for (const k of ['least', 'most'] as const) if (only(k, k === 'least' ? ['measure', 'volume', 'mass', 'wall', 'gap'] : ['measure', 'volume', 'mass', 'gap'])) c[k] = limit(a[k]);
   if (only('most_size', ['size'])) {
     if (!Array.isArray(a.most_size) || a.most_size.length !== 3) throw new Error('most_size is [x, y, z], with null for any.');
     c.box = a.most_size.map((v: unknown) => limit(v) ?? null);
   }
   if (only('of', ['measure'])) c.things = a.of;
   if (only('what', ['measure'])) c.what = a.what ?? undefined;
-  if (only('body', ['size', 'volume', 'mass'])) {
+  if (only('body', ['size', 'volume', 'mass', 'wall'])) {
     if (activeTab()!.kind === 'assembly') throw new Error('An assembly’s mass is of all of it, so leave body out.');
     c.body = a.body ?? undefined;
   }
+  if (only('tips_matter', ['wall'])) c.tips = a.tips_matter ? undefined : 'any';
   if (only('between', ['gap'])) [c.a, c.b] = pair(a.between, 'between is two lists of instances, [["i1"], ["i2", "i3"]].').map((s: unknown) => (Array.isArray(s) ? s : [s]).map(instance));
   if (only('except', ['collisions'])) c.except = (a.except ?? []).map((p: unknown) => pair(p, 'except is a list of pairs of instances.').map(instance));
   if (only('over', ['gap', 'collisions'])) {

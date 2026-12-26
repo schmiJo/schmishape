@@ -17,8 +17,11 @@ import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
 import { SectionBar } from './SectionBar';
 import { PatternBar } from './PatternBar';
+import { PreviewMarks, PreviewPanel } from '../preview/ui';
 import { ImportCard } from './ImportCard';
 import { MassPanel, massOpen } from './MassPanel';
+import { printOpen } from '../print/check';
+import { PrintPanel } from './PrintPanel';
 import { VersionsPanel } from './VersionsPanel';
 import { ClaudePanel } from './ClaudePanel';
 import { OnshapePanel } from './OnshapePanel';
@@ -75,6 +78,7 @@ export function App() {
     <div class="app stage">
       <Viewport />
       <Show when={inDrawing()}><DrawingSheet /></Show>
+      <PreviewMarks />
       <div class="ui" classList={{ drawing: inDrawing() }}>
         <TopBar />
         <div class="left">
@@ -116,6 +120,7 @@ export function App() {
             </div>
           </Show>
           <Show when={booted() && inAssembly() && !glProblem()}><AssemblyEmpty /></Show>
+          <PreviewPanel />
         </div>
         <ToolBar />
         <div class="right">
@@ -127,6 +132,7 @@ export function App() {
             <Show when={inDrawing()}><DrawingForms /></Show>
             <Show when={showFlat()}><FlatPanel /></Show>
             <Show when={massOpen() && !notStudio() && mode() === 'part'}><MassPanel /></Show>
+            <Show when={booted() && printOpen() && !inDrawing() && !glProblem() && mode() !== 'sketch'}><PrintPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && report()}><ReportPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && simulating()}><SimulatorPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && robotOpen()}><RobotPanel /></Show>

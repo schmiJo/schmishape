@@ -19,8 +19,8 @@ export function covered(): [number, number, number, number] {
     const b = document.querySelector(sel)?.getBoundingClientRect();
     return b && b.width && b.height ? b : null;
   };
-  const left = box('.left-panel'), top = box('.bar'), tools = box('.toolbar');
+  const left = box('.left-panel'), top = box('.bar'), tools = box('.toolbar'), panel = box('.preview-panel');
   const docked = [...document.querySelectorAll('.dock > *')].some((e) => e.getBoundingClientRect().height > 0 && !e.classList.contains('floating'));
   const dock = docked ? box('.dock') : null;
-  return [left?.right ?? 0, top?.bottom ?? 0, dock ? innerWidth - dock.left : 0, tools ? innerHeight - tools.top : 0];
+  return [left?.right ?? 0, top?.bottom ?? 0, dock ? innerWidth - dock.left : 0, tools ? innerHeight - Math.min(tools.top, panel?.top ?? Infinity) : 0];
 }
