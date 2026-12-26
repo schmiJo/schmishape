@@ -1,6 +1,6 @@
 import { cross, quatRotate, type Quat, type V3 } from '../viewport/math';
 import { compose, inverse } from './extras';
-import type { AssemblyData, ConnectorRef, GroupData, InstanceData, PatternData, SubData } from './model';
+import type { AssemblyData, ConnectorRef, GroupData, InstanceData, MateData, PatternData, SubData } from './model';
 import type { Pose } from './solver';
 
 /**
@@ -40,6 +40,15 @@ export function placeOf(data: AssemblyData, sub: SubData, source: AssemblyData):
   return ref ? compose(here.get(`${sub.id}/${ref.id}`)!, inverse(ref.pose)) : sub.at;
 }
 
+const ofLimits = (key: string) => key.startsWith('limits.');
+/** A subassembly's mate with the limits another has, as this assembly's own. Without one it keeps those it has. */
+export function withLimits(m: MateData, from?: Pick<MateData, 'limits' | 'typed'>): MateData {
+  if (!from) return m;
+  const { limits: _, typed: was, ...rest } = m;
+  const typed = Object.fromEntries([...Object.entries(was ?? {}).filter(([k]) => !ofLimits(k)), ...Object.entries(from.typed ?? {}).filter(([k]) => ofLimits(k))]);
+  return { ...rest, ...(from.limits ? { limits: JSON.parse(JSON.stringify(from.limits)) } : {}), ...(Object.keys(typed).length ? { typed } : {}), ownLimits: true };
+}
+
 function bringIn(data: AssemblyData, sub: SubData, source: AssemblyData, called: string) {
   const known = <T extends { name: string }>(x: T): T => (called ? { ...x, name: `${called}: ${x.name}` } : x);
   const into = (id: string) => `${sub.id}/${id}`, mine = (x: { id: string }) => isUnder(x.id, sub.id);
@@ -49,10 +58,11 @@ function bringIn(data: AssemblyData, sub: SubData, source: AssemblyData, called:
     const old = was.get(into(i.id));
     return { ...i, id: into(i.id), pose: old && !sub.locked ? old.pose : compose(at, i.pose), fixed: old?.fixed ?? false, hidden: old?.hidden ?? i.hidden };
   });
-  const turned = new Map(data.mates.filter(mine).map((m) => [m.id, m.turned]));
+  const before = new Map(data.mates.filter(mine).map((m) => [m.id, m]));
   const mates = source.mates.map((m) => {
-    const id = into(m.id), t = !sub.locked && turned.has(id) ? turned.get(id) : m.turned, { turned: _, ...rest } = m;
-    return { ...known(rest), id, a: into(m.a), b: into(m.b), suppressed: m.suppressed || sub.locked, ...(t === undefined ? {} : { turned: t }) };
+    // Limits set there for one of its own subassemblies are just its limits here.
+    const id = into(m.id), old = before.get(id), t = !sub.locked && old ? old.turned : m.turned, { turned: _, ownLimits: __, ...rest } = m;
+    return withLimits({ ...known(rest), id, a: into(m.a), b: into(m.b), suppressed: m.suppressed || sub.locked, ...(t === undefined ? {} : { turned: t }) }, old?.ownLimits ? old : undefined);
   });
   const under = (poses: Record<string, Pose>) => Object.fromEntries(Object.entries(poses).map(([id, p]) => [into(id), p]));
   // The mates' names say whose they are, as two of the same assembly have the same ones.
