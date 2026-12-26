@@ -15,6 +15,7 @@ import { addFolder, askFolder, can, removeFolder, type Item } from './list';
 import type { Shown } from './frame';
 import { WindowHead } from './head';
 import { windowKeys, type Way } from './keys';
+import { imageOf } from './pictures';
 import { TabsLevel } from './tabs';
 import { cards, choose, closeList, dropPreview, found, listError, load, matching, openChosen, openList, pictureKey, preview, query, setQuery, setStage, showTab, source, stage, switchTo, want } from './store';
 
@@ -234,8 +235,9 @@ function PreviewPane() {
       <div class="documents-view" classList={{ none: !item() }}>
         <ModelView shown={shown()} />
         <Show when={sheet()}>{(s) => <SheetView sheet={s()} />}</Show>
+        <Show when={!shown() && imageOf(p()?.image, dark())}>{(src) => <img class="documents-image" src={src()} alt="" draggable={false} data-testid="documents-image" />}</Show>
         <Show when={item() && say()}><p class="documents-says" role="alert" data-testid="documents-says">{say()}</p></Show>
-        <Show when={item() && !p()!.why && (!content() || p()!.busy)}><p class="documents-says" role="status" data-testid="documents-busy"><span class="spinner" />{p()!.busy ?? 'Reading'}</p></Show>
+        <Show when={item() && !p()!.why && (!content() || p()!.busy)}><p class="documents-says" classList={{ aside: !!p()!.image }} role="status" data-testid="documents-busy"><span class="spinner" />{p()!.busy ?? 'Reading'}</p></Show>
       </div>
       <Show when={item()}>
         <div class="documents-facts" data-testid="documents-facts">
@@ -243,7 +245,7 @@ function PreviewPane() {
           <For each={model()?.notes}>{(n) => <p class="documents-note">{n}</p>}</For>
           <Show when={model()?.parts.length}>
             <ul data-testid="documents-parts">
-              <For each={model()!.parts}>{(x) => <li><span class="documents-part" title={x.name}>{x.name}</span><Show when={x.count > 1}><span>{x.count} ×</span></Show><span>{sizes(x.size)}</span></li>}</For>
+              <For each={model()!.parts}>{(x) => <li><span class="documents-part" title={x.name}>{x.name}</span><Show when={x.count > 1}><span>{x.count} ×</span></Show><span>{x.about ? 'about ' : ''}{sizes(x.size)}</span></li>}</For>
             </ul>
           </Show>
         </div>

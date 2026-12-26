@@ -99,6 +99,9 @@
 .documents-sheet:active { cursor: grabbing; }
 .documents-sheet img { position: absolute; max-width: none; background: #fff; box-shadow: 0 1px 3px rgba(28, 34, 39, .25); user-select: none; }
 .documents-says { position: absolute; left: 50%; top: 50%; display: flex; align-items: center; gap: 7px; width: max-content; max-width: min(46ch, 90%); transform: translate(-50%, -50%); color: var(--text-2); text-align: center; }
+/* The kept picture, until the model that can be turned is there. */
+.documents-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.documents-says.aside { left: 8px; top: auto; bottom: 8px; padding: 3px 8px; transform: none; background: var(--panel, #fff); border-radius: var(--radius); }
 .documents-facts { flex: none; max-height: 34%; padding: 7px 12px; overflow-y: auto; }
 .documents-facts b { font-weight: 600; }
 .documents-facts ul { margin: 4px 0 0; padding: 0; list-style: none; }

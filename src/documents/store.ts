@@ -7,10 +7,12 @@ import { isDocumentFile, readDocument } from '../store/versions';
 import type { Tab } from '../store/tabs';
 import { setDocumentsOpen, toast } from '../store/ui';
 import type { Renderer } from '../viewport/renderer';
-import type { V3 } from '../viewport/math';
 import { Apart, Ended, TookTooLong, type Shown } from './frame';
+import { contentKey, empty, type Source as Looked } from './content';
+import { findShown, keepShown } from './here';
 import { findPictures, keepPicture } from './kept';
 import { can, findFiles, findVersions, type Found, type Item } from './list';
+import { findPictures as findTabPictures, imageOf, keepPicture as keepTabPicture, pictureOf, type TabPicture } from './pictures';
 import { tabsIn } from './read';
 
 /**
@@ -22,7 +24,6 @@ import { tabsIn } from './read';
 const PICTURE_BYTES = 25e6, PREVIEW_BYTES = 120e6;
 /** How long a tab may take to build, in ms. */
 export const patience = { picture: 45_000, preview: 120_000 };
-export const PICTURE_SIZE: [number, number] = [360, 240];
 
 export type Source = 'files' | 'versions';
 export const [source, setSource] = createSignal<Source>('files');
@@ -41,6 +42,8 @@ export interface Preview {
   content?: Content;
   tab?: string;
   shown?: Shown;
+  /** The tab's picture as it's kept, in place of `shown` until that's there. */
+  image?: TabPicture;
   /** Why this one tab can't be shown. */
   tabWhy?: string;
   /** What's being done just now. */
@@ -51,7 +54,8 @@ export const [preview, setPreview] = createSignal<Preview | null>(null);
 export const [stage, setStage] = createSignal<Renderer | null>(null);
 
 /** Each is drawn once for light and once for dark, as the view is. */
-export const pictureKey = (i: Item) => (i.kind === 'version' ? i.id : `${i.id}|${i.size}|${i.modified}`) + (dark() ? '|dark' : '');
+const keyIn = (i: Item, inDark: boolean) => (i.kind === 'version' ? i.id : `${i.id}|${i.size}|${i.modified}`) + (inDark ? '|dark' : '');
+export const pictureKey = (i: Item) => keyIn(i, dark());
 export const matching = () => {
   const words = query().trim().toLowerCase().split(/\s+/).filter(Boolean);
   return (found()[source()]?.items ?? []).filter((i) => words.every((w) => i.name.toLowerCase().includes(w)));
@@ -60,18 +64,7 @@ export const matching = () => {
 // ----- Reading one -----
 
 const megabytes = (n: number) => `${(n / 1e6).toFixed(0)} MB`;
-/** A tab with nothing in it, which there's no use in showing first. */
-function empty(t: Tab, entries: Record<string, string>) {
-  if (t.kind === 'folder') return true;
-  if (t.kind === 'drawing') return !entries[`schmishape.drawing.${t.id}`];
-  try {
-    const d = JSON.parse(entries[`schmishape.${t.kind === 'assembly' ? 'assembly' : 'document'}.${t.id}`]);
-    return !(t.kind === 'assembly' ? d.instances : d.features)?.length;
-  } catch {
-    return true;
-  }
-}
-
+const sourceOf = (c: Pick<Content, 'tabs' | 'entries'>): Looked => ({ tabs: c.tabs, read: (key) => c.entries[key] ?? null });
 /** What's in a file. The errors are for reading. */
 export function contentOf(text: string, name: string): Content {
   let d: Pick<Content, 'title' | 'saved' | 'entries' | 'blobs'>;
@@ -87,7 +80,7 @@ export function contentOf(text: string, name: string): Content {
   if (!tabs.some((t) => t.kind !== 'folder')) throw new Error('It has no tabs in it.');
   // The one that was open last says most of it, and else an assembly.
   const rank = (t: Tab) => (t.id === active ? 0 : t.kind === 'assembly' ? 1 : t.kind === 'part-studio' ? 2 : 3);
-  const first = tabs.filter((t) => !empty(t, d.entries)).sort((a, b) => rank(a) - rank(b)).map((t) => t.id);
+  const first = tabs.filter((t) => !empty(sourceOf({ tabs, entries: d.entries }), t)).sort((a, b) => rank(a) - rank(b)).map((t) => t.id);
   return { ...d, tabs, first, heavy: Object.values(d.entries).some(heavyText) };
 }
 
@@ -101,30 +94,6 @@ function unread(e: Error): never {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function sheetPicture(s: Shown & { kind: 'sheet' }): Promise<string> {
-  const url = URL.createObjectURL(new Blob([s.svg], { type: 'image/svg+xml' })), [w, h] = PICTURE_SIZE;
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const c = document.createElement('canvas'), k = Math.min(w / s.width, h / s.height), g = c.getContext('2d')!;
-    c.width = Math.round(s.width * k);
-    c.height = Math.round(s.height * k);
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-async function pictureOf(s: Shown): Promise<string | null> {
-  if (s.kind === 'sheet') return sheetPicture(s);
-  const r = stage();
-  if (!s.mesh.indices.length) return null;
-  if (!r) throw new Error('This window can’t draw 3D.');
-  return `data:image/png;base64,${r.picture({ model: { mesh: s.mesh, colors: new Map<number, V3>(s.colors) }, points: s.mesh.positions, rot: r.camera.viewRot('iso'), size: PICTURE_SIZE })}`;
-}
 /** A picture is kept, and that there's none only if finding out took long: anything else may be better next time. */
 function settle(item: Item, card: Card, keep = !!card.image) {
   const key = pictureKey(item);
@@ -132,6 +101,27 @@ function settle(item: Item, card: Card, keep = !!card.image) {
   // Without its date there's no telling whether it's still the same file next time.
   if (keep && item.modified !== null) void keepPicture({ key, ...card });
 }
+
+/** The same picture for light and for dark, whichever it is now. */
+function settlePicture(item: Item, p: TabPicture) {
+  const now = pictureKey(item);
+  for (const inDark of [false, true]) {
+    const image = imageOf(p, inDark), key = keyIn(item, inDark);
+    if (!image) continue;
+    if (key === now) setCards(key, reconcile({ image }));
+    else setCards(key, { image, why: undefined, busy: false });
+    if (item.modified !== null) void keepPicture({ key, image });
+  }
+}
+/** Draws what a tab of a document shows and keeps it by its content, for this list and for when it's open. */
+async function draw(content: Content, tab: string, shown: Shown): Promise<TabPicture | null> {
+  const from = sourceOf(content), key = contentKey(from, tab), full = contentKey(from, tab, true), drawn = await pictureOf(shown, stage()).catch((e) => { if (shown.kind === 'model') throw e; return null; });
+  const p = drawn && { key: (await key) ?? '', ...drawn };
+  if (p?.key) await keepTabPicture(p);
+  await keepShown(await full, shown);
+  return p;
+}
+const kept = async (content: Content, tab: string) => { const key = await contentKey(sourceOf(content), tab), p = key ? (await findTabPictures([key])).get(key) : undefined; return p && !p.why ? p : null; };
 
 let wanted: Item[] = [], working = false, making: Apart | null = null, opened = 0;
 /** Says which cards are in sight, so that those get their pictures, one after the other. */
@@ -166,13 +156,17 @@ async function makePicture(item: Item) {
     const text = await item.read().catch(unread);
     if (mine !== opened) return;
     const content = contentOf(text, item.name);
+    // One that was open here, or looked at, has it by what's in it.
+    const there = content.first[0] ? await kept(content, content.first[0]) : null;
+    if (mine !== opened) return;
+    if (there) return settlePicture(item, there);
     if (content.heavy) throw new Error('Its large import takes minutes to build.');
     if (previewBusy()) throw new Ended();
     making = new Apart(content.entries, content.blobs);
     for (const tab of content.first.slice(0, 3)) {
       try {
-        const image = await pictureOf(await making.show(tab, patience.picture));
-        if (image) return settle(item, { image });
+        const p = await draw(content, tab, await making.show(tab, patience.picture));
+        if (p) return settlePicture(item, p);
       } catch (e) {
         if (e instanceof Ended || e instanceof TookTooLong) throw e;
         last = e as Error;
@@ -240,19 +234,30 @@ export async function showTab(tab: string) {
   // One that's still being built for a tab that isn't wanted any more is ended.
   if (p.busy) { apart?.end(); apart = null; }
   const known = seen.get(tab);
-  change({ tab, shown: known, tabWhy: undefined, busy: known ? undefined : 'Reading' });
+  change({ tab, shown: known, image: undefined, tabWhy: undefined, busy: known ? undefined : 'Reading' });
   if (known) return;
+  const still = () => mine === turn && preview()?.tab === tab;
   try {
+    // What was looked at before is there at once, as long as nothing it's made from has changed.
+    const from = sourceOf(content), image = kept(content, tab), before = await findShown(await contentKey(from, tab, true));
+    if (before && mine === turn) seen.set(tab, before);
+    if (!still()) return;
+    if (before) {
+      change({ shown: before, busy: undefined });
+      const p = tab === content.first[0] && !cards[pictureKey(item)]?.image ? await image : null;
+      if (p && mine === turn) settlePicture(item, p);
+      return;
+    }
+    const p = await image;
+    if (!still()) return;
+    if (p) change({ image: p });
     if (!apart || apart.gone) apart = new Apart(content.entries, content.blobs);
-    const shown = await apart.show(tab, patience.preview, (busy) => { if (mine === turn && preview()?.tab === tab) change({ busy }); });
+    const shown = await apart.show(tab, patience.preview, (busy) => { if (still()) change({ busy }); });
     if (mine !== turn) return;
     seen.set(tab, shown);
-    if (preview()?.tab !== tab) return;
-    change({ shown, busy: undefined });
-    if (tab === content.first[0] && !cards[pictureKey(item)]?.image) {
-      const image = await pictureOf(shown).catch(() => null);
-      if (image && mine === turn) settle(item, { image });
-    }
+    if (preview()?.tab === tab) change({ shown, busy: undefined });
+    const drawn = await draw(content, tab, shown).catch(() => null);
+    if (drawn && mine === turn && tab === content.first[0] && !cards[pictureKey(item)]?.image) settlePicture(item, drawn);
   } catch (e) {
     if (mine !== turn || e instanceof Ended || preview()?.tab !== tab) return;
     change({ tabWhy: (e as Error).message, busy: undefined });
