@@ -1,4 +1,4 @@
-import { fullName, headHeight, isScrew, KINDS, minorDiameter, specProblem, TABLES, THREADS, type StandardSpec } from './tables';
+import { fullName, headHeight, isScrew, KINDS, minorDiameter, specProblem, TABLES, THREADS, type StandardKind, type StandardSpec } from './tables';
 
 /**
  * Each standard part as an ordinary Part Studio's document, worked with as any other. Its axis is Z. A screw, nut or
@@ -78,6 +78,15 @@ function bearing(size: string): object[] {
     turned(3, 'Inner ring sketch', [[i + r, 0], [in1, 0], [in1, B], [i + r, B], [i, B - r], [i, r]]),
     { id: 4, name: 'Inner ring', type: 'revolve', sketch: 3, degrees: 360, mode: 'new_body' },
   ];
+}
+
+// While one is only being picked, or tried with another value of a variable, it has no tab and goes by an id that says what it is.
+const TRIAL = 'std:';
+export const trialTab = (s: StandardSpec) => `${TRIAL}${s.kind}:${s.size}:${s.length ?? ''}`;
+export const isTrial = (tab: string) => tab.startsWith(TRIAL);
+export function trialSpec(tab: string): StandardSpec {
+  const [kind, size, length] = tab.slice(TRIAL.length).split(':');
+  return { kind: kind as StandardKind, size, ...(length ? { length: Number(length) } : {}) };
 }
 
 /** A standard part's document. */

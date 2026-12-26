@@ -1,24 +1,20 @@
 import { adoptStudio, loadStudio, type StudioParts } from '../assembly/parts';
 import { addQuietly, tabById, tabDocumentText, tabs } from '../store/tabs';
-import { standardIn, standardText } from './document';
-import { sameSpec, shortName, type StandardKind, type StandardSpec } from './tables';
+import { isTrial, standardIn, standardText, trialSpec, trialTab } from './document';
+import { sameSpec, shortName, type StandardSpec } from './tables';
+
+export { isTrial, trialTab };
 
 // A standard part is an ordinary Part Studio, one for each part and size, in a folder of their own. So it's saved, kept in
 // versions, exported and drawn as any other, and is used again when the same one is inserted again. While one is only
 // being picked it has no tab yet, and goes by an id that says what it is.
 
 const FOLDER = 'Standard parts';
-const TRIAL = 'std:';
-export const trialTab = (s: StandardSpec) => `${TRIAL}${s.kind}:${s.size}:${s.length ?? ''}`;
-export const isTrial = (tab: string) => tab.startsWith(TRIAL);
 
 const read = new Map<string, { text: string | null; spec: StandardSpec | null }>();
 /** Which standard part a tab holds, if it holds one. */
 export function standardOf(tab: string): StandardSpec | null {
-  if (isTrial(tab)) {
-    const [kind, size, length] = tab.slice(TRIAL.length).split(':');
-    return { kind: kind as StandardKind, size, ...(length ? { length: Number(length) } : {}) };
-  }
+  if (isTrial(tab)) return trialSpec(tab);
   if (tabById(tab)?.kind !== 'part-studio') return null;
   const text = tabDocumentText(tab), was = read.get(tab);
   if (was && was.text === text) return was.spec;

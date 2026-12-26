@@ -19,7 +19,8 @@ import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { askLoads, downWords, findLoads, LEFT_OUT, loadsAsked, motorIn, NONE, payloadName } from '../assembly/holding';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
-import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, seatOf, type Place } from '../standard/store';
+import { standardOf } from '../standard/parts';
+import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, workOutSize, seatOf, type Place } from '../standard/store';
 import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
@@ -190,6 +191,7 @@ function showAssembly() {
       z: r3(quatRotate(i.pose.q, [0, 0, 1])),
       ...(i.fixed ? { fixed: true } : {}),
       ...(i.hidden ? { hidden: true } : {}),
+      ...(i.typed ? { size: standardOf(i.tab)?.size, size_by: i.typed } : {}),
       ...(instanceProblem(i) ? { problem: instanceProblem(i) } : {}),
     })),
     mates: asm().mates.map((m) => ({
@@ -513,23 +515,33 @@ async function addStandard(a: any) {
   if (!place && (a.every_like_hole || a.other_side)) throw new Refused('That needs the hole it goes in: an instance and a face.');
   const hole = place && fitFor(place, kind), fits = hole?.fits;
   const spec: StandardSpec = { kind, size: size ?? (fits && sizesOf(kind).includes(fits.size) ? fits.size : '') };
+  // What its size goes by picks it, so all that's needed is one of its kind to start from.
+  if (a.size_by && !spec.size) spec.size = kind === 'bearing' ? '608' : 'M5';
   if (!spec.size) throw new Refused(place ? `No size can be told from that hole${hole?.words ? `, ${hole.words}` : ''}. Give one: ${sizesOf(kind).join(', ')}.` : `Give a size: ${sizesOf(kind).join(', ')}.`);
   if (!sizesOf(kind).includes(spec.size)) throw new Refused(specProblem(spec)!);
-  let why: string | undefined, where = place;
-  if (a.length !== undefined) spec.length = Number(a.length);
-  else if (isScrew(kind)) {
+  let why: string | undefined, where = place, sizing: { by: Record<string, string>; wants: object } | undefined;
+  const long = () => {
     const found = place && lengthAt(place, spec);
     if (!found) throw new Refused(`${place ? 'How long it should be can\'t be told from what\'s along the hole. ' : ''}Give a length: ${lengthsOf(kind, spec.size).join(', ')}.`);
-    spec.length = found.length;
     why = found.words;
-  }
-  const clear = place && !specProblem(spec) && typeof seatOf({ spec, place }) !== 'string' ? await sideFor(a, spec, place) : null;
-  if (clear?.place) { where = clear.place; spec.length = clear.length ?? spec.length; if (clear.words) why = clear.words; }
+    return found.length;
+  };
+  if (a.length !== undefined) spec.length = Number(a.length);
+  if (a.size_by !== undefined) {
+    if (!a.size_by || typeof a.size_by !== 'object') throw new Refused('size_by is like {"bore": "shaft_d"} or {"thread": "screw_d", "length": "plate + 8"}.');
+    if (a.length !== undefined && a.size_by.length !== undefined) throw new Refused('Its length is given twice.');
+    const found = await workOutSize(spec, a.size_by, a.length === undefined ? (size) => { spec.size = size; return long(); } : undefined);
+    if (typeof found === 'string') throw new Refused(found);
+    Object.assign(spec, found.spec);
+    sizing = { by: found.by, wants: found.wants };
+  } else if (a.length === undefined && isScrew(kind)) spec.length = long();
+  const clear = place && !specProblem(spec) && typeof seatOf({ spec, place }) !== 'string' ? await sideFor(sizing?.by.length ? { ...a, length: spec.length } : a, spec, place) : null;
+  if (clear?.place) { where = clear.place; if (!sizing?.by.length) spec.length = clear.length ?? spec.length; if (clear.words) why = clear.words; }
   const like = where ? placesLike({ spec, place: where }) : 0;
-  const made = await insertStandard(spec, where, !!a.every_like_hole);
+  const made = await insertStandard(spec, where, !!a.every_like_hole, sizing);
   if (typeof made === 'string') throw new Refused(made);
   return {
-    added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec),
+    added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec), ...(sizing ? { size_by: sizing.by } : {}),
     ...(hole?.words ? { hole: hole.words } : {}), ...(why ? { length_picked: why } : {}), ...(like && !made.replicate ? { like_holes: like } : {}), ...(made.note ? { note: made.note } : {}),
     ...clear?.said,
   };
@@ -683,7 +695,7 @@ async function jointLoads(a: any) {
         joint: j.name, mate: j.key, unit: j.turns ? 'N m' : 'N',
         ...(j.now === null ? { not_told: j.why } : { now: three(j.now) }),
         ...(j.places.length ? { positions: Object.fromEntries(j.places.map((p) => [p.name, three(p.load)])) } : {}),
-        ...(j.worst ? { worst: three(j.worst.load), worst_at: j.worst.joints.length ? Object.fromEntries(j.worst.joints.map((x) => [x.name, `${r3([x.value])[0]} ${x.turns ? 'deg' : 'mm'}`])) : 'everywhere', worst_is: j.worst.sure ? 'certain' : `the most found in ${j.worst.tried} places, not proven` } : {}),
+        ...(j.worst ? { worst: three(j.worst.load), worst_at: j.worst.joints.length ? Object.fromEntries(j.worst.joints.map((x) => [x.name, `${r3([x.value])[0]} ${x.turns ? 'deg' : 'mm'}`])) : j.worst.sure ? 'everywhere' : 'nowhere more than nothing, as far as tried', worst_is: j.worst.sure ? 'certain' : `the most found in ${j.worst.tried} places, not proven` } : {}),
         ...(j.with.length ? { same_motor_as: j.with } : {}),
         ...(j.copies ? { copies: `${j.copies} more, each with a motor of its own. This is the one with the most.` } : {}),
         ...(motor !== undefined ? { motor_gives: motor, ...(past.length ? { too_weak: past } : {}) } : {}),
@@ -1245,18 +1257,19 @@ async function runApp(name: string, a: any): Promise<Answer> {
       needs('assembly');
       const { name, fixed, hidden, position, locked } = a, whole = findSub(a.instance);
       if (whole) {
-        if ([position, a.size, a.length].some((x) => x !== undefined)) throw new Refused('A subassembly is placed by a mate on one of its parts, and its parts have their sizes in its own assembly.');
+        if ([position, a.size, a.length, a.size_by].some((x) => x !== undefined)) throw new Refused('A subassembly is placed by a mate on one of its parts, and its parts have their sizes in its own assembly.');
         if (locked !== undefined && subProblem(whole)) throw new Refused(subProblem(whole)!);
         return assemblyChange(() => editSub(whole.id, { name, fixed, hidden, locked }));
       }
       if (locked !== undefined) throw new Refused('Only a subassembly can be locked.');
       const i = findInstance(a.instance);
-      if (isInner(i.id) && [name, a.size, a.length].some((x) => x !== undefined)) throw new Refused(`${instanceName(i)} belongs to a subassembly. Open its assembly to change its name or size.`);
-      if (a.size !== undefined || a.length !== undefined || a.all_of_this_size !== undefined) {
-        if (a.size === undefined && a.length === undefined) throw new Refused('Give the size or length it should have.');
+      if (isInner(i.id) && [name, a.size, a.length, a.size_by].some((x) => x !== undefined)) throw new Refused(`${instanceName(i)} belongs to a subassembly. Open its assembly to change its name or size.`);
+      if (a.size !== undefined || a.length !== undefined || a.size_by !== undefined || a.all_of_this_size !== undefined) {
+        if (a.size === undefined && a.length === undefined && a.size_by === undefined) throw new Refused('Give the size or length it should have, or size_by.');
+        if (a.size_by !== undefined && (typeof a.size_by !== 'object' || Array.isArray(a.size_by))) throw new Refused('size_by is like {"bore": "shaft_d"}, or null to have the size stay.');
         if ([name, fixed, hidden, position].some((x) => x !== undefined)) throw new Refused('Change its size in a call of its own, without the rest.');
         return assemblyChange(async () => {
-          const changed = await resizeStandard(i.id, { size: a.size === undefined ? undefined : String(a.size), length: a.length }, !!a.all_of_this_size);
+          const changed = await resizeStandard(i.id, { size: a.size === undefined ? undefined : String(a.size), length: a.length, ...(a.size_by === undefined ? {} : { by: a.size_by }) }, !!a.all_of_this_size);
           if (typeof changed === 'string') throw new Refused(changed);
           return { resized: changed };
         });

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { checkDraft } from '../checks/ui';
 import { checks, goToCheck } from '../checks/store';
-import { extraDraft, mateDraft, setSelectedInstances, setSelectedMate } from '../assembly/store';
+import { extraDraft, mateDraft, selectInstances, setSelectedInstances, setSelectedMate } from '../assembly/store';
 import { activeDef, editFeature } from '../features/dialog';
 import { openPreview, previewOpen } from '../preview/store';
 import { editSketch, session } from '../sketch/controller';
@@ -16,7 +16,7 @@ import { Icon, iconForFeature } from './icons';
 import { setSharedOpen } from './Sidebar';
 import './variables.css';
 
-const ICONS: Record<UseKind, string> = { feature: 'part', dimension: 'sketch', variable: 'preview', check: 'check', mate: 'mate-fastened', relation: 'relation-gear', pattern: 'pattern-linear', position: 'position', configuration: 'preview' };
+const ICONS: Record<UseKind, string> = { feature: 'part', dimension: 'sketch', variable: 'preview', check: 'check', mate: 'mate-fastened', relation: 'relation-gear', pattern: 'pattern-linear', position: 'position', standard: 'standard-part', configuration: 'preview' };
 const [everything, setEverything] = createSignal(true);
 
 /** What a use is lit by: a feature or a dimension in the view, and its row wherever it has one. */
@@ -29,6 +29,7 @@ function litBy(uses: Use[]): Lit {
     rows: [...new Set(here.flatMap((u) => (u.feature !== undefined ? [`[data-feature=${quoted(u.feature)}]`]
       : u.kind === 'variable' ? [u.tab === null ? `[data-shared=${quoted(u.id)}]` : `[data-variable=${quoted(u.id)}]`]
       : u.kind === 'mate' ? [`[data-mate=${quoted(u.id)}]`] : u.kind === 'relation' ? [`[data-relation=${quoted(u.id)}]`] : u.kind === 'pattern' || u.kind === 'position' ? [`[data-extra=${quoted(u.id)}]`]
+      : u.kind === 'standard' ? [`[data-instance=${quoted(u.id)}]`]
       : u.kind === 'check' ? [`[data-check=${quoted(`${u.tab}.${u.id}`)}]`] : [])))],
   };
 }
@@ -59,6 +60,9 @@ async function goTo(u: Use, edit = false) {
         if (u.dim !== undefined) session()?.selection[1]([`c${u.dim}`]);
       }
     }
+  } else if (u.kind === 'standard') {
+    clearSelection();
+    selectInstances(u.instances ?? [u.id!]);
   } else if (u.kind === 'mate' || u.kind === 'relation' || u.kind === 'pattern' || u.kind === 'position') {
     clearSelection();
     setSelectedInstances([]);

@@ -105,6 +105,7 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
   withPlaces(before, after);
   carried.set(t.id, JSON.stringify(after));
   const b = await suppose(after, from(now), next);
+  for (const [parts, x] of [[was, a], [now, b]] as const) for (const [id, s] of x.brought) parts.set(id, s);
   watch?.assemblies.set(t.id, after);
   const word = (id: string) => [...after.mates, ...(after.groups ?? []), ...(after.relations ?? [])].find((m) => m.id === id)?.name ?? id;
   const breaks: object[] = [...b.failures].filter(([id]) => !a.failures.has(id)).map(([id, why]) => ({ [after.relations?.some((r) => r.id === id) ? 'relation' : 'mate']: `${id} ${word(id)}`, why }));
@@ -147,7 +148,7 @@ async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], s
   }
   const kept = (after.positions ?? []).filter((p) => !Object.keys(p.typed ?? {}).length);
   if (kept.length) stays.push(`${t.name}, saved positions: ${kept.map((p) => p.name).join(', ')}`);
-  const sides = [{ data: before, studios: was, names: a.names }, { data: after, studios: now, names: b.names }] as const;
+  const sides = [{ data: before, studios: was, names: a.names, untold: a.untold }, { data: after, studios: now, names: b.names, untold: b.untold }] as const;
   const { clash, said, also } = await consequences(...sides, { clash: 'would_run_into_each_other', behind: 'standard_parts_left_behind' }, { tabs: told, name: (id) => tabById(id)?.name ?? '' }, look && { kernel: look.kernel, over: () => performance.now() > look.until });
   not.push(!clash ? `whether parts of ${t.name} would be in the same place, ${kept.length ? 'whether its saved positions would still fit, ' : ''}and its patterns and exploded views`
     : `pairs of parts of ${t.name} that are in the same place already, ${after.positions?.length ? 'whether its saved positions would still fit, ' : ''}and its exploded views`);

@@ -47,6 +47,10 @@ export interface InstanceData {
   pose: Pose;
   fixed: boolean;
   hidden: boolean;
+  /** For a standard part whose size goes by the shared variables: the expressions, by `thread`, `length`, `bore`, `outside` or `width`, what they came to last, and the size that was picked. See src/standard/sized.ts. */
+  typed?: Record<string, string>;
+  wants?: Record<string, number>;
+  picked?: { size: string; length?: number };
 }
 
 export interface MateData {

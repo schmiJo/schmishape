@@ -2,14 +2,15 @@ import { createSignal } from 'solid-js';
 import { adjacentFaces, connectorAt, faceSpots } from '../assembly/connectors';
 import { replicatePlaces } from '../assembly/extras';
 import type { AssemblyData, ConnectorRef, InstanceData, MateData } from '../assembly/model';
-import { knownStudio, type PartMesh } from '../assembly/parts';
+import { knownStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { apply, IDENTITY, poseOnto, snapFirst, type SolverMate } from '../assembly/solver';
 import {
-  asm, assemblyRead, change, changeable, extraDraft, firstFreeMateName, instanceById, instanceName, instanceProblem, LEFT, mateFailures, openAssembly, openExtra, ownerOfHit, partOf, selectInstances, standardHooks, updateExtra,
+  asm, assemblyRead, change, changeable, extraDraft, firstFreeMateName, instanceById, instanceName, instanceProblem, LEFT, mateFailures, numberFor, openAssembly, openExtra, ownerOfHit, partOf, selectInstances, standardHooks, typingIn, updateExtra,
 } from '../assembly/store';
 import { toast } from '../store/ui';
 import { dot, quatRotate, type Quat, type V3 } from '../viewport/math';
 import { SEAT } from './document';
+import { fitWords, nextSize, sizeAcross, sizedBy, sizeFor, type SizeKey, type Sizing } from './sized';
 import { isTrial, keepStandard, loadStandard, standardOf } from './parts';
 import { alongLine, isInside, lengthFor, mouthOf, mouthsOn, purposeOf, seatFor, suggest, threadsOf, type Mouth, type Seat } from './site';
 import { isScrew, lengthsOf, sameSpec, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from './tables';
@@ -28,6 +29,10 @@ export interface StandardItem {
   every: boolean;
   /** For changing one that's there: every instance that changes with it. */
   of: string[] | null;
+  /** The expressions its size goes by, if it goes by any, with what they come to, and why there's no such part. */
+  by?: Record<string, string>;
+  wants?: Partial<Record<SizeKey, number>>;
+  trouble?: string | null;
 }
 
 /** Said under the length: what it was picked for, if the app picked it. */
@@ -92,6 +97,7 @@ export function placeStandard(data: AssemblyData, item: StandardItem): { instanc
     return m;
   };
   const seat = seatOf(item, data), at = item.place && mouthAt(item.place, data);
+  for (const i of made) tie(i, item);
   data.instances.push(...made);
   let replicate: string | undefined;
   if (seat && typeof seat !== 'string' && at) {
@@ -116,6 +122,14 @@ export function placeStandard(data: AssemblyData, item: StandardItem): { instanc
   return { instances: made.map((i) => i.id), mates, replicate };
 }
 
+/** Lets an instance's size go by expressions, or not any more. */
+function tie(i: InstanceData, { by, wants, spec }: Pick<StandardItem, 'by' | 'wants' | 'spec'>) {
+  delete i.typed;
+  delete i.wants;
+  delete i.picked;
+  if (by && Object.keys(by).length) Object.assign(i, { typed: { ...by }, wants: { ...wants }, picked: { size: spec.size, ...(spec.length === undefined ? {} : { length: spec.length }) } } satisfies Sizing);
+}
+
 /** Another size of what's there: the same faces have the same names, so the mates on them hold. */
 function resize(data: AssemblyData, ids: string[], spec: StandardSpec, tab: string) {
   for (const id of ids) {
@@ -124,12 +138,35 @@ function resize(data: AssemblyData, ids: string[], spec: StandardSpec, tab: stri
     i.number = nextNumber(data, tab, i.body);
     i.tab = tab;
     // A bigger countersunk head rests higher in the same countersink.
-    if (spec.kind === 'iso10642') for (const m of data.mates) if (m.a === id && m.ca.ref === SEAT.countersunk) m.offset = { ...m.offset, z: Math.round(((m.offset?.z ?? 0) + (TABLES.iso10642[spec.size].cone - TABLES.iso10642[was.size].cone) / 2) * 1e6) / 1e6 };
+    if (spec.kind === 'iso10642') for (const m of data.mates) if (m.a === id && m.ca.ref === SEAT.countersunk && !m.typed?.['offset.z']) m.offset = { ...m.offset, z: Math.round(((m.offset?.z ?? 0) + (TABLES.iso10642[spec.size].cone - TABLES.iso10642[was.size].cone) / 2) * 1e6) / 1e6 };
   }
 }
 
-standardHooks.place = (data, item) => { if (item.of) resize(data, item.of, item.spec, item.tab); else placeStandard(data, item); };
+standardHooks.place = (data, item) => {
+  if (!item.of) return void placeStandard(data, item);
+  resize(data, item.of, item.spec, item.tab);
+  for (const i of data.instances) if (item.of.includes(i.id)) tie(i, item);
+};
+standardHooks.follow = async (data, keep) => {
+  const out = new Map<string, StudioParts>(), groups = new Map<string, { spec: StandardSpec; ids: string[] }>();
+  for (const i of data.instances) {
+    const spec = nextSize(i), key = spec && JSON.stringify(spec);
+    if (key) groups.set(key, { spec, ids: [...(groups.get(key)?.ids ?? []), i.id] });
+  }
+  for (const { spec, ids } of groups.values()) {
+    try {
+      const { tab, studio } = await loadStandard(spec), to = keep ? keepStandard(spec) : tab;
+      out.set(to, studio);
+      resize(data, ids, spec, to);
+    } catch (e) {
+      // It stays as it was, which its row says.
+      console.warn('A standard part couldn’t follow its variable.', e);
+    }
+  }
+  return out;
+};
 standardHooks.missing = (item) => {
+  if (item.trouble) return item.trouble;
   const seat = seatOf(item);
   if (typeof seat === 'string') return seat;
   if (!item.of) return null;
@@ -156,7 +193,7 @@ export function openStandard() {
 }
 export function openResize(id: string) {
   const i = instanceById(id), spec = i && standardOf(i.tab);
-  if (spec) void show({ id, name: 'Change size', spec, tab: i.tab, place: null, every: false, of: wholeOf(id) }, true);
+  if (spec) void show({ id, name: 'Change size', spec, tab: i.tab, place: null, every: false, of: wholeOf(id), ...(i.typed ? { by: { ...i.typed }, wants: { ...i.wants }, trouble: instanceProblem(i) } : {}) }, true);
 }
 async function show(item: StandardItem, editing: boolean) {
   setLengthWords(null);
@@ -178,12 +215,20 @@ async function show(item: StandardItem, editing: boolean) {
 
 let turn = 0;
 /** Another kind, size or length in the dialog, or another place. It shows once the kernel has made it. */
-export async function updateStandard(to: { kind?: StandardKind; size?: string; length?: number; every?: boolean; place?: Place | null; of?: string[] }) {
+export async function updateStandard(to: { kind?: StandardKind; size?: string; length?: number; every?: boolean; place?: Place | null; of?: string[]; by?: Record<string, string> | null; wants?: Partial<Record<SizeKey, number>> }) {
   const item = itemOf();
   if (!item) return;
   const mine = ++turn, into = openAssembly(), place = to.place === undefined ? item.place : to.place;
-  let { kind, size, length } = { ...wanted, ...to };
+  let { kind, size, length } = { ...wanted, ...(to.kind ? { kind: to.kind } : {}), ...(to.size ? { size: to.size } : {}), ...(to.length === undefined ? {} : { length: to.length }) };
+  // What it goes by stays as far as the kind has it, and is what counts.
+  const takes = <T,>(x: Record<string, T> | undefined) => Object.fromEntries(Object.entries(x ?? {}).filter(([k]) => sizedBy(kind).includes(k as SizeKey)));
+  const given = to.by === undefined ? item.by : to.by ?? undefined, by = given && takes(given), wants = takes(to.wants ?? item.wants) as Partial<Record<SizeKey, number>>;
   if (!sizesOf(kind).includes(size)) size = kind === 'bearing' ? '608' : sizesOf(kind).includes(lastThread) ? lastThread : 'M5';
+  if (by) {
+    const across = sizeAcross({ kind, size }, wants);
+    // Its length is seen to next.
+    if ('size' in across) ({ size } = across);
+  }
   if (kind !== 'bearing') lastThread = size;
   const lengths = lengthsOf(kind, size);
   if (to.length !== undefined) { lengthPicked = true; setLengthWords(null); }
@@ -191,20 +236,38 @@ export async function updateStandard(to: { kind?: StandardKind; size?: string; l
   else {
     if (length === undefined || !lengths.includes(length)) length = lengths.reduce((a, b) => (Math.abs(b - (length ?? 16)) < Math.abs(a - (length ?? 16)) ? b : a));
     // Suggested for as long as nobody has picked one.
-    if (place && !lengthPicked && !item.of) {
+    if (place && !lengthPicked && !item.of && !by?.length) {
       const found = lengthAt(place, { kind, size, length });
       if (found) length = found.length;
       setLengthWords(found?.words ?? null);
     }
   }
-  wanted = { kind, size, length };
-  const spec: StandardSpec = { kind, size, ...(length === undefined ? {} : { length }) };
+  const pick: StandardSpec = { kind, size, ...(length === undefined ? {} : { length }) }, fit = by && Object.keys(by).length ? sizeFor(pick, wants) : { spec: pick }, spec = 'spec' in fit ? fit.spec : pick;
+  const trouble = 'spec' in fit ? null : `${fitWords(fit)}.`;
+  wanted = { ...spec };
   try {
     const { tab } = await loadStandard(spec);
-    if (mine === turn && into === openAssembly() && itemOf()) updateExtra({ spec, tab, place, every: to.every ?? itemOf()!.every, of: to.of ?? itemOf()!.of }, !item.of);
+    if (mine === turn && into === openAssembly() && itemOf()) updateExtra({ spec, tab, by, wants: by && wants, trouble, place, every: to.every ?? itemOf()!.every, of: to.of ?? itemOf()!.of }, !item.of);
   } catch (e) {
     if (mine === turn) toast(`It couldn’t be made. ${(e as Error).message}`, 'error');
   }
+}
+/** Takes what was typed for one of the numbers its size goes by: a number, an expression or nothing. False if it can't be. */
+export function typeInStandard(key: SizeKey, text: string): Promise<boolean> {
+  return typingIn(async () => {
+    const e = text.trim(), id = itemOf()?.id, v = e === '' ? null : Number.isFinite(Number(e)) ? Number(e) : await numberFor(e), item = itemOf();
+    if (!item || item.id !== id) return false;
+    if (v !== null && typeof v !== 'number') {
+      toast(`“${e}” can’t be worked out. ${v.why}`, 'error');
+      return false;
+    }
+    const by = { ...item.by }, wants = { ...item.wants };
+    delete by[key];
+    delete wants[key];
+    if (v !== null) { by[key] = e; wants[key] = v; }
+    await updateStandard({ by, wants });
+    return true;
+  });
 }
 /** What the dialog has been asked for, which the kernel may still be making. */
 let wanted: StandardSpec = last, lastThread = 'M5', lengthPicked = false;
@@ -251,6 +314,7 @@ export function pickPlace(place: Place) {
   const at = mouthAt(place), item = itemOf();
   if (!at || !item) return;
   const fit = suggest(at.mouth, holesOf(at.instance), wanted.kind);
+  if (fit && itemOf()?.by && Object.keys(itemOf()!.by!).some((k) => k !== 'length')) return void updateStandard({ place });
   if (fit && (fit.kind !== wanted.kind || fit.size !== wanted.size)) lengthPicked = false;
   void updateStandard({ ...(fit ?? {}), place });
 }
@@ -276,7 +340,7 @@ export function placeOn(instance: string, face: string, otherSide = false): Plac
 }
 
 /** Inserts one without its dialog, as one change. Gives what it made, or why it can't be. */
-export async function insertStandard(spec: StandardSpec, place: Place | null, every: boolean): Promise<{ instances: string[]; mates: string[]; replicate?: string; note?: string } | string> {
+export async function insertStandard(spec: StandardSpec, place: Place | null, every: boolean, sizing: Pick<StandardItem, 'by' | 'wants'> = {}): Promise<{ instances: string[]; mates: string[]; replicate?: string; note?: string } | string> {
   const why = specProblem(spec), seat = seatOf({ spec, place });
   if (why || typeof seat === 'string') return why ?? (seat as string);
   if (every && !placesLike({ spec, place })) return 'There’s no other hole like that one.';
@@ -288,24 +352,51 @@ export async function insertStandard(spec: StandardSpec, place: Place | null, ev
   if (!changeable()) return 'The assembly can’t be changed now.';
   const tab = keepStandard(spec);
   let made: ReturnType<typeof placeStandard> = { instances: [], mates: [] };
-  change((data) => { made = placeStandard(data, { id: '', name: '', spec, tab, place, every, of: null }); });
+  change((data) => { made = placeStandard(data, { id: '', name: '', spec, tab, place, every, of: null, ...sizing }); });
   selectInstances(made.instances);
   return { ...made, ...(seat?.note ? { note: seat.note } : {}) };
 }
-/** Changes one's size or length without its dialog. Gives why it can't be, or the instances that changed. */
-export async function resizeStandard(id: string, to: { size?: string; length?: number }, all: boolean): Promise<string[] | string> {
+/** What expressions for a size come to, and the part they make of one, or why there's none. `lengthOf` gives a screw its length once its thread is known, if nothing else does. */
+export async function workOutSize(pick: StandardSpec, by: Record<string, unknown>, lengthOf?: (size: string) => number): Promise<{ by: Record<string, string>; wants: Partial<Record<SizeKey, number>>; spec: StandardSpec } | string> {
+  const keys = sizedBy(pick.kind), out: Record<string, string> = {}, wants: Partial<Record<SizeKey, number>> = {};
+  for (const [k, e] of Object.entries(by)) {
+    if (!keys.includes(k as SizeKey)) return `The size of a ${pick.kind === 'bearing' ? 'bearing' : pick.kind} goes by ${keys.join(', ')}, not ${k}.`;
+    const text = String(e).trim(), v = text !== '' && Number.isFinite(Number(text)) ? Number(text) : await numberFor(text);
+    if (typeof v !== 'number') return `“${text}” can’t be worked out. ${v.why}`;
+    out[k] = text;
+    wants[k as SizeKey] = v;
+  }
+  if (!Object.keys(out).length) return `Say what its size goes by: ${keys.join(', ')}.`;
+  const across = sizeAcross(pick, wants), fit = sizeFor('size' in across && wants.length === undefined && lengthOf && isScrew(pick.kind) ? { ...pick, length: lengthOf(across.size) } : pick, wants);
+  return 'spec' in fit ? { by: out, wants, spec: fit.spec } : `${fitWords(fit)}. Nothing was changed.`;
+}
+/** Changes one's size or length, or what they go by, without its dialog. Gives why it can't be, or the instances that changed. */
+export async function resizeStandard(id: string, to: { size?: string; length?: number; by?: Record<string, unknown> | null }, all: boolean): Promise<string[] | string> {
   const i = instanceById(id)!, was = standardOf(i.tab);
   if (!was) return `${instanceName(i)} isn’t a standard part. Change it in its Part Studio.`;
-  const spec: StandardSpec = { ...was, ...(to.size === undefined ? {} : { size: to.size }), ...(to.length === undefined ? {} : { length: to.length }) }, why = specProblem(spec);
+  let spec: StandardSpec = { ...was, ...(to.size === undefined ? {} : { size: to.size }), ...(to.length === undefined ? {} : { length: to.length }) };
+  // A size given takes the place of what it went by, and the same for a length.
+  const left = to.by === null ? {} : Object.fromEntries(Object.entries({ ...i.typed, ...to.by }).filter(([k]) => to.by?.[k] !== undefined || (k === 'length' ? to.length : to.size) === undefined));
+  let sizing: Pick<StandardItem, 'by' | 'wants'> = {};
+  if (Object.keys(left).length || to.by) {
+    const found = await workOutSize(spec, left);
+    if (typeof found === 'string') return found;
+    ({ spec } = found);
+    sizing = { by: found.by, wants: found.wants };
+  }
+  const why = specProblem(spec);
   if (why) return why;
   const ids = all ? allLike(id) : wholeOf(id);
-  if (sameSpec(was, spec)) return ids;
+  if (sameSpec(was, spec) && !i.typed && !sizing.by) return ids;
   const into = openAssembly();
   await loadStandard(spec);
   await assemblyRead();
   if (into !== openAssembly()) return LEFT;
   if (!changeable()) return 'The assembly can’t be changed now.';
   const tab = keepStandard(spec);
-  change((data) => resize(data, ids, spec, tab));
+  change((data) => {
+    resize(data, ids, spec, tab);
+    for (const x of data.instances) if (ids.includes(x.id)) tie(x, { ...sizing, spec });
+  });
   return ids;
 }

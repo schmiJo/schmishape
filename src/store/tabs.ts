@@ -3,6 +3,7 @@ import { cancelDialog } from '../features/dialog';
 import { finishSketch, session } from '../sketch/controller';
 import { copyPlaces, dropPlaces, keepPlacesOf, readPlaces, restorePlaces, setPlacesScope } from '../sketch/dimension';
 import { dropEngine, useEngine } from '../engine/client';
+import { isTrial, standardText, trialSpec } from '../standard/document';
 import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
 import { boot, doc, documentText, flushAutosave, mesh, rememberDoc, serial, setAutosaveKey, showDoc, storage, type DocMemory } from './doc';
@@ -98,7 +99,7 @@ const engineKeyOf = (t: Tab) => (t.kind === 'part-studio' ? t.id : '');
 const docOf = (id: string): DocMemory => memory.get(id)?.doc ?? { text: tabById(id)?.kind === 'part-studio' ? storage.get(docKey(id)) : null, rollback: null, undo: [], redo: [] };
 
 /** A Part Studio's document, wherever it is just now, for an assembly to read its parts from. */
-export const tabDocumentText = (id: string) => (id === activeTabId() ? documentText() : docOf(id).text);
+export const tabDocumentText = (id: string) => (id === activeTabId() ? documentText() : isTrial(id) ? standardText(trialSpec(id)) : docOf(id).text);
 
 // Shared variables: the Part Studios that aren't open, whose texts change with a variable they use.
 undoStacks.push(() => [...memory].filter(([id]) => id !== activeTabId()).map(([, m]) => m.doc));

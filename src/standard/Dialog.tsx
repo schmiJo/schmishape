@@ -3,7 +3,8 @@ import { acceptExtra, asm, cancelExtra, extraDraft, extraMissing, whenTyped } fr
 import { fmtNum } from '../features/words';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
-import { allLike, lengthWords, placesLike, placeWords, seatOf, updateStandard, wholeOf, type StandardItem } from './store';
+import { allLike, lengthWords, placesLike, placeWords, seatOf, typeInStandard, updateStandard, wholeOf, type StandardItem } from './store';
+import { sizedBy, sizeNumber, SIZE_WORDS } from './sized';
 import { headHeight, isScrew, KINDS, lengthsOf, mainSizes, minorDiameter, shortName, sizesOf, TABLES, THREADS, type StandardKind, type StandardSpec } from './tables';
 
 const hexagon = (cx: number, cy: number, s: number) => Array.from({ length: 6 }, (_, i) => { const a = (Math.PI / 3) * i + Math.PI / 6, r = s / Math.sqrt(3); return `${cx + r * Math.cos(a)},${cy + r * Math.sin(a)}`; }).join(' ');
@@ -62,6 +63,7 @@ export function StandardDialog() {
   const note = () => { const s = seatOf(item()); return s && typeof s !== 'string' ? s.note : undefined; };
   // All of the same size as it was, which a change of size in this dialog makes them differ from.
   const everyone = item().of ? allLike(item().id) : [];
+  const tied = (length: boolean) => Object.keys(item().by ?? {}).some((k) => (k === 'length') === length);
   const seated = () => asm().instances.length > 1 || !!item().place;
   return (
     <DialogFrame
@@ -93,18 +95,32 @@ export function StandardDialog() {
       </Show>
       <label class="field">
         <span class="field-label">Size</span>
-        <select class="select" data-testid="standard-size" value={spec().size} onChange={(e) => void updateStandard({ size: e.currentTarget.value })}>
+        <select class="select" data-testid="standard-size" disabled={tied(false)} value={spec().size} onChange={(e) => void updateStandard({ size: e.currentTarget.value })}>
           <For each={sizesOf(spec().kind)}>{(s) => <option value={s} selected={s === spec().size}>{spec().kind === 'bearing' ? `${s}  (${TABLES.bearing[s].d} × ${TABLES.bearing[s].D} × ${TABLES.bearing[s].B})` : s}</option>}</For>
         </select>
       </label>
       <Show when={isScrew(spec().kind)}>
         <label class="field">
           <span class="field-label">Length</span>
-          <select class="select" data-testid="standard-length" value={spec().length} onChange={(e) => void updateStandard({ length: Number(e.currentTarget.value) })}>
+          <select class="select" data-testid="standard-length" disabled={tied(true)} value={spec().length} onChange={(e) => void updateStandard({ length: Number(e.currentTarget.value) })}>
             <For each={lengthsOf(spec().kind, spec().size)}>{(l) => <option value={l} selected={l === spec().length}>{l} mm</option>}</For>
           </select>
         </label>
         <Show when={lengthWords()}><p class="field-hint" data-testid="standard-length-why">Goes {lengthWords()!.replace(/^(\d)/, 'in with $1')}.</p></Show>
+      </Show>
+      <label class="check" data-tip="Its size changes with the document’s shared variables"><input type="checkbox" data-testid="standard-by" checked={!!item().by} onChange={(e) => void updateStandard(e.currentTarget.checked ? { by: {}, wants: {} } : { by: null })} />Size goes by variables</label>
+      <Show when={item().by}>
+        <For each={sizedBy(spec().kind)}>
+          {(k) => (
+            <label class="field">
+              <span class="field-label">{SIZE_WORDS[k]}</span>
+              <span class="field-input" data-tip={item().by?.[k] && item().wants?.[k] !== undefined ? `${item().by![k]} = ${fmtNum(item().wants![k]!)} mm` : undefined}>
+                <input data-testid={`standard-by-${k}`} spellcheck={false} placeholder={`any, now ${fmtNum(sizeNumber(spec(), k))}`} value={item().by?.[k] ?? ''} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => { const box = e.currentTarget; void typeInStandard(k, box.value).then((ok) => { if (!ok) box.value = item().by?.[k] ?? ''; }); }} />
+                <span class="unit">mm</span>
+              </span>
+            </label>
+          )}
+        </For>
       </Show>
       <Preview spec={spec()} />
       <dl class="standard-sizes" data-testid="standard-sizes">

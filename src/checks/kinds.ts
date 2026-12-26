@@ -159,7 +159,8 @@ async function stand(w: World, tab: string): Promise<Stand> {
   }
   for (const i of data.instances) i.hidden = false;
   const partOf = (i: InstanceData) => studios.get(i.tab)?.parts.find((p) => p.body === i.body);
-  const { failures, patterns, gone, names } = await suppose(data, partOf, w.shared);
+  const { failures, patterns, gone, names, brought } = await suppose(data, partOf, w.shared);
+  for (const [id, s] of brought) studios.set(id, s);
   for (const [id, s] of studios) if (s.failed || s.error) wrong ??= `${tabById(id)?.name} isn’t built to the end. ${tidyError(s.failed ?? s.error ?? '')}`;
   for (const [id, why] of failures) wrong ??= `${everything(data).find((m) => m.id === id)?.name ?? id} can’t hold, so the parts may not be where they should. ${why}`;
   return { data, partOf, names, holesOf: (id) => studios.get(id)?.holes, wrong, gone, failures: new Map([...failures, ...patterns]) };

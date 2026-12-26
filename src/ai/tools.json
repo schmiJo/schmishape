@@ -126,7 +126,7 @@
     },
     {
       "name": "what_if",
-      "description": "What would happen if variables had other values, worked out on a copy: nothing in the document changes. Ask before a change that reaches far. It says which features would fail, how each part's volume and size would change as [now, then], which mates couldn't hold, which parts would come to run into each other, which standard parts would keep a size that no longer fits, with the size to give them, which connectors would move on their parts and which instances would move, those that go as one told as one, and which of a drawing's dimensions would change or be lost. stays_as_it_is lists what doesn't follow a variable and may need changing by hand: sizes of holes, limits and offsets of mates, relations and saved positions given as numbers, places of sections that aren't tied to the model and typed texts. A drawing's breaks also has the sections that would lose a hole they're cut through and typed texts that would be wrong, and views_moved the sections and details that go along. What goes on inside a subassembly is told with its own assembly. not_looked_at is what it can't tell, and what there wasn't time for.",
+      "description": "What would happen if variables had other values, worked out on a copy: nothing in the document changes. Ask before a change that reaches far. It says which features would fail, how each part's volume and size would change as [now, then], which mates couldn't hold, which parts would come to run into each other, which standard parts would keep a size that no longer fits, with the size to give them, and which would go to another as their size_by has it, which connectors would move on their parts and which instances would move, those that go as one told as one, and which of a drawing's dimensions would change or be lost. stays_as_it_is lists what doesn't follow a variable and may need changing by hand: sizes of holes, limits and offsets of mates, relations and saved positions given as numbers, places of sections that aren't tied to the model and typed texts. A drawing's breaks also has the sections that would lose a hole they're cut through and typed texts that would be wrong, and views_moved the sections and details that go along. What goes on inside a subassembly is told with its own assembly. not_looked_at is what it can't tell, and what there wasn't time for.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -221,7 +221,7 @@
     },
     {
       "name": "instance_edit",
-      "description": "Changes an instance: its name, whether it's fixed in place or hidden, or where its origin is. Mates are solved after, so one that holds it decides where it ends up. A standard part's size or length can be changed too, in a call of its own, and what it's mated to stays as it is.",
+      "description": "Changes an instance: its name, whether it's fixed in place or hidden, or where its origin is. Mates are solved after, so one that holds it decides where it ends up. A standard part's size or length, or the variables they go by, can be changed too, in a call of its own, and what it's mated to stays as it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -233,6 +233,7 @@
           "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
           "size": { "type": "string", "description": "For a standard part, another size, like M6 or 6200." },
           "length": { "type": "number", "description": "For a standard screw, another length in mm." },
+          "size_by": { "type": ["object", "null"], "properties": { "thread": { "type": ["string", "number"] }, "length": { "type": ["string", "number"] }, "bore": { "type": ["string", "number"] }, "outside": { "type": ["string", "number"] }, "width": { "type": ["string", "number"] } }, "description": "For a standard part, what its size goes by from now on, as standard_part_add has it. What's left out stays as it is, and null has the size stay whatever the variables do. Giving a size or length ends what it went by." },
           "all_of_this_size": { "type": "boolean", "description": "Changes the size of every instance in this assembly that's the same standard part." }
         },
         "required": ["instance"]
@@ -252,6 +253,7 @@
           "kind": { "type": "string", "description": "iso4762 socket head screw, iso4017 hex head screw, iso10642 countersunk screw, iso4032 hex nut, iso7089 washer, or bearing." },
           "size": { "type": "string", "description": "Like M5, or 608 for a bearing. The one the hole takes, if left out." },
           "length": { "type": "number", "description": "A screw's length in mm, for a countersunk one with its head." },
+          "size_by": { "type": ["object", "null"], "properties": { "thread": { "type": ["string", "number"] }, "length": { "type": ["string", "number"] }, "bore": { "type": ["string", "number"] }, "outside": { "type": ["string", "number"] }, "width": { "type": ["string", "number"] } }, "description": "Has its size go by the shared variables, with expressions in mm: a bearing's bore, outside or width, such as {\"bore\": \"shaft_d\", \"outside\": \"seat_d\"}, a screw's thread and length, or a nut's or washer's thread, which is 5 for M5. When a variable changes, the part changes to the size with just those numbers and its mates stay. If none is made, it keeps the size it had, and its problem in assembly_show and what_if say so, with the nearest ones. Of several bearings with the same bore it's the one of the same series, 60, 62 or 68, as the size given." },
           "instance": { "type": "string", "description": "The instance with the hole or shaft." },
           "face": { "type": "string", "description": "The key of the hole's round wall, or of a shaft's, from connectors_list. A flat face with one hole in it does too." },
           "other_side": { "type": "boolean", "description": "From the hole's other end, as a nut on the far side of a screw. Given as false, it stays on the near side even where that has no room. A hole's near end is its wide one, or the one that faces up in its Part Studio." },
