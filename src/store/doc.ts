@@ -3,6 +3,7 @@ import { createStore, reconcile } from 'solid-js/store';
 import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regions';
 import { engine, EngineCrash, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
+import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
@@ -745,6 +746,16 @@ export function returnShared(ops: SharedOp[]): Promise<SharedOp[] | null> {
   });
 }
 
+/** These parts as they are now: one that has been joined to another since goes by that one. */
+async function presentParts(names: string[]): Promise<string[]> {
+  const parts = mesh()?.parts ?? [];
+  if (names.every((n) => parts.some((p) => p.name === n))) return names;
+  const r = await engine.call('faces_list');
+  const faces: FaceInfo[] = r.ok ? JSON.parse(r.text) : [];
+  const now = names.flatMap((n) => (parts.some((p) => p.name === n) ? [n] : parts.filter((p) => p.faces.some((i) => faces[i]?.name.startsWith(`${n.split('.')[0]}:`))).map((p) => p.name)));
+  return now.length ? [...new Set(now)] : names;
+}
+
 async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
   {
     const t0 = performance.now();
@@ -767,6 +778,10 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
       }
       let r: ToolResult;
       const takeOut = await bringShared(tool, args);
+      const given = args as { id?: number; feature?: any };
+      const scope = (tool === 'feature_add' || tool === 'feature_edit') && given.feature ? scopeToGive(given.feature, tool === 'feature_edit' ? doc.features.find((f) => f.id === given.id) : null, doc.features) : undefined;
+      if (scope) args = { ...args, feature: { ...given.feature, bodies: await presentParts(scope) } };
+      let followed = false;
       try {
         try {
           r = await engine.call(tool, args);
@@ -777,6 +792,13 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         }
         if (!r.ok) throw new ToolError(tidyError(r.text));
         await called?.(r);
+        if (tool === 'feature_edit' && doc.features.some(copiesFeatures)) {
+          const now = JSON.parse((await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text).features ?? [];
+          for (const c of copiesToFollow(doc.features, now)) {
+            const { bodies: _, ...copy } = opOf(now.find((f: any) => f.id === c.id));
+            followed = (await engine.call('feature_edit', { id: c.id, feature: { ...copy, bodies: c.bodies } })).ok || followed;
+          }
+        }
       } catch (e) {
         if (!(e instanceof EngineCrash)) await takeOut?.();
         throw e;
@@ -789,7 +811,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         setSelectedRegions(null);
       }
       const upgraded = tool === 'document_open' && [await upgradeHiddenCopies(), await upgradeAxes()].some(Boolean);
-      await syncFrom(upgraded ? null : r, t0, await dropShared(tool));
+      await syncFrom(upgraded || followed ? null : r, t0, await dropShared(tool));
       return r;
     } catch (e) {
       // Stopped while opening, which a large import makes slow: open it again with the feature it was on suppressed.

@@ -6,6 +6,7 @@ import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { defById, defForFeature, isSketchPath, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { copiesFeatures } from './copies';
 import { canonical } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad } from '../store/planes';
 
@@ -141,7 +142,7 @@ async function applyOnce() {
   } else {
     // The kernel keeps a feature's parts when an edit doesn't mention them, so an edit back to all of them says so.
     const had = doc.features.find((f) => f.id === featureId);
-    const all = Array.isArray(had?.bodies) && had.bodies.length > 0 && !('bodies' in json);
+    const all = Array.isArray(had?.bodies) && had.bodies.length > 0 && !('bodies' in json) && !copiesFeatures(json);
     // The same goes for app data a dialog writes all of, such as a plane's display size turned off again.
     const app = def.ownsApp && had?.app && Object.keys(had.app).length > 0 && !('app' in json);
     await mutate('feature_edit', { id: featureId, feature: { ...json, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
