@@ -538,10 +538,10 @@ export function FeatureDialog() {
               <Show when={!dialogError() && merged().length}>
                 <p class="dialog-note" role="status" data-testid="dialog-merges">
                   {`Merges ${merged().map(together).join(', and ')}.`}
-                  <Show when={mergeChoices()}>
+                  <Show when={mergeChoices()}><span class="dialog-note-links">
                     <button class="link" data-testid="merge-new" onClick={() => setValue('mode', 'new_body')}>Make a new part</button>
                     <Show when={values.mergeAll}><button class="link" data-testid="merge-choose" onClick={() => setValue('mergeAll', false)}>Choose parts</button></Show>
-                  </Show>
+                  </span></Show>
                 </p>
               </Show>
             </>

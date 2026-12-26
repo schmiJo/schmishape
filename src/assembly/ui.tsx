@@ -14,6 +14,7 @@ import {
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInRelation, reading, unreadable, type RelationDraft,
 } from './store';
 import { activeTab } from '../store/tabs';
+import { refind } from './connectors';
 import { replicateFrom } from './extras';
 import { StandardDialog } from '../standard/Dialog';
 import { openResize, openStandard } from '../standard/store';
@@ -283,6 +284,12 @@ function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => voi
   );
 }
 
+/** What a pattern or replicate says when the face or edge it was given isn't on the part any more. */
+function placeGone(instance: string, c: ConnectorRef, so: string) {
+  const i = instanceById(instance), part = i && partOf(i);
+  return part && !refind(part, c) ? `Its ${c.kind === 'edge' ? 'edge' : 'face'} is gone from ${instanceName(i!)}. ${so} Edit it to pick another.` : null;
+}
+
 type ExtraKind = 'pattern' | 'replicate' | 'explode' | 'position';
 const EXTRA_WORDS: Record<ExtraKind, string> = { pattern: 'pattern', replicate: 'replicate', explode: 'exploded view', position: 'position' };
 
@@ -335,10 +342,10 @@ export function AssemblyPanels() {
           <For each={asm().relations ?? []}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
           <For each={asm().groups ?? []}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
           <For each={asm().patterns ?? []}>
-            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
+            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} problem={typeof p.axis === 'string' ? null : placeGone(p.axis.instance, p.axis.connector, 'It keeps the direction it had.')} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
           </For>
           <For each={asm().replicates ?? []}>
-            {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
+            {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} problem={placeGone(r.target, r.connector, 'It makes no copies.')} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
           </For>
         </div>
       </section>
