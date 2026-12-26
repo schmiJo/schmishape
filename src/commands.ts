@@ -315,6 +315,13 @@ function hidePicked(rest = false) {
   setHiddenParts(new Set(rest ? parts.map((_, i) => i).filter((i) => !on.includes(i)) : [...hiddenParts(), ...on]));
 }
 
+/** Escape in a text box, which keeps its keys to itself: the box deals with its text, and what's selected goes as anywhere. */
+export function escapeTyping(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !typing(e.target) || session() || activeDef() || paletteOpen() || shortcutsOpen() || documentsOpen()) return;
+  if (inAssembly()) selectInstances([]);
+  else clearSelection();
+}
+
 export function handleKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
@@ -340,11 +347,7 @@ export function handleKey(e: KeyboardEvent) {
     if (notSketching()) void openFile();
     return;
   }
-  if (typing(e.target)) {
-    // The box deals with its own text. What's selected goes, as with Escape anywhere.
-    if (key === 'escape' && !session() && !activeDef()) { if (inAssembly()) selectInstances([]); else clearSelection(); }
-    return;
-  }
+  if (typing(e.target)) return;
   if (ctrl && inAssembly() && !e.shiftKey && (key === 'c' || key === 'v')) {
     // Words marked on the page are copied as anywhere.
     if (key === 'c' && (!getSelection()?.isCollapsed || !copyInstances(selectedInstances()))) return;

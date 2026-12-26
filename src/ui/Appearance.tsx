@@ -34,8 +34,10 @@ export function AppearanceDialog() {
   const accept = async () => {
     const b = body();
     const color = picked();
+    // Asked before closing: with the dialog gone there's no part to ask about.
+    const same = color === saved();
     close();
-    if (!b || color === saved()) return;
+    if (!b || same) return;
     try {
       await setPartLook(b, { color: color ?? '' });
     } catch (e) {

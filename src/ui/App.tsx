@@ -1,5 +1,5 @@
 import { onCleanup, onMount, Show } from 'solid-js';
-import { handleKey, command } from '../commands';
+import { escapeTyping, handleKey, command } from '../commands';
 import { SIDE_EVENTS, sideButton } from './backforward';
 import { letGo, watchPointer } from './focus';
 import { takeOpened } from '../files';
@@ -74,6 +74,7 @@ export function App() {
   const showFlat = () => flatOpen() && !notStudio();
   onMount(() => {
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('keydown', escapeTyping, true);
     window.addEventListener('pointerdown', watchPointer, true);
     window.addEventListener('keydown', watchPointer, true);
     for (const type of SIDE_EVENTS) window.addEventListener(type, sideButton, true);
@@ -82,6 +83,7 @@ export function App() {
     bootTabs().then(bootBridge).then(takeOpened).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
     onCleanup(() => {
       window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('keydown', escapeTyping, true);
       window.removeEventListener('pointerdown', watchPointer, true);
       window.removeEventListener('keydown', watchPointer, true);
       for (const type of SIDE_EVENTS) window.removeEventListener(type, sideButton, true);

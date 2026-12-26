@@ -438,7 +438,7 @@ await section('small', async () => {
   check('every save and export says so', !quiet.length, quiet.join('; '));
   await t.fit();
   await draw();
-  await key('r');
+  await key('g');
   await click(2, 22);
   await click(14, 28);
   await key('Escape');

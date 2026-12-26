@@ -90,7 +90,7 @@ console.log('A piece of a rim');
 await t.fresh();
 const r = 16.522789159038723, x = 0.09608571577417131, y = -Math.sqrt(r * r - x * x);
 await t.mutate('feature_add', { name: 'Sketch 1', feature: sketch([{ id: 1, type: 'circle', center: [0, 0], radius: r },
-  { id: 2, type: 'line', start: [x, y], end: [27, y] }, { id: 3, type: 'line', start: [27, y], end: [27, r] }, { id: 4, type: 'line', start: [27, r], end: [0, r] }]) });
+  { id: 2, type: 'line', start: [-x, y], end: [27, y] }, { id: 3, type: 'line', start: [27, y], end: [27, r] }, { id: 4, type: 'line', start: [27, r], end: [0, r] }]) });
 await t.mutate('feature_add', { name: 'Extrude 1', feature: { type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' } });
 const top = { origin: [0, -20, 0], z: [0, -1, 0], x: [1, 0, 0] };
 await t.mutate('feature_add', { name: 'Sketch 2', feature: sketch([{ id: 1, type: 'line', start: [-3, 2], end: [-9, 9] }], top) });
