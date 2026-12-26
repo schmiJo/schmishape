@@ -32,6 +32,7 @@ interface Draft {
   a: string[];
   b: string[];
   except: [string, string][];
+  tips: boolean;
   /** What moves: a joint as "m4.turn", the positions, or nothing. */
   move: string;
   from: string;
@@ -53,7 +54,7 @@ export function startCheck(c?: CheckData) {
     id: c?.id, tab: activeTabId(), name: c?.name ?? '', what: c?.what, body: c?.body, well: 'a',
     kind: c?.kind ?? (inAssembly() ? 'gap' : selection().faces.length || selection().edges.length ? 'measure' : 'size'),
     least: text(c?.least), most: text(c?.most), box: [0, 1, 2].map((i) => text(c?.box?.[i])) as Draft['box'],
-    things: c?.things ?? [], a: c?.a ?? picked.slice(0, 1), b: c?.b ?? picked.slice(1), except: c?.except ?? [],
+    things: c?.things ?? [], a: c?.a ?? picked.slice(0, 1), b: c?.b ?? picked.slice(1), except: c?.except ?? [], tips: c?.tips === 'any',
     move: !o ? '' : o.mate ? `${o.mate}.${o.along}` : 'positions', from: text(o?.from), to: text(o?.to), places: o?.places ?? 25,
   });
 }
@@ -69,6 +70,7 @@ const asCheck = (d: Draft): Omit<CheckData, 'id'> & { id?: string } => {
     ...(d.kind === 'size' ? { box: d.box.map((t) => n(t) ?? null) } : d.kind === 'collisions' ? {} : d.kind === 'wall' ? { least: n(d.least) } : { least: n(d.least), most: n(d.most) }),
     ...(d.kind === 'measure' ? { things: d.things, what: d.what } : {}),
     ...(kindOf() === 'part-studio' && d.kind !== 'measure' && d.body ? { body: d.body } : {}),
+    ...(d.kind === 'wall' && d.tips ? { tips: 'any' as const } : {}),
     ...(d.kind === 'gap' ? { a: d.a, b: d.b } : {}),
     ...(d.kind === 'collisions' && d.except.length ? { except: d.except } : {}),
     ...(d.move && (d.kind === 'gap' || d.kind === 'collisions') ? { over: between ? { from: d.from, to: d.to, places: d.places } : { mate, along: along as 'turn', from: n(d.from), to: n(d.to), places: d.places } } : {}),
@@ -313,6 +315,7 @@ function Fields() {
       <Show when={d().kind !== 'size' && d().kind !== 'collisions'}>
         <Typed label="At least" value={d().least} set={(least) => update({ least })} unit={unit()} testid="check-least" />
         <Show when={d().kind !== 'wall'}><Typed label="At most" value={d().most} set={(most) => update({ most })} unit={unit()} testid="check-most" /></Show>
+        <Show when={d().kind === 'wall'}><label class="check"><input type="checkbox" data-testid="check-tips" checked={d().tips} onChange={(e) => update({ tips: e.currentTarget.checked })} /> Narrow tips, as of teeth, don’t matter</label></Show>
       </Show>
       <Show when={d().kind === 'collisions'}>
         <Show when={d().except.length} fallback={<p class="field-hint">Every pair of parts counts. Screws in their threads don’t. Others that may be in the same place can be let be once they’re found: right-click the check.</p>}>

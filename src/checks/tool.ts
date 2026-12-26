@@ -51,6 +51,7 @@ export async function setFrom(a: any) {
     if (activeTab()!.kind === 'assembly') throw new Error('An assembly’s mass is of all of it, so leave body out.');
     c.body = a.body ?? undefined;
   }
+  if (only('tips_matter', ['wall'])) c.tips = a.tips_matter ? undefined : 'any';
   if (only('between', ['gap'])) [c.a, c.b] = pair(a.between, 'between is two lists of instances, [["i1"], ["i2", "i3"]].').map((s: unknown) => (Array.isArray(s) ? s : [s]).map(instance));
   if (only('except', ['collisions'])) c.except = (a.except ?? []).map((p: unknown) => pair(p, 'except is a list of pairs of instances.').map(instance));
   if (only('over', ['gap', 'collisions'])) {

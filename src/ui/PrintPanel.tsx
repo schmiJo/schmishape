@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { asm, instanceById, instanceName, partOf, selectedInstances, shownExplode } from '../assembly/store';
 import { activeDef } from '../features/dialog';
 import { faceWord, fmtNum, partLabel } from '../features/words';
-import { alike, AXES, AXIS_NAMES, checkPart, export3mf, placedAt, printPart, setPrintMarks, setPrintOpen, setPrintPart, setPrintSettings, solidParts, targetOf, tooThin, upFor, wrongSettings, type PrintSettings, type Target } from '../print/check';
+import { alike, AXES, AXIS_NAMES, checkPart, export3mf, placedAt, printPart, setPrintMarks, setPrintOpen, setPrintPart, setPrintSettings, solidParts, targetOf, tooNarrow, tooThin, upFor, wrongSettings, type PrintSettings, type Target } from '../print/check';
 import type { Checked } from '../print/worker';
 import { doc, faceList, mesh, partLooks, type ToolError } from '../store/doc';
 import { inAssembly } from '../store/tabs';
@@ -156,6 +156,7 @@ export function PrintPanel() {
           {(s) => {
             const t = () => s().target, set = () => t().settings, lay = () => s().found.lay;
             const thin = () => alike(tooThin(s().found.walls, set().wall));
+            const narrow = () => tooNarrow(s().found.walls, set().wall);
             const least = () => s().found.walls.places[0];
             const upNow = () => t().settings.up[t().body] ?? 'z';
             const isUp = (up: V3) => up.every((v, i) => Math.abs(v - lay().up[i]) < 1e-6);
@@ -164,6 +165,10 @@ export function PrintPanel() {
             const nextOf = (g: Checked['walls']['places'], i: number) => {
               const [line, at] = (spot()?.id ?? '').split('.'), n = line === `w${i}` ? (Number(at) + 1) % g.length : 0;
               show(wallSpot(g[n], `w${i}.${n}`));
+            };
+            const showTip = () => {
+              const [line, at] = (spot()?.id ?? '').split('.'), all = narrow(), n = line === 'tip' ? (Number(at) + 1) % all.length : 0, x = all[n];
+              show({ id: `tip.${n}`, from: x.from, to: x.width > 0 ? x.to : null, look: x.look });
             };
             return (
               <>
@@ -216,6 +221,14 @@ export function PrintPanel() {
                     </tbody>
                   </table>
                   <Show when={thin().length > 12}><p class="report-note">And {thin().length - 12} more, all marked in the view.</p></Show>
+                </Show>
+
+                <Show when={narrow().length}>
+                  <p class="report-note" data-testid="print-tips">
+                    <button class="report-pair link" data-tip={narrow().length > 1 ? 'Show the narrowest. Click again for the next one.' : 'Show it'} onClick={showTip}>
+                      Narrow tips: {narrow().length === 1 ? '1 place' : `${narrow().length} places`}, {narrow()[0].width > 0 ? `down to ${narrow()[0].width.toFixed(2)} mm` : 'down to a sharp edge or point'}
+                    </button>
+                  </p>
                 </Show>
 
                 <h3><span class="print-key over" />Overhangs</h3>
@@ -272,7 +285,7 @@ export function PrintPanel() {
 
                 <details class="print-rules">
                   <summary>What counts</summary>
-                  <p>A wall is measured straight through, between two surfaces that face away from each other to within 30°. So corners, edges and fillets don’t count as thin, but an outside edge sharper than 30° runs out to nothing. The narrow tip of something that tapers by more than 30°, as some gear teeth, isn’t counted. A thin spot under {fmtNum(s().found.walls.span)} mm across can be missed.</p>
+                  <p>A wall is measured straight through, between two surfaces that face away from each other to within 30°. So corners, edges and fillets don’t count as thin, but an outside edge sharper than 30° runs out to nothing. What tapers by 30° to 60°, as a gear’s teeth, has no one thickness: it’s told apart as a narrow tip, by how wide it is at its end. A thin spot under {fmtNum(s().found.walls.span)} mm across can be missed.</p>
                   <p>An overhang is what looks down and leans more than {fmtNum(set().overhang)}° from the vertical. A chamfer at just that is fine, and so is what’s held on both sides within {fmtNum(set().bridge)} mm, as a ceiling between two walls or the top of a small hole, and the first 0.3 mm over the bed.</p>
                 </details>
               </>

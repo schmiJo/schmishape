@@ -25,6 +25,8 @@ export interface CheckData {
   what?: string;
   /** For a size, volume, mass or wall in a Part Studio, the kernel's name of the part. All of them if it's left out. */
   body?: string;
+  /** For a wall, that narrow tips, as of teeth, don't matter. */
+  tips?: 'any';
   /** For a gap, the instances on either side. A pattern's copies go with their instances. */
   a?: string[];
   b?: string[];

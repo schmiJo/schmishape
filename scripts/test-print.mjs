@@ -172,6 +172,60 @@ const lay = (m, up = Z, s = set) => layPart(solidOf(m), up, s);
 const told = (l) => `${l.area.toFixed(2)} mm² over, ${l.bridged.toFixed(2)} bridged, ${l.foot.toFixed(2)} on the bed`;
 const about = (a, b, tol = 0.01) => Math.abs(a - b) <= tol * Math.max(1, b);
 
+console.log('Tips');
+{
+  const under = 1.2, T = (d) => Math.tan((d * Math.PI) / 180), tipsOf = (m, u = under) => findWalls(solidOf(turned(m)), u);
+  const tell = (w) => w.tips.map((x) => `${x.width.toFixed(4)} ± ${x.offBy.toFixed(4)}`).join(' | ') || 'none';
+  const narrow = (w, u = under) => w.tips.filter((x) => x.width < u - x.offBy);
+  const areaOf = (a) => { let n = 0; for (let i = 0; i < a.length; i += 9) n += Math.hypot(...cross(sub(a.slice(i + 3, i + 6), a.slice(i, i + 3)), sub(a.slice(i + 6, i + 9), a.slice(i, i + 3)))) / 2; return n; };
+  /** Something standing on a base from [-w, 0] to [w, 6], or a rack: the ends are drawn piece by piece, as they aren't convex. */
+  const pieces = (loop, ...ps) => mesh([...sides(loop, 0, 12), ps.flatMap((q) => lid(q.map((x) => ({ p: x.p ?? x })), 0, false)), ps.flatMap((q) => lid(q.map((x) => ({ p: x.p ?? x })), 12, true))]);
+  const onBase = (up) => { const loop = [...straight([-10, 0], [10, 0], [10, 6]), ...up, ...straight([-10, 6])]; return pieces(loop, [[-10, 0], [10, 0], [10, 6], up[0], up.at(-1), [-10, 6]], up); };
+  /** A base with something `tall` on it that tapers by an angle to a width. */
+  const taper = (deg, top, tall = 5) => { const b = top / 2 + tall * T(deg / 2); return onBase(straight([b, 6], [top / 2, 6 + tall], [-top / 2, 6 + tall], [-b, 6])); };
+  // The gripper finger's rack: module 1, 20° flanks, so its teeth are 2 (π/4 - 0.025 - tan 20°) wide at their ends. In its sketch
+  // the top land goes from x -17.1088 to -16.3160.
+  const pitch = Math.PI, half = pitch / 4 - 0.025, a = half - T(20), b = half + 1.25 * T(20), n = 6;
+  const teeth = Array.from({ length: n }, (_, i) => (n - 1 - i) * pitch + 1.3).map((x) => [[x + b, 0], [x + a, 2.25], [x - a, 2.25], [x - b, 0]]);
+  const back = [[-3, -4], [n * pitch, -4], [n * pitch, 0], ...teeth.flatMap((q) => [q[0], q[3]]), [-3, 0]];
+  const rack = pieces(straight(...back.slice(0, 3), ...teeth.flat(), [-3, 0]), back, ...teeth);
+  let w = tipsOf(rack);
+  check('the shapes are closed, so it’s a fair test', [rack, taper(40, 0.5)].every((m) => isClosed(solidOf(m))) && Math.abs(2 * a - (17.108816909515934 - 16.315961051253442)) < 1e-9, `the finger's top land is ${(17.108816909515934 - 16.315961051253442).toFixed(4)}`);
+  check('a rack’s six teeth are six tips, as wide as their top lands', narrow(w).length === n && narrow(w).every((x) => Math.abs(x.width - 2 * a) <= x.offBy + 5e-4), `${tell(w)}, should be ${(2 * a).toFixed(4)}`);
+  check('and no walls', !w.places.some((x) => isUnder(x, under)), said(w.places[0]));
+  check('their lands are drawn', areaOf(w.thin) >= n * 2 * a * 12 * 0.95, `${areaOf(w.thin).toFixed(1)} mm²`);
+  w = tipsOf(taper(40, 0.5));
+  check('a wedge of 40° cut off at 0.5 is a tip of 0.5', narrow(w).length === 1 && Math.abs(w.tips[0].width - 0.5) < 5e-4, tell(w));
+  w = tipsOf(taper(70, 0.5));
+  check('one of 70° isn’t', !w.tips.length && !w.thin.length, tell(w));
+  w = tipsOf(taper(58, 0.5));
+  check('one of 58° is', narrow(w).length === 1 && Math.abs(w.tips[0].width - 0.5) < 5e-4, tell(w));
+  w = tipsOf(taper(40, 1.3));
+  check('one 1.3 wide isn’t under 1.2', !narrow(w).length && !w.thin.length, tell(w));
+  const c = 0.5;
+  w = tipsOf(prism(straight([c, 0], [20 - c, 0], [20, c], [20, 12 - c], [20 - c, 12], [c, 12], [0, 12 - c], [0, c]), 0, 10));
+  check('a box with chamfers of 0.5 has none', !w.tips.length && !w.thin.length, tell(w));
+  w = tipsOf(prism(straight([0, 0], [20, 0], [20, 1.5 - 0.3], [20 - 0.3, 1.5], [0, 1.5]), 0, 10));
+  check('nor has a plate 1.5 thick with one', !w.tips.length && !w.thin.length, tell(w));
+  for (const [r, thick] of [[0.5, 20], [0.6, 1.3], [0.65, 1.3], [2, 12]]) {
+    w = tipsOf(prism(rounded(20, thick, r, 12), 0, 10));
+    check(`nor one ${thick} thick with edges rounded by ${r}`, !narrow(w).length && !w.thin.length, tell(w));
+  }
+  w = tipsOf(onBase(straight([5 * T(20), 6], [0, 11], [-5 * T(20), 6])));
+  check('a pointed ridge of 40° is one of 0', narrow(w).length === 1 && w.tips[0].width === 0 && w.thin.length > 0, tell(w));
+  // Rounded by 0.3, so it's 2 · 0.3 · cos 20° wide where the rounding begins.
+  const r = 0.3, on = 20 * Math.PI / 180, cy = 10, foot = r * Math.cos(on) + (cy + r * Math.sin(on) - 6) * T(20);
+  const nose = Array.from({ length: 15 }, (_, k) => { const g = on + ((Math.PI - 2 * on) * k) / 14, d = [Math.cos(g), Math.sin(g)]; return { p: [r * d[0], cy + r * d[1]], n: d, ...(k < 14 ? { arc: 1 } : {}) }; });
+  w = tipsOf(onBase([...straight([foot, 6]), ...nose, ...straight([-foot, 6])]));
+  check('a rounded one is as wide as where its rounding begins, or a little less', narrow(w).length === 1 && w.tips[0].width <= 2 * r * Math.cos(on) + 0.01 && w.tips[0].width > 2 * r * Math.cos(on) * 0.85, `${tell(w)}, begins at ${(2 * r * Math.cos(on)).toFixed(4)}`);
+  // A bore close to a side: its walls come together and part again, so that's a wall and no tip.
+  w = tipsOf(mesh([...sides(straight([-10, -3], [10, -3], [10, 10], [-10, 10]), 0, 8), ...sides(circle(2, 40), 0, 8, true), ...[[0, false], [8, true]].map(([z, up]) => {
+    const h = circle(2, 40), o = h.map((x) => { const k = Math.min(10 / Math.abs(x.n[0] || 1e-9), (x.n[1] < 0 ? 3 : 10) / Math.abs(x.n[1] || 1e-9)); return { p: [x.n[0] * k, x.n[1] * k] }; });
+    return ring(o, h, z, up);
+  })]), 1.3);
+  check('a bore 1 from a side leaves a wall, not a tip', !w.tips.length && Math.abs(w.places[0].thickness - 1) < 0.01, `${tell(w)}, ${said(w.places[0])}`);
+}
+
 console.log('Overhangs');
 {
   let l = lay(box(30, 20, 8));

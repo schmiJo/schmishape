@@ -1,4 +1,4 @@
-import { AXIS_NAMES, alike, checkPart, setPrintSettings, solidParts, targetOf, threeMfFile, tooThin, upFor, wrongSettings, type PrintSettings, type Target } from '../print/check';
+import { AXIS_NAMES, alike, checkPart, setPrintSettings, solidParts, targetOf, threeMfFile, tooNarrow, tooThin, upFor, wrongSettings, type PrintSettings, type Target } from '../print/check';
 import { asm, instanceName } from '../assembly/store';
 import { partLabel } from '../features/words';
 import { mesh, partLooks } from '../store/doc';
@@ -42,9 +42,10 @@ export async function printCheck(a: any): Promise<object | string> {
   if (a.keep) await setPrintSettings({ ...given, ...(a.up !== undefined ? { up: { ...t.settings.up, [t.body]: kept(a.up) } } : {}) });
   const key = (f: number) => t.faces[f]?.key ?? t.faces[f]?.name ?? null;
   const wall = (g: typeof r.walls.places) => ({ mm: round(g[0].thickness), off_by_up_to: round(g[0].offBy), between: g[0].faces.map(key), at: at(g[0].from), ...(g[0].runsOut ? { runs_out_to_a_sharp_edge: true } : {}), ...(g.length > 1 ? { places_like_it: g.length } : {}) });
-  const thin = alike(tooThin(r.walls, set.wall)), lay = r.lay;
+  const thin = alike(tooThin(r.walls, set.wall)), narrow = tooNarrow(r.walls, set.wall), lay = r.lay;
   const wrong = [
     thin.length ? `walls under ${set.wall} mm, the thinnest ${round(r.walls.places[0].thickness)} mm` : '',
+    narrow.length ? `${narrow.length} narrow ${narrow.length === 1 ? 'tip' : 'tips'}, down to ${round(narrow[0].width)} mm` : '',
     lay.area > 0.5 ? `${Math.round(lay.area)} mm² that needs support` : '',
     lay.fits ? '' : 'it doesn\'t fit the bed',
     lay.tips ? 'it would tip over' : '',
@@ -56,6 +57,7 @@ export async function printCheck(a: any): Promise<object | string> {
     ...(up.lost ? { note: 'The face it was laid on is gone, so this is with Z up.' } : {}),
     thinnest_wall: r.walls.places.length ? wall([r.walls.places[0]]) : null,
     ...(thin.length ? { thin_walls: thin.slice(0, 10).map(wall), ...(thin.length > 10 ? { more_thin_walls: thin.length - 10 } : {}) } : {}),
+    ...(narrow.length ? { narrow_tips: { count: narrow.length, narrowest: narrow.slice(0, 5).map((x) => ({ mm: round(x.width), off_by_up_to: round(x.offBy), between: x.faces.map(key), at: at(x.from) })) } } : {}),
     can_miss_thin_spots_smaller_than: round(r.walls.span),
     as_it_lies: {
       up: at(lay.up), stands_on: lay.on.map(key), foot_mm2: round(lay.foot), size: at(lay.size), fits_the_bed: lay.fits, ...(lay.fits && lay.turned ? { turned_on_the_bed_by: lay.turned } : {}),
