@@ -143,7 +143,31 @@ export function addQuietly(kind: 'part-studio' | 'folder', name: string, parent:
   return id;
 }
 
-async function switchTo(id: string, opened?: string) {
+/** The tabs shown since the page opened, in order, and which of them is on show, for the mouse's back and forward buttons. */
+let shown: string[] = [];
+let place = 0;
+/** Showing another tab forgets those ahead, as a browser does. Going back or forward has moved the place already. */
+function rememberShown(left: string, id: string) {
+  if (!shown.length) shown = [left];
+  if (shown[place] === id) return;
+  shown = [...shown.slice(0, place + 1), id];
+  place = shown.length - 1;
+}
+
+/** Shows the tab that was on show before this one, or with 1 the one gone back from. Tabs deleted since are passed over. */
+export async function stepShown(by: -1 | 1) {
+  const from = shown[place];
+  let to = place + by;
+  while (to in shown && (shown[to] === from || !tabById(shown[to]))) to += by;
+  if (!(to in shown)) return false;
+  place = to;
+  const ok = await activateTab(shown[to], true);
+  // A sketch that can't be finished keeps its tab open.
+  if (!ok && place === to) place = Math.max(0, shown.lastIndexOf(activeTabId()));
+  return ok;
+}
+
+async function switchTo(id: string, opened?: string, stepping = false) {
   const t = tabById(id);
   if (!t || t.kind === 'folder') return false;
   if (id === activeTabId() && opened === undefined) {
@@ -165,6 +189,7 @@ async function switchTo(id: string, opened?: string) {
   const cam = view.renderer?.camera;
   if (tabById(left)) memory.set(left, { doc: rememberDoc(), camera: left === unopened ? memory.get(left)?.camera : cam && { target: [...cam.target], rot: [...cam.rot] as Quat, halfH: cam.halfH } });
   setActiveTabId(id);
+  if (!stepping) rememberShown(left, id);
   setOpenFolder(t.parent);
   setAutosaveKey(t.kind === 'part-studio' ? docKey(id) : null);
   setPlacesScope(id);
@@ -220,12 +245,12 @@ export async function tabsSettled() {
   for (let was; was !== queue;) { was = queue; await was; }
 }
 
-export function activateTab(id: string): Promise<boolean> {
+export function activateTab(id: string, stepping = false): Promise<boolean> {
   if (asked?.id === id) return asked.done;
   const elsewhere = asked ? asked.id !== id : activeTabId() !== id;
   const mine: NonNullable<typeof asked> = { id, done: inTurn(async () => {
     try {
-      const ok = await switchTo(id), here = activeTab();
+      const ok = await switchTo(id, undefined, stepping), here = activeTab();
       // It couldn't go there, and what it was to leave was given up for it.
       if (here && here.id === unopened && here.id !== id && asked === mine) {
         asked = null;
