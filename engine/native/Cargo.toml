@@ -1,0 +1,25 @@
+[package]
+name = "schmishape-kernel"
+description = "The engine as a program of its own, for the desktop app"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "schmishape-kernel"
+path = "main.rs"
+
+[dependencies]
+coreshape = { path = "../../../core_shape/crates/kernel" }
+coreshape-document = { path = "../../../core_shape/crates/document" }
+coreshape-mcp = { path = "../../../core_shape/crates/mcp" }
+coreshape-assembly = { path = "../../../core_shape/crates/assembly" }
+coreshape-drawing = { path = "../../../core_shape/crates/drawing" }
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
