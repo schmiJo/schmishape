@@ -656,6 +656,43 @@ fn with_studio<T>(text: &str, f: impl FnOnce(&mut coreshape_document::Document) 
     })
 }
 
+/// A part where it stands: which text it's from, by its number in `PAIRS`, its name there, and its place to the last bit.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Placed {
+    text: u32,
+    body: String,
+    at: [[u64; 3]; 4],
+}
+
+/// The volume two parts share and by how much that could be off, none if they share nothing, or why it can't be told.
+type Met = Result<Option<(f64, f64)>, String>;
+/// How many pairs are remembered before all are forgotten.
+const PAIRS_KEPT: usize = 20_000;
+
+thread_local! {
+    /// What the interference check found for two parts, so one asked again works out only the pairs that changed or moved.
+    /// The texts are kept whole and compared whole, so nothing is ever taken for something else.
+    static PAIRS: RefCell<(HashMap<String, u32>, HashMap<(Placed, Placed), Met>)> = RefCell::new((HashMap::new(), HashMap::new()));
+}
+
+/// Each text's number in `PAIRS`. Forgets everything first when there's too much, so the numbers given stay good until the next call.
+fn known_texts(texts: &[&str]) -> Vec<u32> {
+    PAIRS.with(|p| {
+        let mut p = p.borrow_mut();
+        let fresh: usize = texts.iter().filter(|t| !p.0.contains_key(**t)).map(|t| t.len()).sum();
+        if p.1.len() > PAIRS_KEPT || p.0.keys().map(String::len).sum::<usize>() + fresh > 2 * STUDIOS_TEXT {
+            *p = (HashMap::new(), HashMap::new());
+        }
+        texts
+            .iter()
+            .map(|t| {
+                let next = p.0.len() as u32;
+                *p.0.entry((*t).to_string()).or_insert(next)
+            })
+            .collect()
+    })
+}
+
 /// Where a part goes: `{"origin", "x", "y", "z"}`, each `[x, y, z]`.
 fn frame_of(at: Option<&Value>) -> Result<Frame, String> {
     let at = at.ok_or("each part needs \"at\"")?;
@@ -740,6 +777,13 @@ fn assembly(args: &Value) -> Result<Value, String> {
             let moved: Vec<Body> = uses.iter().map(|(p, _, at)| parts[*p].1.transformed(at)).collect();
             let boxes: Vec<Aabb> = moved.iter().map(Body::aabb).collect();
             let meet = |a: &Aabb, b: &Aabb| a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y && a.min.z <= b.max.z && b.min.z <= a.max.z;
+            let texts: Vec<&str> = docs.iter().map(|d| d.as_str().unwrap_or("")).collect();
+            let known = known_texts(&texts);
+            let mut keys = Vec::new();
+            for (p, _, at) in &uses {
+                let part = &list("parts")?[*p];
+                keys.push(Placed { text: known[index(part, "doc", docs.len())?], body: word(part, "body"), at: [at.origin, at.x, at.y, at.z].map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]) });
+            }
             let (mut found, mut unknown) = (Vec::new(), Vec::new());
             for i in 0..moved.len() {
                 for j in i + 1..moved.len() {
@@ -747,12 +791,17 @@ fn assembly(args: &Value) -> Result<Value, String> {
                     if moved[i].sheet || moved[j].sheet || !meet(&boxes[i], &boxes[j]) {
                         continue;
                     }
-                    match coreshape_assembly::overlap::overlap(&moved[i], &moved[j]) {
+                    let met = PAIRS.with(|p| p.borrow().1.get(&(keys[i].clone(), keys[j].clone())).cloned()).unwrap_or_else(|| {
+                        let met = coreshape_assembly::overlap::overlap(&moved[i], &moved[j]).map(|o| o.map(|o| (o.volume, o.off_by)));
+                        PAIRS.with(|p| p.borrow_mut().1.insert((keys[i].clone(), keys[j].clone()), met.clone()));
+                        met
+                    });
+                    match met {
                         Ok(None) => {}
-                        Ok(Some(o)) => {
-                            let mut pair = vec![("a", num(i)), ("b", num(j)), ("volume", Value::Num(o.volume))];
-                            if o.off_by > 0.0 {
-                                pair.push(("off_by", Value::Num(o.off_by)));
+                        Ok(Some((volume, off_by))) => {
+                            let mut pair = vec![("a", num(i)), ("b", num(j)), ("volume", Value::Num(volume))];
+                            if off_by > 0.0 {
+                                pair.push(("off_by", Value::Num(off_by)));
                             }
                             found.push(Value::obj(pair));
                         }

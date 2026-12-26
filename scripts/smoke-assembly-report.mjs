@@ -111,4 +111,21 @@ console.log('Mate offsets and limits');
   check('both are kept with the mate', m.offset?.x === 3 && JSON.stringify(m.limits) === JSON.stringify({ travel: [null, 12] }), JSON.stringify(m));
 }
 
+console.log('What was found is remembered, but only for the same parts in the same places');
+{
+  const asked = await page.evaluate(async () => {
+    const { engine } = window.schmishape;
+    const doc = async (size) => {
+      await window.schmishape.mutate('document_new', {});
+      await window.schmishape.mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: size, dy: size, dz: size, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+      return (await engine.call('document_show')).text;
+    };
+    const ten = await doc(10), six = await doc(6);
+    const at = (x) => ({ origin: [x, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] });
+    const shares = async (docs, x, first = 0) => (await engine.assembly({ do: 'interference', name: 'x', docs, parts: [{ doc: 0, body: 'f1' }, { doc: 1, body: 'f1' }], uses: [{ part: first, name: 'a', at: at(0) }, { part: 1 - first, name: 'b', at: at(x) }] })).found.map((f) => Math.round(f.volume * 1000) / 1000).join() || 'none';
+    return [await shares([ten, ten], 4), await shares([ten, ten], 4), await shares([ten, ten], 7), await shares([ten, ten], 12), await shares([ten, six], 7), await shares([six, ten], 4), await shares([ten, six], 4), await shares([ten, six], 7, 1), await shares([ten, ten], 4)];
+  });
+  check('moved, changed or swapped, it’s worked out anew', asked.join(' ') === '600 600 300 none 108 72 216 none 600', asked.join(' '));
+}
+
 await t.done();
