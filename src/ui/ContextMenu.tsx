@@ -28,7 +28,7 @@ export function ContextMenu(props: { x: number; y: number; items: (MenuItem | nu
   closeOnEscape(() => true, () => props.close());
   const stop = (e: Event) => e.stopPropagation();
   const left = () => Math.min(props.x, innerWidth - 220);
-  const top = () => Math.min(props.y, innerHeight - 24 * props.items.length - 12);
+  const top = () => Math.max(8, Math.min(props.y, innerHeight - 24 * props.items.length - 12));
   return (
     <div onPointerDown={stop} onPointerMove={stop} onPointerUp={stop} onContextMenu={(e) => e.preventDefault()}>
       <div class="menu-scrim" onPointerDown={() => props.close()} />

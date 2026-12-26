@@ -2,3 +2,34 @@
 .dim-edit { position: absolute; margin: -11px 0 0; transform: translateX(-50%); }
 .dim-edit .dim-input { position: static; display: block; margin: 0; transform: none; }
 .dim-worth { position: absolute; top: 3px; left: calc(100% + 4px); padding: 0 4px; color: var(--text-2); background: var(--alloy-0); border-radius: var(--radius); white-space: nowrap; pointer-events: none; }
+
+/* Folders of variables. What's in one is set in, and the row in it is the one there'd be without. */
+.variable-line { position: relative; padding-left: calc(var(--in, 0) * 11px); user-select: none; }
+.variable-line.dragged { opacity: .45; }
+.variable-line.drop-before::before, .variable-line.drop-after::after, .variable-end.drop-before::before { content: ''; position: absolute; left: calc(var(--in, 0) * 11px + 8px); right: 8px; height: 2px; background: var(--marker); border-radius: 1px; pointer-events: none; }
+.variable-line.drop-before::before, .variable-end.drop-before::before { top: -1px; }
+.variable-line.drop-after::after { bottom: -1px; }
+.variable-end { position: relative; height: 12px; }
+.variable-folder { margin: 0 6px 0 4px; }
+.variable-folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.variable-count { flex: none; color: var(--text-2); font-size: 11px; }
+/* A variable's tools take their room only while they're wanted, so that long names have it. */
+.variable-uses { display: none; opacity: 1; }
+.variable-row:hover .variable-uses, .variable-row:focus-within .variable-uses { display: grid; }
+
+/* Where a variable is used. */
+.uses-panel { display: flex; flex-direction: column; max-height: 60vh; padding: 0; }
+.uses-panel .flat-head { border-radius: var(--panel-radius) var(--panel-radius) 0 0; }
+.uses-panel .flat-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uses-panel .mini.on { background: var(--alloy-2); color: var(--text); }
+.uses-body { flex: 1; min-height: 0; padding: 4px 0 8px; overflow-y: auto; }
+.uses-note { margin: 0; padding: 4px 12px; color: var(--text-2); line-height: 16px; }
+.uses-group h3 { margin: 0; padding: 8px 12px 2px; color: var(--text-2); font-size: 11px; font-weight: 600; }
+.use-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 6px; align-items: center; width: calc(100% - 8px); margin: 0 4px; padding: 4px 8px; border-radius: var(--radius); text-align: left; line-height: 16px; }
+.use-row:hover, .use-row:focus-visible { background: var(--alloy-1); }
+.use-row.off { opacity: .6; }
+.use-where, .use-expression { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.use-what, .use-worth, .use-through { color: var(--text-2); }
+.use-worth { font-weight: 400; }
+.use-expression, .use-through { grid-column: 2; }
+.use-through { font-size: 11px; }

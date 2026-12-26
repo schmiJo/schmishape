@@ -117,13 +117,16 @@ const unit = (a: V2): V2 => {
   return n > 1e-12 ? [a[0] / n, a[1] / n] : [1, 0];
 };
 
-function lineOf(s: SketchSession, k: string): [V2, V2] | null {
+/** What a dimension is laid out on: a sketch, open or only looked at. */
+export type DimSpace = Pick<SketchSession, 'entity' | 'pointAt' | 'data' | 'screen'> & { camera: Pick<SketchSession['camera'], 'worldPerPixel'> };
+
+function lineOf(s: DimSpace, k: string): [V2, V2] | null {
   if (k === 'x_axis') return [[-1, 0], [1, 0]];
   if (k === 'y_axis') return [[0, -1], [0, 1]];
   const e = s.entity(Number(k));
   return e?.type === 'line' && !k.includes('.') ? [e.start!, e.end!] : null;
 }
-function roundOf(s: SketchSession, k: string) {
+function roundOf(s: DimSpace, k: string) {
   if (k.includes('.')) return null;
   const e = s.entity(Number(k));
   return e && (e.type === 'circle' || e.type === 'arc') ? e : null;
@@ -134,7 +137,7 @@ function footOn(p: V2, [a, b]: [V2, V2]): V2 {
 }
 
 /** The two points a straight dimension measures between. */
-function spanOf(s: SketchSession, c: Omit<Con, 'id'>): [V2, V2] | null {
+function spanOf(s: DimSpace, c: Omit<Con, 'id'>): [V2, V2] | null {
   if (!c.a) return null;
   if (!c.b) {
     const l = lineOf(s, c.a);
@@ -166,7 +169,7 @@ function spanOf(s: SketchSession, c: Omit<Con, 'id'>): [V2, V2] | null {
 }
 
 /** Where a label goes until you say otherwise: pulled out from the geometry, away from the middle of the sketch. */
-export function defaultPlace(s: SketchSession, c: Omit<Con, 'id'>): V2 | null {
+export function defaultPlace(s: DimSpace, c: Omit<Con, 'id'>): V2 | null {
   const px = s.camera.worldPerPixel;
   if (c.type === 'diameter' || c.type === 'radius') {
     const e = s.entity(Number(c.of));
@@ -196,7 +199,7 @@ export function defaultPlace(s: SketchSession, c: Omit<Con, 'id'>): V2 | null {
   return add(mid, mul(n, out * 34 * px));
 }
 
-function angleParts(s: SketchSession, c: Omit<Con, 'id'>) {
+function angleParts(s: DimSpace, c: Omit<Con, 'id'>) {
   const la = c.a ? lineOf(s, c.a) : null, lb = c.b ? lineOf(s, c.b) : null;
   if (!la || !lb) return null;
   const ua = sub(la[1], la[0]), ub = sub(lb[1], lb[0]);
@@ -212,7 +215,7 @@ function angleParts(s: SketchSession, c: Omit<Con, 'id'>) {
 }
 
 /** A dimension drawn in the sketch's own plane, with its label at `place`, so it holds from any view. */
-export function layoutDimension(s: SketchSession, c: Omit<Con, 'id'>, place: V2): DimLayout | null {
+export function layoutDimension(s: DimSpace, c: Omit<Con, 'id'>, place: V2): DimLayout | null {
   if (c.type === 'diameter' || c.type === 'radius') {
     const e = s.entity(Number(c.of));
     if (!e?.center) return null;

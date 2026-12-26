@@ -33,6 +33,7 @@ import { AppearanceDialog } from './Appearance';
 import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
 import { Palette } from './Palette';
+import { UsesPanel } from './UsesPanel';
 import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
 import { Shortcuts } from './Shortcuts';
 import { Readout } from './StatusBar';
@@ -136,6 +137,7 @@ export function App() {
             <Show when={booted() && inAssembly() && !glProblem() && report()}><ReportPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && simulating()}><SimulatorPanel /></Show>
             <Show when={booted() && inAssembly() && !glProblem() && robotOpen()}><RobotPanel /></Show>
+            <UsesPanel />
             <Show when={versionsOpen() && mode() !== 'sketch'}><VersionsPanel /></Show>
             <Show when={claudeOpen()}><ClaudePanel /></Show>
             <Show when={onshapeOpen()}><OnshapePanel /></Show>

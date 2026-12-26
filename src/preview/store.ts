@@ -5,6 +5,8 @@ import { simulating } from '../assembly/motion';
 import { asm, extraDraft, mateDraft } from '../assembly/store';
 import { activeDef } from '../features/dialog';
 import { session } from '../sketch/controller';
+import { namesUnder, pathTo } from '../store/folders';
+import { itemsOf } from '../store/varfolders';
 import { changeShared, doc, mesh, ownParameters, storage } from '../store/doc';
 import { activeTab, activeTabId, inAssembly, inDrawing, tabDocumentText, tabs } from '../store/tabs';
 import { hiddenParts, mode, toast } from '../store/ui';
@@ -95,6 +97,20 @@ function find(name: string): Pick<Row, 'own' | 'value' | 'now'> | null {
 }
 /** Those that can still be added. */
 export const others = () => [...(inAssembly() ? [] : ownParameters().map((p) => p.name)), ...shared().map((v) => v.name)].filter((n, i, all) => all.indexOf(n) === i && !rows().some((r) => r.name === n));
+/** The same in the order the panel has them, by the folder they're in. */
+export function othersByFolder(): { folder: string; names: string[] }[] {
+  const out: { folder: string; names: string[] }[] = [], left = new Set(others());
+  for (const scope of inAssembly() ? ['shared'] as const : ['own', 'shared'] as const) {
+    const items = itemsOf(scope);
+    for (const n of namesUnder(items)) {
+      if (!left.delete(n)) continue;
+      const folder = pathTo(items, n), last = out.at(-1);
+      if (last?.folder === folder) last.names.push(n);
+      else out.push({ folder, names: [n] });
+    }
+  }
+  return out;
+}
 export const nowOf = (name: string) => find(name)?.now ?? 0;
 
 const whyNot = () =>
@@ -108,8 +124,15 @@ const whyNot = () =>
 let signature = '', tab = '';
 /** Everything `whatIf` goes by. When any of it changes, nothing worked out before counts. */
 const signed = () => JSON.stringify([brokenChecks().map((c) => c.key), documentSigned()]);
+/** Folders of variables change nothing a preview shows. */
+const withoutFolders = (text: string | null) => {
+  if (!text?.includes('"variable_folders"')) return text;
+  const d = JSON.parse(text);
+  delete d.app.variable_folders;
+  return JSON.stringify(d);
+};
 /** The document alone: its variables and every tab's text. */
-export const documentSigned = () => JSON.stringify([shared(), ...tabs().map((t) => [t.id, t.name, t.kind === 'part-studio' ? tabDocumentText(t.id) : storage.get(`schmishape.${t.kind}.${t.id}`)])]);
+export const documentSigned = () => JSON.stringify([shared(), ...tabs().map((t) => [t.id, t.name, t.kind === 'part-studio' ? withoutFolders(tabDocumentText(t.id)) : storage.get(`schmishape.${t.kind}.${t.id}`)])]);
 
 export function openPreview(name?: string) {
   const why = whyNot();

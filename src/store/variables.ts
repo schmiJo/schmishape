@@ -4,18 +4,42 @@
 // Studios that don't use it alone. This file has the list and what's done to documents' texts; doc.ts makes the changes.
 import { createSignal } from 'solid-js';
 import { Engine, EngineCrash } from '../engine/client';
+import { nameChanged, readItems, sameItems, type Item } from './folders';
 import { plainUnits, unitProblem } from './units';
 
 export type Value = number | string;
 /** A shared variable: what was typed, which may use other shared ones, and what that comes to. */
 export interface Shared { name: string; value: Value; now: number }
 /** One change to the list. `null` is not there: a variable added comes from it, and one removed goes to it. */
-export type SharedOp = { name: string; from: Value | null; to: Value | null } | { rename: string; to: string };
+export type SharedOp = { name: string; from: Value | null; to: Value | null } | { rename: string; to: string } | { folders: Item[]; was: Item[] };
 export const isRename = (o: SharedOp): o is { rename: string; to: string } => 'rename' in o;
+/** A change to the folders alone, which no value or name goes by. */
+export const isFolders = (o: SharedOp): o is { folders: Item[]; was: Item[] } => 'folders' in o;
 
 /** The key it's kept under, beside the tabs, so versions and document files take it with them. */
 export const SHARED_KEY = 'schmishape.variables';
 export const [shared, setShared] = createSignal<Shared[]>([]);
+/** The folders the shared variables are in, as they were put, in a key of their own that isn't there without any. */
+export const FOLDERS_KEY = 'schmishape.variable-folders';
+export const [sharedFolders, setSharedFolders] = createSignal<Item[]>([]);
+export function readFolders(text: string | null): Item[] {
+  try {
+    return readItems(JSON.parse(text ?? '[]'));
+  } catch {
+    return [];
+  }
+}
+/** The folders after some changes. Folders that have been changed since stay as they are: with nothing else in the step, `stay` is called. */
+export function foldersAfter(items: Item[], ops: SharedOp[], stay: () => void): Item[] {
+  for (const o of ops) {
+    if (isRename(o)) items = nameChanged(items, o.rename, o.to);
+    else if (isFolders(o)) {
+      if (sameItems(items, o.was)) items = o.folders;
+      else stay();
+    }
+  }
+  return items;
+}
 export const sharedByName = (name: string) => shared().find((v) => v.name === name);
 
 export function readShared(text: string | null): Shared[] {
@@ -31,6 +55,8 @@ export function readShared(text: string | null): Shared[] {
 export interface UndoStep { text: string; shared?: SharedOp[]; batch?: number }
 /** Every tab's steps. Part Studios, assemblies and drawings each keep their own, and add them here. */
 export const undoStacks: (() => { undo: UndoStep[]; redo: UndoStep[] }[])[] = [];
+/** Whether changes are being gathered into one step just now. */
+export const batching = () => batch !== null;
 const allStacks = () => undoStacks.flatMap((f) => f());
 
 /** Several changes on the way to being one step a tab: the tabs they were made in, in order, for taking them back one by one. */
@@ -84,24 +110,26 @@ const WORDS = new Set(['type', 'name', 'mode', 'side', 'plane', 'plane_type', 'o
 /** Fields that list such names. A list inside one is a place, with expressions. */
 const LISTS = new Set(['faces', 'between', 'ends', 'bodies', 'open', 'points', 'planes', 'regions', 'picked_regions', 'edges', 'any', 'both', 'free', 'of']);
 
-/** Goes through every expression in a feature, or a tool's arguments, putting back what `fn` makes of each. */
-export function eachExpression(node: any, fn: (e: string) => string) {
+type Path = (string | number)[];
+type EachFn = (e: string, path: Path) => string;
+/** Goes through every expression in a feature, or a tool's arguments, putting back what `fn` makes of each. It's told where each is too. */
+export function eachExpression(node: any, fn: EachFn, path: Path = []) {
   for (const [k, v] of Object.entries(node)) {
     // What the app keeps is no concern of the kernel's.
     if (k === 'app') continue;
     if (typeof v === 'string') {
       const word = WORDS.has(k) || (k === 'size' && node.type === 'hole') || (k === 'start' && (node.type === 'loft' || (node.type === undefined && 'sketch' in node)));
-      if (!word) node[k] = fn(v);
-    } else if (Array.isArray(v)) eachInList(v, LISTS.has(k), fn);
-    else if (v && typeof v === 'object') eachExpression(v, fn);
+      if (!word) node[k] = fn(v, [...path, k]);
+    } else if (Array.isArray(v)) eachInList(v, LISTS.has(k), fn, [...path, k]);
+    else if (v && typeof v === 'object') eachExpression(v, fn, [...path, k]);
   }
 }
-function eachInList(list: any[], names: boolean, fn: (e: string) => string) {
+function eachInList(list: any[], names: boolean, fn: EachFn, path: Path) {
   list.forEach((v, i) => {
     if (typeof v === 'string') {
-      if (!names) list[i] = fn(v);
-    } else if (Array.isArray(v)) eachInList(v, false, fn);
-    else if (v && typeof v === 'object') eachExpression(v, fn);
+      if (!names) list[i] = fn(v, [...path, i]);
+    } else if (Array.isArray(v)) eachInList(v, false, fn, [...path, i]);
+    else if (v && typeof v === 'object') eachExpression(v, fn, [...path, i]);
   });
 }
 
@@ -243,7 +271,7 @@ function renameShared(s: UndoStep, ops: SharedOp[]) {
   for (const o of ops.filter(isRename)) {
     const name = (n: string) => (n === o.rename ? o.to : n);
     const value = (v: Value | null) => (typeof v === 'string' ? renameIn(v, o.rename, o.to) : v);
-    s.shared = s.shared?.map((x) => (isRename(x) ? { rename: name(x.rename), to: name(x.to) } : { name: name(x.name), from: value(x.from), to: value(x.to) }));
+    s.shared = s.shared?.map((x) => (isFolders(x) ? { folders: nameChanged(x.folders, o.rename, o.to), was: nameChanged(x.was, o.rename, o.to) } : isRename(x) ? { rename: name(x.rename), to: name(x.to) } : { name: name(x.name), from: value(x.from), to: value(x.to) }));
   }
 }
 /** Steps of undo keep to the names there are now, so that going back to one finds the variable it means. */
@@ -255,7 +283,7 @@ export function renameSteps(ops: SharedOp[]) {
 }
 
 /** What undoes these changes. */
-export const inverse = (ops: SharedOp[]): SharedOp[] => ops.map((o) => (isRename(o) ? { rename: o.to, to: o.rename } : { name: o.name, from: o.to, to: o.from })).reverse();
+export const inverse = (ops: SharedOp[]): SharedOp[] => ops.map((o) => (isFolders(o) ? { folders: o.was, was: o.folders } : isRename(o) ? { rename: o.to, to: o.rename } : { name: o.name, from: o.to, to: o.from })).reverse();
 
 /** The list after some changes, not yet worked out, or an error in words for whoever asked. */
 export function applied(list: Shared[], ops: SharedOp[]): { name: string; value: Value }[] {
@@ -265,6 +293,7 @@ export function applied(list: Shared[], ops: SharedOp[]): { name: string; value:
     if (out.some((v) => v.name === name)) throw new Error(`${name} is shared already.`);
   };
   for (const o of ops) {
+    if (isFolders(o)) continue;
     if (isRename(o)) {
       if (!out.some((v) => v.name === o.rename)) throw new Error(`${o.rename} isn’t shared any more.`);
       free(o.to);

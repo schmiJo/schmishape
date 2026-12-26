@@ -37,7 +37,7 @@ function readTab(t: Tab): Read {
     const data = t.kind === 'assembly' ? parseAssembly(text) : JSON.parse(text), checks = checksIn(data).filter((c) => KINDS_IN[t.kind as 'assembly'].includes(c.kind));
     if (t.kind === 'assembly') now = { text, checks, state: stateOfAssembly(data), uses: [...new Set(parseAssembly(text).instances.map((i) => i.tab))] };
     else {
-      const { checks: _, ...app } = data.app ?? {};
+      const { checks: _, variable_folders: __, ...app } = data.app ?? {};
       now = { text, checks, state: JSON.stringify({ ...data, app }), uses: [] };
     }
   }

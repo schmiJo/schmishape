@@ -5,7 +5,8 @@ import { checksIn } from '../checks/model';
 import { parseDrawing, type DrawingData } from '../drawing/store';
 import { heavyText } from '../engine/client';
 import { tabById, tabDocumentText, type Tab } from '../store/tabs';
-import { copiesIn, readShared, SHARED_KEY } from '../store/variables';
+import { namesUnder, pathTo, readItems, type Item } from '../store/folders';
+import { copiesIn, FOLDERS_KEY, readFolders, readShared, SHARED_KEY } from '../store/variables';
 import { compareDrawing, compareStudio, r3, seeBoth, type Drawn, type Seen } from './whatif';
 
 /**
@@ -51,12 +52,15 @@ function listed(a: any[] = [], b: any[] = [], word: (x: any) => string = (x) => 
 
 const byName = (list: { name: string; value: unknown }[]) => Object.fromEntries(list.map((p) => [p.name, p.value]));
 
+/** The folder each variable is in, for those in one. */
+const folderEach = (items: Item[]) => Object.fromEntries(namesUnder(items).flatMap((n) => { const path = pathTo(items, n); return path ? [[n, path]] : []; }));
 /** What was typed and picked in a Part Studio. */
 function editedStudio(a: any, b: any) {
   const own = (d: any) => { const copies = copiesIn(d); return byName((d.parameters ?? []).filter((p: any) => !copies.includes(p.name))); };
   const order = (d: any, other: any) => (d.features ?? []).map((f: any) => f.id).filter((id: number) => (other.features ?? []).some((f: any) => f.id === id)).join();
   return filled({
     variables: differences(own(a), own(b)),
+    variable_folders: differences(folderEach(readItems(a.app?.variable_folders)), folderEach(readItems(b.app?.variable_folders))),
     features: { ...listed(a.features, b.features, (f) => `f${f.id} ${f.name}`), ...(order(a, b) === order(b, a) ? {} : { order: 'changed' }) },
     checks: listed(checksIn(a), checksIn(b)),
     looks: differences(a.app?.parts ?? {}, b.app?.parts ?? {}),
@@ -161,6 +165,7 @@ export async function difference(a: Entries, b: Entries) {
   const out = filled({
     tabs: listed(was.map(({ id, name }) => ({ id, name })), is.map(({ id, name }) => ({ id, name }))),
     shared_variables: differences(...[sharedThen, sharedNow].map((l) => Object.fromEntries(l.map((v) => [v.name, typeof v.value === 'string' ? `${v.value} = ${r3(v.now)}` : v.value]))) as [object, object]),
+    shared_folders: differences(folderEach(readFolders(a[FOLDERS_KEY] ?? null)), folderEach(readFolders(b[FOLDERS_KEY] ?? null))),
     part_studios: studios, assemblies, drawings,
   });
   return { ...(Object.keys(out).length ? out : { result: 'Nothing is different.' }), ...(not.length ? { not_looked_at: not } : {}) };

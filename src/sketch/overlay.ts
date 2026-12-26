@@ -3,8 +3,9 @@ import { FONT } from '../viewport/font';
 import { createEffect, createRoot, on } from 'solid-js';
 import { namedValues } from '../store/doc';
 import { workedOut, type Env } from '../store/worked';
+import { lit } from '../store/ui';
 import { view } from '../viewport/instance';
-import { dimLabelText, dimWorked, layoutDimension, shortened, type DimLayout } from './dimension';
+import { dimLabelText, defaultPlace, dimWorked, layoutDimension, shortened, type DimLayout, type DimSpace } from './dimension';
 import { fmt, type SketchSession, type Snap } from './session';
 import { isPartEdge, isPartRef, partIndex } from './parts';
 
@@ -178,7 +179,7 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, s: SketchSession, selected: S
   }
 }
 
-function drawLayout(ctx: CanvasRenderingContext2D, s: SketchSession, l: DimLayout, color: string) {
+function drawLayout(ctx: CanvasRenderingContext2D, s: DimSpace, l: DimLayout, color: string) {
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
   ctx.lineWidth = 1;
@@ -209,7 +210,7 @@ function drawLayout(ctx: CanvasRenderingContext2D, s: SketchSession, l: DimLayou
 }
 
 /** `worked` is what the text comes to, if it's an expression, and goes after it in a quieter colour. */
-function drawLabel(ctx: CanvasRenderingContext2D, s: SketchSession, at: V2, text: string, color: string, key?: string, worked = '') {
+function drawLabel(ctx: CanvasRenderingContext2D, s: DimSpace & { labels?: SketchSession['labels'] }, at: V2, text: string, color: string, key?: string, worked = '') {
   const [x, y] = s.screen(at);
   ctx.font = `500 11px ${FONT}`;
   const own = ctx.measureText(text).width, more = worked ? ctx.measureText(` ${worked}`).width : 0;
@@ -231,7 +232,7 @@ function drawLabel(ctx: CanvasRenderingContext2D, s: SketchSession, at: V2, text
     ctx.textAlign = 'right';
     ctx.fillText(worked, x + w / 2 - 4, y + 0.5);
   }
-  if (key) s.labels.push({ key, x: x - w / 2, y: y - h / 2, w, h, text, worked });
+  if (key) s.labels?.push({ key, x: x - w / 2, y: y - h / 2, w, h, text, worked });
 }
 
 function drawDimension(ctx: CanvasRenderingContext2D, s: SketchSession, c: Con, env: Env) {
@@ -239,13 +240,21 @@ function drawDimension(ctx: CanvasRenderingContext2D, s: SketchSession, c: Con, 
   const layout = place ? layoutDimension(s, c, place) : null;
   if (!layout) return;
   const key = `c${c.id}`;
-  const on = s.selection[0]().includes(key) || s.hover === key;
+  const on = s.selection[0]().includes(key) || s.hover === key || !!lit()?.dims.some((d) => d.id === c.id && d.feature === s.featureId);
   const clashes = !!s.clash[0]()?.rows.some((r) => r.id === c.id);
   drawLayout(ctx, s, layout, on ? MARKER : clashes ? OXIDE : 'rgba(31,36,40,0.62)');
   // While its box is open, the box is the label.
   if (s.editing[0]()?.id === c.id) return;
   const text = dimLabelText(c);
   drawLabel(ctx, s, layout.label, on ? text : shortened(text), on ? MARKER : clashes ? OXIDE : c.reference ? 'rgba(31,36,40,0.62)' : INK, key, dimWorked(c, env));
+}
+
+/** A dimension of a sketch that isn't open, for showing where a variable is used. */
+export function drawLitDimension(ctx: CanvasRenderingContext2D, s: DimSpace, c: Con, place: V2 | undefined) {
+  const at = place ?? defaultPlace(s, c), layout = at && layoutDimension(s, c, at);
+  if (!layout) return;
+  drawLayout(ctx, s, layout, MARKER);
+  drawLabel(ctx, s, layout.label, shortened(dimLabelText(c)), MARKER, undefined, dimWorked(c, namedValues()));
 }
 
 function readout(ctx: CanvasRenderingContext2D, x: number, y: number, text: string) {

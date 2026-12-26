@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
-import { assemblies, eachLimit, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
+import { assemblies, eachLimit, isFolders, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData, type SubData } from './model';
@@ -521,6 +521,8 @@ export function ownerOfHit(hit: { kind: string; id: number } | null) {
   return instance && part ? { instance, part, local: hit.id - bases[at] } : null;
 }
 
+/** The faces of these instances, by the mesh's numbers. */
+export const facesOf = (ids: string[]): number[] => (baked ? ids.flatMap((id) => { const at = bakedIds.indexOf(id); return at >= 0 ? [...baked!.mesh.parts[at].faces] : []; }) : []);
 function lightSelection() {
   // A group selected in the list lights its parts.
   const ids = selectedInstances().length ? selectedInstances() : Object.keys(asm().groups?.find((g) => g.id === selectedMate())?.poses ?? {});
@@ -601,7 +603,8 @@ async function takeStep(from: UndoStep[], to: UndoStep[]) {
   setAsmCanUndo(stack().undo.length > 0);
   setAsmCanRedo(stack().redo.length > 0);
   const { shared } = step;
-  if (shared) {
+  if (shared?.every(isFolders)) now.shared = (await returnShared(shared)) ?? undefined;
+  else if (shared) {
     await whileReading(false, async () => {
       goingTo = step;
       try {
@@ -712,6 +715,8 @@ function leaveAssembly() {
 
 /** A shared variable changed with this assembly open: its parts are read again, and it's a step to undo here. */
 async function followShared(undoing: SharedOp[]) {
+  // Folders move nothing here.
+  if (undoing.every(isFolders)) return commit(snapshot(), undoing);
   motionHooks.settle();
   const before = snapshot(), tab = here;
   const data: AssemblyData = JSON.parse(before);

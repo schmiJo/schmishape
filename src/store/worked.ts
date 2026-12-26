@@ -28,6 +28,9 @@ export function valueOf(expression: string, env: Env): number | null | undefined
   return undefined;
 }
 
+/** Waits until all that has been asked for is worked out. */
+export async function allWorkedOut() { while (asked.size) await new Promise((r) => setTimeout(r, 5)); }
+
 let working = false;
 async function work() {
   if (working) return;

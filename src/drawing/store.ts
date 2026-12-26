@@ -9,7 +9,7 @@ import { base64Bytes, saveBlob } from '../files';
 import { returnShared, storage } from '../store/doc';
 import { activeTabId, drawingHooks, lastStudioTab, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
-import { pushStep, undoStacks, type UndoStep } from '../store/variables';
+import { isFolders, pushStep, undoStacks, type UndoStep } from '../store/variables';
 import { add, scale, type V3 } from '../viewport/math';
 import { typedDoubt } from './callout';
 import { wrongBalloon, wrongList } from './form';
@@ -471,7 +471,7 @@ async function step(from: UndoStep[], to: UndoStep[]) {
   setDrawingCanRedo(s.redo.length > 0);
   save();
   if (shared) here.shared = (await returnShared(shared)) ?? undefined;
-  await redraw();
+  if (!shared?.every(isFolders)) await redraw();
 }
 /** A shared variable changed with this drawing open: it's drawn again, and it's a step to undo here. */
 drawingHooks.follow = async (undoing) => {
@@ -480,7 +480,7 @@ drawingHooks.follow = async (undoing) => {
   s.redo = [];
   setDrawingCanUndo(true);
   setDrawingCanRedo(false);
-  await redraw();
+  if (!undoing.every(isFolders)) await redraw();
 };
 export const drawingUndo = () => step(stack().undo, stack().redo);
 export const drawingRedo = () => step(stack().redo, stack().undo);

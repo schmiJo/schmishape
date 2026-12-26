@@ -6,7 +6,7 @@ import { covered } from '../ui/layout';
 import { frame, view } from '../viewport/instance';
 import { place, type P2, type Placed, type Rect } from './place';
 import { cornersOf, drawingOf } from './scene';
-import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, nowOf, numberFor, others, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Mark, type Row } from './store';
+import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, nowOf, numberFor, others, othersByFolder, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Mark, type Row } from './store';
 import { closeFinding, finding, setFinding, slidersHidden } from '../variants/store';
 import { VariantsPart } from '../variants/ui';
 import { lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
@@ -176,7 +176,10 @@ export function PreviewPanel() {
               <Icon name="plus" size={13} />
               <select class="select" aria-label="Add a variable" disabled={searching()} onChange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) addRow(v); }}>
                 <option value="" selected>{rows().length ? 'Add a variable' : 'Choose a variable'}</option>
-                <For each={others()}>{(n) => <option value={n}>{n} ({num(nowOf(n))})</option>}</For>
+                <For each={othersByFolder()}>{(g) => {
+                  const options = () => <For each={g.names}>{(n) => <option value={n}>{n} ({num(nowOf(n))})</option>}</For>;
+                  return g.folder ? <optgroup label={g.folder}>{options()}</optgroup> : options();
+                }}</For>
               </select>
             </label>
           </Show>

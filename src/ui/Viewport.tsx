@@ -9,6 +9,8 @@ import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
+import { drawLitDimensions, litDimensions } from '../sketch/lit';
+import { facesOf } from '../assembly/store';
 import { dimWorked } from '../sketch/dimension';
 import { drawSketch } from '../sketch/overlay';
 import { workedOut } from '../store/worked';
@@ -23,7 +25,7 @@ import { doc, edgeList, faceList, flushAutosave, mesh, namedValues, numberOr, pa
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
-import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { lit, hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
 import { setFrame, view } from '../viewport/instance';
@@ -496,24 +498,24 @@ export function Viewport() {
   const unpicked = (id: unknown) => regionsTakeFaces() && typeof id === 'number' && hiddenSketchIds().includes(id) && !regionPicksShown().some((p) => p.sketch === id);
   // A used sketch stays on show while it's chosen in a dialog, or one of its regions, points or lines is, or while one of
   // its regions is selected.
-  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [unpicked(values.sketch) ? null : values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch]);
+  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [unpicked(values.sketch) ? null : values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch, ...(lit()?.features ?? [])]);
   let renderer!: Renderer;
   let labels: { name: string; plane: Plane; half: number; anyCorner?: boolean }[] = [];
   let marks: Marks | null = null;
   /** The faces the feature selected in the list made, by the mesh's numbers. */
   const [featureFaces, setFeatureFaces] = createSignal<number[]>([]);
   createEffect(() => {
-    const id = hoveredFeature() ?? selectedFeature();
+    const id = hoveredFeature(), ids = id !== null ? [id] : lit()?.features ?? [selectedFeature()];
     mesh();
-    const f = id !== null ? doc.features.find((x) => x.id === id) : null;
-    if (!f || f.type === 'constrained_sketch' || f.type === 'sketch' || f.type === 'plane') {
+    const made = doc.features.filter((x) => ids.includes(x.id) && !['constrained_sketch', 'sketch', 'plane'].includes(x.type)).map((x) => `f${x.id}:`);
+    if (!made.length) {
       setFeatureFaces([]);
       return;
     }
     let live = true;
     onCleanup(() => { live = false; });
     void faceList().then((list) => {
-      if (live) setFeatureFaces(list.flatMap((x, i) => (x.name.startsWith(`f${id}:`) ? [i] : [])));
+      if (live) setFeatureFaces(list.flatMap((x, i) => (made.some((m) => x.name.startsWith(m)) ? [i] : [])));
     });
   });
   let arrow: Arrow | null = null;
@@ -558,7 +560,7 @@ export function Viewport() {
       if (wasSketching && !s) overlay.width = Math.round(renderer.camera.width * renderer.dpr);
       wasSketching = !!s;
       const measured = !s && !activeDef() ? printMarks()?.line ?? measureLine() : null;
-      if (s || labels.length || origin || inAssembly() || marks || arrow || turn || measured) {
+      if (s || labels.length || origin || inAssembly() || marks || arrow || turn || measured || litDimensions().length) {
         const d = renderer.dpr;
         overlay.style.display = '';
         ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -573,6 +575,7 @@ export function Viewport() {
         if (marks && !s) drawMarks(ctx, renderer, marks);
         if (arrow && !s) drawArrow(ctx, renderer, { ...arrow, hot: arrowHot });
         if (turn && !s) drawTurn(ctx, renderer, { ...turn, hot: turnHot });
+        if (!s) drawLitDimensions(ctx);
         if (measured) drawMeasureLine(ctx, renderer, measured);
         if (inAssembly()) drawAssemblyOverlay(ctx);
         painted = true;
@@ -636,6 +639,7 @@ export function Viewport() {
       const edges = new Map<number, number>();
       // A feature selected in the list lights what it made, as in Onshape.
       if (!activeDef()) for (const i of featureFaces()) faces.set(i, 1);
+      if (inAssembly() && lit()) for (const i of facesOf(lit()!.instances)) faces.set(i, 1);
       if (base && pickKind() === 'regions') {
         const refs = new Set<string>(values.faces ?? []);
         base.faces.forEach((f, i) => {
@@ -700,7 +704,7 @@ export function Viewport() {
 
 
     createEffect(() => {
-      const lit = hoverPlane();
+      const over = hoverPlane(), used = lit()?.features ?? [];
       const chosen = selectedGeometry();
       const hidden = geometryHidden();
       // While a plane is wanted, every plane shows, hidden or not.
@@ -715,7 +719,7 @@ export function Viewport() {
       if (key && pickTakesPlanes()) for (const r of [values[key]].flat()) { const q = quadOfRef(r); if (q !== null) picked.add(q); }
       const quads: { id: number; name: string; plane: Plane; half: number; pickable: boolean; lit: boolean }[] = [];
       if (!inAssembly()) {
-        for (const p of PLANES) if (picking || lit === p.id || !hidden.has(p.id)) quads.push({ id: p.id, name: p.name, plane: p.plane, half: size, pickable: true, lit: lit === p.id || chosen === p.id || picked.has(p.id) });
+        for (const p of PLANES) if (picking || over === p.id || !hidden.has(p.id)) quads.push({ id: p.id, name: p.name, plane: p.plane, half: size, pickable: true, lit: over === p.id || chosen === p.id || picked.has(p.id) });
         const making = activeDef()?.id === 'plane' ? dialogFeature() : null;
         const off = new Set(hiddenPlanes());
         const center = m && m.indices.length ? scale(add(m.min, m.max), 0.5) : null;
@@ -724,10 +728,10 @@ export function Viewport() {
           if (!frame || info.id === undefined) continue;
           const id = FEATURE_QUAD + info.id;
           const f = doc.features.find((x) => x.id === info.id);
-          if (!f || f.suppressed || (off.has(info.id) && !picking && lit !== id && info.id !== making)) continue;
+          if (!f || f.suppressed || (off.has(info.id) && !picking && over !== id && !used.includes(info.id) && info.id !== making)) continue;
           // Its own display size if it has one, and otherwise a size that goes with the model's.
           const own = Number(f.app?.size);
-          quads.push({ id, name: f.name, plane: { ...frame, origin: planeCenter(f, frame, center) }, half: own > 0 ? own / 2 : size * 0.6, pickable: quadPickable(id) || !activeDef(), lit: lit === id || selectedFeature() === info.id || picked.has(id) || info.id === making });
+          quads.push({ id, name: f.name, plane: { ...frame, origin: planeCenter(f, frame, center) }, half: own > 0 ? own / 2 : size * 0.6, pickable: quadPickable(id) || !activeDef(), lit: over === id || used.includes(info.id) || selectedFeature() === info.id || picked.has(id) || info.id === making });
         }
       }
       renderer.setPlanes(quads.map((q) => ({ id: q.id, origin: q.plane.origin, u: q.plane.x, v: q.plane.y, half: q.half, lit: q.lit, pickable: q.pickable })));

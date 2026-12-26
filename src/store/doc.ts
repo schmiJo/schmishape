@@ -9,7 +9,8 @@ import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
 import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
 import { plainUnits, withoutUnits } from './units';
-import { eachExpression, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
+import { readItems, sameItems, type Item } from './folders';
+import { eachExpression, FOLDERS_KEY, foldersAfter, isFolders, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
 export interface Step {
   id: number; name: string; type: string; state: string; error?: string; notes?: string[];
@@ -59,7 +60,7 @@ export const UNTITLED = 'Untitled document';
 let warnedFull = false;
 /** Goes up when anything the document is made of may have changed, whichever tab it's in. */
 export const [edition, setEdition] = createSignal(0);
-const OF_THE_DOCUMENT = /^schmishape\.(tabs|variables|(document|assembly)\.[^.]+)$/;
+const OF_THE_DOCUMENT = /^schmishape\.(tabs|variables|variable-folders|(document|assembly)\.[^.]+)$/;
 export const storage = {
   get(key: string) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -78,10 +79,12 @@ export const storage = {
   },
   remove(key: string) {
     try { localStorage.removeItem(key); } catch { /* Then there's nothing to remove. */ }
+    if (OF_THE_DOCUMENT.test(key)) setEdition((n) => n + 1);
   },
 };
 
 setShared(readShared(storage.get(SHARED_KEY)));
+setSharedFolders(readFolders(storage.get(FOLDERS_KEY)));
 const savedTitle = storage.get(TITLE_KEY);
 
 export const [doc, setDoc] = createStore({
@@ -320,6 +323,9 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
     setEdition((n) => n + 1);
   });
   if (m.error) toast(`The solid couldn't be meshed: ${m.error}`, 'error');
+  saveSoon();
+}
+function saveSoon() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => { if (saveKey) storage.set(saveKey, lastGood); }, 400);
 }
@@ -566,6 +572,32 @@ async function takeSteps(on: Engine, steps: Change[], text: string): Promise<{ l
   }
 }
 
+/** Whether two texts differ in the folders of the variables and nothing else. */
+function onlyFolders(a: string, b: string) {
+  if (!a || !(a.includes('"variable_folders"') || b.includes('"variable_folders"'))) return false;
+  const without = (text: string) => {
+    const d = JSON.parse(text);
+    delete d.app?.variable_folders;
+    if (d.app && !Object.keys(d.app).length) delete d.app;
+    return comparable(d);
+  };
+  return without(a) === without(b);
+}
+/** Takes the open document to a text with other folders. No shape comes from them, so nothing is built or drawn again. */
+async function takeFolders(text: string): Promise<ToolResult> {
+  const { app } = JSON.parse(text);
+  const r = await engine.call('app_set', app ? { app } : {});
+  if (!r.ok) throw new ToolError(tidyError(r.text));
+  const shown = await engine.call('document_show', { omit_texts_over: BIG_TEXT });
+  lastGood = shown.text;
+  batch(() => {
+    setDoc('app', reconcile(app ?? {}));
+    setEdition((n) => n + 1);
+  });
+  saveSoon();
+  return r;
+}
+
 /** `selected` keeps what's selected, for a change that leaves every feature there. */
 async function returnNow(text: string, selected = false): Promise<ToolResult> {
   const deselect = () => {
@@ -578,6 +610,7 @@ async function returnNow(text: string, selected = false): Promise<ToolResult> {
     await syncFrom(null, performance.now());
     return { ok: true, text: '', content: [] };
   }
+  if (onlyFolders(lastGood, text)) return takeFolders(text);
   const steps = quickSteps(lastGood, text);
   if (steps) {
     const t0 = performance.now();
@@ -675,12 +708,28 @@ const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).jo
  * nothing: a variable in use can't go, and a value a Part Studio can't take is refused, before anything has changed.
  */
 async function shareNow(ops: SharedOp[], goal: string) {
+  // Folders alone change no value and no text.
+  const folders = foldersAfter(sharedFolders(), ops, () => {
+    if (ops.every(isFolders)) throw new ToolError('Their folders have been changed since.');
+  });
+  const keepFolders = () => {
+    if (sameItems(folders, sharedFolders())) return;
+    setSharedFolders(folders);
+    if (folders.length) storage.set(FOLDERS_KEY, JSON.stringify(folders));
+    else storage.remove(FOLDERS_KEY);
+  };
+  if (ops.every(isFolders)) {
+    const text = upToDate(goal);
+    if (text !== lastGood) await returnNow(text, true);
+    return keepFolders();
+  }
   const refuse = (e: unknown): never => { throw e instanceof EngineCrash ? e : new ToolError((e as Error).message); };
   const others = studios.others();
   const texts = [{ name: studios.here(), text: goal }, ...others];
   let next: Shared[];
   try {
     for (const o of ops) {
+      if (isFolders(o)) continue;
       if (isRename(o)) {
         for (const t of texts) {
           const d = JSON.parse(t.text || '{}');
@@ -712,6 +761,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
   if (after[0] !== lastGood) await returnNow(after[0], true);
   setShared(next);
   storage.set(SHARED_KEY, JSON.stringify(next));
+  keepFolders();
   others.forEach((s, i) => { if (after[i + 1] !== s.text) s.put(after[i + 1]); });
   renameSteps(ops);
   for (const o of ops) if (isRename(o)) assemblies.renamed(o.rename, o.to);
@@ -719,7 +769,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
 }
 
 /** What can be asked of the shared variables at once, as one step to undo. `share` takes names of the open Part Studio's own. */
-export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string }; /** The open Part Studio's own variables, changed in the same step. */ own?: Record<string, Value> }
+export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string }; /** The open Part Studio's own variables, changed in the same step. */ own?: Record<string, Value>; /** The folders they're in after it all. */ folders?: Item[] }
 export function changeShared(c: SharedChange): Promise<void> {
   return serial(async () => {
     const before = lastGood;
@@ -752,6 +802,7 @@ export function changeShared(c: SharedChange): Promise<void> {
       ops.push({ name, from: v.value, to: null });
     }
     if (c.rename && c.rename.from !== c.rename.to) ops.push({ rename: c.rename.from, to: c.rename.to });
+    if (c.folders && !sameItems(c.folders, sharedFolders())) ops.push({ folders: c.folders, was: c.rename ? foldersAfter(sharedFolders(), ops, () => {}) : sharedFolders() });
     if (!ops.length && !c.own) return;
     await shareNow(ops, goal);
     if (outside) await outside.follow(inverse(ops));
@@ -776,6 +827,19 @@ export function keepChecks(list: object[]): Promise<void> {
     if (Object.keys(app).length) d.app = app;
     else delete d.app;
     await returnNow(upToDate(JSON.stringify(d, null, 2)), true);
+    pushUndo(before);
+  });
+}
+/** Keeps the folders the open Part Studio's own variables are in, as one step to undo. */
+export function keepOwnFolders(items: Item[]): Promise<void> {
+  return serial(async () => {
+    const before = lastGood, d = JSON.parse(before);
+    const { variable_folders: was, ...app } = d.app ?? {};
+    if (sameItems(readItems(was), items)) return;
+    if (items.length) app.variable_folders = items;
+    if (Object.keys(app).length) d.app = app;
+    else delete d.app;
+    await takeFolders(JSON.stringify(d));
     pushUndo(before);
   });
 }

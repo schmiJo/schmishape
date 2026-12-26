@@ -102,6 +102,23 @@ function niceHeight(h: number) {
   return [1, 2, 5, 10].map((k) => k * p).find((x) => x >= h * 0.7) ?? 10 * p;
 }
 
+/** Where a point named by its entity is, such as `3.end`. */
+export function pointIn(entity: (id: number) => Ent | undefined, ref: string): V2 | null {
+  if (ref === 'origin') return [0, 0];
+  const [id, part] = ref.split('.');
+  const e = entity(Number(id));
+  if (!e) return null;
+  if (e.type === 'point' && !part) return e.at!;
+  if (e.type === 'spline' && part) {
+    const pts: V2[] = e.points ?? [];
+    if (part === 'start') return pts[0] ?? null;
+    if (part === 'end') return pts[pts.length - 1] ?? null;
+    const m = /^p(\d+)$/.exec(part);
+    return m ? pts[Number(m[1])] ?? null : null;
+  }
+  return (part && (e as any)[part]) || null;
+}
+
 export class SketchSession {
   data: SketchData;
   regions: any[] = [];
@@ -237,19 +254,7 @@ export class SketchSession {
   }
 
   pointAt(ref: string): V2 | null {
-    if (ref === 'origin') return [0, 0];
-    const [id, part] = ref.split('.');
-    const e = this.entity(Number(id));
-    if (!e) return null;
-    if (e.type === 'point' && !part) return e.at!;
-    if (e.type === 'spline' && part) {
-      const pts: V2[] = e.points ?? [];
-      if (part === 'start') return pts[0] ?? null;
-      if (part === 'end') return pts[pts.length - 1] ?? null;
-      const m = /^p(\d+)$/.exec(part);
-      return m ? pts[Number(m[1])] ?? null : null;
-    }
-    return (part && (e as any)[part]) || null;
+    return pointIn(this.entity, ref);
   }
 
   private async solve(): Promise<{ ok: boolean; message?: string; clash?: number[] }> {

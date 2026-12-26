@@ -25,12 +25,16 @@ import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { besidesIdle, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, partLooks, serial, setParameters, setPartLook, storage, tidyNote, undo } from '../store/doc';
+import { besidesIdle, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, tidyNote, undo } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, tabsSettled, type Tab } from '../store/tabs';
 import { glProblem, hiddenParts, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
+import { foldersIn, pathOf, pathTo } from '../store/folders';
+import { usesOf, worth } from '../store/uses';
+import { asOneStep, itemsOf, putInFolders, type Scope } from '../store/varfolders';
+import { allWorkedOut } from '../store/worked';
 import { assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
 import { createVersion, documentFile, loadVersions, versionEntries, versions } from '../store/versions';
 import { view } from '../viewport/instance';
@@ -902,11 +906,42 @@ function showShared() {
     const variables = all.filter((n) => !by.includes(n)), follows = madeFrom(new Set(reached), new Set([...mated, ...later].map((t) => t.id))).filter((t) => !mated.some((m) => m.id === t.id));
     const further = [...reached.filter((id) => !direct.includes(id)).map((id) => known.get(id)!.name), ...follows.map((t) => t.name)];
     return {
-      name: v.name, value: v.value, ...(typeof v.value === 'string' ? { now: v.now } : {}), used_in: [...direct.map((id) => known.get(id)!.name), ...mated.map((t) => t.name)], ...(by.length ? { used_by: by } : {}),
+      name: v.name, ...(pathTo(itemsOf('shared'), v.name) ? { folder: pathTo(itemsOf('shared'), v.name) } : {}), value: v.value, ...(typeof v.value === 'string' ? { now: v.now } : {}), used_in: [...direct.map((id) => known.get(id)!.name), ...mated.map((t) => t.name)], ...(by.length ? { used_by: by } : {}),
       ...(variables.length || further.length ? { further: { ...(variables.length ? { variables } : {}), ...(further.length ? { tabs: further } : {}) } } : {}),
       ...(own.length ? { but_its_own_in: own } : {}),
     };
   });
+}
+
+/** Whether a name means the open Part Studio's own variable or the shared one, as it does in an expression there. */
+function scopeOf(name: string): Scope {
+  if (activeTab()?.kind === 'part-studio' && ownParameters().some((p) => p.name === name)) return 'own';
+  if (!shared().some((v) => v.name === name)) throw new Refused(`There's no variable ${name}, shared or of the open Part Studio's own.`);
+  return 'shared';
+}
+/** Every place some variables are used, with what's typed there and what it comes to. */
+async function showUses(names: string[]) {
+  const found = names.map((name) => ({ name, scope: scopeOf(name) })).map((x) => ({ ...x, ...usesOf(x.scope, x.name) }));
+  for (let n = 0; n < 50; n++) {
+    if (found.flatMap((f) => f.uses.map(worth)).every((v) => v !== undefined)) break;
+    await allWorkedOut();
+  }
+  return found.map(({ name, scope, uses, followers }) => ({
+    name, shared: scope === 'shared', ...(pathTo(itemsOf(scope), name) ? { folder: pathTo(itemsOf(scope), name) } : {}),
+    uses: uses.map((u) => {
+      const v = worth(u);
+      return {
+        ...(u.tab ? { tab: tabById(u.tab)?.name } : {}), kind: u.kind === 'variable' && !u.tab ? 'shared variable' : u.kind, where: u.feature !== undefined ? `f${u.feature} ${u.where}` : u.id && u.id !== u.where && u.kind !== 'configuration' ? `${u.id} ${u.where}` : u.where, ...(u.what ? { what: u.what } : {}),
+        ...(u.dim !== undefined ? { constraint: u.dim } : {}), expression: u.expression, ...(typeof v === 'number' ? { now: Number(v.toFixed(6)) } : { now: "can't be worked out" }), ...(u.unit ? { unit: u.unit } : {}),
+        ...(u.through.length ? { through: u.through } : {}), ...(u.off ? { suppressed: true } : {}),
+      };
+    }),
+    ...(followers.length ? { also_shown_in: followers.map((f) => f.name) } : {}),
+  }));
+}
+function showFolders() {
+  const each = (scope: Scope) => { const items = itemsOf(scope), out: Record<string, string[]> = {}; for (const f of foldersIn(items)) out[pathOf(items, f)] = f.items.filter((i): i is string => typeof i === 'string'); const loose = items.filter((i): i is string => typeof i === 'string'); return { ...out, ...(loose.length ? { '': loose } : {}) }; };
+  return { shared: each('shared'), ...(activeTab()?.kind === 'part-studio' ? { own: each('own') } : {}) };
 }
 
 /** Takes one change back in the open tab, if there's one. */
@@ -915,6 +950,12 @@ async function undoOne(): Promise<boolean> {
   if (!(kind === 'assembly' ? asmCanUndo() : kind === 'drawing' ? drawingCanUndo() : canUndo())) return false;
   await (kind === 'assembly' ? asmUndo() : kind === 'drawing' ? drawingUndo() : undo());
   return true;
+}
+
+async function putAway(folders: Record<string, string>) {
+  const by = { own: {} as Record<string, string>, shared: {} as Record<string, string> };
+  for (const [name, folder] of Object.entries(folders)) by[scopeOf(name)][name] = folder;
+  for (const scope of ['own', 'shared'] as const) if (Object.keys(by[scope]).length) await putInFolders(scope, by[scope]);
 }
 
 async function runApp(name: string, a: any): Promise<Answer> {
@@ -973,13 +1014,18 @@ async function runApp(name: string, a: any): Promise<Answer> {
       return say('Done.');
     }
     case 'shared_variables': {
+      if (a.folders && (typeof a.folders !== 'object' || Array.isArray(a.folders) || !Object.values(a.folders).every((v) => typeof v === 'string'))) throw new Refused('Give folders as names and folders, like {"bore_d": "Motor / Gears", "wall": ""}.');
+      if (a.uses && !(Array.isArray(a.uses) && a.uses.every((n: unknown) => typeof n === 'string'))) throw new Refused('Give uses as a list of names.');
       if (a.set || a.remove || a.share) {
         if (a.set && (typeof a.set !== 'object' || Array.isArray(a.set) || !Object.values(a.set).every((v) => Number.isFinite(v) || (typeof v === 'string' && v.trim())))) throw new Refused('Give set as names and values, like {"bore_d": 22, "wall": "bore_d / 4"}.');
         for (const k of ['remove', 'share']) if (a[k] && !(Array.isArray(a[k]) && a[k].every((n: unknown) => typeof n === 'string'))) throw new Refused(`Give ${k} as a list of names.`);
         const set = a.set && Object.fromEntries(Object.entries(a.set).map(([k, v]) => [k, numberOr(String(v))]));
-        await changeShared({ set, remove: a.remove, share: a.share });
-      }
-      return say(showShared());
+        const change = { set, remove: a.remove, share: a.share };
+        if (a.folders && Object.keys(a.folders).length) await asOneStep(async () => { await changeShared(change); await putAway(a.folders); });
+        else await changeShared(change);
+      } else if (a.folders && Object.keys(a.folders).length) await asOneStep(() => putAway(a.folders));
+      if (a.uses) return say({ uses: await showUses(a.uses), ...(a.folders ? { folders: showFolders() } : {}) });
+      return say(a.folders ? { variables: showShared(), folders: showFolders() } : showShared());
     }
     case 'what_if': {
       const { values } = a, of = a.tab === undefined ? undefined : findTab(a.tab);
@@ -1303,7 +1349,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
     if (!AT_ONCE.has(name)) { await tabsSettled(); await assemblyRead(); }
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
-    const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;
+    const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share && !Object.keys(a.folders ?? {}).length;
     if (!reads && !lists && (!LOOKING.has(name) || (name === 'print_check' && a.keep))) {
       const busy = inTheWay();
       if (busy) throw new Refused(busy);
