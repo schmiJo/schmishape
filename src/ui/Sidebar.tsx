@@ -6,7 +6,7 @@ import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame,
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
 import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeature, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, setPartLook, setRollback, setSuppressed, type ToolError } from '../store/doc';
-import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, toast, toggleGeometry, togglePart } from '../store/ui';
+import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeature, selectedGeometry, selectedPart, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
@@ -458,7 +458,7 @@ export function Parts() {
               ] : []),
               { label: hidden() ? 'Show part' : 'Hide part', run: () => togglePart(item.i) },
               { label: 'Hide other parts', disabled: parts().length < 2, run: () => setHiddenParts(new Set(parts().map((_, i) => i).filter((i) => i !== item.i))) },
-              { label: 'Show all parts', disabled: hiddenParts().size === 0, run: () => setHiddenParts(new Set()) },
+              { label: 'Show all parts', disabled: hiddenParts().size === 0, run: showAllParts },
               { label: 'Delete part', disabled: busy(), run: () => void startFeature('delete-bodies') },
             ],
           });

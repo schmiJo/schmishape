@@ -753,10 +753,24 @@ export const setFixed = (id: string, fixed: boolean) => change((data) => {
   const i = data.instances.find((x) => x.id === id);
   if (i) i.fixed = fixed;
 });
-export const setHidden = (id: string, hidden: boolean) => change((data) => {
-  const i = data.instances.find((x) => x.id === id);
-  if (i) i.hidden = hidden;
-});
+export function setHidden(id: string, hidden: boolean) {
+  const hide = (data: AssemblyData) => {
+    const i = data.instances.find((x) => x.id === id);
+    if (i) i.hidden = hidden;
+  };
+  const mate = mateDraft(), extra = extraDraft();
+  if (!mate && !extra) return change(hide);
+  if (!changeable()) return;
+  // A dialog builds on the assembly as it was before it, so it has to be hidden or shown there too, or the next click in
+  // the dialog would bring it back. It's part of the dialog's step then, and stays with Cancel.
+  const inText = (text: string) => { const data: AssemblyData = JSON.parse(text); hide(data); return JSON.stringify(data); };
+  if (mate) setMateDraft({ ...mate, before: inText(mate.before) });
+  if (extra) setExtraDraft({ ...extra, before: inText(extra.before) });
+  const data: AssemblyData = JSON.parse(snapshot());
+  hide(data);
+  publish(data);
+  rebake();
+}
 /** Several changes to an instance as one step: what's given changes, and what's mated to it follows if it can. */
 export const editInstance = (id: string, to: { name?: string; fixed?: boolean; hidden?: boolean; position?: [number, number, number] }) => change((data) => {
   const i = data.instances.find((x) => x.id === id);

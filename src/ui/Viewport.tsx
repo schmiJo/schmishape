@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { fitView, setView } from '../commands';
 import { covered } from './layout';
 import { activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace } from '../features/dialog';
@@ -19,7 +19,7 @@ import { doc, edgeList, faceList, flushAutosave, mesh, numberOr, partLooks, sket
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
-import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { hoveredFeature, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { FONT } from '../viewport/font';
 import { view } from '../viewport/instance';
 import { Renderer, type PickHit } from '../viewport/renderer';
@@ -519,6 +519,7 @@ export function Viewport() {
   let hadSolid = false;
   let planeSize = 50;
   let partCount = 0;
+  let partNames: string[] = [];
 
   onMount(() => {
     try {
@@ -603,6 +604,12 @@ export function Viewport() {
     createEffect(() => {
       const m = mesh();
       if (m !== lastMesh) {
+        // Selected parts go by their place, hidden ones by their names, so a preview that adds or joins parts leaves them be.
+        if (m) {
+          const names = m.parts.map((p) => p.name);
+          untrack(() => carryHidden(partNames, names));
+          partNames = names;
+        } else if (!doc.features.length) untrack(showAllParts);
         lastMesh = m;
         renderer.setMesh(m);
         const has = !!m && m.indices.length > 0;
@@ -610,10 +617,8 @@ export function Viewport() {
         if (has && !hadSolid && !takesRegions()) fitView();
         // Rolling back to before the first solid hasn't lost it: coming forward again mustn't move the view.
         hadSolid = has || (hadSolid && doc.rollback !== null);
-        // Part numbers go by position, so a change in how many there are makes old choices meaningless.
         if ((m?.parts.length ?? 0) !== partCount) {
           partCount = m?.parts.length ?? 0;
-          setHiddenParts(new Set<number>());
           setSelectedPart(null);
         }
       }
@@ -1700,12 +1705,12 @@ export function Viewport() {
         )}
       </Show>
       <SizeFields />
+      <SizeClash />
       <Show when={session()?.textEditing[0]()}>
         {(ed) => {
           // Read once: Enter closes the box, and its blur comes after, when there's no longer one to read.
           const id = ed().id;
           return (
-      <SizeClash />
           <textarea
             ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
             class="dim-input text-input"

@@ -280,4 +280,118 @@ await section('holes', async () => {
   await key('Escape');
 });
 
+await section('clash', async () => {
+  await t.fresh();
+  await draw();
+  await key('r');
+  await click(6, 4);
+  await click(31, 19);
+  await type('40');
+  await key('Enter');
+  // The top is as long as the bottom, so a second width says the same again.
+  await key('d');
+  await click(20, 4);
+  await click(20, -4);
+  await settle(400);
+  const rows = () => page.$$eval('.clash-row .clash-size', (r) => r.map((x) => x.textContent)).catch(() => []);
+  check('a size that’s said already names both', (await rows()).join() === 'Length 40, just typed,Length 40', (await rows()).join());
+  await page.click('.clash-row:first-of-type .btn');
+  await settle(400);
+  let d = await drawnNow();
+  check('and can follow, driven', d.cons.filter((c) => c.type === 'distance').length === 2 && d.cons.filter((c) => c.reference).length === 1, JSON.stringify(d.cons.filter((c) => c.type === 'distance')));
+  const [firm, driven] = [d.cons.find((c) => c.type === 'distance' && !c.reference).id, d.cons.find((c) => c.reference).id];
+  await page.evaluate((id) => window.schmishape.session().setDimension(id, '50'), driven);
+  await settle(500);
+  check('a size that doesn’t fit names the two as they read', (await rows()).join() === 'Length 50, just typed,Length 40' && !/c\d|starting/.test(await page.$eval('[data-testid=size-clash]', (e) => e.textContent)), (await rows()).join());
+  await t.shot('clash');
+  await page.click(`[data-clash="${firm}"] .btn:last-of-type`);
+  await settle(500);
+  d = await drawnNow();
+  check('deleting the old one from there lets the new one in', dims(d) === 'distance 50' && (await rows()).length === 0 && t.near(len(d.ents[0]), 50), dims(d));
+  await key('Escape');
+  await key('Escape');
+});
+
+/** The colour of the view at a place in the model, 0 to 255. */
+const colour = async (x, y, z) => {
+  const [a, b] = await t.toScreen(x, y, z), png = await page.screenshot({ encoding: 'base64' });
+  return page.evaluate(async (src, a, b) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${src}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    return [...g.getImageData(Math.round(a), Math.round(b), 1, 1).data.slice(0, 3)];
+  }, png, a, b);
+};
+const alike = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 6);
+
+await section('section', async () => {
+  await t.fresh();
+  await add(box(60, 40, 20));
+  await add(box(52, 32, 18, [4, 4, 2], 'remove'), 'Hollow');
+  await settle();
+  await key('0');
+  await t.fit();
+  await press('.toolbar [data-command="view.section"]').catch(() => t.command('view.section'));
+  if (!(await page.$('.section-bar'))) await t.command('view.section');
+  await page.$$eval('.section-bar button', (b) => b.find((x) => x.textContent === 'Top').click());
+  await settle(300);
+  await fill('[data-testid=section-offset]', '10');
+  await page.keyboard.press('Enter');
+  await settle(500);
+  await t.shot('section');
+  const cut = [159, 168, 176];
+  const wall = await colour(30, 2, 10), floor = await colour(30, 20, 2), other = await colour(58, 20, 10), inner = await colour(30, 36, 6);
+  check('a cut through a hollow part fills its walls', alike(wall, cut) && alike(other, cut), `${wall} ${other}`);
+  check('and shows the hollow, its floor and its far wall', !alike(floor, cut) && !alike(inner, cut), `${floor} ${inner}`);
+  await page.$eval('[aria-label="Close the section view"]', (e) => e.click());
+});
+
+await section('hide', async () => {
+  await t.fresh();
+  await add(box(20, 20, 10));
+  await add(box(20, 20, 10, [40, 0, 0]));
+  await add(box(20, 20, 10, [80, 0, 0]));
+  await add(sketch([circle(1, 10, 50, 4)]), 'Pin');
+  await settle();
+  await t.fit();
+  const off = () => page.$$eval('.geo-row[data-body].off', (r) => r.map((x) => x.dataset.body).join());
+  const eye = async (body) => { await page.$eval(`.geo-row[data-body="${body}"] .row-eye`, (e) => e.click()); await settle(200); };
+  await eye('f2');
+  await press('[data-feature="4"]');
+  await press('.toolbar [data-command="extrude"]');
+  await settle(500);
+  check('a part hidden stays hidden as a dialog’s preview adds one', (await off()) === 'f2', await off());
+  await eye('f3');
+  await eye('f2');
+  await fill('[data-field=length]', '7');
+  await settle(300);
+  await key('Enter', 600);
+  check('what’s hidden or shown in a dialog stays so after it', (await off()) === 'f3', await off());
+
+  await page.evaluate(async () => {
+    const s = window.schmishape, studio = s.tabs.activeTabId(), a = s.tabs.tabs().find((x) => x.kind === 'assembly');
+    await s.tabs.activateTab(a.id);
+    await s.assembly.assemblyRead();
+    await s.assembly.insertParts(studio, 'f1');
+    await s.assembly.insertParts(studio, 'f2');
+  });
+  await settle(500);
+  const hidden = () => page.evaluate(() => window.schmishape.assembly.asm().instances.map((i) => i.hidden).join());
+  await page.evaluate(() => { const a = window.schmishape.assembly; a.setHidden(a.asm().instances[1].id, true); a.startMate('fastened'); });
+  await settle(300);
+  await page.$$eval('.asm-row .row-eye', (e) => { e[1].click(); });
+  await settle(200);
+  await page.$$eval('.asm-row .row-eye', (e) => { e[0].click(); });
+  await settle(200);
+  await page.evaluate(() => window.schmishape.assembly.updateDraft({ flip: true }));
+  await settle(300);
+  check('what’s hidden or shown with a mate’s dialog open isn’t undone by the next change', (await hidden()) === 'true,false', await hidden());
+  await key('Escape');
+  check('nor by Cancel', (await hidden()) === 'true,false' && !(await page.evaluate(() => !!window.schmishape.assembly.mateDraft())), await hidden());
+});
+
 await t.done();
