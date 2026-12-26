@@ -137,12 +137,21 @@ async function replaceWith(entries: Record<string, string>, before: string, blob
 
 /** What the document was when it was last opened from a file or saved into one. */
 const SAVED = 'schmishape.saved';
+/**
+ * The same whichever way it's written: opening a document may space it differently, order it differently, and note which
+ * edges a mate's place is at, and which way it faces, in one from before that was kept, all without anything having changed.
+ */
+function plain(v: any): any {
+  if (Array.isArray(v)) return v.map(plain);
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(Object.keys(v).sort().filter((k) => !((k === 'at' || k === 'way') && 'frame' in v)).map((k) => [k, plain(v[k])]));
+}
 /** A short word for everything in the document, but for which tab is open and where dimensions sit. */
 function fingerprint(): string {
   let a = 0x811c9dc5, b = 0x9e3779b9;
   const all = Object.entries(snapshot()).filter(([k]) => !k.startsWith('schmishape.dimension-places')).sort(([x], [y]) => (x < y ? -1 : 1));
   for (let [k, v] of all) {
-    if (k === 'schmishape.tabs') try { v = JSON.stringify({ ...JSON.parse(v), active: null }); } catch { /* Then as it is. */ }
+    try { v = JSON.stringify(k === 'schmishape.tabs' ? { ...plain(JSON.parse(v)), active: null } : plain(JSON.parse(v))); } catch { /* Then as it is, like the title. */ }
     for (const text of [k, '\u0000', v, '\u0001']) for (let i = 0; i < text.length; i++) {
       const c = text.charCodeAt(i);
       a = Math.imul(a ^ c, 0x01000193);
