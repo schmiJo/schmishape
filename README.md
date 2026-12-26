@@ -145,6 +145,8 @@ switch is on. `SCHMISHAPE_PORT` changes the bridge's port, and `schmishape.claud
 - **Fast with large models:** undo, redo and cancelling a dialog change only what differs, and the kernel keeps what it built for every feature that comes back the same, the last few deleted included, so an import of hundreds of parts isn't built again. Each Part Studio keeps its own engine while it's one of the last three open (one with a large import, which takes gigabytes), so going back to a tab finds its model built. A change that leaves the parts as they were, such as a color, doesn't send the mesh again. Changes made while the kernel works wait their turn, and the corner readout says how many are waiting. A Part Studio whose large import is taking a while to build offers to open it without it. If the kernel crashes again each time the model is restored, as a model too big for its memory would, the next try leaves the largest import suppressed, and the one after that leaves the Part Studio empty, with Undo to try again; it never keeps trying.
 - **Versions, as in Onshape:** the clock beside Undo opens Versions. Create one with a name (V1, V2, … if left blank) and a description, and it keeps every tab as it is: Part Studios, assemblies and where dimensions sit. Restore puts the whole document back as it was, after keeping the document as it is now as a version, so restoring is never a loss. Each version can be saved to a file or deleted. Versions are kept in the browser's IndexedDB, and an import they hold is kept with them.
 - **The whole document as a file:** Save the whole document (Ctrl Shift S) writes every tab, with imported files' texts, into one `.schmishape` file, and Open a document file (or Ctrl O) opens one in place of this document, keeping this one as a version first. That's the way to keep work anywhere other than this browser.
+- **Settings:** `Ctrl ,` opens them from anywhere, a field or a sketch too, and closes them again. They hold what's yours rather than the document's: light or dark, how parts are drawn, planes and origin, snapping, and the connection to Claude Code. Each counts as soon as it's changed.
+- **Dark mode:** the whole app and the 3D view, chosen in the settings or, by default, as the computer is. Parts without a color of their own are a darker grey there, so that a sketch's light lines show on them, and pictures for Claude and of variants look as the view does. A drawing stays black on white paper.
 - **Keys:** `?` lists them all and `Ctrl K` searches every command. Right-click any plane or surface for New sketch. On a curved surface the sketch goes on the plane touching it under the cursor.
 - **Mouse, as in Onshape:** right drag rotates, freely, around the point on the model under the cursor, or the model's center from empty space. Alt with right drag keeps Z upright. Middle drag or Ctrl with right drag pans, and scroll zooms. The left button selects: click, Shift to add, or drag a box.
 - **Links to parts while sketching, as in Onshape:** with the select tool, a part's corners and edges can be hovered and selected where they can be seen. Coincident (or any constraint) between a sketch point and a part's corner or edge brings that corner or edge into the sketch as linked geometry, drawn in violet, and the point follows it when the part changes. Drawing onto a part's corner snaps to it and ties there too. Use (U) brings selected edges in as curves of the sketch, still following the part, as Onshape's Use does. Linked geometry is fixed: it can't be dragged.
@@ -184,7 +186,7 @@ work lands in the same history. `window.schmishape.engine.call(tool, args)` is t
 | `src/viewport/` | Camera and the hand-written WebGL2 renderer, with GPU picking |
 | `src/ui/DialogFrame.tsx` | The movable, resizable window around every dialog |
 | `desktop/` | The desktop app: its window, and the files the page may read and write. `src/desktop.ts` is the page's side |
-| `src/ui/` | The interface. `src/commands.ts` is the list behind the toolbar, palette and shortcuts |
+| `src/ui/` | The interface. `src/commands.ts` is the list behind the toolbar, palette and shortcuts. `theme.ts` says whether it's light or dark, and tells what paints on a canvas |
 
 ## Design
 
@@ -196,6 +198,11 @@ dock it again. A readout in the bottom right corner has the hint and the sizes. 
 A dense, serious tool: icon-only toolbars with fast tooltips, and Inter at 12px. Icons are drawn
 like technical drawings, with one-pixel lines and what the tool acts on in amber. White panels over a
 near-white viewport, with faint planes and a clear part view as in Onshape. Amber is the one highlight colour.
+
+Dark is the same in cool greys. In the styles every colour is a `light-dark()` pair, most of them variables at the top of
+`src/styles.css`, so what's drawn like paper only needs `color-scheme: light` to stay so. The renderer has its two sets as
+`LIGHT` and `DARK`, and what's painted on a canvas switches its own with `onTheme`. The test suites run in light, and
+`scripts/smoke-theme.mjs` looks at both, also whether all text has a contrast of 4.5 to 1.
 
 ## Older documents
 

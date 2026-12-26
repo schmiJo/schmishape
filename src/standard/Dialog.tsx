@@ -11,7 +11,7 @@ const hexagon = (cx: number, cy: number, s: number) => Array.from({ length: 6 },
 /** The part from the side and from its end, to scale, from the same sizes it's made by. */
 function Preview(props: { spec: StandardSpec }) {
   const drawing = () => {
-    const s = props.spec, th = THREADS[s.size], line = { stroke: '#333', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round' } as const;
+    const s = props.spec, th = THREADS[s.size], line = { stroke: 'var(--ink)', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round' } as const;
     const side: { x: number; y: number; w: number; h: number; fill: string }[] = [], shapes: string[] = [];
     let long = 0, high = 0, end;
     if (isScrew(s.kind)) {
@@ -22,28 +22,28 @@ function Preview(props: { spec: StandardSpec }) {
       long = tip;
       high = across;
       if (sunk) { const land = (TABLES.iso10642[s.size].cone - across) / 2; shapes.push(`0,${-across / 2} ${land},${-across / 2} ${k},${-r} ${k},${r} ${land},${across / 2} 0,${across / 2}`); }
-      else side.push({ x: 0, y: -across / 2, w: k, h: across, fill: '#E7E7E7' });
+      else side.push({ x: 0, y: -across / 2, w: k, h: across, fill: 'var(--face)' });
       shapes.push(`${k},${-r} ${tip - c},${-r} ${tip},${-r + c} ${tip},${r - c} ${tip - c},${r} ${k},${r}`);
       const socket = s.kind === 'iso4762' ? TABLES.iso4762[s.size].s : sunk ? TABLES.iso10642[s.size].s : 0;
-      end = (x: number) => <>{s.kind === 'iso4017' ? <polygon points={hexagon(x, 0, TABLES.iso4017[s.size].s)} fill="#E7E7E7" {...line} /> : <circle cx={x} cy={0} r={across / 2} fill="#E7E7E7" {...line} />}<Show when={socket}><polygon points={hexagon(x, 0, socket)} fill="#999" {...line} /></Show></>;
+      end = (x: number) => <>{s.kind === 'iso4017' ? <polygon points={hexagon(x, 0, TABLES.iso4017[s.size].s)} fill="var(--face)" {...line} /> : <circle cx={x} cy={0} r={across / 2} fill="var(--face)" {...line} />}<Show when={socket}><polygon points={hexagon(x, 0, socket)} fill="var(--deep)" {...line} /></Show></>;
     } else if (s.kind === 'iso4032') {
       const { m, s: flats } = TABLES.iso4032[s.size];
       long = m;
       high = (flats * 2) / Math.sqrt(3);
-      for (const [y, h] of [[-high / 2, high / 4], [-high / 4, high / 2], [high / 4, high / 4]]) side.push({ x: 0, y, w: m, h, fill: '#E7E7E7' });
-      end = (x: number) => <><polygon points={hexagon(x, 0, flats)} fill="#E7E7E7" {...line} /><circle cx={x} cy={0} r={minorDiameter(s.size) / 2} fill="#fff" {...line} /></>;
+      for (const [y, h] of [[-high / 2, high / 4], [-high / 4, high / 2], [high / 4, high / 4]]) side.push({ x: 0, y, w: m, h, fill: 'var(--face)' });
+      end = (x: number) => <><polygon points={hexagon(x, 0, flats)} fill="var(--face)" {...line} /><circle cx={x} cy={0} r={minorDiameter(s.size) / 2} fill="var(--paper)" {...line} /></>;
     } else {
       const b = s.kind === 'bearing' ? TABLES.bearing[s.size] : null, w = b ? null : TABLES.iso7089[s.size];
       const out = b?.D ?? w!.d2, hole = b?.d ?? w!.d1, ring = b ? (0.28 * (b.D - b.d)) / 2 : 0;
       long = b?.B ?? w!.h;
       high = out;
-      side.push({ x: 0, y: -out / 2, w: long, h: out, fill: '#E7E7E7' });
-      end = (x: number) => <><circle cx={x} cy={0} r={out / 2} fill="#E7E7E7" {...line} /><Show when={b}><circle cx={x} cy={0} r={out / 2 - ring} fill="#bbb" {...line} /><circle cx={x} cy={0} r={hole / 2 + ring} fill="#E7E7E7" {...line} /></Show><circle cx={x} cy={0} r={hole / 2} fill="#fff" {...line} /></>;
+      side.push({ x: 0, y: -out / 2, w: long, h: out, fill: 'var(--face)' });
+      end = (x: number) => <><circle cx={x} cy={0} r={out / 2} fill="var(--face)" {...line} /><Show when={b}><circle cx={x} cy={0} r={out / 2 - ring} fill="var(--ring)" {...line} /><circle cx={x} cy={0} r={hole / 2 + ring} fill="var(--face)" {...line} /></Show><circle cx={x} cy={0} r={hole / 2} fill="var(--paper)" {...line} /></>;
     }
     const gap = high * 0.35, all = long + gap + high, pad = Math.max(all, high * 3) * 0.03;
     return (
       <svg viewBox={`${-pad} ${-high / 2 - pad} ${all + 2 * pad} ${high + 2 * pad}`} role="img" aria-label={`${shortName(s)} from the side and from its end`}>
-        <For each={shapes}>{(p) => <polygon points={p} fill="#E7E7E7" {...line} />}</For>
+        <For each={shapes}>{(p) => <polygon points={p} fill="var(--face)" {...line} />}</For>
         <For each={side}>{(r) => <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={r.fill} {...line} />}</For>
         {end?.(long + gap + high / 2)}
       </svg>

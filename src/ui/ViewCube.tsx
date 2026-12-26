@@ -7,6 +7,7 @@ import { view } from '../viewport/instance';
 import { dot, normalize, quatAxis, quatMul, quatNormalize, type V3 } from '../viewport/math';
 import { closeOnEscape } from './ContextMenu';
 import { Icon } from './icons';
+import { dark } from './theme';
 
 const SIZE = 136;
 const C = SIZE / 2;
@@ -82,10 +83,10 @@ const ROLLS = [
   { id: 'roll-left', from: -Math.PI / 2 - 0.34, to: -Math.PI / 2 - 1.02, sign: 1, tip: `Roll left 15°. ${STEP_TIP}` },
   { id: 'roll-right', from: -Math.PI / 2 + 0.34, to: -Math.PI / 2 + 1.02, sign: -1, tip: `Roll right 15°. ${STEP_TIP}` },
 ];
-const AXES: { label: string; dir: V3; color: string }[] = [
-  { label: 'X', dir: [1, 0, 0], color: '#D64B3A' },
-  { label: 'Y', dir: [0, 1, 0], color: '#2B9A4C' },
-  { label: 'Z', dir: [0, 0, 1], color: '#3566D6' },
+const AXES: { label: string; dir: V3; color: [light: string, dark: string] }[] = [
+  { label: 'X', dir: [1, 0, 0], color: ['#D64B3A', '#F0705E'] },
+  { label: 'Y', dir: [0, 1, 0], color: ['#2B9A4C', '#4BBF6D'] },
+  { label: 'Z', dir: [0, 0, 1], color: ['#3566D6', '#6F9BF7'] },
 ];
 const VIEW_ITEMS: (string | null)[] = [
   'view.iso', 'view.top', 'view.front', 'view.right', 'view.back', 'view.left', 'view.bottom', 'fit', null,
@@ -167,10 +168,10 @@ export function ViewCube(props: { onEnter?: () => void }) {
     ctx.clearRect(0, 0, SIZE, SIZE);
     const { r, u, b } = basis();
     const flat = (p: V3): [number, number] => [C + S * dot(p, r), C - S * dot(p, u)];
-    const light = normalize([0.35, 0.6, 0.72]);
+    const light = normalize([0.35, 0.6, 0.72]), night = dark(), face = night ? [62, 69, 75] : [250, 251, 252];
 
     const drawAxis = (a: (typeof AXES)[number]) => {
-      const color = a.color;
+      const color = a.color[night ? 1 : 0];
       const [ax, ay] = flat([0, 0, 0]);
       const [bx, by] = flat([a.dir[0] * AXIS_LEN, a.dir[1] * AXIS_LEN, a.dir[2] * AXIS_LEN]);
       ctx.strokeStyle = color;
@@ -201,10 +202,10 @@ export function ViewCube(props: { onEnter?: () => void }) {
     for (const p of visible()) {
       const on = hover === p.id;
       const facing = Math.max(0, dot(p.normal, r) * light[0] + dot(p.normal, u) * light[1] + dot(p.normal, b) * light[2]);
-      const tone = 0.93 + 0.07 * facing;
+      const tone = night ? 0.72 + 0.28 * facing : 0.93 + 0.07 * facing;
       const bevel = p.face ? 1 : 0.965;
-      if (on) ctx.fillStyle = 'rgba(255,190,80,.55)';
-      else ctx.fillStyle = `rgba(${Math.round(250 * tone * bevel)},${Math.round(251 * tone * bevel)},${Math.round(252 * tone * bevel)},.88)`;
+      if (on) ctx.fillStyle = night ? 'rgba(255,190,80,.35)' : 'rgba(255,190,80,.55)';
+      else ctx.fillStyle = `rgba(${face.map((x) => Math.round(x * tone * bevel)).join()},.88)`;
       ctx.strokeStyle = 'rgba(120,132,144,.42)';
       ctx.lineWidth = 0.75;
       ctx.lineJoin = 'miter';
@@ -233,7 +234,7 @@ export function ViewCube(props: { onEnter?: () => void }) {
       const ey: [number, number] = [-dot(v.up, r) * S * k, dot(v.up, u) * S * k];
       const [cx, cy] = flat(p.normal);
       ctx.setTransform(d * ex[0], d * ex[1], d * ey[0], d * ey[1], d * cx, d * cy);
-      ctx.fillStyle = hover === p.id ? '#15181B' : '#59636C';
+      ctx.fillStyle = night ? (hover === p.id ? '#FFFFFF' : '#CDD3D7') : hover === p.id ? '#15181B' : '#59636C';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(cap(p.face), 0, 0);
@@ -241,7 +242,7 @@ export function ViewCube(props: { onEnter?: () => void }) {
     ctx.setTransform(d, 0, 0, d, 0, 0);
 
     const quiet = 'rgba(120,134,148,.62)';
-    const lit = '#B86E00';
+    const lit = night ? '#F0A63C' : '#B86E00';
     ctx.lineWidth = 1.1;
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'miter';

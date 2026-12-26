@@ -3,6 +3,7 @@
 // Usage: node scripts/smoke-features.mjs <url> <screenshot folder>
 import { drawn, quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
+import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
 const url = process.argv[2] ?? 'http://localhost:5183/';
@@ -14,8 +15,11 @@ const browser = await puppeteer.launch({
   headless: 'new',
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   defaultViewport: { width: 1440, height: 900 },
+  // Not into the person's own downloads.
+  downloadBehavior: { policy: 'allow', downloadPath: resolve(out, 'downloads') },
 });
 const page = await browser.newPage();
+await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
 const problems = [];
 page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
 page.on('pageerror', (e) => problems.push(`page: ${e.message}`));

@@ -10,6 +10,7 @@ import { mesh } from '../store/doc';
 import { tabs } from '../store/tabs';
 import { shared } from '../store/variables';
 import { Icon } from '../ui/icons';
+import { dark } from '../ui/theme';
 import { view } from '../viewport/instance';
 import type { Judged } from './find';
 import { atEnds, canGoOn, change, checksOf, choice, choices, closeFinding, failed, far, findVariants, finding, foldedUp, forget, found, inTheWay, keepUp, make, said, seconds, setFoldedUp, setMake, setPicked, setSeconds, stopSearch } from './store';
@@ -41,7 +42,9 @@ function Going() {
 function usePictures() {
   const [pictures, setPictures] = createSignal<Record<string, string>>({});
   const scenes = createMemo(() => (found()?.picks ?? []).map((p) => ({ key: JSON.stringify(p.values), scene: pointFor(p.values as Record<string, number>)?.scene ?? null })), undefined, { equals: (a, b) => a.length === b.length && a.every((x, i) => x.key === b[i].key && x.scene === b[i].scene) });
-  createEffect(on(scenes, (list) => {
+  // Again in the other colors when it goes from light to dark, all of them, or none of the old ones stays.
+  createEffect(on([scenes, dark], ([list], was) => {
+    if (was && was[1] !== dark()) setPictures({});
     const r = view.renderer, ready = list.filter((x): x is { key: string; scene: Scene } => !!x.scene);
     if (!list.length) return void setPictures({});
     if (!r || !ready.length) return;

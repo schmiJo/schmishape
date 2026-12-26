@@ -13,7 +13,7 @@ const APP_MENU: MenuEntry[] = [
   { heading: 'File' },
   'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', ...(desktop ? ['save.document.as'] : []), 'open.document', null, 'import', 'import.onshape', 'export.step', 'export.stl', 'export.3mf', 'export.urdf', 'export.dxf', null, 'example',
   { heading: 'Edit' },
-  'undo', 'redo', 'palette', null, 'claude',
+  'undo', 'redo', 'palette', null, 'claude', 'settings',
   { heading: 'View' },
   'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'print', 'tab.manager',
   { heading: 'Help' },
@@ -24,7 +24,7 @@ const APP_MENU: MenuEntry[] = [
 function LogoMark() {
   return (
     <svg class="logo-mark" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M20.66 7L12 2L3.34 7L20.66 17L12 22L3.34 17" fill="none" stroke="#23272B" stroke-width="3" stroke-linejoin="miter" />
+      <path d="M20.66 7L12 2L3.34 7L20.66 17L12 22L3.34 17" fill="none" stroke-width="3" stroke-linejoin="miter" />
       <rect x="1.2" y="14.7" width="4.4" height="4.4" fill="#FFB61E" />
     </svg>
   );

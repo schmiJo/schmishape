@@ -1,3 +1,4 @@
+import { onTheme } from '../ui/theme';
 import { setHoverText, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type V3 } from '../viewport/math';
@@ -13,10 +14,10 @@ import { standardOf } from '../standard/parts';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
 
 const ARROW = 62, ARC = 40, GRAB = 7;
-const AXIS_COLOR = ['#D64B3A', '#2B9A4C', '#3566D6'];
-const LIT = '#D97E00';
-const INK = '#1C2227';
-const FAILED = '#B5321A';
+const LIGHT = { AXIS_COLOR: ['#D64B3A', '#2B9A4C', '#3566D6'], LIT: '#D97E00', INK: '#1C2227', PAPER: '#fff', FAILED: '#B5321A', IDLE: '#A5ACB2' };
+const DARK: typeof LIGHT = { AXIS_COLOR: ['#F0705E', '#4BBF6D', '#6F9BF7'], LIT: '#FFB61E', INK: '#E3E6E8', PAPER: '#16191B', FAILED: '#FF9A80', IDLE: '#7D868D' };
+let { AXIS_COLOR, LIT, INK, PAPER, FAILED, IDLE } = LIGHT;
+onTheme((dark) => ({ AXIS_COLOR, LIT, INK, PAPER, FAILED, IDLE } = dark ? DARK : LIGHT));
 
 const cam = () => view.renderer!.camera;
 const invalidate = () => view.renderer?.invalidate();
@@ -396,7 +397,7 @@ function drawFrame(ctx: CanvasRenderingContext2D, o: V3, f: Frame, pose: Instanc
     ctx.lineTo(tip[0], tip[1]);
     ctx.stroke();
   });
-  ctx.fillStyle = lit ? LIT : '#fff';
+  ctx.fillStyle = lit ? LIT : PAPER;
   ctx.strokeStyle = lit ? LIT : INK;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -419,7 +420,7 @@ function drawConnectors(ctx: CanvasRenderingContext2D) {
       for (const s of spots.list) {
         if (s === nearest) continue;
         const [x, y] = cam().project(apply(i.pose, s.frame.o));
-        ctx.fillStyle = '#fff';
+        ctx.fillStyle = PAPER;
         ctx.strokeStyle = INK;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -450,8 +451,8 @@ function drawMates(ctx: CanvasRenderingContext2D) {
     const a = instanceById(m.a), b = instanceById(m.b);
     if (!a || !b || a.hidden || b.hidden) continue;
     const [x, y] = cam().project(apply(a.pose, m.ca.frame.o));
-    const color = chosen.includes(m.id) ? LIT : failures.has(m.id) ? FAILED : m.suppressed ? '#A5ACB2' : INK;
-    ctx.fillStyle = '#fff';
+    const color = chosen.includes(m.id) ? LIT : failures.has(m.id) ? FAILED : m.suppressed ? IDLE : INK;
+    ctx.fillStyle = PAPER;
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
@@ -501,7 +502,7 @@ function drawTriad(ctx: CanvasRenderingContext2D) {
       ctx.fill();
     }
   }
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = PAPER;
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1;
   ctx.beginPath();

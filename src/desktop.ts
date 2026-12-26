@@ -11,6 +11,8 @@ interface Desktop {
   write: (id: string, data: string | Uint8Array) => Promise<void>;
   document: () => Promise<Given | null>;
   setDocument: (id: string) => Promise<void>;
+  /** Light, dark or as the computer is, for the window. A package from before this hasn't got it. */
+  theme?: (theme: 'auto' | 'light' | 'dark') => Promise<void>;
   onOpen: (f: (file: Given) => void) => Promise<void>;
 }
 export const desktop: Desktop | null = (window as any).schmishapeDesktop ?? null;

@@ -100,8 +100,15 @@ try {
     await keys(a.page, 's', true);
     const first = JSON.parse(readFileSync(whole, 'utf8'));
     check('is saved where the dialog says', first.format && Object.keys(first.entries).length > 0, (await state(a.page)).toasts.join());
+    const choose = async (name) => { await keys(a.page, ','); await a.page.click(`[data-theme-choice=${name}]`); await a.page.keyboard.press('Escape'); await wait(400); };
+    const nights = () => a.page.evaluate(() => [document.documentElement.dataset.theme, matchMedia('(prefers-color-scheme: dark)').matches].join());
+    await choose('light');
+    const lit = await nights();
+    await choose('dark');
+    check('the window goes dark and light with the app', lit === 'light,false' && (await nights()) === 'dark,true', `${lit} ${await nights()}`);
     await a.stop();
     a = await start();
+    check('and starts the way it was', (await nights()) === 'dark,true' && JSON.parse(readFileSync(join(dir, 'profile/state.json'), 'utf8')).theme === 'dark', await nights());
     s = await state(a.page);
     check('what was open is there after a restart', s.tabs.includes('bracket é') && s.n === 2, `${s.tabs.join()} ${s.n}`);
     await box(a.page, 5);

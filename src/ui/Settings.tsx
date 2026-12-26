@@ -1,0 +1,101 @@
+import { For, onCleanup, Show, type JSX } from 'solid-js';
+import { bridgeState, setClaudeOpen, turnBridge } from '../ai/bridge';
+import { command } from '../commands';
+import { displayMode, geometryHidden, setDefaultPlanesHidden, setDisplayMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, settingsOpen, snapsOn, toggleGeometry, toggleSnaps, type DisplayMode } from '../store/ui';
+import { Icon } from './icons';
+import { setTheme, theme, type Theme } from './theme';
+
+const THEMES: [Theme, string][] = [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']];
+const DISPLAYS: DisplayMode[] = ['shaded', 'no-edges', 'hidden-edges', 'hidden-removed', 'translucent', 'wireframe'];
+/** With Ctrl, what the browser would do itself if the app didn't. Reloading and zooming stay the browser's. */
+const TAKEN = new Set(['a', 'k', 'o', 's', 'y', 'z']);
+
+let sheet: HTMLDivElement | undefined;
+/** What had the keyboard before, which gets it back. */
+let before: HTMLElement | null = null;
+
+function show(open: boolean) {
+  if (open === settingsOpen()) return;
+  if (open) {
+    setPaletteOpen(false);
+    setShortcutsOpen(false);
+  }
+  setSettingsOpen(open);
+}
+
+function onKey(e: KeyboardEvent) {
+  const ctrl = e.ctrlKey || e.metaKey, open = settingsOpen();
+  if (ctrl && !e.altKey && !e.shiftKey && e.key === ',') {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) show(!open);
+    return;
+  }
+  if (!open) return;
+  // Everything else stays here, so that nothing happens to the model behind it.
+  e.stopImmediatePropagation();
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    show(false);
+  } else if (e.key === 'Tab') {
+    const all = [...(sheet?.querySelectorAll<HTMLElement>('button, select, input') ?? [])], at = all.indexOf(document.activeElement as HTMLElement);
+    e.preventDefault();
+    all[(at < 0 ? (e.shiftKey ? all.length - 1 : 0) : at + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
+  } else if (ctrl && TAKEN.has(e.key.toLowerCase())) e.preventDefault();
+}
+
+/** Watches for Ctrl , ahead of everything else, as fields and dialogs keep keys to themselves. Called before any of them. */
+export function watchSettingsKeys() {
+  window.addEventListener('keydown', onKey, true);
+  onCleanup(() => window.removeEventListener('keydown', onKey, true));
+}
+
+function Line(props: { label: string; children: JSX.Element }) {
+  return <div class="setting" role="group" aria-label={props.label}><span class="setting-label">{props.label}</span><div class="setting-value">{props.children}</div></div>;
+}
+
+function Sheet() {
+  before = document.activeElement as HTMLElement | null;
+  onCleanup(() => {
+    if (before?.isConnected && before !== document.body) before.focus();
+    before = null;
+  });
+  const planes = () => [1, 2, 3].some((p) => !geometryHidden().has(p));
+  const goTo = (open: (v: boolean) => void) => { before = null; show(false); open(true); };
+  return (
+    <div class="palette-scrim" onPointerDown={() => show(false)}>
+      <div class="settings" role="dialog" aria-modal="true" aria-label="Settings" data-testid="settings" tabIndex={-1} ref={(e) => { sheet = e; queueMicrotask(() => e.focus()); }} onPointerDown={(e) => e.stopPropagation()}>
+        <header class="settings-head"><h2>Settings</h2><button class="mini" aria-label="Close settings" data-tip="Close" data-keys="Esc" onClick={() => show(false)}><Icon name="close" /></button></header>
+        <div class="settings-body">
+          <Line label="Appearance">
+            <div class="segment" role="radiogroup" aria-label="Appearance">
+              <For each={THEMES}>{([t, name]) => <button role="radio" aria-checked={theme() === t} classList={{ on: theme() === t }} data-theme-choice={t} data-tip={t === 'auto' ? 'As the computer is' : undefined} onClick={() => setTheme(t)}>{name}</button>}</For>
+            </div>
+          </Line>
+          <Line label="Parts">
+            <select class="select" aria-label="How parts are drawn" data-testid="setting-display" onChange={(e) => setDisplayMode(e.currentTarget.value as DisplayMode)}>
+              <For each={DISPLAYS}>{(d) => <option value={d} selected={displayMode() === d}>{command(`display.${d}`).title}</option>}</For>
+            </select>
+          </Line>
+          <Line label="Show">
+            <label class="check"><input type="checkbox" data-testid="setting-planes" checked={planes()} onChange={(e) => setDefaultPlanesHidden(!e.currentTarget.checked)} />Top, Front and Right planes</label>
+            <label class="check"><input type="checkbox" data-testid="setting-origin" checked={!geometryHidden().has('origin')} onChange={() => toggleGeometry('origin')} />Origin</label>
+          </Line>
+          <Line label="Sketching">
+            <label class="check"><input type="checkbox" data-testid="setting-snaps" checked={snapsOn()} onChange={() => toggleSnaps()} />Snap to points, angles and alignments</label>
+          </Line>
+          <Line label="Claude Code">
+            <label class="check"><input type="checkbox" data-testid="setting-claude" checked={bridgeState() !== 'off'} onChange={(e) => turnBridge(e.currentTarget.checked)} /><span>Let it work in this app<Show when={bridgeState() !== 'off'}><span class="setting-note">{bridgeState() === 'connected' ? ', connected' : ', waiting for it'}</span></Show></span></label>
+            <button class="link" data-testid="setting-claude-more" onClick={() => goTo(setClaudeOpen)}>How to connect it</button>
+          </Line>
+          <Line label="Keyboard"><button class="link" data-testid="setting-shortcuts" onClick={() => goTo(setShortcutsOpen)}>All shortcuts</button></Line>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** How the app is, whatever document is open. Each takes effect as it's changed. */
+export function Settings() {
+  return <Show when={settingsOpen()}><Sheet /></Show>;
+}
