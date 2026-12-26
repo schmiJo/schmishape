@@ -8,6 +8,7 @@ import { layOut, modelOfParts, movedCircles } from '../drawing/follow';
 import { readSheet } from '../drawing/sheet';
 import { parseDrawing, type DrawingData } from '../drawing/store';
 import { Bench } from '../engine/bench';
+import { enginesAtMost } from '../engine/cores';
 import { Engine, EngineCrash, heavyText } from '../engine/client';
 import { storage, tidyError, tidyNote } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
@@ -196,13 +197,12 @@ export interface Seen { text: string; built: Built; drawn: Map<string, Drawn | s
 /** How each Part Studio is now, which stays the same from one question to the next until it's changed. */
 const asItIs = new Map<string, Seen>();
 
-const WORKERS = 3;
 /** Large imports take a lot of memory in each engine, so they're built one after the other. */
 const LARGE = 1e6;
 const importBytes = (text: string) => [...text.matchAll(/"bytes"\s*:\s*(\d+)/g)].reduce((n, m) => n + Number(m[1]), 0);
 
 /** How many engines to build these texts in at once. */
-export const enginesFor = (texts: string[]) => (texts.some((t) => importBytes(t) > LARGE) ? 1 : Math.min(WORKERS, texts.length, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2))));
+export const enginesFor = (texts: string[]) => (texts.some((t) => importBytes(t) > LARGE) ? 1 : Math.max(1, Math.min(enginesAtMost(), texts.length)));
 
 /** Builds texts in a few engines of their own at once, the longest first, and draws the drawings of each while it's open there. */
 async function buildAll(jobs: { text: string; drawings: DrawingData[]; done: (r: Seen | Error) => void }[], signal?: AbortSignal) {
