@@ -55,6 +55,10 @@ type Draft =
   | { kind: 'box'; a: [number, number]; b: [number, number] }
   | { kind: 'offset'; chains: Chain[]; d: number };
 
+/** A size what was just drawn can be given: its dimension, the point of the shape its box is beside, and which way out. */
+interface Size { con: Omit<Con, 'id'>; label: string; now: number; at: V2; out: V2; text: string }
+export interface Sizing { items: Size[]; hold: string; begun: number | null }
+
 export interface LabelRect { key: string; x: number; y: number; w: number; h: number }
 
 const POINT_HIT = 9;
@@ -109,6 +113,12 @@ export class SketchSession {
   readonly constraintTool = createSignal<string | null>(null);
   readonly analysis = createSignal<Analysis>({ dof: 0, free: [], redundant: [] });
   readonly editing = createSignal<{ id: number; x: number; y: number; text: string; fresh: boolean } | null>(null);
+  /** The sizes of what was just drawn, open for a number to be typed. Drawing on, or Esc, leaves it without. */
+  readonly sizing = createSignal<Sizing | null>(null);
+  /** Where the boxes for those are on screen. */
+  readonly sizeSpots = createSignal<[number, number][]>([]);
+  /** Where the pointer was last. */
+  private pointer: [number, number] | null = null;
   /** A text whose words are being typed, where its box sits on screen. */
   readonly textEditing = createSignal<{ id: number; x: number; y: number; text: string; fresh: boolean } | null>(null);
   /** Each text's outlines, by its id, as the kernel sets them in its font: what's drawn and what a click finds. */
@@ -346,12 +356,17 @@ export class SketchSession {
    * solve after starts from there. Without it, a big change, such as a pattern's angle, can swing the originals round
    * to meet their copies, and drag loose geometry elsewhere with them.
    */
-  private async solveHolding(ids: number[]) {
+  private async solveHolding(ids: (number | string)[]) {
     const kept = this.data.constraints;
     const fixes: Con[] = [];
     let n = 0;
     const fix = (what: string, at: number[]) => fixes.push({ id: 2_000_000_000 + n++, type: 'fix', what, at });
     for (const id of ids) {
+      if (typeof id === 'string') {
+        const p = this.pointAt(id);
+        if (p) fix(id, [...p]);
+        continue;
+      }
       const e = this.data.entities.find((x) => x.id === id);
       if (!e || isProjected(e)) continue;
       if (e.type === 'line') fix(`${id}`, [...e.start!, ...e.end!]);
@@ -386,7 +401,7 @@ export class SketchSession {
   }
 
   /** A change the solver has to accept, or it's taken back with the reason. */
-  change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: number[] } = {}): Promise<boolean> {
+  change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: (number | string)[] } = {}): Promise<boolean> {
     return this.enqueue(async () => {
       const before = this.snapshot();
       const redundantBefore = this.analysis[0]().redundant.length;
@@ -457,6 +472,7 @@ export class SketchSession {
   }
 
   undo() {
+    this.sizing[1](null);
     return this.enqueue(async () => {
       const prev = this.history.pop();
       if (prev === undefined) return;
@@ -472,6 +488,7 @@ export class SketchSession {
   }
 
   redo() {
+    this.sizing[1](null);
     return this.enqueue(async () => {
       const next = this.future.pop();
       if (next === undefined) return;
@@ -717,19 +734,117 @@ export class SketchSession {
     return made;
   }
 
+  /** What a line's end, snapped to a direction, says about the line. */
+  private directionCons(id: number, end: Snap): Omit<Con, 'id'>[] {
+    const out: Omit<Con, 'id'>[] = [];
+    if (end.h) out.push({ type: 'horizontal', a: `${id}` });
+    if (end.v) out.push({ type: 'vertical', a: `${id}` });
+    if (end.perp) out.push({ type: 'perpendicular', a: `${id}`, b: end.perp });
+    if (end.para) out.push({ type: 'parallel', a: `${id}`, b: end.para });
+    if (end.tangent) out.push({ type: 'tangent', a: `${id}`, b: end.tangent });
+    return out;
+  }
+
+  /** The middle of a line, and the way out from it: up, or to the left of an upright one. */
+  private beside(a: V2, b: V2) {
+    const len = dist2(a, b) || 1;
+    let out: V2 = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+    if (out[1] < -1e-9 || (Math.abs(out[1]) <= 1e-9 && out[0] > 0)) out = [-out[0], -out[1]];
+    return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as V2, out };
+  }
+
+  /**
+   * Opens boxes for the sizes of what was just drawn, as Onshape does. They wait for a number to be typed, and the first
+   * one takes it. `hold` is the point that was clicked first, which stays where it is as the rest takes its size.
+   */
+  private offerSizes(added: Promise<boolean>, hold: string, items: Omit<Size, 'text'>[]) {
+    const mine: Sizing = { items: items.map((x) => ({ ...x, text: '' })), hold, begun: null };
+    this.sizing[1](mine);
+    this.placeSizes();
+    void added.then((ok) => { if (!ok && this.sizing[0]()?.items[0].con === mine.items[0].con) this.sizing[1](null); });
+  }
+
+  /** Puts the boxes beside what they size, wherever the view has it now. */
+  placeSizes() {
+    const s = this.sizing[0]();
+    if (!s) return;
+    const spots = s.items.map(({ at, out }): [number, number] => {
+      const p = this.screen(at), q = this.screen([at[0] + out[0] * this.camera.worldPerPixel * 50, at[1] + out[1] * this.camera.worldPerPixel * 50]);
+      const n = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, u = [(q[0] - p[0]) / n, (q[1] - p[1]) / n];
+      const far = 10 + 34 * Math.abs(u[0]) + 13 * Math.abs(u[1]);
+      return [Math.round(p[0] + u[0] * far), Math.round(p[1] + u[1] * far)];
+    });
+    if (String(spots) !== String(this.sizeSpots[0]())) this.sizeSpots[1](spots);
+  }
+
+  /** A number was begun with this key. It goes to the first size of what was drawn last, or of what's being drawn, which ends at the pointer. */
+  beginSize(key: string): boolean {
+    if (!this.sizing[0]() && this.draft && this.pointer) this.commitAt(...this.pointer);
+    const s = this.sizing[0]();
+    if (!s) return false;
+    this.sizing[1]({ ...s, items: s.items.map((x, i) => (i ? x : { ...x, text: key })), begun: 0 });
+    this.invalidate();
+    return true;
+  }
+  /** Goes to one of the sizes. */
+  focusSize(i: number) {
+    const s = this.sizing[0]();
+    if (s && s.begun !== i) this.sizing[1]({ ...s, begun: i });
+  }
+  typeSize(i: number, text: string) {
+    const s = this.sizing[0]();
+    // The boxes read what they have themselves, so nothing has to be drawn again.
+    if (s) s.items[i].text = text;
+  }
+
+  /** Makes dimensions of the sizes that were typed. One that can't be is left open. */
+  async setSizes() {
+    const s = this.sizing[0]();
+    this.sizing[1](null);
+    if (!s) return;
+    for (const x of s.items) {
+      const typed = numberOr(x.text);
+      if (typed === '') continue;
+      const con = { ...x.con, id: this.nextConstraint++, value: typeof typed === 'number' ? Math.abs(typed) : typed } as Con;
+      const ok = await this.change((d) => d.constraints.push(con), { hold: [s.hold], refuseRedundant: `The ${x.label.toLowerCase()} is already set by other constraints.` });
+      if (!ok) {
+        const left = s.items.slice(s.items.indexOf(x));
+        if (!this.sizing[0]() && this.data.entities.some((e) => s.hold.split('.')[0] === String(e.id))) this.sizing[1]({ ...s, items: left, begun: 0 });
+        break;
+      }
+    }
+    // A chain of lines goes on from where the last one now ends.
+    if (this.draft?.kind === 'line' && this.draft.chain) {
+      const p = this.pointAt(this.draft.chain);
+      if (p) this.draft = { ...this.draft, start: [...p] as V2, snap: { p: [...p] as V2 } };
+    }
+    this.invalidate();
+  }
+
+  /** Finishes what's being drawn with its last point here, if it only needs that one. */
+  private commitAt(sx: number, sy: number) {
+    const d = this.draft;
+    switch (d?.kind) {
+      case 'line': return this.commitLine(this.makeSnap(sx, sy, d.start));
+      case 'rect': return this.commitRect(this.makeSnap(sx, sy));
+      case 'circle': return this.commitCircle(this.makeSnap(sx, sy));
+      case 'rect-center': return this.commitRectCenter(this.makeSnap(sx, sy));
+      case 'polygon': return this.commitPolygon(this.makeSnap(sx, sy));
+      case 'arc': return d.b && this.commitArc(this.makeSnap(sx, sy).p);
+      case 'arc-center': return d.s && this.commitArcCenter(this.makeSnap(sx, sy));
+      case 'slot': return d.b && this.commitSlot(this.makeSnap(sx, sy).p);
+    }
+  }
+
   private commitLine(end: Snap) {
     const d = this.draft;
     if (d?.kind !== 'line') return;
     if (dist2(d.start, end.p) < this.camera.worldPerPixel * 3) return;
     const e = this.newEnt({ type: 'line', start: [...d.start] as V2, end: [...end.p] as V2 });
     const hard = d.chain ? [{ type: 'coincident', a: `${e.id}.start`, b: d.chain }] : this.snapCons(`${e.id}.start`, d.snap);
-    const soft = this.snapCons(`${e.id}.end`, end);
-    if (end.h) soft.push({ type: 'horizontal', a: `${e.id}` });
-    if (end.v) soft.push({ type: 'vertical', a: `${e.id}` });
-    if (end.perp) soft.push({ type: 'perpendicular', a: `${e.id}`, b: end.perp });
-    if (end.para) soft.push({ type: 'parallel', a: `${e.id}`, b: end.para });
-    if (end.tangent) soft.push({ type: 'tangent', a: `${e.id}`, b: end.tangent });
-    void this.addDrawn([e], hard, soft);
+    const soft = [...this.snapCons(`${e.id}.end`, end), ...this.directionCons(e.id, end)];
+    const len = dist2(d.start, end.p);
+    this.offerSizes(this.addDrawn([e], hard, soft), `${e.id}.start`, [{ con: { type: 'distance', a: `${e.id}` }, label: 'Length', now: len, ...this.beside(d.start, end.p) }]);
     // Landing on an existing point finishes the chain, as it usually closes a loop.
     this.draft = end.ref && end.ref !== 'origin' ? null : { kind: 'line', start: end.p, snap: { p: end.p }, chain: `${e.id}.end`, pressed: null };
   }
@@ -749,8 +864,26 @@ export class SketchSession {
     const ia = which(d.a), ib = which(b.p);
     if (ia >= 0) soft.push(...this.snapCons(`${ents[ia].id}.start`, d.snap));
     if (ib >= 0) soft.push(...this.snapCons(`${ents[ib].id}.start`, b));
-    void this.addDrawn(ents, hard, soft);
+    this.offerSizes(this.addDrawn(ents, hard, soft), `${ents[Math.max(0, ia)].id}.start`, this.rectSizes(ents, corners));
     this.draft = null;
+  }
+
+  /** A rectangle's width and height, from its bottom and its right side. */
+  private rectSizes(ents: Ent[], [a, , c]: V2[]): Omit<Size, 'text'>[] {
+    return [
+      { con: { type: 'distance', a: `${ents[2].id}` }, label: 'Width', now: c[0] - a[0], at: [(a[0] + c[0]) / 2, c[1]], out: [0, 1] },
+      { con: { type: 'distance', a: `${ents[1].id}` }, label: 'Height', now: c[1] - a[1], at: [c[0], (a[1] + c[1]) / 2], out: [1, 0] },
+    ];
+  }
+
+  /** A circle's or an arc's one size, its box out from this point on it. */
+  private roundSize(e: Ent, type: 'diameter' | 'radius', way: number): Omit<Size, 'text'>[] {
+    const out: V2 = [Math.cos(way), Math.sin(way)], r = e.radius!;
+    return [{ con: { type, of: `${e.id}` }, label: type === 'radius' ? 'Radius' : 'Diameter', now: type === 'radius' ? r : r * 2, at: [e.center![0] + out[0] * r, e.center![1] + out[1] * r], out }];
+  }
+  private arcSize(e: Ent) {
+    const from = angleOf(e.center!, e.start!);
+    return this.roundSize(e, 'radius', from + ccw(from, angleOf(e.center!, e.end!)) / 2);
   }
 
   private commitCircle(b: Snap) {
@@ -759,7 +892,7 @@ export class SketchSession {
     const r = dist2(d.c, b.p);
     if (r < 1e-6) return;
     const e = this.newEnt({ type: 'circle', center: [...d.c] as V2, radius: r });
-    void this.addDrawn([e], [], this.snapCons(`${e.id}.center`, d.snap));
+    this.offerSizes(this.addDrawn([e], [], this.snapCons(`${e.id}.center`, d.snap)), `${e.id}.center`, this.roundSize(e, 'diameter', Math.PI / 4));
     this.draft = null;
   }
 
@@ -783,7 +916,7 @@ export class SketchSession {
       { type: 'coincident', a: `${down.id}.end`, b: `${ents[3].id}.start` },
       { type: 'midpoint', point: `${center.id}`, line: `${across.id}` },
     );
-    void this.addDrawn([...ents, across, down, center], hard, this.snapCons(`${center.id}`, d.snap));
+    this.offerSizes(this.addDrawn([...ents, across, down, center], hard, this.snapCons(`${center.id}`, d.snap)), `${center.id}`, this.rectSizes(ents, corners));
     this.draft = null;
   }
 
@@ -827,8 +960,13 @@ export class SketchSession {
       { type: 'tangent', a: `${side2.id}`, b: `${endB.id}` },
       { type: 'equal', a: `${endA.id}`, b: `${endB.id}` },
     ];
-    const soft = [...this.snapCons(`${centre.id}.start`, d.snap), ...this.snapCons(`${centre.id}.end`, d.bSnap!)];
-    void this.addDrawn([centre, side1, endB, side2, endA], hard, soft);
+    const soft = [...this.snapCons(`${centre.id}.start`, d.snap), ...this.snapCons(`${centre.id}.end`, d.bSnap!), ...this.directionCons(centre.id, d.bSnap!)];
+    const beside = this.beside(d.a, d.b), len = dist2(d.a, d.b);
+    const along: V2 = [(d.b[0] - d.a[0]) / len, (d.b[1] - d.a[1]) / len];
+    this.offerSizes(this.addDrawn([centre, side1, endB, side2, endA], hard, soft), `${centre.id}.start`, [
+      { con: { type: 'distance', a: `${centre.id}` }, label: 'Length', now: len, at: [beside.at[0] + beside.out[0] * r, beside.at[1] + beside.out[1] * r], out: beside.out },
+      { con: { type: 'diameter', of: `${endB.id}` }, label: 'Width', now: r * 2, at: [d.b[0] + along[0] * r, d.b[1] + along[1] * r], out: along },
+    ]);
     this.draft = null;
   }
 
@@ -855,7 +993,7 @@ export class SketchSession {
     for (const e of sides) hard.push({ type: 'coincident', a: `${e.id}.start`, b: `${ring.id}` });
     for (let i = 1; i < n; i++) hard.push({ type: 'equal', a: `${sides[0].id}`, b: `${sides[i].id}` });
     const soft = [...this.snapCons(`${ring.id}.center`, d.snap), ...this.snapCons(`${sides[0].id}.start`, corner)];
-    void this.addDrawn([ring, ...sides], hard, soft);
+    this.offerSizes(this.addDrawn([ring, ...sides], hard, soft), `${ring.id}.center`, this.roundSize(ring, 'diameter', Math.PI / 4));
     this.draft = null;
   }
 
@@ -952,7 +1090,7 @@ export class SketchSession {
     if (!arc) return;
     const e = this.newEnt({ type: 'arc', center: arc.center, radius: arc.radius, start: [...arc.start] as V2, end: [...arc.end] as V2 });
     const soft = [...this.snapCons(`${e.id}.${arc.forward ? 'start' : 'end'}`, d.snap), ...this.snapCons(`${e.id}.${arc.forward ? 'end' : 'start'}`, d.bSnap!)];
-    void this.addDrawn([e], [], soft);
+    this.offerSizes(this.addDrawn([e], [], soft), `${e.id}.${arc.forward ? 'start' : 'end'}`, this.arcSize(e));
     this.draft = null;
   }
 
@@ -965,7 +1103,7 @@ export class SketchSession {
     if (dist2(end, d.s) < 1e-6) return;
     const e = this.newEnt({ type: 'arc', center: [...d.c] as V2, radius: r, start: [...d.s] as V2, end });
     const soft = [...this.snapCons(`${e.id}.center`, d.snap), ...this.snapCons(`${e.id}.start`, d.sSnap!), ...this.snapCons(`${e.id}.end`, endSnap)];
-    void this.addDrawn([e], [], soft);
+    this.offerSizes(this.addDrawn([e], [], soft), `${e.id}.center`, this.arcSize(e));
     this.draft = null;
   }
 
@@ -976,7 +1114,7 @@ export class SketchSession {
     if (!circle) return;
     const e = this.newEnt({ type: 'circle', center: circle.center, radius: circle.radius });
     const on = (s: Snap): Omit<Con, 'id'>[] => (s.ref ? [{ type: 'coincident', a: s.ref, b: `${e.id}` }] : []);
-    void this.addDrawn([e], [], [...on(d.snaps[0]), ...on(d.snaps[1]), ...on(last)]);
+    this.offerSizes(this.addDrawn([e], [], [...on(d.snaps[0]), ...on(d.snaps[1]), ...on(last)]), `${e.id}.center`, this.roundSize(e, 'diameter', Math.PI / 4));
     this.draft = null;
   }
 
@@ -1017,7 +1155,7 @@ export class SketchSession {
     const near = arc.forward ? 'start' : 'end', far = arc.forward ? 'end' : 'start';
     const hard: Omit<Con, 'id'>[] = [{ type: 'coincident', a: `${e.id}.${near}`, b: d.ref }];
     const soft: Omit<Con, 'id'>[] = [{ type: 'tangent', a: `${e.id}`, b: `${d.off.id}` }, ...this.snapCons(`${e.id}.${far}`, end)];
-    void this.addDrawn([e], hard, soft);
+    this.offerSizes(this.addDrawn([e], hard, soft), `${e.id}.${near}`, this.arcSize(e));
     this.draft = null;
   }
 
@@ -1032,6 +1170,7 @@ export class SketchSession {
 
   /** Enter finishes whatever takes open-ended clicks. */
   enterKey() {
+    this.sizing[1](null);
     if (this.draft?.kind === 'spline') this.commitSpline();
     if (this.pattern[0]()?.ids.length) this.commitPattern();
     this.invalidate();
@@ -1424,6 +1563,7 @@ export class SketchSession {
   }
 
   pointerDown(sx: number, sy: number, shift: boolean, at = performance.now()) {
+    this.sizing[1](null);
     // With a constraint tool on, each click picks one thing for it, and nothing gets dragged or boxed.
     if (this.constraintTool[0]()) {
       const h = this.hit(sx, sy);
@@ -1537,7 +1677,7 @@ export class SketchSession {
       }
       case 'slot': {
         const d = this.draft;
-        const s = this.makeSnap(sx, sy);
+        const s = this.makeSnap(sx, sy, d?.kind === 'slot' && !d.b ? d.a : undefined);
         if (d?.kind !== 'slot') this.draft = { kind: 'slot', a: s.p, snap: s };
         else if (!d.b) { if (dist2(d.a, s.p) > this.camera.worldPerPixel * 3) { d.b = s.p; d.bSnap = s; } }
         else this.commitSlot(s.p);
@@ -1603,6 +1743,7 @@ export class SketchSession {
 
   pointerMove(sx: number, sy: number, shift = false) {
     this.cursor = this.local(sx, sy);
+    this.pointer = [sx, sy];
     this.free = shift && this.tool[0]() !== 'select';
     const d = this.draft;
     const tool = this.tool[0]();
@@ -1635,7 +1776,7 @@ export class SketchSession {
       const h = this.hit(sx, sy);
       this.hover = h && (this.pickingCenter[0]() ? h === 'origin' || isPointRef(h) || this.entity(Number(h))?.type === 'point' : /^\d+$/.test(h)) ? h : null;
     } else {
-      const from = d?.kind === 'line' ? d.start : undefined;
+      const from = d?.kind === 'line' ? d.start : d?.kind === 'slot' && !d.b ? d.a : undefined;
       this.snap = this.makeSnap(sx, sy, from);
       this.hover = null;
     }
@@ -1722,6 +1863,7 @@ export class SketchSession {
   }
 
   setTool(t: Tool) {
+    this.sizing[1](null);
     // Mirror takes what's selected as what to mirror, once the line is clicked.
     this.mirrorPending = t === 'mirror' ? this.selection[0]().filter((r) => /^\d+$/.test(r)).map(Number) : [];
     this.mirrorLine[1](null);
@@ -1748,6 +1890,7 @@ export class SketchSession {
 
   /** One step back: the drawing in progress, then the tool, then the selection. False when there's nothing left to step back from. */
   escape(): boolean {
+    this.sizing[1](null);
     this.snap = null;
     this.invalidate();
     if (this.tool[0]() === 'mirror' && this.mirrorLine[0]() !== null) {

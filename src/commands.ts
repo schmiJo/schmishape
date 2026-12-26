@@ -294,6 +294,13 @@ export function handleKey(e: KeyboardEvent) {
     if (ctrl && key === 'c' && s.copySelection()) return e.preventDefault();
     if (ctrl && key === 'v' && s.pasteClipboard()) return e.preventDefault();
     if (ctrl || e.altKey) return;
+    // A number goes to the size of what was just drawn, or of what's being drawn.
+    if (/^[\d.(]$/.test(e.key) && s.beginSize(e.key)) return e.preventDefault();
+    if (key === 'tab' && !e.shiftKey && s.sizing[0]() && !buttonHas(e.target)) {
+      e.preventDefault();
+      s.focusSize(0);
+      return;
+    }
     if (e.shiftKey && key === 'e') {
       void finishSketch().then(() => startFeature('extrude'));
       return;

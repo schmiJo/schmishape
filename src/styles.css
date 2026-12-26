@@ -179,6 +179,12 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .view-menu-button:hover { background: var(--alloy-2); color: var(--text); }
 .select-box { position: absolute; border: 1px solid #c77f0a; background: rgba(255, 182, 30, .07); pointer-events: none; }
 .dim-input { position: absolute; width: 84px; height: 22px; margin: -11px 0 0 -42px; text-align: center; background: #fff; color: var(--text); border: 1px solid #c77f0a; border-radius: var(--radius); outline: none; }
+.size-field { position: absolute; display: flex; align-items: center; width: 68px; height: 20px; margin: -10px 0 0 -34px; background: #fff; border: 1px solid var(--alloy-3); border-radius: var(--radius); }
+.size-field:focus-within { width: 112px; margin-left: -56px; border-color: #c77f0a; z-index: 1; }
+.size-field input { flex: 1; width: 0; height: 100%; padding: 0 4px; text-align: center; background: none; border: 0; outline: none; color: var(--text); }
+.size-field input::placeholder { color: var(--text-2); opacity: 1; }
+/* While a chain of lines goes on, the next click is meant for the sketch under them. */
+.size-field.waiting { pointer-events: none; }
 .text-input { width: 180px; height: auto; min-height: 22px; margin: 0; padding: 2px 5px; text-align: left; resize: none; font: inherit; line-height: 16px; }
 /* Centred over what's between the panel and the dock, as the tools are. */
 .banner { position: absolute; top: 54px; left: calc(50% - 38px); transform: translateX(-50%); padding: 7px 12px; background: var(--accent); color: #fff; border-radius: var(--radius); white-space: nowrap; }
@@ -283,13 +289,13 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .dialog .select:hover { border-color: var(--alloy-3); }
 .dialog .select:focus { background: #fff; border-color: var(--accent); }
 .field-hint { color: var(--text-2); font-size: 11px; }
+.field-hint.wrong { color: var(--oxide); }
 .field-hint.wide { grid-column: 1 / -1; }
 .sketch-list { display: flex; flex: none; flex-direction: column; gap: 2px; }
 .sketch-list > .field-label { margin-bottom: 2px; }
 .sketch-pick { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 2px; border-radius: 2px; }
 .sketch-pick:hover { background: var(--alloy-2); }
 .sketch-pick input { margin: 0; accent-color: var(--accent); }
-.field-hint.wrong { color: var(--oxide); }
 .sketch-order { width: 14px; text-align: center; font-size: 11px; font-weight: 600; color: var(--text-2); }
 .pick-box { display: flex; flex: none; flex-direction: column; margin-bottom: 4px; background: #fff7e6; border: 1px solid #c77f0a; border-radius: var(--radius); }
 .pick-box.waiting { background: #fffbf2; border-style: dashed; }

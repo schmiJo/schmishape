@@ -9,6 +9,7 @@ import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch,
 import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawSketch } from '../sketch/overlay';
+import { SizeFields } from './SizeFields';
 import { measureLine } from './Measure';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
@@ -560,6 +561,7 @@ export function Viewport() {
         if (s) {
           ctx.setTransform(d, 0, 0, d, 0, 0);
           drawSketch(ctx, s);
+          s.placeSizes();
         } else if (origin) drawOrigin(ctx, renderer, selectedGeometry() === 'origin');
         if (marks && !s) drawMarks(ctx, renderer, marks);
         if (arrow && !s) drawArrow(ctx, renderer, { ...arrow, hot: arrowHot });
@@ -1697,6 +1699,7 @@ export function Viewport() {
           />
         )}
       </Show>
+      <SizeFields />
       <Show when={session()?.textEditing[0]()}>
         {(ed) => {
           // Read once: Enter closes the box, and its blur comes after, when there's no longer one to read.
