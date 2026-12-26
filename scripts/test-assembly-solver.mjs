@@ -396,7 +396,8 @@ console.log('speed');
   const placed = solve(bodies, mates);
   check('nine revolutes in a chain have nine freedoms', placed.dof === 9 && placed.failed.length === 0, `${placed.dof}`);
   const current = withPoses(bodies, placed.poses);
-  const t0 = performance.now();
+  // The processor's own time, which other programs running don't add to.
+  const t0 = process.cpuUsage();
   let n = 0;
   let last = current;
   for (let a = 0; a < 30; a++) {
@@ -404,7 +405,7 @@ console.log('speed');
     last = withPoses(last, p);
     n++;
   }
-  const ms = (performance.now() - t0) / n;
+  const spent = process.cpuUsage(t0), ms = (spent.user + spent.system) / 1000 / n;
   check('dragging it is quick enough for a pointer', ms < 40, `${ms.toFixed(1)} ms per move`);
   const res = solve(last, mates);
   check('and it’s still together', res.residual < 1e-5, `${res.residual}`);

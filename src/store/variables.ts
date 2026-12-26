@@ -89,7 +89,7 @@ function eachExpression(node: any, fn: (e: string) => string) {
     // What the app keeps is no concern of the kernel's.
     if (k === 'app') continue;
     if (typeof v === 'string') {
-      const word = WORDS.has(k) || (k === 'size' && node.type === 'hole') || (k === 'start' && node.type === 'loft');
+      const word = WORDS.has(k) || (k === 'size' && node.type === 'hole') || (k === 'start' && (node.type === 'loft' || (node.type === undefined && 'sketch' in node)));
       if (!word) node[k] = fn(v);
     } else if (Array.isArray(v)) eachInList(v, LISTS.has(k), fn);
     else if (v && typeof v === 'object') eachExpression(v, fn);

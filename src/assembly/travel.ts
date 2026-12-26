@@ -106,7 +106,7 @@ let begun: { of: Travel; run: Sweep } | null = null;
 export const canGoOn = () => { const t = travel(); return !!t && begun?.of === t && t.checked < t.way.places.length && !travelStale(); };
 
 /** Checks a way, with what it found in `travel`. It ends early if it's stopped, or after `most` ms. Gives why it couldn't, if so. */
-export const checkTravel = (way: Way, most = Infinity, only: Only = {}) => check(most, async () => ({ way, only, tab: activeTabId(), of: madeOf(), run: await sweep(way, only) }));
+export const checkTravel = (way: Way, most = Infinity, only: Only = {}) => check(most, async () => ({ way, only, tab: activeTabId(), of: madeOf(), run: await startSweep(way, only) }));
 /** Goes on with one that ended early, and adds to what it found. */
 export async function goOn(most = Infinity): Promise<string | null> {
   if (!canGoOn()) return travel() && travelStale() ? 'The assembly has changed since, so the check has to start again.' : 'There’s no check that ended early to go on with.';
@@ -121,7 +121,7 @@ async function check(most: number, start: () => Promise<Pick<Travel, 'way' | 'on
   const tab = activeTabId(), ends = performance.now() + most;
   try {
     const { run, ...of } = await start();
-    const result = await run(() => stopping || activeTabId() !== tab || performance.now() > ends);
+    const result = await run(() => stopping || activeTabId() !== tab || performance.now() > ends, setTravelling);
     const t: Travel = { ...of, ...result };
     begun = result.checked < of.way.places.length ? { of: t, run } : null;
     setFound(t);
@@ -153,8 +153,10 @@ function turnsAbout(at: Pose[], size: number): Axis | null {
 }
 
 /** Looks at the places from where it had got to, until it's `over`. */
-type Sweep = (over: () => boolean) => Promise<Result>;
-async function sweep(way: Way, only: Only): Promise<Sweep> {
+type Sweep = (over: () => boolean, told: (share: number) => void) => Promise<Result>;
+/** The check itself, which shows nothing and keeps nothing: also for what runs beside the person's own. */
+export const sweep = async (way: Way, over: () => boolean, told: (share: number) => void = () => {}, only: Only = {}): Promise<Result> => (await startSweep(way, only))(over, told);
+async function startSweep(way: Way, only: Only): Promise<Sweep> {
   const data = asm(), placed = await placedParts(data);
   // A surface has no inside, so nothing can be in the same place as one.
   const uses = placed.uses.map((u) => ({ ...u, mesh: placed.parts[u.part].mesh })).filter((u) => !u.mesh.sheet);
@@ -282,7 +284,7 @@ async function sweep(way: Way, only: Only): Promise<Sweep> {
       inPlace: told(free.filter(([n]) => alike.get(n))).filter((c) => c.gap - c.offBy < IN_PLACE),
     };
   };
-  return async (over) => {
+  return async (over, told) => {
     last = performance.now();
     while (place < at.length && !over()) {
       if (!maybe) {
@@ -319,7 +321,7 @@ async function sweep(way: Way, only: Only): Promise<Sweep> {
       }
       // What's still waiting for the kernel hasn't been checked, nor has the place it was stopped in.
       checked = Math.min(place, queue[0]?.place ?? place);
-      setTravelling(checked / at.length);
+      told(checked / at.length);
     }
     // Stopped after the last place was looked at, what was left to ask is asked when it goes on.
     while (queue.length && place === at.length && !over()) {

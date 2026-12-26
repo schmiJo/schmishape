@@ -848,7 +848,8 @@ impl Drawn {
 /// and without `doc` for the one open in the session, which is left as it is. Of an assembly: `{"drawing": {...}, "parts":
 /// [{"doc": "<.coreshape text>", "body": "f2", "instance": 3, "at": {"origin", "x", "y", "z"}}]}`, whose dimensions say which
 /// `instance` a name is on. Answers `{"ok": true, "data", "scale", "notes", "warnings", "width", "height", "views"}`, with a
-/// PDF's or PNG's bytes in base64, `warnings` as `[{"dimension", "text"}]` on what was drawn all the same, and `views` saying
+/// PDF's or PNG's bytes in base64, `warnings` as `[{"dimension", "text"}]` on what was drawn all the same,
+/// `values` as what each dimension measures, unrounded, and `views` saying
 /// where each view went on the sheet, or `{"ok": false, "error"}`.
 fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
     use coreshape::Error::InvalidInput;
@@ -974,6 +975,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         ("width", Value::Num(made.width)),
         ("height", Value::Num(made.height)),
         ("notes", Value::Arr(made.notes.iter().map(Value::str).collect())),
+        ("values", Value::Arr(made.values.iter().map(|v| Value::obj(vec![("dimension", Value::Num(v.dimension as f64)), ("values", Value::Arr(v.values.iter().map(|x| Value::Num(*x)).collect()))])).collect())),
         ("warnings", Value::Arr(made.warnings.iter().map(|w| Value::obj(vec![("dimension", Value::Num(w.dimension as f64)), ("text", Value::str(&w.text))])).collect())),
         ("views", made.views_json()),
     ]))

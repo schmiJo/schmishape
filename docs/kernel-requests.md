@@ -11,6 +11,10 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
 - **Necks:** offsets and shells part a flared, lofted or extruded neck. One with a smooth wall that isn't round, such as
   an oval loft's, is still refused (fb1a547, 2026-12-24).
 
+- **Lofts, hidden lines and sizes:** a loft from corners to a round section goes straight out and takes `start` for each
+  section, hidden lines take about as long as a view without them (a gear's front view 21.5 s to 0.1 s in the app), a
+  chamfer's round edge has its center, a hole's size follows a parameter and German sheets have a decimal comma
+  (e96e614, 2026-12-26).
 - **Exact places:** `faces_list` and `edges_list` give full precision, so a ring mated into its seat only touches it.
 - **Overlaps, drawings, STEP and tools:** `overlap` tells touching from overlapping, drawings take faces and edges as
   points, draw threads, speak German and cut an assembly where its parts touch, STEP files have part names and colors, tools refuse unknown fields, and

@@ -21,6 +21,9 @@ const INSTRUCTIONS = `schmishape is a parametric CAD app, like Onshape, open on 
 
 Start with tabs_list. Before modelling, read format_guide once. Build parts the way a person would want to edit them: parameters for the sizes that matter, sketches of type constrained_sketch, which the app can open (it can't open the plain sketch type), and features with names. After a few features, look at the part with render or look, and check its size and volume against what was asked for. batch makes several calls in one, and what_if shows what other values of variables would do before you set them.`;
 
+/** What the kernel says of its tool, but for what it says of the fields left out. */
+const said = (text) => text.split(/(?<=\.) (?=[A-Z])/).filter((x) => !defs.kernel.unsaid.some((y) => x.startsWith(y))).join(' ');
+
 /** The kernel's own tools, from the engine the app runs, without those the app has its own way of doing. */
 async function kernelTools() {
   const wasm = readFileSync(join(here, '../src/engine/engine.wasm'));
@@ -31,7 +34,7 @@ async function kernelTools() {
   const all = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, x.sx_out_len() >>> 0))).result.tools;
   return [...defs.kernel.read, ...defs.kernel.change].map((name) => all.find((t) => t.name === name)).filter(Boolean).map((t) => {
     const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)));
-    return { ...t, description: [t.description, defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };
+    return { ...t, description: [said(t.description), defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };
   });
 }
 let listed = null;
