@@ -25,7 +25,7 @@ import { activeDef } from '../features/dialog';
 import { MATERIALS } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { besidesIdle, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, tidyNote, undo } from '../store/doc';
+import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
@@ -1342,8 +1342,38 @@ export async function runTool(name: string, args: any): Promise<Answer> {
   return news ? { ...answer, content: [...answer.content, { type: 'text', text: news }] } : answer;
 }
 
+/** Stops a rebuild that takes longer than was allowed, and says so in what the call is answered. */
+async function within(seconds: unknown, run: () => Promise<Answer>): Promise<Answer> {
+  if (typeof seconds !== 'number' || !(seconds > 0)) throw new Refused('max_seconds has to be a number of seconds above 0.');
+  let on: string | null = null;
+  const until = performance.now() + seconds * 1000, clock = setInterval(() => {
+    // What's built after that is the model as it was.
+    if (on !== null || performance.now() < until || !busy()) return;
+    on = beingBuilt();
+    stopEngine(true);
+  }, 100);
+  try {
+    const answer = await run();
+    if (on === null) return answer;
+    return { ...say(`Stopped after ${seconds} s, on ${on}. ${answer.content.map((c) => c.text ?? '').join(' ')}`), isError: true };
+  } finally {
+    clearInterval(clock);
+  }
+}
+const beingBuilt = () => { const id = work()?.feature; return doc.features.find((f) => f.id === id)?.name ?? 'the model'; };
+
 async function runOne(name: string, args: any): Promise<Answer> {
   const a = args && typeof args === 'object' ? args : {};
+  if (name === 'rebuild_stop') {
+    if (!busy()) return say('Nothing is being rebuilt.');
+    const on = beingBuilt();
+    stopEngine();
+    return say(`Stopped, on ${on}.`);
+  }
+  if (a.max_seconds !== undefined && (defs.kernel.limited.includes(name) || name === 'shared_variables')) {
+    const { max_seconds, ...rest } = a;
+    try { return await within(max_seconds, () => runOne(name, rest)); } catch (e) { return { ...say((e as Error).message), isError: true }; }
+  }
   try {
     // The document is still there to save.
     if (stopped() !== null && name !== 'document_save') throw new Refused(`The app has stopped, and needs a reload: ask the person to press Reload in it. It said: ${stopped()}`);

@@ -31,6 +31,7 @@ async function kernelTools() {
   const all = existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) : await (await import('./kernel-tools.mjs')).kernelToolList();
   return [...defs.kernel.read, ...defs.kernel.change].map((name) => all.find((t) => t.name === name)).filter(Boolean).map((t) => {
     const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)).map(([k, v]) => [k, defs.kernel.fields[t.name]?.[k] ? { ...v, description: defs.kernel.fields[t.name][k] } : v]));
+    if (defs.kernel.limited.includes(t.name)) Object.assign(properties, defs.kernel.limit);
     return { ...t, description: [said(t.description), defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };
   });
 }

@@ -448,6 +448,28 @@ check('and takes over when the first one ends', after.json?.tabs.length === 5, a
 // Who else could connect
 const from = (headers, path = '/app') => fetch(`http://127.0.0.1:${port}${path}`, { headers, signal: AbortSignal.timeout(2000) }).then(async (r) => { await r.body?.cancel(); return r.status; }, () => 0);
 check('a page from anywhere else can\'t connect', (await from({ origin: 'https://example.com' })) === 403 && (await from({ origin: 'https://localhost.example.com' })) === 403 && (await from({})) === 403);
+console.log('A rebuild that takes too long');
+await b.call('tab_new', { kind: 'part-studio', name: 'Slow' });
+const circles = Array.from({ length: 900 }, (_, i) => ({ id: i + 1, type: 'circle', center: [(i % 30) * 6, Math.floor(i / 30) * 6], radius: 2 }));
+await b.call('feature_add', { name: 'Plate', feature: { type: 'solid', shape: 'box', dx: 190, dy: 190, dz: 5, at: { origin: [-6, -6, 0] } } });
+await b.call('feature_add', { name: 'Holes', feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities: circles, constraints: [] } } });
+const cutting = { name: 'Cut', feature: { type: 'extrude', sketch: 2, length: 5, mode: 'remove' } };
+const model = () => page.evaluate(() => ({ names: window.schmishape.doc.features.map((f) => `${f.name}${f.suppressed ? ' off' : ''}`).join(), volume: Math.round(window.schmishape.doc.solid?.volume ?? 0) }));
+let slow = await b.call('feature_add', { ...cutting, max_seconds: 0.2 });
+await settle(400);
+check('a change is stopped after max_seconds, and says so', !slow.ok && /^Stopped after 0.2 s, on /.test(slow.text), slow.text.slice(0, 200));
+check('and the model is as it was', JSON.stringify(await model()) === JSON.stringify({ names: 'Plate,Holes', volume: 180500 }), JSON.stringify(await model()));
+const cutAt = b.call('feature_add', cutting);
+await page.waitForFunction(() => window.schmishape.busy(), { polling: 5 });
+const stop = await b.call('rebuild_stop');
+slow = await cutAt;
+await settle(400);
+check('rebuild_stop is answered while another call waits, and stops that', stop.ok && /^Stopped, on /.test(stop.text) && !slow.ok, `${stop.text} | ${slow.text.slice(0, 120)}`);
+check('with the model as it was too', (await model()).volume === 180500, JSON.stringify(await model()));
+check('with nothing to stop it says that', (await b.call('rebuild_stop')).text.startsWith('Nothing is being rebuilt'));
+slow = await b.call('feature_add', { ...cutting, max_seconds: 120 });
+check('given long enough the change goes in', slow.ok && (await model()).volume < 180500 - 900 * 50, `${slow.text.slice(0, 80)} ${JSON.stringify(await model())}`);
+
 const passed = await fetch(`http://127.0.0.1:${port}/pass`, { method: 'POST', headers: { origin: 'http://localhost:1', 'x-schmishape-bridge': '1' }, body: '{"name":"tabs_list"}' });
 check('nor can a page pass calls in', passed.status !== 200, `${passed.status}`);
 

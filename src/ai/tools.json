@@ -9,6 +9,8 @@
       }
     },
     "curves": "## Curves by a formula\n\nA `constrained_sketch` can hold a curve by a formula, such as an involute, and follow variables: as a spline whose four control points have dimensions, which take expressions. The plain `sketch` type takes expressions as coordinates, but the person can't open one.\n\nFor P(t) from t0 to t1, with h = (t1 - t0) / 3, the control points are P(t0), P(t0) + h P'(t0), P(t1) - h P'(t1) and P(t1). Over 45 degrees of a turn it's off by about a thousandth of the radius, and over half that by 16 times less, so join several, with coincident ends, for more.\n\n- The spline's `points` are numbers near there: `{\"id\": 1, \"type\": \"spline\", \"points\": [[10.4, 0.1], [11, 0.4], [12, 1.5], [13.8, 3]]}`.\n- Each has two dimensions: `{\"id\": 1, \"type\": \"horizontal_distance\", \"a\": \"origin\", \"b\": \"1.p0\", \"value\": \"r * cos(20)\"}` and a `vertical_distance`, on to `1.p3`.\n- sin and cos take degrees, but P' is by t in radians: for an angle u in radians, write `cos(u * 180 / pi)`.\n- Other entities join its ends by `coincident`, with `1.start` and `1.end`.",
+    "limited": ["parameter_set", "feature_add", "feature_edit", "feature_suppress", "feature_delete", "feature_move"],
+    "limit": { "max_seconds": { "type": "number", "description": "Stops the rebuild if it takes longer, and puts the model back as it was, which is built again after that. Give it where a change could take very long, such as a fillet or shell of a freeform." } },
     "unsaid": ["With path, "],
     "guide": "## In this app\n\n- **A sketch on a part's face:** `\"plane\": {\"on_plane\": \"f4:start\"}` takes the face's own outward normal, origin and x: an extrude grows out of the part, or into it with `\"opposite\": true`. `{\"on_face\": \"f4:start\"}` lies there too, but its normal is on the side its own `\"z\"` points to: up by default, so into the part on an underside. Give an upright face its `\"z\"`. planes_list has each sketch's `normal`, `x` and `y`.\n- **A hole's `size`** that follows a variable is `{\"metric\": \"screw_d\"}`; `\"M{d}\"` is refused. A tapped hole needs a size, not only a `diameter`.\n- **A feature that can't be built** is still added, marked failed with the reason, and those after it aren't built. Mend it with feature_edit, or undo.",
     "notes": {
@@ -24,6 +26,11 @@
     {
       "name": "tabs_list",
       "description": "The document open in schmishape: its tabs, which one is open, and what the person is doing in it. Start here. A document has Part Studios, where parts are modelled, assemblies of their parts, and drawings. The other tools work on the tab that's open.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "rebuild_stop",
+      "description": "Stops the rebuild that's running, as the person's Stop rebuild does, and says which feature it was on. The change is undone, and that feature is suppressed if the model had it before, so that the rest can be worked on. It's answered at once, also while another call is still waiting for that rebuild. To limit a single change from the start, give it max_seconds.",
       "inputSchema": { "type": "object", "properties": {} }
     },
     {
@@ -109,6 +116,7 @@
         "type": "object",
         "properties": {
           "set": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Names and values, new or not, like {\"bore_d\": 22, \"wall\": \"bore_d / 4\"}. An expression can use other shared ones." },
+          "max_seconds": { "type": "number", "description": "Stops the rebuild if it takes longer, and puts the model back as it was, which is built again after that. Give it where a change could take very long, such as a fillet or shell of a freeform." },
           "remove": { "type": "array", "items": { "type": "string" }, "description": "Names of shared ones that nothing uses." },
           "share": { "type": "array", "items": { "type": "string" }, "description": "Names of the open Part Studio's own variables, to be shared from now on." },
           "folders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Puts variables in folders of the panel, which only keep a long list in order, like {\"bore_d\": \"Motor / Gears\", \"wall\": \"\"}. A folder that isn't there is made, one left empty goes, and \"\" is outside any. It takes shared ones and the open Part Studio's own, and the answer has all of both by folder. With {} it only lists them." },

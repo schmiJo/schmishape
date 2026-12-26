@@ -34,6 +34,17 @@ Rounding is where the kernel is clearly behind OpenCASCADE: a 60 × 40 × 20 box
 as wasm in Node against 12.5 ms, on the same busy computer. Wanted: 15 ms or less for the box and a clear gain on real
 housings, with the same checks, names and results.
 
+## From a drill handle built in both programs, asked for on 2026-12-26
+
+1. A shell or an offset after a fillet on a freeform fails ("an edge can't be followed onto the new surfaces"), where
+   OpenCASCADE takes 0.17 s. The most important of these.
+2. A feature that can't finish gives up with a reason after a bounded amount of work. One was seen working for over 10 minutes.
+3. Fillets that fail by a hair ("only came within 2.1e-7 of them with 1024 stations").
+4. Extruding up to a freeform, as a rib already can.
+5. A failure is kept like a result while its inputs are the same, rather than worked out again.
+6. Messages that say which edge or face they mean, and where.
+7. Quicker edits on parts like it: 105 to 392 s now.
+
 ## Large imports
 
 Items 1–7 here, written after the 110 MB Odysseus rover (273 solids, 2,218 parts) made the app unusable, are done in

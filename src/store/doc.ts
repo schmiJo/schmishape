@@ -1144,8 +1144,12 @@ export const returnBar = (held: HeldBar) => serial(() => {
   return rollTo(at >= 0 ? at : held.index);
 });
 
-export function stopEngine() {
-  stoppedOn = work()?.feature ?? null;
+/**
+ * Stops the kernel. The feature it was on is then suppressed, as it would only take as long again, unless it was a change
+ * that has to leave everything `asBefore`.
+ */
+export function stopEngine(asBefore = false) {
+  stoppedOn = asBefore ? null : work()?.feature ?? null;
   engine.stop();
 }
 

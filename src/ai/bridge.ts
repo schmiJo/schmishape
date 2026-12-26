@@ -56,6 +56,8 @@ function connect() {
   });
   s.addEventListener('call', (e) => {
     const to = me, call = JSON.parse(e.data);
+    // What it's to stop is what the others are waiting for.
+    if (call.name === 'rebuild_stop') return void answer(call, to);
     tail = tail.then(() => answer(call, to));
   });
   s.onerror = () => {

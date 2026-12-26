@@ -97,7 +97,7 @@ export function Readout() {
         <Show when={slow() && waiting() > 0}>
           <span class="status-waiting" data-testid="status-waiting">{waiting() === 1 ? '1 change waiting' : `${waiting()} changes waiting`}</span>
         </Show>
-          <button class="btn stop" onClick={stopEngine}><Icon name="stop" size={11} />Stop rebuild</button>
+          <button class="btn stop" onClick={() => stopEngine()}><Icon name="stop" size={11} />Stop rebuild</button>
         </div>
       </Show>
       <span class="status-left">{hoverText() || hint()}</span>
