@@ -161,6 +161,9 @@ export interface SubData {
   at: Pose;
 }
 
+/** What the joints' loads are worked out for: which way gravity pulls, if not along -Z, a weight on a part or at a mate, and the most each joint's motor gives, in N m or N, by `m4.turn`. */
+export interface LoadsData { down?: 'x' | 'y' | 'z' | '-x' | '-y' | '-z' | [number, number, number]; payload?: { grams: number; at: { instance: string } | { mate: string } }; motors?: Record<string, number> }
+
 export interface AssemblyData {
   format: 'schmishape-assembly';
   version: 1;
@@ -176,6 +179,7 @@ export interface AssemblyData {
   positions?: PositionData[];
   /** What has to hold, as src/checks/model.ts has it. */
   checks?: CheckData[];
+  loads?: LoadsData;
 }
 
 export const emptyAssembly = (): AssemblyData => ({ format: 'schmishape-assembly', version: 1, instances: [], mates: [], next: 1 });

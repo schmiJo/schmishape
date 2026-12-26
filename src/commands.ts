@@ -20,6 +20,7 @@ import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProble
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
+import { loadsOpen, setLoadsOpen } from './assembly/holding';
 import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } from './assembly/motion';
 import { massOpen, setMassOpen } from './ui/MassPanel';
 import { buttonHas } from './ui/focus';
@@ -239,6 +240,7 @@ export const COMMANDS: Command[] = [
     },
   },
   { id: 'asm.simulate', title: 'Simulate', icon: 'simulate', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, checked: () => simulating(), run: () => (simulating() ? closeSimulator() : openSimulator()) },
+  { id: 'asm.loads', title: 'Joint loads', icon: 'loads', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, checked: loadsOpen, run: () => { setLoadsOpen(!loadsOpen()); } },
   { id: 'asm.position', title: 'Save named position', icon: 'position', group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 1, run: () => savePosition() },
   ...MATE_TYPES.map((t): Command => ({ id: `asm.mate.${t}`, title: `${mateTypeName(t)} mate`, icon: `mate-${t}`, keys: t === 'fastened' ? 'M' : undefined, group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startMate(t) })),
   { id: 'asm.relation', title: 'Couple two mates', icon: 'relation-gear', group: 'Assembly', enabled: () => inAsm() && asm().mates.length >= 1, run: () => startRelation() },

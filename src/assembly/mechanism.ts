@@ -63,7 +63,7 @@ const plus = (a: number[][], b: number[][]) => a.map((r, i) => r.map((x, j) => x
 
 const known = new WeakMap<PartMesh, ReturnType<typeof meshMass>>();
 /** Mass in kg, center in mm and inertia in kg m², in the part's own coordinates. */
-function partMass(p: PartMesh) {
+export function partMass(p: PartMesh) {
   if (p.sheet) return null;
   if (!known.has(p)) known.set(p, meshMass(p as unknown as MeshData, new Set(p.faces.map((_, i) => i))));
   const m = known.get(p);

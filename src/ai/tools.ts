@@ -2,7 +2,7 @@ import { acrossOf, betweenFrame, connectorAt, faceSpots, pointedAt, type Spot } 
 import { assemblyOf } from '../assembly/source';
 import { isInner, partsUnder, topOf } from '../assembly/sub';
 import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assembly/store';
-import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
+import type { ConnectorRef, JointValue, LoadsData, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
@@ -17,6 +17,7 @@ import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingEr
 import { engine, Engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
+import { askLoads, downWords, findLoads, LEFT_OUT, loadsAsked, motorIn, NONE, payloadName } from '../assembly/holding';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
 import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, seatOf, type Place } from '../standard/store';
 import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
@@ -212,6 +213,7 @@ function showAssembly() {
     ways_to_move: asmFreedom(),
     ...(asm().patterns?.length || asm().replicates?.length ? { patterns: showPatterns() } : {}),
     ...(asm().positions?.length ? { positions: asm().positions!.map(showPosition) } : {}),
+    ...(asm().loads ? { joint_loads: { ...asm().loads, note: 'What assembly_loads goes by.' } } : {}),
     ...(asm().explodes?.length ? { exploded_views: asm().explodes!.map((x) => ({ id: x.id, name: x.name, steps: x.steps })) } : {}),
   };
 }
@@ -637,6 +639,59 @@ function toldWay() {
 function massWords() {
   const { grams, without } = partsMass();
   return { total_grams: grams === null ? null : r3([grams])[0], ...(without.length ? { without_a_mass: without.map((r) => ({ name: r.name, part_studio: r.studio, quantity: r.count, why: r.volume ? 'It has no material.' : 'It is a surface, which has no volume.' })), total_leaves_out: `${without.reduce((t, r) => t + r.count, 0)} parts` } : {}) };
+}
+
+/** What the joints hold against gravity, for what's kept with the assembly or what's asked instead. */
+async function jointLoads(a: any) {
+  const to: LoadsData = { ...loadsAsked() };
+  if (a.down !== undefined) {
+    if (!(['x', 'y', 'z', '-x', '-y', '-z'].includes(a.down) || (Array.isArray(a.down) && a.down.length === 3 && a.down.every(Number.isFinite) && Math.hypot(...a.down) > 1e-9))) throw new Refused('down is -z, x, -x, y, -y or z, or a direction like [0, 0.5, -1].');
+    to.down = a.down;
+  }
+  if (a.payload === null) delete to.payload;
+  else if (a.payload !== undefined) {
+    const { grams, at } = a.payload;
+    if (!(typeof grams === 'number' && grams > 0 && Number.isFinite(grams))) throw new Refused('A payload is {"grams": 500, "at": a mate or an instance}.');
+    const m = asm().mates.find((x) => x.id === at) ?? asm().mates.find((x) => x.name === at);
+    to.payload = { grams, at: m ? { mate: m.id } : { instance: findInstance(at).id } };
+  }
+  if (a.motors === null) delete to.motors;
+  else if (a.motors !== undefined) {
+    if (typeof a.motors !== 'object' || Array.isArray(a.motors)) throw new Refused('Give motors as mates and what each gives, like {"Shoulder": 2, "Lift": 50} in N m and N, or "20 kg cm".');
+    const motors = { ...to.motors };
+    for (const [ref, v] of Object.entries(a.motors)) {
+      // One of a cylindrical mate's two ways is said after it, as in m4.turn.
+      const [, name, way] = /^(.*?)(?:[. ](turn|travel))?$/s.exec(ref)!, m = asm().mates.find((x) => x.id === ref || x.name === ref) ?? findMate(name), takes: readonly string[] = MATE_LIMITS[m.type] ?? [], k = takes.length === 1 ? takes[0] : way;
+      if (!k || !takes.includes(k)) throw new Refused(takes.length ? `${m.name} turns and travels, so say which, as in "${m.id}.turn".` : `${m.name} is a ${m.type} mate, which has no motor.`);
+      if (v === null) { delete motors[`${m.id}.${k}`]; continue; }
+      const gives = motorIn(String(v), k === 'turn');
+      if (gives === null) throw new Refused(`${ref}: what a motor gives is a number of ${k === 'turn' ? 'N m, or like "20 kg cm"' : 'N'}, above 0.`);
+      motors[`${m.id}.${k}`] = gives;
+    }
+    to.motors = motors;
+  }
+  if (a.keep) askLoads(to);
+  const found = (await findLoads(to, a.worst !== false))!, three = (v: number) => (Math.abs(v) < NONE ? 0 : Number(v.toPrecision(4)));
+  if (!found.joints.length) throw new Refused('Nothing turns or slides here. Mate a part with a revolute, slider or cylindrical mate first.');
+  const over = (key: string, v: number) => to.motors?.[key] !== undefined && Math.abs(v) > to.motors[key] * (1 + 1e-9);
+  return {
+    gravity: `9.81 m/s² ${downWords(to.down)}`,
+    ...(to.payload ? { payload: `${to.payload.grams} g at ${payloadName(to.payload)}` } : {}),
+    joints: found.joints.map((j) => {
+      const motor = to.motors?.[j.key], past = [...(j.now !== null && over(j.key, j.now) ? ['now'] : []), ...j.places.filter((p) => over(j.key, p.load)).map((p) => p.name), ...(j.worst && over(j.key, j.worst.load) ? ['worst'] : [])];
+      return {
+        joint: j.name, mate: j.key, unit: j.turns ? 'N m' : 'N',
+        ...(j.now === null ? { not_told: j.why } : { now: three(j.now) }),
+        ...(j.places.length ? { positions: Object.fromEntries(j.places.map((p) => [p.name, three(p.load)])) } : {}),
+        ...(j.worst ? { worst: three(j.worst.load), worst_at: j.worst.joints.length ? Object.fromEntries(j.worst.joints.map((x) => [x.name, `${r3([x.value])[0]} ${x.turns ? 'deg' : 'mm'}`])) : 'everywhere', worst_is: j.worst.sure ? 'certain' : `the most found in ${j.worst.tried} places, not proven` } : {}),
+        ...(j.with.length ? { same_motor_as: j.with } : {}),
+        ...(j.copies ? { copies: `${j.copies} more, each with a motor of its own. This is the one with the most.` } : {}),
+        ...(motor !== undefined ? { motor_gives: motor, ...(past.length ? { too_weak: past } : {}) } : {}),
+      };
+    }),
+    left_out: LEFT_OUT,
+    ...(found.notes.length ? { notes: found.notes } : {}),
+  };
 }
 
 /** An exploded view, by its id or name. */
@@ -1317,6 +1372,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
         ...massWords(),
       });
     }
+    case 'assembly_loads': needs('assembly'); return say(await jointLoads(a));
     case 'print_check': {
       if (activeTab()?.kind !== 'assembly') needs('part-studio');
       const found = await printCheck(a);
@@ -1335,7 +1391,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'print_check', 'what_if', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);
@@ -1492,7 +1548,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share && !Object.keys(a.folders ?? {}).length;
-    if (!reads && !lists && (!LOOKING.has(name) || (name === 'print_check' && a.keep))) {
+    if (!reads && !lists && (!LOOKING.has(name) || ((name === 'print_check' || name === 'assembly_loads') && a.keep))) {
       const busy = inTheWay();
       if (busy) throw new Refused(busy);
     }

@@ -6,7 +6,7 @@ import { add, quatMul, quatRotate, quatSlerp, scale, sub, type Quat } from '../v
 import { step, type Drive, type Motion } from './dynamics';
 import { followed, partsAt, waysAt, type Joint, type Mechanism } from './mechanism';
 import type { Pose } from './solver';
-import { asm, changeable, goToPosition, heldPoses, inLoops, keepPoses, mechanism, motionHooks, positionPlaces, positionPoses, posesNow, showPoses } from './store';
+import { asm, changeable, goToPosition, heldPoses, inLoops, keepPoses, mechanism, motionHooks, positionPlaces, positionPoses, posesNow, showPoses, type Places } from './store';
 import { urdfFiles, zip, type UrdfOptions } from './urdf';
 
 // Parts moving on their own: from one named position to another, and in the simulator. Either way they're only shown
@@ -38,6 +38,8 @@ export const [touring, setTouring] = createSignal(false);
 let flight: { frame: number; late: ReturnType<typeof setTimeout>; land: () => void } | null = null;
 /** Where the parts were before anything moved, which is what an undo goes back to. */
 let before: Map<string, Pose> | null = null;
+/** Where they're on their way to, if that's no named position. */
+let landing: Places | null = null;
 
 /** How the parts get from where they are to other places: each joint by its own turn, or straight there with the mates held. */
 export function wayTo(to: Map<string, Pose>, from = posesNow()): { at: (t: number) => Map<string, Pose>; seconds: number } {
@@ -105,6 +107,17 @@ export async function goTo(id: string) {
   if (before === mine) arrive();
 }
 
+/** Takes the parts to other places, moving there, as one change. In the simulator, the motors do. */
+export async function flyTo(to: Places) {
+  if (!changeable()) return;
+  if (simulating()) return aimAt(to.poses);
+  settle();
+  const mine = before = posesNow();
+  landing = to;
+  if (!still()) await fly(to.poses);
+  if (before === mine) arrive();
+}
+
 /** Ends the way to a position as one change, wherever the parts have got to. */
 function arrive() {
   const id = heading(), from = before;
@@ -112,9 +125,10 @@ function arrive() {
   setHeading(null);
   flight?.land();
   if (!from) return;
-  const pos = touring() ? undefined : asm().positions?.find((x) => x.id === id);
+  const pos = touring() ? undefined : asm().positions?.find((x) => x.id === id), other = landing;
+  landing = null;
   setTouring(false);
-  const at = pos && positionPlaces(pos);
+  const at = other ?? (pos && positionPlaces(pos));
   keepPoses(from, at ? at.poses : posesNow(), at?.turned);
 }
 
