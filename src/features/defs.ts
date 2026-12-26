@@ -1291,7 +1291,7 @@ export const pointsForHoles = (sketch: number) => sketchPointsOf(sketch, true);
 export function failureWords(error: string, f?: any, at?: HolePoint[]): string {
   const flip = `Flip direction, beside ${f?.type === 'hole' ? 'Termination' : 'End type'}, goes the other way.`;
   return tidyError(error)
-    .replace(/^The edge (.*?) shrinks away or turns round: the change is too big for the part's shape/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the part’s shape ${at}. Try a thinner one` : whole))
+    .replace(/^It’s too much for the part’s shape (.*?), where an edge would shrink away or turn round/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the part’s shape ${at}. Try a thinner one` : whole))
     .replace(/^The new surfaces no longer meet at the corner (near \([^)]*\))/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the corner ${at}. Try a thinner one` : whole))
     .replace(/: "opposite" goes the other way\.?/, `. ${flip}`)
     .replace(/^Hole (\d+) at \(/i, (_, n) => {

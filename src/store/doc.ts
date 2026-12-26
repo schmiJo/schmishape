@@ -555,6 +555,7 @@ const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/"([^"]*)" can't be a parameter name(: use letters, digits and _)?/, (_, name) => (/^\d/.test(name) ? `a variable’s name can’t start with a digit, as “${name}” does` : `“${name}” can’t be a variable’s name: use letters, digits and _, starting with a letter`)],
   [/there is no parameter named "([^"]*)"/, 'there is no variable named $1'],
   [/one of the (\d+) (edges|faces) picked, .*?, no longer exists in the model, and leaving it out would change what this does without saying: pick it again, or take it off the list/i, 'one of the $1 $2 picked isn’t in the model any more. Take it off the list, and pick another if you need one'],
+  [/the edge (.*?) shrinks away or turns round: the change is too big for the part's shape/i, 'it’s too much for the part’s shape $1, where an edge would shrink away or turn round'],
   [/^(f\d+) \((.+?)\): /, '$2: '],
 ];
 /** What failed, for the corner of the view: the step's name, and why. */
