@@ -541,7 +541,7 @@ listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash });
 
 /** The kernel's words, without the category it files them under. */
 export function tidyError(text: string) {
-  let t = plainUnits(text).replace(/^invalid (input|profile): /i, '');
+  let t = plainUnits(text).replace(/^invalid (input|profile): /i, '').replace(/\bon body [\w.]+: (?:invalid (?:input|profile): )?/i, '');
   for (const [what, words] of PLAIN) t = t.replace(what, words as string);
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
@@ -550,6 +550,7 @@ const place = (x: string, y: string) => `(${Number(Number(x).toFixed(3))}, ${Num
 const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/entity \d+ is projected from .*, and that picks 0 edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to isn’t there any more. Delete the dashed curve that followed it, and tie to another'],
   [/entity \d+ is projected from .*, and that picks \d+ edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to is in several pieces now, so it can’t tell which to follow. Delete the dashed curve that followed it, and tie to the piece you mean'],
+  [/(?:on body [\w.]+: )?(?:invalid input: )?the wall where this edge ends, at \([^)]*\), crosses the blend's way before the edge gets there/i, 'it runs on along a smooth edge to a slight kink, and can’t end there. Usually a sketch line nearly touches a circle: select both and make them tangent (T), or turn off Tangent propagation'],
   [/thickening these faces: some of them meet at a sharp edge or corner, and together: .*?(?:the walls standing on|a face would|with a thickness)[^.]*/i, 'these faces can’t be thickened together, because of how they meet. Try a Thicken for each of them'],
   [/(?:(?:outer|inner|hole \d+) wire: )?segment \d+(?: of an open curve)? is too short \([^)]*\)/i, 'two of the sketch’s curves meet so closely that the piece between them is too short to build. Move one of them a little, or trim it where they meet'],
   [/needs a closed region, and the sketch f\d+ has none: the sketch isn't closed: entity \d+ has a free end at \(([-\d.]+), ([-\d.]+)\)/, (_, x, y) => `needs a closed outline, and this sketch has an open end at ${place(x, y)}`],
