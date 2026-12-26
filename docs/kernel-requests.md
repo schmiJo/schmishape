@@ -22,6 +22,8 @@ Notes for whoever works on `core_shape`. The app never changes the kernel, so an
 - **Gears, holes' numbers and drawings:** involute gears with `gears_list`, holes that keep their numbers when others go,
   umlauts in STEP files, true circles and arcs in drawings and their files, and sections that leave parts whole
   (f0d8ca9, 2026-12-26).
+- **Distances and speed:** the exact least distance between parts, shells of filleted lofts, and quicker fillets and
+  patterns: in the app a gearbox's rib fillet 3.6 s to 2.2 s and 60 gaps 1.7 s to 0.6 s (4ea8990, 2026-12-26).
 
 ## Large imports
 
