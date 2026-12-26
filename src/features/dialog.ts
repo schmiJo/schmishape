@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, documentText, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, tidyError, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, pushUndo, returnBar, returnTo, setDoc, setRollback, sketchRegions, snapshotAt, tidyError, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { selectedFeature, selectedGeometry, selectedRegions, selection, setSelectedRegions, setSelection, setSelectedFeature, toast } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -153,6 +153,26 @@ const idleNow = () => doc.steps.find((s) => s.id === featureId)?.idle;
 /** What the dialog says of a feature that changes nothing. */
 export const dialogIdle = () => (dialogFeature() === null || dialogMissing() ? null : doc.steps.find((s) => s.id === dialogFeature())?.idle ?? null);
 
+/** The parts the preview makes one, by the kernel's names, each list in the order of the parts. */
+export const [merged, setMerged] = createSignal<string[][]>([]);
+async function findMerged(json: any) {
+  const base = pickBase(), now = mesh();
+  const joins = json.mode === 'add' || json.type === 'mirror' || json.type === 'pattern';
+  const gone = joins && base && now && !showingFinal() ? base.mesh.parts.filter((p) => !p.sheet && !now.parts.some((q) => q.name === p.name)) : [];
+  if (!gone.length) return setMerged([]);
+  const faces = await faceList();
+  const into = new Map<string, string[]>();
+  for (const p of gone) {
+    const names = new Set(p.faces.map((i) => base!.faces[i]?.name));
+    const to = now!.parts.find((q) => q.faces.some((i) => names.has(faces[i]?.name))) ?? (now!.parts.length === 1 ? now!.parts[0] : undefined);
+    if (to && base!.mesh.parts.some((q) => q.name === to.name)) into.set(to.name, [...(into.get(to.name) ?? [to.name]), p.name]);
+  }
+  const order = (name: string) => base!.mesh.parts.findIndex((p) => p.name === name);
+  setMerged([...into.values()].map((names) => names.sort((a, b) => order(a) - order(b))));
+}
+/** Whether the dialog can keep the parts apart: by making the shape a part of its own, or joining only some. */
+export const mergeChoices = () => values.mode === 'add' && 'mergeAll' in values;
+
 async function applyOnce() {
   const def = activeDef();
   if (!def) return;
@@ -165,6 +185,7 @@ async function applyOnce() {
       setDialogFeatureId(null);
     }
     setDialogError(null);
+    setMerged([]);
     return;
   }
   if (featureId === null) {
@@ -189,6 +210,7 @@ async function applyOnce() {
   }
   const step = doc.steps.find((s) => s.id === featureId);
   setDialogError(step?.state === 'failed' ? tidyError(step.error ?? 'This feature failed.') : null);
+  await findMerged(json);
 }
 
 /** Builds the feature as it stands, for a live preview. Changes made meanwhile collapse into one more run. */
@@ -234,6 +256,7 @@ function close() {
   setEditingId(null);
   setShowingFinal(false);
   setDialogError(null);
+  setMerged([]);
   setPickBase(null);
   setPreviewBase(null);
   setValues(reconcile({}));
@@ -597,13 +620,25 @@ export function togglePick(hit: { kind: string; id: number }, end: 'start' | 'en
     if (id !== null) pickFeature(id);
   } else if (hit.kind === 'face' && (kind === 'part' || kind === 'parts')) {
     const part = partOfFace(base, hit.id);
-    if (!part) return;
-    if (kind === 'part') {
-      const again = values[key] === part;
-      setValue(key, again ? null : part);
-      if (!again) moveOn(activeField()!);
-    } else setValue(key, toggled([...(values[key] ?? [])], part));
+    if (part) pickPart(part);
   }
+}
+
+/** Whether the box taking clicks takes parts. */
+export const pickTakesParts = () => pickKind() === 'part' || pickKind() === 'parts';
+export const partPicked = (name: string) => (pickKind() === 'parts' ? (values[pickKey()!] ?? []).includes(name) : pickKind() === 'part' && values[pickKey()!] === name);
+/** A part clicked in the view or the list: in it goes, or out if it was in. One the feature itself makes can't be picked. */
+export function pickPart(name: string) {
+  const key = pickKey();
+  if (!key || !pickTakesParts() || !pickBase()?.mesh.parts.some((p) => p.name === name)) return;
+  if (pickKind() === 'part') {
+    const again = values[key] === name;
+    setValue(key, again ? null : name);
+    if (!again) moveOn(activeField()!);
+    return;
+  }
+  const list: string[] = values[key] ?? [];
+  setValue(key, list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
 }
 
 /** A revolve's axis, from a line of its sketch clicked in the view. */

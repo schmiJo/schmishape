@@ -1036,8 +1036,11 @@ export async function runTool(name: string, args: any): Promise<Answer> {
     }
     if (changes) {
       if (name === 'feature_add') given.position ??= insertPosition();
-      const did = deedOf(name, given), notes = modelNotes(doc.notes);
-      const answer = changed(await commit(name, given), did, notes);
+      const did = deedOf(name, given), notes = modelNotes(doc.notes), had = [...(mesh()?.parts ?? [])];
+      const r = await commit(name, given), left = mesh()?.parts ?? [];
+      // Parts joined to others by an Add that lists no bodies are easily missed.
+      const gone = name === 'feature_add' || name === 'feature_edit' ? had.filter((p) => !left.some((q) => q.name === p.name)).map((p) => `${p.name} (${partLabel(had, p.name, partLooks())})`) : [];
+      const answer = changed(r, [did, gone.length ? `No longer a part of its own, joined to another or cut away: ${gone.join(', ')}. The parts are now ${left.map((p) => p.name).join(', ') || 'none'}.` : ''].filter(Boolean).join('\n'), notes);
       showNew(before);
       return answer;
     }

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { partLabel } from '../features/words';
-import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, pickFeature, pickKind, pickLimit, pickRef, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions } from '../features/dialog';
+import { activeDef, cancelDialog, editFeature, featurePickable, featurePicks, partPicked, pickFeature, pickKind, pickLimit, pickPart, pickRef, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions } from '../features/dialog';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
@@ -428,15 +428,15 @@ export function Parts() {
     return (
       <div
         class="geo-row"
-        classList={{ selected: selectedPart() === item.i, off: hidden() }}
+        classList={{ selected: pickTakesParts() ? partPicked(item.p.name) : selectedPart() === item.i, off: hidden() }}
         data-part={item.i}
         data-body={item.p.name}
         tabIndex={0}
-        onClick={() => selectPart(item.i)}
+        onClick={() => (pickTakesParts() ? pickPart(item.p.name) : selectPart(item.i))}
         onDblClick={() => { if (!busy()) setRenamingPart(item.p.name); }}
         onContextMenu={(e) => {
           e.preventDefault();
-          selectPart(item.i);
+          if (!activeDef()) selectPart(item.i);
           setMenu({
             x: e.clientX,
             y: e.clientY,

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
-import { clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, canonical, cancelDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
@@ -500,6 +500,12 @@ function PreviewSlider() {
   );
 }
 
+/** Parts in words: Part 1, Part 2 and Lid. */
+function together(names: string[]) {
+  const all = names.map((n) => partLabel(pickBase()?.mesh.parts ?? [], n, partLooks()));
+  return `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
+}
+
 export function FeatureDialog() {
   const accepts = () => (editingId() !== null ? 'Save' : `Add ${activeDef()?.title.toLowerCase()}`);
   // Added material is what's see-through. A cut stays solid, and Final shows the finished model.
@@ -529,6 +535,15 @@ export function FeatureDialog() {
             <>
               <Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
               <Show when={!dialogError() && dialogIdle()}><p class="dialog-note" role="status" data-testid="dialog-idle">{dialogIdle()}</p></Show>
+              <Show when={!dialogError() && merged().length}>
+                <p class="dialog-note" role="status" data-testid="dialog-merges">
+                  {`Merges ${merged().map(together).join(', and ')}.`}
+                  <Show when={mergeChoices()}>
+                    <button class="link" data-testid="merge-new" onClick={() => setValue('mode', 'new_body')}>Make a new part</button>
+                    <Show when={values.mergeAll}><button class="link" data-testid="merge-choose" onClick={() => setValue('mergeAll', false)}>Choose parts</button></Show>
+                  </Show>
+                </p>
+              </Show>
             </>
           }
           footer={
