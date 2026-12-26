@@ -4,9 +4,9 @@ import { blobHashes, blobsFor, wholeHashes } from './blobs';
 import { dropBuilt, findBuilt, keepBuilt } from './built';
 import wasmUrl from './engine.wasm?url';
 
-/** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. */
-let compiled: Promise<WebAssembly.Module> | null = null;
-function kernelModule(): Promise<WebAssembly.Module> {
+/** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. The frame of src/documents/apart.ts is given the page's. */
+let compiled: Promise<WebAssembly.Module> | null = (globalThis as any).schmishapeKernel ?? null;
+export function kernelModule(): Promise<WebAssembly.Module> {
   compiled ??= WebAssembly.compileStreaming(fetch(wasmUrl))
     // Served as something other than application/wasm, it can't be compiled as it arrives.
     .catch(() => fetch(wasmUrl).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)))

@@ -157,12 +157,11 @@ function withinBox(m: MeshData | null, renderer: Renderer, b: { x: number; y: nu
 }
 
 /** The first point on the model under a pixel, with the surface's normal there. The view is orthographic, so every ray runs the same way. */
-function surfaceHit(m: MeshData | null, renderer: Renderer, x: number, y: number): { point: V3; normal: V3 } | null {
+function surfaceHit(m: MeshData | null, renderer: Renderer, x: number, y: number, hidden = new Set(m ? hiddenPartFaces(m) : [])): { point: V3; normal: V3 } | null {
   if (!m || !m.indices.length) return null;
   const cam = renderer.camera;
   const o = cam.unproject(x, y), d = scale(cam.back(), -1);
   const p = m.positions, idx = m.indices, nor = m.normals;
-  const hidden = new Set(hiddenPartFaces(m));
   let best = Infinity, bi = -1, bu = 0, bv = 0;
   for (let i = 0; i < idx.length; i += 3) {
     if (hidden.size && hidden.has(m.faceIds[idx[i]])) continue;
@@ -202,9 +201,9 @@ const hexColor = (hex: string): [number, number, number] | null => {
 const hiddenPartFaces = (m: MeshData) => [...hiddenParts()].flatMap((i) => m.parts[i]?.faces ?? []);
 
 /** Where a rotation turns, the way Onshape picks it: the model under the cursor when the drag starts, or the model's center from empty space. */
-function rotationPivot(m: MeshData | null, renderer: Renderer, x: number, y: number): V3 {
+export function rotationPivot(m: MeshData | null, renderer: Renderer, x: number, y: number, hidden?: Set<number>): V3 {
   if (!m || !m.indices.length) return [0, 0, 0];
-  return surfaceHit(m, renderer, x, y)?.point ?? [(m.min[0] + m.max[0]) / 2, (m.min[1] + m.max[1]) / 2, (m.min[2] + m.max[2]) / 2];
+  return surfaceHit(m, renderer, x, y, hidden)?.point ?? [(m.min[0] + m.max[0]) / 2, (m.min[1] + m.max[1]) / 2, (m.min[2] + m.max[2]) / 2];
 }
 
 function drawOrigin(ctx: CanvasRenderingContext2D, renderer: Renderer, selected: boolean) {

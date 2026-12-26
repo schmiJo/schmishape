@@ -136,12 +136,13 @@ export function takeOpened() {
   });
 }
 
-async function openGiven(f: File, handle: any) {
+/** Opens a document or a Part Studio from its file. `from` is where the list of documents has it. */
+export async function openGiven(f: File, handle: any, from?: string) {
   try {
     const text = await f.text();
     // A whole document, not one Part Studio, opens in place of this one.
     if (isDocumentFile(text)) {
-      await openDocumentFile(text, f.name);
+      await openDocumentFile(text, f.name, from);
       if (desktop) await desktop.setDocument(handle.id);
       return;
     }
