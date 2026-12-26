@@ -4,6 +4,7 @@ import { namedValues, numberOr, tidyError } from '../store/doc';
 import { snapsOn, toast } from '../store/ui';
 import type { Camera } from '../viewport/camera';
 import { bareExpression, defaultPlace, dimLabelText, dimName, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
+import { gapsOf, holesOf, runsThrough, saidByMeeting } from './closing';
 import { cornerOf, isPartCorner, isPartEdge, isPartRef, partIndex, type PartGeometry } from './parts';
 import { textOutlinesOf, type SketchText } from './text';
 import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dist2, drawn, isProjected, pointsOf, polyline, segPoints, toLocal, toWorld, type Con, type Ent, type Plane, type SketchData, type V2 } from './geometry';
@@ -494,7 +495,7 @@ export class SketchSession {
       }
       this.clash[1](null);
       this.remember(before);
-      await this.refreshRegions();
+      await this.neaten();
       this.invalidate();
       return true;
     });
@@ -529,7 +530,7 @@ export class SketchSession {
         }
       }
       this.remember(before);
-      await this.refreshRegions();
+      await this.neaten();
       this.invalidate();
       return true;
     });
@@ -763,6 +764,82 @@ export class SketchSession {
   setPart(g: PartGeometry | null) {
     this.part = g;
     this.invalidate();
+    void this.enqueue(async () => {
+      const face = this.faceOn();
+      this.holes = g && face ? holesOf(g.edges, face) : [];
+      if (this.featureId === null) return;
+      // An area that already went over a hole when the sketch was opened was meant to, or its rim was deleted.
+      this.taken = new Set(this.holes.filter((h) => runsThrough(this.regions, this.rim(h))).map(String));
+      // One with no closed area at all has nothing made from it yet, so what keeps it open can go.
+      if (this.regions.length || this.inUse || this.history.length) return;
+      const before = this.snapshot();
+      await this.neaten();
+      if (this.regions.length) this.remember(before);
+      else this.restore(before);
+      this.invalidate();
+    });
+  }
+
+  /** Set where a feature is made from this sketch already, whose areas then stay as they are. */
+  inUse = false;
+  /** The holes of the face this is on, as its edges' numbers, and those that have been brought in once, or left out. */
+  private holes: number[][] = [];
+  private taken = new Set<string>();
+  private faceOn(): string | null {
+    const p = this.placement as { on_face?: unknown; on_plane?: unknown } | null;
+    const on = p?.on_face ?? p?.on_plane;
+    return typeof on === 'string' ? on : null;
+  }
+  private rim = (hole: number[]): V2[] => hole.flatMap((i) => this.part!.edges[i].pts.map((p) => toLocal(this.plane, p)));
+
+  /**
+   * After each change: ends that miss each other by too little to see are joined, and the rim of a hole that a closed
+   * area goes over is brought in, as Onshape does, so the area leaves the hole out and the hole can be picked by itself.
+   */
+  private async neaten() {
+    await this.refreshRegions();
+    await this.closeGaps();
+    if (this.inUse || !this.part) return;
+    for (const hole of this.holes) {
+      const key = String(hole);
+      if (this.taken.has(key) || !runsThrough(this.regions, this.rim(hole))) continue;
+      this.taken.add(key);
+      const kept = this.snapshot(), areas = this.regions.length;
+      for (const i of hole) this.linkTo(`pe${i}`, this.data, false);
+      this.stampIds();
+      const res = await this.solve();
+      if (res.ok) await this.refreshRegions();
+      if (res.ok && this.regions.length > areas) continue;
+      this.restore(kept);
+      await this.solve();
+      await this.refreshRegions();
+    }
+  }
+
+  private async closeGaps() {
+    for (const g of gapsOf(this.data)) {
+      const kept = this.snapshot(), areas = this.regions.length, known = this.analysis[0]().redundant.length;
+      const first = this.data.constraints.filter((c) => g.slack.includes(c.id) && saidByMeeting(g, c)).map((c) => c.id);
+      const others = g.slack.filter((id) => !first.includes(id));
+      let done = false;
+      for (const go of [first, ...others.map((id) => [...first, id])]) {
+        this.data.constraints = this.data.constraints.filter((c) => !go.includes(c.id));
+        this.data.constraints.push({ id: this.nextConstraint++, type: 'coincident', a: g.a, b: g.b } as Con);
+        this.stampIds();
+        const res = await this.solve();
+        if (res.ok && this.analysis[0]().redundant.length <= known) {
+          await this.refreshRegions();
+          // Only for an area that closes by it. Two ends side by side for another reason stay apart.
+          if (this.regions.length > areas) { done = true; break; }
+        }
+        this.restore(kept);
+      }
+      if (done) toast(`Joined two ends that missed each other by ${fmt(g.size)} mm, so the area is closed.`);
+      else {
+        await this.solve();
+        await this.refreshRegions();
+      }
+    }
   }
 
   /** A part's corner or edge under the pointer, if it can be seen there. A corner is an end of an edge close by. */

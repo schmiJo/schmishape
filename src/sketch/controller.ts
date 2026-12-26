@@ -117,6 +117,7 @@ export function editSketch(id: number) {
   // It stays on whatever it was on, a plane it follows or its own numbers, expressions and all.
   s.placement = f.plane ?? null;
   s.context = { plane: f.plane, position: doc.features.findIndex((x) => x.id === id) };
+  s.inUse = usedSketches(doc.features.length - 1).has(id);
   enter(s);
   // Once the model has gone back to how it stood at this sketch, that's what there is to pick.
   void setRollback(doc.features.findIndex((x) => x.id === id)).then(() => loadParts(s));
@@ -177,8 +178,7 @@ export function cancelSketch() {
  * The sketches a feature has used, even if only some of their areas, so they're out of sight unless shown, as Onshape hides
  * a sketch once it's used. Its eye or a click on it in the list brings it back, to pick what's left of it.
  */
-function usedSketches(): Set<number> {
-  const last = doc.rollback ?? doc.features.length - 1;
+function usedSketches(last = doc.rollback ?? doc.features.length - 1): Set<number> {
   const used = new Set<number>();
   const use = (x: any) => { const id = typeof x === 'number' ? x : x?.sketch; if (typeof id === 'number') used.add(id); };
   doc.features.forEach((f, i) => {

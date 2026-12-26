@@ -9,7 +9,7 @@ import type { V3 } from '../viewport/math';
  * stood before the sketch, so these are numbered as the view's own edges are.
  */
 export interface PartCorner { p: V3; vertex: VertexRef }
-export interface PartEdge { select: unknown; curve: string; length: number; pts: V3[]; start: V3; end: V3; closed: boolean }
+export interface PartEdge { select: unknown; /** The two faces it's between. */ faces: string[]; curve: string; length: number; pts: V3[]; start: V3; end: V3; closed: boolean }
 export interface PartGeometry { corners: PartCorner[]; edges: PartEdge[]; cornerAt: Map<string, number> }
 
 /** A part's corner is `pv3`, and its edge `pe12`. Neither has a dot or starts with c, so nothing takes them for a sketch's own. */
@@ -33,7 +33,7 @@ export function partGeometry(edges: EdgeInfo[], mesh: MeshData | null): PartGeom
     list.push(b);
     pts.set(id, list);
   }
-  const out: PartEdge[] = edges.map((e, i) => ({ select: oneEdge(edges, i), curve: e.curve, length: e.length, pts: pts.get(i) ?? [], start: e.start, end: e.end, closed: same(e.start, e.end) }));
+  const out: PartEdge[] = edges.map((e, i) => ({ select: oneEdge(edges, i), faces: e.name.split('|'), curve: e.curve, length: e.length, pts: pts.get(i) ?? [], start: e.start, end: e.end, closed: same(e.start, e.end) }));
   // A corner is where edges end. A whole circle's seam isn't one, so a closed edge alone doesn't make one.
   const corners: PartCorner[] = [];
   const cornerAt = new Map<string, number>();
