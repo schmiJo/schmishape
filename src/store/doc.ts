@@ -5,6 +5,7 @@ import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regi
 import { engine, EngineCrash, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
+import type { OwnMass } from '../features/mass';
 import type { V3 } from '../viewport/math';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts } from './sheetmetal';
@@ -1174,6 +1175,25 @@ export async function edgeList(): Promise<EdgeInfo[]> {
   });
 }
 
+let volumesCache: { of: MeshData | null; by: Map<string, number> } | null = null;
+/** Each body's volume by the kernel, which a mesh's own is a little off. */
+export async function bodyVolumes(): Promise<Map<string, number>> {
+  const of = mesh();
+  if (volumesCache?.of === of) return volumesCache.by;
+  return serial(async () => {
+    const r = await engine.call('bodies_list'), by = new Map<string, number>(r.ok ? JSON.parse(r.text).map((b: any) => [b.body, b.volume]) : []);
+    if (r.ok && mesh() === of) volumesCache = { of, by };
+    return by;
+  });
+}
+/** A mass of a part's own with how large the part is now, so that it can be told when that changes. */
+export async function massNow(body: string, mass: OwnMass): Promise<OwnMass> {
+  const { volume: _, ...own } = mass;
+  if (own.grams === undefined) return own;
+  const volume = (await bodyVolumes()).get(body);
+  return volume ? { ...own, volume } : own;
+}
+
 /** The model as it stood at one point in the history, to pick from. */
 export function snapshotAt(upto: number | null) {
   return serial(async () => {
@@ -1234,7 +1254,7 @@ export async function boot() {
 }
 
 /** How a part looks in the list and the view: a name of its own, and a color, as `#rrggbb`. */
-export interface PartLook { name?: string; color?: string; material?: string }
+export interface PartLook { name?: string; color?: string; material?: string; /** Instead of a material, a mass or density of its own. */ mass?: OwnMass }
 export const partLooks = (): Record<string, PartLook> => (doc.app?.parts && typeof doc.app.parts === 'object' ? doc.app.parts : {});
 
 /**
@@ -1253,14 +1273,16 @@ export async function setPartLook(body: string, patch: PartLook) {
   await commit('app_set', Object.keys(app).length ? { app } : {});
 }
 
-/** Gives parts a material, by its name, or takes it away, as one change. */
-export async function setPartsMaterial(bodies: string[], material: string | null) {
+/** Gives parts a material, by its name, or a mass or density of their own in place of one, or neither, as one change. */
+export async function setPartsMass(bodies: string[], to: { material?: string; mass?: OwnMass }) {
   const app = JSON.parse(JSON.stringify(doc.app ?? {}));
   const parts: Record<string, PartLook> = app.parts && typeof app.parts === 'object' ? app.parts : {};
   for (const body of bodies) {
     const look: PartLook = { ...parts[body] };
-    if (material) look.material = material;
-    else delete look.material;
+    delete look.material;
+    delete look.mass;
+    if (to.material) look.material = to.material;
+    else if (to.mass) look.mass = await massNow(body, to.mass);
     if (Object.keys(look).length) parts[body] = look;
     else delete parts[body];
   }

@@ -11,7 +11,7 @@ import { checkInterference, clashes, clashesStale, partsMass, partsRows, readPar
 
 const grams = (g: number) => (g >= 1000 ? `${fmtNum(g / 1000)} kg` : `${fmtNum(g)} g`);
 
-/** How many of each part there are, as Onshape's bill of materials says, with the mass of those that have a material. */
+/** How many of each part there are, as Onshape's bill of materials says, with the mass of those that have a material or a mass of their own. */
 function PartsList() {
   // Only what it's made of matters here, so dragging a part about doesn't ask the kernel again.
   createEffect(on(() => JSON.stringify([asm().instances.map((i) => [i.tab, i.body]), asm().patterns, asm().replicates]), () => void readPartsList()));
@@ -27,7 +27,7 @@ function PartsList() {
                 <tr>
                   <td><span class="report-name" data-tip={r.studio}>{r.name}</span></td>
                   <td>{r.count}</td>
-                  <td>{r.material ?? '–'}</td>
+                  <td classList={{ 'report-own': !!r.own }} data-tip={r.own === 'mass' ? 'Its mass was typed in its Part Studio, and isn’t from its volume' : r.own ? 'It has a density of its own' : undefined}>{r.own === 'mass' ? 'mass typed' : r.own ? 'own density' : r.material ?? '–'}</td>
                   <td data-tip={r.mass !== null && r.count > 1 ? `${grams(r.mass)} each` : undefined}>{r.mass === null ? '–' : grams(r.mass * r.count)}</td>
                 </tr>
               )}
@@ -41,8 +41,9 @@ function PartsList() {
           </tfoot>
         </table>
         <Show when={mass().without.length}>
-          <p class="report-note" data-testid="parts-without">{mass().grams !== null ? `The total leaves out ${mass().without.map((r) => r.name).join(', ')}, which ${mass().without.length === 1 ? 'has' : 'have'} no ${mass().without.every((r) => !r.material) ? 'material' : 'mass'}.` : 'Give parts a material in their Part Studio, under Mass properties, to see what they weigh.'}</p>
+          <p class="report-note" data-testid="parts-without">{mass().grams !== null ? `The total leaves out ${mass().without.map((r) => r.name).join(', ')}, which ${mass().without.length === 1 ? 'has' : 'have'} no ${mass().without.every((r) => !r.material) ? 'material' : 'mass'}.` : 'Give parts a material or a mass in their Part Studio, under Mass properties, to see what they weigh.'}</p>
         </Show>
+        <For each={partsRows().filter((r) => r.outgrown)}>{(r) => <p class="report-warn" data-testid="parts-outgrown">{r.name} has another volume than when its mass was typed, and is still taken as {grams(r.mass!)}. Mass properties in its Part Studio changes that.</p>}</For>
         <button class="btn" data-testid="parts-csv" onClick={() => void savePartsCsv()}>Save as CSV</button>
       </Show>
     </div>

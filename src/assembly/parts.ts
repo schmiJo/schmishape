@@ -1,5 +1,6 @@
 import { Engine, engine, engineTab, type MeshData } from '../engine/client';
 import { doc, documentText, engineUpToDate } from '../store/doc';
+import { readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
 import { findParts, keepParts } from './kept';
 import type { EdgeInfo, FaceInfo, HoleInfo, PartLook, PlaneInfo } from '../store/doc';
@@ -16,6 +17,8 @@ export interface PartMesh {
   /** Given to it in its Part Studio, and what it's made of, for its mass. */
   color?: string;
   material?: string;
+  /** A mass or density given to it instead of a material. */
+  mass?: OwnMass;
   sheet: boolean;
   positions: Float32Array;
   normals: Float32Array;
@@ -92,6 +95,7 @@ export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[], lo
       kernel: part.name,
       color: looks[part.name]?.color,
       material: looks[part.name]?.material,
+      ...(looks[part.name]?.mass && readOwnMass(looks[part.name].mass) ? { mass: looks[part.name].mass } : {}),
       sheet: part.sheet,
       positions: new Float32Array(positions),
       normals: new Float32Array(normals),

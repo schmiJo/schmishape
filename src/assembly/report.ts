@@ -146,7 +146,7 @@ export async function savePartsCsv() {
   const { grams, without } = partsMass();
   const lines = [
     ['Item', 'Part', 'Part Studio', 'Quantity', 'Material', 'Volume each (mm³)', 'Mass each (g)', 'Mass total (g)'],
-    ...partsRows().map((r, i) => [i + 1, r.name, r.studio, r.count, r.material ?? '', round(r.volume), r.mass === null ? '' : round(r.mass), r.mass === null ? '' : round(r.mass * r.count)]),
+    ...partsRows().map((r, i) => [i + 1, r.name, r.studio, r.count, r.own === 'mass' ? 'mass typed' : r.own ? 'own density' : r.material ?? '', round(r.volume), r.mass === null ? '' : round(r.mass), r.mass === null ? '' : round(r.mass * r.count)]),
     ['', 'Total', '', partsRows().reduce((t, r) => t + r.count, 0), without.length ? `Mass without ${without.map((r) => r.name).join(', ')}` : '', '', '', grams === null ? '' : round(grams)],
   ];
   await saveBlob(new Blob([`﻿${lines.map((l) => l.map(cell).join(',')).join('\r\n')}\r\n`], { type: 'text/csv' }), `${fileName()} parts.csv`, 'CSV file', '.csv');

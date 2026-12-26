@@ -285,5 +285,26 @@ console.log('copies');
   goes('a place that follows another branch', knob, on, [{ of: 'knob', by: 'other', place: 'p.1', move: compose(at([0, 0, 5]), aboutZ(70)) }]);
 }
 
+console.log('a mass typed for a part');
+{
+  const { gramsIn, outgrown, ownMassProblem } = await import('../src/features/mass.ts');
+  const base = box('Base', [100, 100, 10]), hinge = { id: 'm', name: 'Hinge', type: 'revolute', a: 'motor', b: 'base', fa: frame([0, 0, 0], Y, [1, 0, 0]), fb: frame([0, 0, 50], Y, [1, 0, 0]) };
+  const link = (mass, material) => mechanismOf([part('base', { ...base, material: 'Steel' }, at(), true), part('motor', box('Motor', [40, 30, 20], [100, 0, 0], { mass, material }), at([0, 0, 50]))], [hinge]);
+  const typed = link({ grams: 390, center: [120, 0, 0], volume: 24000 }), l = typed.links[1];
+  check('it weighs what was typed, not its volume, and nothing is said of a material', near(l.mass, 0.39, 1e-12) && !typed.notes.some((n) => /material/.test(n)), typed.notes.join());
+  check('its center is where it was put', near(l.com[0], 0.12, 1e-9) && near(l.com[2], 0, 1e-9), l.com.join());
+  // About its center: m (d² + h²) / 12 and so on, 0.39 × (0.03² + 0.02²) / 12 = 4.225e-5.
+  check('and its inertia is the block’s with that mass', near(l.inertia[0][0], 4.225e-5, 1e-10) && near(l.inertia[1][1], (0.39 * (0.04 ** 2 + 0.02 ** 2)) / 12, 1e-10) && near(l.inertia[0][1], 0, 1e-12), JSON.stringify(l.inertia));
+  check('level, the hinge holds 0.39 × 9.81 × 0.12 = 0.4591 N m', near(Math.abs(equations(typed, [0], [0], 9.81).bias[0]), 0.459108, 1e-6), `${equations(typed, [0], [0], 9.81).bias[0]}`);
+  const urdf = new TextDecoder().decode(urdfFiles(typed, { name: 'x', paths: 'relative', effort: 1, speed: 1 }).files[0].data);
+  check('the URDF has all of it', /<origin xyz="0\.12 0 0" rpy="0 0 0"\/>\s*<mass value="0\.39"\/>\s*<inertia ixx="4\.225000e-5"/.test(urdf), /<inertial>[^]*?<\/inertial>/.exec(urdf.slice(urdf.indexOf('name="motor"')))?.[0]);
+  const dense = link({ density: 2 }).links[1];
+  check('a density of its own goes by the volume', near(dense.mass, 0.048, 1e-9) && near(dense.com[0], 0.1, 1e-9), `${dense.mass}`);
+  check('without either it’s water, and said', link().notes.some((n) => /Motor has no material/.test(n)) && near(link().links[1].mass, 0.024, 1e-9));
+  check('g and kg are read, and nothing else is', [['390', 390], ['390 g', 390], ['0,39 kg', 390], ['.5KG', 500], ['-3', null], ['0', null], ['3 lb', null], ['', null]].every(([t, v]) => (v === null ? gramsIn(t) === null : near(gramsIn(t), v, 1e-9))));
+  check('another volume than when it was typed is told', outgrown({ mass: { grams: 390, volume: 24000 } }, 30000) && !outgrown({ mass: { grams: 390, volume: 24000 } }, 24000.5) && !outgrown({ mass: { density: 2 } }, 30000));
+  check('what a file has wrong isn’t gone by', !!ownMassProblem({ grams: 3, density: 2 }) && !!ownMassProblem({ grams: '3' }) && !!ownMassProblem({ grams: 3, center: [1, 2] }) && !ownMassProblem({ grams: 3, center: [1, 2, 3] }));
+}
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

@@ -1,4 +1,4 @@
-import { meshMass, MATERIALS } from '../features/mass';
+import { densityOf, hasMass, meshMass } from '../features/mass';
 import type { MeshData } from '../engine/client';
 import { add, cross, dot, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
 import type { PartMesh } from './parts';
@@ -69,8 +69,9 @@ function partMass(p: PartMesh) {
   const m = known.get(p);
   if (!m) return null;
   // Grams per cm³ is 1e-6 kg per mm³, and mm² is 1e-6 m². What has no material counts as 1 g/cm³, and is said.
-  const density = (MATERIALS.find((x) => x.name === p.material)?.density ?? 1) * 1e-6;
-  return { mass: m.volume * density, center: m.center, inertia: m.inertia.map((r) => r.map((x) => x * density * 1e-6)) };
+  // A mass of its own is spread as the shape is, and about a center of its own as it would be about the shape's.
+  const density = p.mass?.grams !== undefined ? (p.mass.grams * 1e-3) / m.volume : (densityOf(p) ?? 1) * 1e-6;
+  return { mass: m.volume * density, center: p.mass?.center ?? m.center, inertia: m.inertia.map((r) => r.map((x) => x * density * 1e-6)) };
 }
 
 /** Builds the tree from the parts where they are now and the mates that hold, groups among them as fastened ones. */
@@ -251,7 +252,7 @@ export function mechanismOf(parts: MechanismPart[], mates: SolverMate[], relatio
     const each = mine.flatMap((p) => {
       const m = partMass(p.part);
       if (!m) return [];
-      if (!p.part.material) bare.add(p.part.label);
+      if (!hasMass(p.part)) bare.add(p.part.label);
       return [{ mass: m.mass, com: scale(add(p.at.p, quatRotate(p.at.q, m.center)), 1e-3), inertia: turned(m.inertia, p.at.q) }];
     });
     for (const m of each) { mass += m.mass; com = add(com, scale(m.com, m.mass)); }

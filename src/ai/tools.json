@@ -143,7 +143,7 @@
         "type": "object",
         "properties": {
           "make": { "type": "string", "enum": ["least", "most"] },
-          "what": { "type": "string", "enum": ["volume", "mass", "size_x", "size_y", "size_z", "check"], "description": "The number to make least or most. mass needs a material on every part. check is what a check measures, such as a gap or a wall." },
+          "what": { "type": "string", "enum": ["volume", "mass", "size_x", "size_y", "size_z", "check"], "description": "The number to make least or most. mass needs a material or a mass of its own on every part. check is what a check measures, such as a gap or a wall." },
           "of": { "type": "string", "description": "The Part Studio or assembly the volume, mass or size is of, by its id or name. The open one if left out." },
           "body": { "type": "string", "description": "One part of that Part Studio, by its body in bodies_list. All of them if left out." },
           "check": { "type": "string", "description": "For what check: which one, like t2.c1." },
@@ -194,14 +194,17 @@
     },
     {
       "name": "part_look",
-      "description": "Names a part of the open Part Studio, colors it or gives it a material, which its mass comes from. An empty string puts one back to the default.",
+      "description": "Names a part of the open Part Studio, colors it or gives it a material, which its mass comes from. An empty string puts one back to the default. A bought part that's modelled as a simple block can have a mass or a density of its own instead of a material, with grams or density: masses, the simulator, joint torques, checks, parts lists and the URDF export go by it. A typed mass stays when the shape changes later.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "body": { "type": "string", "description": "From bodies_list, like f3 or f3.2." },
           "name": { "type": "string" },
           "color": { "type": "string", "description": "Like #4f7cac." },
-          "material": { "type": "string", "description": "Steel, Stainless steel, Aluminum 6061, Brass, Copper, Titanium, ABS, PLA, Nylon or Wood (oak)." }
+          "material": { "type": "string", "description": "Steel, Stainless steel, Aluminum 6061, Brass, Copper, Titanium, ABS, PLA, Nylon or Wood (oak)." },
+          "grams": { "type": ["number", "null"], "description": "Its mass in grams, whatever its volume and in place of a material. null takes it away." },
+          "density": { "type": ["number", "null"], "description": "In g/cm³, in place of a material. null takes it away." },
+          "center": { "type": ["array", "null"], "items": { "type": "number" }, "description": "Where its center of mass is, [x, y, z] in mm in the Part Studio's coordinates, for a part with grams or density. null puts it back to the shape's." }
         },
         "required": ["body"]
       }

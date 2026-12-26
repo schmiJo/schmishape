@@ -44,6 +44,7 @@
 .report-pair { padding: 0; text-align: left; }
 .report-pair:hover { text-decoration: underline; }
 .report-note { margin: 0 0 8px; color: var(--text-2); }
+.report-own { color: var(--text-2); }
 .report-warn { margin: 0 0 8px; padding-left: 8px; border-left: 2px solid var(--marker); }
 .report-at { color: var(--text-2); }
 .travel { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--alloy-3); }

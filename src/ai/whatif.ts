@@ -61,6 +61,8 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
   const mended = [...was.failed].filter(([id]) => !now.failed.has(id) && !now.blocked).map(([id, f]) => `f${id} ${f.name}`);
   const still = [...now.failed].filter(([id]) => was.failed.has(id)).map(([id, f]) => `f${id} ${f.name}`);
   const notes = now.notes.filter((n) => !was.notes.includes(n)).map(tidyNote);
+  // One that was typed doesn't go by the volume.
+  const typed = (body: string) => { const g = now.studio.parts.find((p) => p.kernel === body)?.mass?.grams; return g === undefined ? {} : { mass_stays_as_typed: `${g} g` }; };
   const changes: object[] = [], unchanged: string[] = [];
   // A failure leaves the parts as they were before it, which says nothing about how they'd be.
   const whole = !now.failed.size && !was.failed.size;
@@ -69,7 +71,7 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
       const a = was.bodies.get(body);
       if (!a) changes.push({ part: label(now, body), body, new: true, volume: r3(b.volume), size: b.size.map(r3) });
       else if (same(a.volume, b.volume) && a.size.every((x, i) => same(x, b.size[i]))) unchanged.push(label(now, body));
-      else changes.push({ part: label(now, body), body, volume: [r3(a.volume), r3(b.volume)], size: [a.size.map(r3), b.size.map(r3)] });
+      else changes.push({ part: label(now, body), body, volume: [r3(a.volume), r3(b.volume)], size: [a.size.map(r3), b.size.map(r3)], ...(same(a.volume, b.volume) ? {} : typed(body)) });
     }
     for (const body of was.bodies.keys()) if (!now.bodies.has(body)) changes.push({ part: label(was, body), body, gone: true });
   }

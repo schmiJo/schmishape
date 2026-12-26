@@ -22,10 +22,10 @@ import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, 
 import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
-import { MATERIALS } from '../features/mass';
+import { MATERIALS, ownMassProblem, readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
 import { session } from '../sketch/controller';
-import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
+import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
@@ -660,7 +660,7 @@ const showDrawing = async () => {
   });
   const loose = [...(r?.dims ?? [])].filter(([, s]) => s.why && !s.wrong && !s.off).map(([id, s]) => `dimension ${id}: ${s.why}`);
   const e = r?.extras, balloons = d.drawing.balloons?.map((b) => { const x = e?.balloons.get(b.id); return { ...b, ...(x ? { item: x.item, part: x.name } : {}) }; });
-  return { of: d.source, ...d.drawing, views, dimensions, ...(balloons ? { balloons, not_numbered: await notNumbered(d) } : {}), ...(e?.rows.length ? { parts_list_says: e.rows.map((x, i) => ({ item: i + 1, count: x.count, name: x.name, material: x.material, grams_each: x.mass === null ? null : r3([x.mass])[0] })) } : {}), next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), ...(r?.flat.length ? { flat_corners: r.flat.slice(0, 60).map(r3) } : {}), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
+  return { of: d.source, ...d.drawing, views, dimensions, ...(balloons ? { balloons, not_numbered: await notNumbered(d) } : {}), ...(e?.rows.length ? { parts_list_says: e.rows.map((x, i) => ({ item: i + 1, count: x.count, name: x.name, material: x.material, grams_each: x.mass === null ? null : r3([x.mass])[0], ...(x.own === 'mass' ? { mass_was_typed: true } : {}) })) } : {}), next_id: undefined, ...(Object.keys(r?.filled ?? {}).length ? { title_filled_in: r!.filled } : {}), drawn_at: r?.scale, placed: r?.views.map(({ id, at, scale, box }) => ({ id, at, scale, box })), ...(r?.flat.length ? { flat_corners: r.flat.slice(0, 60).map(r3) } : {}), notes: [...(r?.notes ?? []), ...(r?.doubts ?? []), ...loose], ...(drawingError() ? { problem: drawingError() } : {}) };
 };
 
 /** Every instance and copy in an assembly, by its id. */
@@ -1078,9 +1078,29 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (!parts.some((p) => p.name === a.body)) throw new Refused(`There's no body ${a.body}. They are ${parts.map((p) => `${p.name} ${partLabel(parts, p.name, partLooks())}`).join(', ') || 'none yet'}.`);
       if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Refused('A color is like #4f7cac.');
       if (a.material && !MATERIALS.some((m) => m.name === a.material)) throw new Refused(`The materials are ${MATERIALS.map((m) => m.name).join(', ')}.`);
-      const { name, color, material } = a;
-      await setPartLook(a.body, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(material !== undefined ? { material } : {}) });
-      return say('Done.');
+      const { name, color, material, grams, density, center } = a, masses = [grams, density, center].some((v) => v !== undefined);
+      if (material && (grams || density)) throw new Refused('A part has a material, or a mass or density of its own in place of one. Give one of them.');
+      if (masses && parts.find((p) => p.name === a.body)!.sheet) throw new Refused('It’s a surface, which has no mass.');
+      let mass: OwnMass | undefined = readOwnMass(partLooks()[a.body]?.mass);
+      if (masses) {
+        const { grams: g, density: d, center: c } = mass ?? {};
+        // One takes the other's place, and null takes it away.
+        const to: OwnMass = { ...(grams || (grams === undefined && !density && g) ? { grams: grams || g } : {}), ...(density || (density === undefined && !grams && d) ? { density: density || d } : {}), ...(center || (center === undefined && c) ? { center: center || c } : {}) };
+        if (to.grams === undefined && to.density === undefined) {
+          if (center) throw new Refused('A center of mass goes with a mass or a density of the part’s own. Give grams or density too.');
+          mass = undefined;
+        } else {
+          const wrong = ownMassProblem(to);
+          if (wrong) throw new Refused(wrong);
+          mass = await massNow(a.body, to);
+        }
+      }
+      await setPartLook(a.body, {
+        ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(material !== undefined ? { material } : {}),
+        ...(masses ? { mass, ...(mass ? { material: '' } : {}) } : material ? { mass: undefined } : {}),
+      });
+      if (!mass || !masses) return say('Done.');
+      return say({ result: 'Done.', ...(mass.grams !== undefined ? { grams: mass.grams, note: 'Typed, so it stays when the part’s shape changes. assembly_check says when the volume isn’t what it was.' } : { density: mass.density }), ...(mass.center ? { center: mass.center } : {}) });
     }
     case 'shared_variables': {
       if (a.folders && (typeof a.folders !== 'object' || Array.isArray(a.folders) || !Object.values(a.folders).every((v) => typeof v === 'string'))) throw new Refused('Give folders as names and folders, like {"bore_d": "Motor / Gears", "wall": ""}.');
@@ -1293,7 +1313,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
         in_the_same_place: clashes()!.list.filter((c) => c.volume !== null).map((c) => ({ a: c.a, b: c.b, mm3: r3([c.volume!])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}) })),
         ...(clashes()!.threaded.length ? { in_their_threads_not_counted: clashes()!.threaded.map((c) => ({ a: c.a, b: c.b })) } : {}),
         ...(unchecked().length ? { could_not_be_checked: unchecked().map((c) => ({ a: c.a, b: c.b, why: c.why })) } : {}),
-        parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
+        parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0], ...(p.own ? { [p.own === 'mass' ? 'mass_was_typed' : 'density_of_its_own']: true } : {}), ...(p.outgrown ? { note: 'It has another volume than when its mass was typed.' } : {}) })),
         ...massWords(),
       });
     }
