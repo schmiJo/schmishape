@@ -104,13 +104,15 @@
     },
     {
       "name": "shared_variables",
-      "description": "The variables shared by the whole document, which every Part Studio's features, sketches and variables can use by name, and what uses each. used_in has the Part Studios that name it, and the assemblies whose mates' limits or offsets, relations or saved positions do, used_by the shared variables that do, and further what follows through those: more variables, and other tabs, assemblies and drawings included. Use one for a size that parts in different Part Studios have in common, such as a bore. With set, remove or share it changes them first, whichever tab is open, all at once and as one step to undo in that tab, and every Part Studio that uses one follows, with what's made from it. what_if says beforehand what a value would do. parameter_set is for the open Part Studio's own variables, which win over a shared one of the same name.",
+      "description": "The variables shared by the whole document, which every Part Studio's features, sketches and variables can use by name, and what uses each. used_in has the Part Studios that name it, and the assemblies whose mates' limits or offsets, relations or saved positions do, used_by the shared variables that do, and further what follows through those: more variables, and other tabs, assemblies and drawings included. Use one for a size that parts in different Part Studios have in common, such as a bore. With set, remove or share it changes them first, whichever tab is open, all at once and as one step to undo in that tab, and every Part Studio that uses one follows, with what's made from it. what_if says beforehand what a value would do. parameter_set is for the open Part Studio's own variables, which win over a shared one of the same name. uses tells every place a variable is used, and folders puts them in order.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "set": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Names and values, new or not, like {\"bore_d\": 22, \"wall\": \"bore_d / 4\"}. An expression can use other shared ones." },
           "remove": { "type": "array", "items": { "type": "string" }, "description": "Names of shared ones that nothing uses." },
-          "share": { "type": "array", "items": { "type": "string" }, "description": "Names of the open Part Studio's own variables, to be shared from now on." }
+          "share": { "type": "array", "items": { "type": "string" }, "description": "Names of the open Part Studio's own variables, to be shared from now on." },
+          "folders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Puts variables in folders of the panel, which only keep a long list in order, like {\"bore_d\": \"Motor / Gears\", \"wall\": \"\"}. A folder that isn't there is made, one left empty goes, and \"\" is outside any. It takes shared ones and the open Part Studio's own, and the answer has all of both by folder. With {} it only lists them." },
+          "uses": { "type": "array", "items": { "type": "string" }, "description": "Names, shared or the open Part Studio's own, to be told every single place they're used: the tab, the feature, sketch dimension, mate, check or variable, what of it, the expression as typed and what that comes to now. through has the variables between, for a use by way of others. Then the answer is this instead of the list." }
         }
       }
     },
@@ -155,7 +157,7 @@
     },
     {
       "name": "diff",
-      "description": "What's different between a version and now, or between two versions, as a list. Without from, it lists the versions there are. Each change is [then, now], with null for what isn't there. It has the tabs, the shared variables, and by tab: a Part Studio's variables, features, checks, part looks, and its parts' volumes and sizes; an assembly's instances, where they are, mates, relations, patterns, named positions, exploded views and checks; and what was edited in a drawing and what its dimensions measure. breaks is what can't be built or can't hold now and could before. Nothing changes.",
+      "description": "What's different between a version and now, or between two versions, as a list. Without from, it lists the versions there are. Each change is [then, now], with null for what isn't there. It has the tabs, the shared variables and their folders, and by tab: a Part Studio's variables and their folders, features, checks, part looks, and its parts' volumes and sizes; an assembly's instances, where they are, mates, relations, patterns, named positions, exploded views and checks; and what was edited in a drawing and what its dimensions measure. breaks is what can't be built or can't hold now and could before. Nothing changes.",
       "inputSchema": { "type": "object", "properties": { "from": { "type": "string", "description": "The earlier version's name." }, "to": { "type": "string", "description": "The later version's name. The document as it is now, if left out." } } }
     },
     {

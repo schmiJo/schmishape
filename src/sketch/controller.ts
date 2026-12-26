@@ -1,6 +1,6 @@
-import { batch, createSignal } from 'solid-js';
+import { batch, createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
 import { partGeometry } from './parts';
-import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, nextName, pushUndo, returnBar, setRollback, sketchRegions, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
+import { appWith, doc, documentText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, pushUndo, returnBar, setRollback, sketchRegions, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
 import { emptyLinks, readLinks, type SketchLinks } from './links';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -10,6 +10,9 @@ import { sketchPlane } from '../store/planes';
 import { SketchSession } from './session';
 
 export const [session, setSession] = createSignal<SketchSession | null>(null);
+
+// The sketch that's open follows a variable changed beside it.
+createRoot(() => createEffect(on(() => JSON.stringify(namedValues()), () => void untrack(session)?.follow(), { defer: true })));
 
 /** What ties a sketch's offsets and patterns together, as the document keeps it. */
 export function sketchLinksOf(id: number): SketchLinks {

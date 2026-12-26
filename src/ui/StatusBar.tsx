@@ -21,7 +21,7 @@ function hint() {
     const waiting = s.constraintTool[0]();
     if (waiting) return `${CONSTRAINT_NEEDS[waiting]}: click them, and it's added as soon as they fit. Part corners and edges count too. Esc stops.`;
     switch (s.tool[0]()) {
-      case 'select': return 'Drag geometry or a dimension to move it, double-click a dimension to change it. Right-click for Normal to sketch plane.';
+      case 'select': return 'Drag geometry or a dimension to move it, double-click a dimension to change it. Right-click for constraints and more.';
       case 'line': return 'Click to start, click to continue. Lines snap to right angles and show an icon. Hold Shift to ignore snaps. Esc ends the chain.';
       case 'rect': return 'Click one corner, then the other.';
       case 'rect-center': return 'Click the center, then a corner.';

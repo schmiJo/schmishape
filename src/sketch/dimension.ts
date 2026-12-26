@@ -1,5 +1,6 @@
 import { dist2, type Con, type V2 } from './geometry';
 import type { SketchSession } from './session';
+import { valueOf, type Env } from '../store/worked';
 
 export const fmt = (v: number) => String(Number(v.toFixed(3)));
 
@@ -20,6 +21,20 @@ export function dimLabelText(c: { type?: string; value?: number | string; refere
   const text = prefix + dimValueText(c) + (c.type === 'angle' ? '°' : '');
   return c.reference ? `(${text})` : text;
 }
+
+/**
+ * What a dimension typed as an expression comes to, such as "= 5.3 mm", to go beside it. A plain number says it itself, and
+ * for one that can't be worked out, or isn't yet, there's nothing.
+ */
+export function dimWorked(c: { type?: string; value?: number | string }, env: Env): string {
+  if (typeof c.value !== 'string') return '';
+  const text = bareExpression(c.value);
+  if (text.trim() !== '' && Number.isFinite(Number(text))) return '';
+  const v = valueOf(text, env);
+  return typeof v !== 'number' ? '' : `= ${fmt(SIGNED.has(c.type ?? '') ? Math.abs(v) : v)}${c.type === 'angle' ? '°' : ' mm'}`;
+}
+/** A long expression with its middle left out, so that a label doesn't cover the sketch. */
+export const shortened = (text: string, most = 30) => (text.length <= most ? text : `${text.slice(0, Math.ceil(most * 0.6))}…${text.slice(-Math.floor(most * 0.3))}`);
 
 const MEASURES: Record<string, string> = { diameter: 'Diameter', radius: 'Radius', angle: 'Angle', horizontal_distance: 'Distance across', vertical_distance: 'Distance up' };
 /** What a dimension measures, in a word. */
@@ -102,13 +117,16 @@ const unit = (a: V2): V2 => {
   return n > 1e-12 ? [a[0] / n, a[1] / n] : [1, 0];
 };
 
-function lineOf(s: SketchSession, k: string): [V2, V2] | null {
+/** What a dimension is laid out on: a sketch, open or only looked at. */
+export type DimSpace = Pick<SketchSession, 'entity' | 'pointAt' | 'data' | 'screen'> & { camera: Pick<SketchSession['camera'], 'worldPerPixel'> };
+
+function lineOf(s: DimSpace, k: string): [V2, V2] | null {
   if (k === 'x_axis') return [[-1, 0], [1, 0]];
   if (k === 'y_axis') return [[0, -1], [0, 1]];
   const e = s.entity(Number(k));
   return e?.type === 'line' && !k.includes('.') ? [e.start!, e.end!] : null;
 }
-function roundOf(s: SketchSession, k: string) {
+function roundOf(s: DimSpace, k: string) {
   if (k.includes('.')) return null;
   const e = s.entity(Number(k));
   return e && (e.type === 'circle' || e.type === 'arc') ? e : null;
@@ -119,7 +137,7 @@ function footOn(p: V2, [a, b]: [V2, V2]): V2 {
 }
 
 /** The two points a straight dimension measures between. */
-function spanOf(s: SketchSession, c: Omit<Con, 'id'>): [V2, V2] | null {
+function spanOf(s: DimSpace, c: Omit<Con, 'id'>): [V2, V2] | null {
   if (!c.a) return null;
   if (!c.b) {
     const l = lineOf(s, c.a);
@@ -151,7 +169,7 @@ function spanOf(s: SketchSession, c: Omit<Con, 'id'>): [V2, V2] | null {
 }
 
 /** Where a label goes until you say otherwise: pulled out from the geometry, away from the middle of the sketch. */
-export function defaultPlace(s: SketchSession, c: Omit<Con, 'id'>): V2 | null {
+export function defaultPlace(s: DimSpace, c: Omit<Con, 'id'>): V2 | null {
   const px = s.camera.worldPerPixel;
   if (c.type === 'diameter' || c.type === 'radius') {
     const e = s.entity(Number(c.of));
@@ -181,7 +199,7 @@ export function defaultPlace(s: SketchSession, c: Omit<Con, 'id'>): V2 | null {
   return add(mid, mul(n, out * 34 * px));
 }
 
-function angleParts(s: SketchSession, c: Omit<Con, 'id'>) {
+function angleParts(s: DimSpace, c: Omit<Con, 'id'>) {
   const la = c.a ? lineOf(s, c.a) : null, lb = c.b ? lineOf(s, c.b) : null;
   if (!la || !lb) return null;
   const ua = sub(la[1], la[0]), ub = sub(lb[1], lb[0]);
@@ -197,7 +215,7 @@ function angleParts(s: SketchSession, c: Omit<Con, 'id'>) {
 }
 
 /** A dimension drawn in the sketch's own plane, with its label at `place`, so it holds from any view. */
-export function layoutDimension(s: SketchSession, c: Omit<Con, 'id'>, place: V2): DimLayout | null {
+export function layoutDimension(s: DimSpace, c: Omit<Con, 'id'>, place: V2): DimLayout | null {
   if (c.type === 'diameter' || c.type === 'radius') {
     const e = s.entity(Number(c.of));
     if (!e?.center) return null;

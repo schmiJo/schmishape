@@ -67,7 +67,8 @@ export interface Clash {
   retry: (also: (d: SketchData) => void) => Promise<boolean>;
 }
 
-export interface LabelRect { key: string; x: number; y: number; w: number; h: number }
+/** A label on screen, and for a dimension what it says and what that comes to. */
+export interface LabelRect { key: string; x: number; y: number; w: number; h: number; text?: string; worked?: string }
 
 const POINT_HIT = 9;
 /** What was copied in a sketch, kept while the app is open so it can go into another sketch. */
@@ -99,6 +100,23 @@ export { fmt };
 function niceHeight(h: number) {
   const p = 10 ** Math.floor(Math.log10(h));
   return [1, 2, 5, 10].map((k) => k * p).find((x) => x >= h * 0.7) ?? 10 * p;
+}
+
+/** Where a point named by its entity is, such as `3.end`. */
+export function pointIn(entity: (id: number) => Ent | undefined, ref: string): V2 | null {
+  if (ref === 'origin') return [0, 0];
+  const [id, part] = ref.split('.');
+  const e = entity(Number(id));
+  if (!e) return null;
+  if (e.type === 'point' && !part) return e.at!;
+  if (e.type === 'spline' && part) {
+    const pts: V2[] = e.points ?? [];
+    if (part === 'start') return pts[0] ?? null;
+    if (part === 'end') return pts[pts.length - 1] ?? null;
+    const m = /^p(\d+)$/.exec(part);
+    return m ? pts[Number(m[1])] ?? null : null;
+  }
+  return (part && (e as any)[part]) || null;
 }
 
 export class SketchSession {
@@ -205,6 +223,15 @@ export class SketchSession {
     return run;
   }
 
+  /** The variables have other values now, and what goes by them moves. That's no step of the sketch's own. */
+  follow() {
+    return this.enqueue(async () => {
+      await this.solve();
+      await this.refreshRegions();
+      this.invalidate();
+    });
+  }
+
   /** Waits for everything queued, then gives the sketch as it stands. */
   settled() {
     return this.enqueue(async () => this.data);
@@ -227,19 +254,7 @@ export class SketchSession {
   }
 
   pointAt(ref: string): V2 | null {
-    if (ref === 'origin') return [0, 0];
-    const [id, part] = ref.split('.');
-    const e = this.entity(Number(id));
-    if (!e) return null;
-    if (e.type === 'point' && !part) return e.at!;
-    if (e.type === 'spline' && part) {
-      const pts: V2[] = e.points ?? [];
-      if (part === 'start') return pts[0] ?? null;
-      if (part === 'end') return pts[pts.length - 1] ?? null;
-      const m = /^p(\d+)$/.exec(part);
-      return m ? pts[Number(m[1])] ?? null : null;
-    }
-    return (part && (e as any)[part]) || null;
+    return pointIn(this.entity, ref);
   }
 
   private async solve(): Promise<{ ok: boolean; message?: string; clash?: number[] }> {

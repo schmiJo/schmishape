@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
-import { assemblies, eachLimit, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
+import { assemblies, eachLimit, isFolders, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData, type SubData } from './model';
@@ -521,6 +521,8 @@ export function ownerOfHit(hit: { kind: string; id: number } | null) {
   return instance && part ? { instance, part, local: hit.id - bases[at] } : null;
 }
 
+/** The faces of these instances, by the mesh's numbers. */
+export const facesOf = (ids: string[]): number[] => (baked ? ids.flatMap((id) => { const at = bakedIds.indexOf(id); return at >= 0 ? [...baked!.mesh.parts[at].faces] : []; }) : []);
 function lightSelection() {
   // A group selected in the list lights its parts.
   const ids = selectedInstances().length ? selectedInstances() : Object.keys(asm().groups?.find((g) => g.id === selectedMate())?.poses ?? {});
@@ -601,7 +603,8 @@ async function takeStep(from: UndoStep[], to: UndoStep[]) {
   setAsmCanUndo(stack().undo.length > 0);
   setAsmCanRedo(stack().redo.length > 0);
   const { shared } = step;
-  if (shared) {
+  if (shared?.every(isFolders)) now.shared = (await returnShared(shared)) ?? undefined;
+  else if (shared) {
     await whileReading(false, async () => {
       goingTo = step;
       try {
@@ -712,6 +715,8 @@ function leaveAssembly() {
 
 /** A shared variable changed with this assembly open: its parts are read again, and it's a step to undo here. */
 async function followShared(undoing: SharedOp[]) {
+  // Folders move nothing here.
+  if (undoing.every(isFolders)) return commit(snapshot(), undoing);
   motionHooks.settle();
   const before = snapshot(), tab = here;
   const data: AssemblyData = JSON.parse(before);
@@ -843,7 +848,7 @@ export async function insertParts(tab: string, body: string | null): Promise<str
 // Copies
 
 /** What Ctrl C took: parts as they were, with the mates and groups that are between them alone, and whole subassemblies. */
-interface Taken { from: string; parts: InstanceData[]; mates: MateData[]; groups: GroupData[]; subs: SubData[] }
+interface Taken { from: string; parts: InstanceData[]; mates: MateData[]; groups: GroupData[]; subs: SubData[]; /** How far they reach along X, in all. */ width: number }
 let taken: Taken | null = null;
 /** How often what was taken has been pasted, so that each lands beside the one before. */
 let pasted = 0;
@@ -854,8 +859,17 @@ function take(ids: string[]): Taken {
   const subs = (data.subs ?? []).filter((s) => !isInner(s.id) && partsUnder(data, s.id).length && partsUnder(data, s.id).every((i) => ids.includes(i.id)));
   const parts = data.instances.filter((i) => ids.includes(i.id) && !subs.some((s) => isUnder(i.id, s.id)));
   const has = new Set(parts.map((i) => i.id));
+  let low = Infinity, high = -Infinity;
+  for (const i of data.instances) {
+    const part = ids.includes(i.id) ? partOf(i) : undefined;
+    if (!part) continue;
+    // Where X of the assembly runs in the part, for the nearest and furthest corner of the box round it.
+    const [x, y, z, w] = i.pose.q, along = [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)];
+    low = Math.min(low, along.reduce((sum, c, k) => sum + Math.min(c * part.min[k], c * part.max[k]), i.pose.p[0]));
+    high = Math.max(high, along.reduce((sum, c, k) => sum + Math.max(c * part.min[k], c * part.max[k]), i.pose.p[0]));
+  }
   return JSON.parse(JSON.stringify({
-    from: here, parts, subs,
+    from: here, parts, subs, width: high > low ? high - low : 0,
     mates: data.mates.filter((m) => !isInner(m.id) && has.has(m.a) && has.has(m.b)),
     groups: (data.groups ?? []).filter((g) => !isInner(g.id) && Object.keys(g.poses).every((id) => has.has(id))),
   }));
@@ -874,12 +888,7 @@ async function putIn(t: Taken, nth: number): Promise<string | null> {
   });
   if (into !== here) return LEFT;
   if (t.parts.some((i) => !partOf(i))) return 'That part isn’t in its Part Studio any more.';
-  // Far enough along X to be clear of all of them.
-  let low = Infinity, high = -Infinity;
-  const reach = (at: number, size: number) => { low = Math.min(low, at - size / 2); high = Math.max(high, at + size / 2); };
-  for (const i of t.parts) reach(i.pose.p[0], partOf(i)?.size ?? 0);
-  for (const s of t.subs) for (const i of sourceOf(s.tab)?.instances ?? []) reach(s.at.p[0] + i.pose.p[0], partOf(i)?.size ?? 0);
-  const off = (high - low) * 1.1 * nth;
+  const off = t.width * 1.15 * nth;
   const added: string[] = [], tops: string[] = [];
   change((data) => {
     const now = new Map<string, string>();

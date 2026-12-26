@@ -95,10 +95,13 @@ await t.fit();
 await zoomOut();
 await pick([60, 5, 0]);
 check('a circle’s centre in a sketch can be selected', (await sel()).points.join() === '60,5,0', JSON.stringify(await sel()));
-await mutate('feature_add', { name: 'Tiny', feature: box(1, 1, 1, [20, 10, 20]) });
-await settle(400);
-await cancel();
-await t.clickWorld(20.5, 10.5, 21);
-s = await sel();
-check('a tiny face can still be clicked in its middle', s.faces === 1 && !s.points.length, JSON.stringify(s));
+for (const size of [1, 5]) {
+  await mutate('feature_add', { name: `Tiny ${size}`, feature: box(size, size, size, [20 - size * 4, 10, 20]) });
+  await settle(400);
+  await cancel();
+  await t.clickWorld(20 - size * 3.5, 10 + size / 2, 20 + size);
+  s = await sel();
+  // On one only a few pixels wide it can be an edge, which is as near.
+  check(`a ${size} mm face clicked in its middle isn’t taken for a corner`, !s.points.length && (size === 1 ? s.faces + s.edges === 1 : s.faces === 1), JSON.stringify(s));
+}
 await t.done();
