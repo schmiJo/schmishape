@@ -19,7 +19,10 @@ const defs = JSON.parse(readFileSync(join(here, '../src/ai/tools.json'), 'utf8')
 
 const INSTRUCTIONS = `schmishape is a parametric CAD app, like Onshape, open on the person's screen, in their browser or as an app. These tools work in it live: they see each change as it's made, and can undo it. Units are mm and degrees.
 
-Start with tabs_list. Before modelling, read format_guide once. Build parts the way a person would want to edit them: parameters for the sizes that matter, sketches of type constrained_sketch, which the app can open (it can't open the plain sketch type), and features with names. After a few features, look at the part with render or look, and check its size and volume against what was asked for. batch makes several calls in one, and what_if shows what other values of variables would do before you set them.`;
+Start with tabs_list. Before modelling, read format_guide once. Build parts the way a person would want to edit them: parameters for the sizes that matter, sketches of type constrained_sketch, which the app can open (it can't open the plain sketch type), and features with names. After a few features, look at the part with render or look, and check its size and volume against what was asked for. batch makes several calls in one, and what_if shows what other values of variables would do before you set them. What has to stay true whatever changes later, such as the play between two parts or an outer size, say with check_set: the app then watches over it.`;
+
+/** What the kernel says of its tool, but for what it says of the fields left out. */
+const said = (text) => text.split(/(?<=\.) (?=[A-Z])/).filter((x) => !defs.kernel.unsaid.some((y) => x.startsWith(y))).join(' ');
 
 /** The kernel's own tools, from the engine the app runs, without those the app has its own way of doing. */
 async function kernelTools() {
@@ -31,7 +34,7 @@ async function kernelTools() {
   const all = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, x.sx_out_len() >>> 0))).result.tools;
   return [...defs.kernel.read, ...defs.kernel.change].map((name) => all.find((t) => t.name === name)).filter(Boolean).map((t) => {
     const properties = Object.fromEntries(Object.entries(t.inputSchema.properties ?? {}).filter(([k]) => !defs.kernel.without.includes(k)).map(([k, v]) => [k, defs.kernel.fields[t.name]?.[k] ? { ...v, description: defs.kernel.fields[t.name][k] } : v]));
-    return { ...t, description: [t.description, defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };
+    return { ...t, description: [said(t.description), defs.kernel.notes[t.name]].filter(Boolean).join(' '), inputSchema: { ...t.inputSchema, properties } };
   });
 }
 let listed = null;

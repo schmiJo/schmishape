@@ -1,6 +1,7 @@
 import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
 import { loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { suppose } from '../assembly/store';
+import { checksIn } from '../checks/model';
 import { parseDrawing, type DrawingData } from '../drawing/store';
 import { heavyText } from '../engine/client';
 import { tabById, tabDocumentText, type Tab } from '../store/tabs';
@@ -57,6 +58,7 @@ function editedStudio(a: any, b: any) {
   return filled({
     variables: differences(own(a), own(b)),
     features: { ...listed(a.features, b.features, (f) => `f${f.id} ${f.name}`), ...(order(a, b) === order(b, a) ? {} : { order: 'changed' }) },
+    checks: listed(checksIn(a), checksIn(b)),
     looks: differences(a.app?.parts ?? {}, b.app?.parts ?? {}),
   });
 }
@@ -81,6 +83,7 @@ async function comparedAssembly(a: Side, b: Side, solved: boolean) {
     const list = (d: AssemblyData) => (d[k] as any[] | undefined)?.map((g) => (k === 'groups' ? { ...g, instances: Object.keys(g.poses) } : k === 'positions' && !g.joints ? { ...g, places: g.poses } : g));
     out[word] = listed(list(a.data), list(b.data));
   }
+  out.checks = listed(checksIn(a.data), checksIn(b.data));
   if (x && y) {
     const label = (id: string) => `${id} ${[...b.data.mates, ...(b.data.groups ?? []), ...(b.data.relations ?? [])].find((m) => m.id === id)?.name ?? ''}`.trim();
     out.breaks = [...[...y.failures].filter(([id]) => !x.failures.has(id)).map(([id, why]) => ({ what: label(id), why })), ...y.gone.filter((id) => !x.gone.includes(id)).map((id) => ({ instance: named(id), why: 'Its part is gone.' }))];

@@ -1,7 +1,7 @@
 import { asmFreedom, asm, instanceName, instanceProblem, mateFailures } from '../assembly/store';
 import { drawingError, rendered } from '../drawing/store';
 import { doc, tidyError } from '../store/doc';
-import { activateTab, activeTab, activeTabId, deleteTab, renameTab, tabById, tabs } from '../store/tabs';
+import { activateTab, activeTab, activeTabId, deleteTab, renameTab, tabById, tabs, unpackFolder } from '../store/tabs';
 import { endBatch, shared, startBatch } from '../store/variables';
 import type { Answer } from './tools';
 
@@ -129,6 +129,7 @@ export async function runBatch(a: { steps: Step[]; all_or_nothing?: boolean }, r
       }
       for (const t of tabs()) if (names.has(t.id) && names.get(t.id) !== t.name) renameTab(t.id, names.get(t.id)!);
       if (activeTabId() !== began) await activateTab(began);
+      for (const t of tabs()) if (!names.has(t.id) && t.kind === 'folder') unpackFolder(t.id);
       for (const t of tabs()) if (!names.has(t.id)) await deleteTab(t.id, true);
       if (JSON.stringify(shared().map((v) => [v.name, v.value])) !== values) back.push('the shared variables');
     }

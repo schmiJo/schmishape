@@ -8,7 +8,9 @@ import { parseDrawing, type DrawingData } from '../drawing/store';
 import { Engine, EngineCrash, heavyText } from '../engine/client';
 import { storage, tidyError, tidyNote } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
-import { applied, assemblies as usingAssemblies, copiesIn, evaluate, shared, sharedByName, upToDate, type Shared, type SharedOp, type Value } from '../store/variables';
+import { findOut, NotNow, type World } from '../checks/kinds';
+import { checks, world } from '../checks/store';
+import { applied, assemblies as usingAssemblies, copiesIn, evaluate, limitNames, shared, sharedByName, upToDate, type Shared, type SharedOp, type Value } from '../store/variables';
 
 /**
  * What would happen if some variables had other values, found out on copies: the texts are changed here and built in an
@@ -228,7 +230,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   const not: string[] = [], stays: string[] = [];
   const studios: object[] = [], assemblies: object[] = [], drawings: object[] = [];
   const was: Parts = new Map(), now: Parts = new Map(), unknown = new Set<string>();
-  const seen = new Map<string, [Seen, Seen]>(), found: { t: Tab; before: string; after: string; wrong?: object }[] = [];
+  const texts = new Map<string, [string, string]>(), seen = new Map<string, [Seen, Seen]>(), found: { t: Tab; before: string; after: string; wrong?: object }[] = [];
   for (const t of ofKind('part-studio')) {
     const before = tabDocumentText(t.id);
     if (!before) continue;
@@ -255,7 +257,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     const drawings = ofKind('drawing').flatMap((x) => { const d = drawingOf(x); return d?.source.tab === t.id ? [d] : []; });
     return { id: t.id, sides: [{ text: before, drawings }, { text: after, drawings }] };
   }));
-  for (const { t, wrong } of found) {
+  for (const { t, before, after, wrong } of found) {
     const [a, b] = results.get(t.id) ?? [], failed = [a, b].find((x) => x instanceof Error) as Error | undefined;
     if (wrong || failed) {
       unknown.add(t.id);
@@ -267,6 +269,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     was.set(t.id, both[0].built.studio);
     now.set(t.id, both[1].built.studio);
     seen.set(t.id, both);
+    texts.set(t.id, [before, after]);
   }
   // An assembly may only use one in its mates.
   const mated = next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).flatMap((v) => usingAssemblies.using(v.name)).map((x) => x.id);
@@ -292,9 +295,37 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     if (why !== undefined) not.push(`${t.name}, as it couldn’t be drawn: ${why}`);
     else drawings.push(compareDrawing(t, d, a as Drawn, b as Drawn));
   }
-  const broken = [...studios, ...assemblies, ...drawings].reduce((n: number, x: any) => n + (x.breaks?.length ?? 0), 0);
+  // What has to hold, in the document as it would be. Its kernel is a new one, as nothing else is asked of this one.
+  let promises: { would_break?: object[]; would_not_be_known?: object[]; would_hold_again?: string[] } | null = null;
+  const changing = new Set(Object.keys(took));
+  const touched = checks().filter((c) => texts.has(c.tab.id) || unknown.has(c.tab.id) || (c.tab.kind === 'assembly' && [...assemblyOf(c.tab).instances.map((i) => i.tab)].some((id) => texts.has(id) || unknown.has(id))) || [...limitNames([c.check])].some((n) => changing.has(n)) || (c.tab.kind === 'assembly' && [...changing].some((n) => usingAssemblies.using(n).some((t) => t.id === c.tab.id))));
+  if (touched.length) {
+    const until = performance.now() + 20_000;
+    let own: Engine | null = null;
+    const after: World = { ...world(() => performance.now() > until), text: (id) => texts.get(id)?.[1] ?? (tabById(id)?.kind === 'assembly' ? storage.get(`schmishape.assembly.${id}`) : tabDocumentText(id)) ?? '', studio: async (id) => now.get(id) ?? loadStudio(id, tabDocumentText(id)), shared: next, supposed: true, stands: new Map(), kernel: () => (own ??= new Engine()) };
+    const breaks: object[] = [], doubts: object[] = [], mends: string[] = [];
+    try {
+      for (const c of touched) {
+        const name = `${c.key} ${c.check.name}`;
+        if (unknown.has(c.tab.id) || (c.tab.kind === 'assembly' && assemblyOf(c.tab).instances.some((i) => unknown.has(i.tab)))) { not.push(`check ${name}, as not all its parts could be built`); continue; }
+        try {
+          const v = await findOut(after, c.tab.id, c.check), was = c.state;
+          if (v.state === 'broken' && was !== 'broken') breaks.push({ check: name, why: v.why, ...(was === 'stale' ? { before: 'not checked' } : {}) });
+          else if (v.state === 'broken') breaks.push({ check: name, why: v.why, before: 'broken already' });
+          else if (v.state === 'unsure') doubts.push({ check: name, why: v.why });
+          else if (was === 'broken') mends.push(name);
+        } catch (x) {
+          not.push(`check ${name}, ${x instanceof NotNow ? 'as a travel can’t be looked at beforehand' : 'as there wasn’t time'}`);
+        }
+      }
+    } finally {
+      (own as Engine | null)?.dispose();
+    }
+    promises = { ...(breaks.length ? { would_break: breaks } : {}), ...(doubts.length ? { would_not_be_known: doubts } : {}), ...(mends.length ? { would_hold_again: mends } : {}) };
+  }
+  const broken = (promises?.would_break ?? []).filter((x: any) => x.before !== 'broken already').length + [...studios, ...assemblies, ...drawings].reduce((n: number, x: any) => n + (x.breaks?.length ?? 0), 0);
   const result = !Object.keys(took).length ? 'They have those values already.'
-    : !studios.length && !not.length ? 'Nothing uses what would change.'
+    : !studios.length && !not.length && !promises ? 'Nothing uses what would change.'
     : `${broken ? `${broken} ${broken === 1 ? 'thing' : 'things'} would break.` : 'Nothing looked at would break.'} Nothing has been changed.`;
   return {
     result,
@@ -302,6 +333,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     ...(studios.length ? { part_studios: studios } : {}),
     ...(assemblies.length ? { assemblies } : {}),
     ...(drawings.length ? { drawings } : {}),
+    ...(promises ? { checks: Object.keys(promises).length ? promises : 'All those looked at would hold.' } : {}),
     ...(stays.length ? { stays_as_it_is: stays } : {}),
     ...(not.length ? { not_looked_at: not } : {}),
   };

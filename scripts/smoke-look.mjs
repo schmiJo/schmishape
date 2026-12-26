@@ -133,6 +133,7 @@ await drawn();
 await run('tab_open', { tab: 'Pin' });
 await run('feature_edit', { id: 1, feature: { type: 'solid', shape: 'cylinder', radius: 5, height: 20, mode: 'new_body' } });
 await run('feature_add', { name: 'Knob', feature: { type: 'solid', shape: 'cylinder', radius: 7, height: 3, mode: 'add' } });
+await run('check_set', { name: 'Light', kind: 'volume', most: 5000 });
 await run('tab_open', { tab: 'Assembly 1' });
 await run('instance_edit', { instance: pins[2], position: [20, 90, 10] });
 await run('position_save', { name: 'far' });
@@ -143,6 +144,7 @@ const d = r.json, studio = (name) => d?.part_studios?.find((s) => s.tab === name
 check('it has the variable', d?.shared_variables?.wide?.join() === '40,50', r.text);
 check('the part it makes larger', near(studio('Case')?.parts?.[0].volume[1] - studio('Case')?.parts?.[0].volume[0], 16000) && studio('Case').parts[0].size.map((x) => x[0]).join() === '40,50', JSON.stringify(studio('Case')));
 check('the feature changed and the one added', studio('Pin')?.features?.changed?.[0].radius.join() === '4,5' && studio('Pin').features.new.join() === 'f2 Knob', JSON.stringify(studio('Pin')));
+check('the check added', studio('Pin')?.checks?.new?.[0].endsWith('Light'), JSON.stringify(studio('Pin')?.checks));
 check('the instance moved, and only that one', d?.assemblies?.[0].moved?.length === 1 && d.assemblies[0].moved[0].instance.startsWith(pins[2]) && near(d.assemblies[0].moved[0].position[1][1], 90), JSON.stringify(d?.assemblies));
 check('the position added', d?.assemblies?.[0].positions?.new?.[0].endsWith('far'), JSON.stringify(d?.assemblies));
 check('and the dimension that measures more', d?.drawings?.[0].values?.[0].value.join() === '40,50', JSON.stringify(d?.drawings));
@@ -168,7 +170,7 @@ r = await run('feature_add', { name: 'Closed', feature: sketch([circle(1, 0, 0, 
 check('one they can open isn’t', r.ok && !/open/.test(r.text), r.text);
 
 // The guide's section on a curve by a formula, here an involute, whose control points follow a variable.
-check('the guide says how a sketch holds a curve by a formula', /Curves by a formula/.test((await run('format_guide')).text) && /1\.p0/.test((await run('format_guide', { section: 'Curves by a formula' })).text));
+check('the guide says how a sketch holds a curve by a formula', (await run('format_guide')).text.length < 36000 && /1\.p0/.test((await run('format_guide', { section: 'Curves by a formula' })).text));
 await run('parameter_set', { values: { rb: 10, u0: 0.3, u1: 1 } });
 const deg = (u) => `(${u} * 180 / pi)`, h = '((u1 - u0) / 3)';
 const P = (u) => [`rb * (cos${deg(u)} + ${u} * sin${deg(u)})`, `rb * (sin${deg(u)} - ${u} * cos${deg(u)})`], D = (u) => [`rb * ${u} * cos${deg(u)}`, `rb * ${u} * sin${deg(u)}`];

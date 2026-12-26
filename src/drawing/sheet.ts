@@ -1,6 +1,6 @@
-import { base64Bytes } from '../files';
 import { dot, type V3 } from '../viewport/math';
 import type { Laid } from './follow';
+import { anyInk, characters, dxfWith, pdfWith, svgWith, type Ink, type Written } from './ink';
 import { toSheet, type PlacedView, type V2 } from './place';
 
 /**
@@ -68,6 +68,8 @@ const inPdf = (s: string) => [...s].map((c) => { const n = c === '\u2300' ? 0xd8
 const DXF: Record<string, string> = { '\u00d8': '%%c', '\u2300': '%%c', '\u00b0': '%%d', '\u00b1': '%%p', '\u00d7': 'x' };
 const inDxf = (s: string) => [...s].map((c) => { const n = c.codePointAt(0)!; return DXF[c] ?? (n < 0x80 ? c : n < 0x10000 ? `\\U+${n.toString(16).toUpperCase().padStart(4, '0')}` : '?'); }).join('');
 
+export const WRITTEN: Written = { svg: written, pdf: inPdf, dxf: inDxf };
+
 /** Each text the kernel wrote in turn, and what the sheet shows there. One the sheet hasn't got stays as it is. */
 function inTurn(texts: SheetText[], as: (s: string) => string) {
   let next = 0;
@@ -91,13 +93,14 @@ function pdfAgain(pdf: string) {
 /** Whether the sheet says anything another way than the kernel writes it. */
 export const says = (texts: SheetText[]) => texts.some((t) => t.shown !== t.said);
 
-/** A file the kernel wrote, saying what the sheet on show says. A PNG is drawn from that sheet instead. */
-export function fileAs(format: 'svg' | 'pdf' | 'dxf', data: string, texts: SheetText[]): string {
-  if (!says(texts)) return data;
-  if (format === 'svg') { const turn = inTurn(texts, written); return data.replace(TEXT, (all, ...m) => all.replace(`>${m[4]}<`, () => `>${turn(m[4])}<`)); }
-  if (format === 'dxf') { const turn = inTurn(texts, inDxf); return data.replace(/^(TEXT\n8\nTEXT\n10\n.*\n20\n.*\n30\n.*\n40\n.*\n1\n)(.*)$/gm, (_, head, said) => head + turn(said)); }
-  const turn = inTurn(texts, inPdf), pdf = Array.from(base64Bytes(data), (c) => String.fromCharCode(c)).join('');
-  return btoa(pdfAgain(pdf.replace(/\(((?:\\.|[^\\()])*)\) Tj/g, (_, said) => `(${turn(said)}) Tj`)));
+/** A file the kernel wrote, saying what the sheet on show says and with what the app draws on it. A PNG is drawn from that sheet instead. */
+export function fileAs(format: 'svg' | 'pdf' | 'dxf', data: string, texts: SheetText[], ink: Ink, height: number): string {
+  const same = !says(texts);
+  if (same && !anyInk(ink)) return data;
+  if (format === 'svg') { const turn = inTurn(texts, written); return svgWith(same ? data : data.replace(TEXT, (all, ...m) => all.replace(`>${m[4]}<`, () => `>${turn(m[4])}<`)), height, ink, WRITTEN); }
+  if (format === 'dxf') { const turn = inTurn(texts, inDxf); return dxfWith(same ? data : data.replace(/^(TEXT\n8\nTEXT\n10\n.*\n20\n.*\n30\n.*\n40\n.*\n1\n)(.*)$/gm, (_, head, said) => head + turn(said)), ink, WRITTEN); }
+  const turn = inTurn(texts, inPdf), pdf = characters(data);
+  return btoa(pdfAgain(pdfWith(same ? pdf : pdf.replace(/\(((?:\\.|[^\\()])*)\) Tj/g, (_, said) => `(${turn(said)}) Tj`), ink, WRITTEN)));
 }
 
 /** The sheet as a picture, in base64. */
@@ -121,12 +124,12 @@ export async function pictureOf(svg: string, width: number, height: number, dpi:
 /** Roughly how wide a sans serif's letters are, to their size. */
 const wide = (c: string) => (/[\d<>+=\u00d7\u00b1]/.test(c) ? 0.56 : /[.,:;il|!' \-()tfrI/]/.test(c) ? 0.3 : /[mwMW]/.test(c) ? 0.85 : /[A-Z\u00d8]/.test(c) ? 0.68 : 0.53);
 const widthOf = (t: SheetText) => ([...t.shown].reduce((n, c) => n + wide(c), 0) * t.height) / 0.72;
-function boxOf(t: SheetText): V2[] {
+export function boxOf(t: SheetText): V2[] {
   const a = (t.angle * Math.PI) / 180, [c, s] = [Math.cos(a), Math.sin(a)], w = widthOf(t);
   return ([[0, 0], [w, 0], [w, t.height], [0, t.height]] as V2[]).map(([x, y]) => [t.at[0] + x * c - y * s, t.at[1] + x * s + y * c]);
 }
 /** How deep two shapes without dents are in each other, or 0 if they aren't. */
-function depth(a: V2[], b: V2[]) {
+export function depth(a: V2[], b: V2[]) {
   let least = Infinity;
   for (const shape of [a, b]) {
     for (let i = 0; i < shape.length; i++) {
@@ -147,16 +150,16 @@ function hull(points: V2[]): V2[] {
   return p.length < 3 ? p : [...half(p), ...half(p.reverse())];
 }
 const turn = (a: V2, b: V2, c: V2) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-const rect = ([x0, y0]: V2, [x1, y1]: V2): V2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+export const rect = ([x0, y0]: V2, [x1, y1]: V2): V2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
 /** The frame round the sheet and the title block in its corner, where the kernel draws them, in millimetres. */
-const FRAME = { left: 20, edge: 10 }, BLOCK = { width: 180, height: 40 };
+export const FRAME = { left: 20, edge: 10 }, BLOCK = { width: 180, height: 40 };
 /** As far as two things can lie over each other and still not be said to. */
 const TEXTS = 0.4, VIEWS = 1;
 
-const blockOf = (width: number) => rect([width - FRAME.edge - BLOCK.width, FRAME.edge], [width - FRAME.edge, FRAME.edge + BLOCK.height]);
-/** Whether any view's box is in another's or the title block's, so that it takes the model to say if they meet. */
-export const crossing = (views: PlacedView[], width: number) => views.some((v, i) => [blockOf(width), ...views.slice(i + 1).map((w) => rect(...w.box))].some((b) => depth(rect(...v.box), b) > VIEWS));
+export const blockOf = (width: number) => rect([width - FRAME.edge - BLOCK.width, FRAME.edge], [width - FRAME.edge, FRAME.edge + BLOCK.height]);
+/** Whether any view's box is in another's, the title block's or the parts list's, so that it takes the model to say if they meet. */
+export const crossing = (views: PlacedView[], width: number, tables: V2[][] = []) => views.some((v, i) => [blockOf(width), ...tables, ...views.slice(i + 1).map((w) => rect(...w.box))].some((b) => depth(rect(...v.box), b) > VIEWS));
 
 export interface Doubt { view?: number; dimension?: number; text: string }
 
@@ -164,8 +167,8 @@ export interface Doubt { view?: number; dimension?: number; text: string }
  * What of a sheet lies over something else or past its frame: views by their outlines, for which `points` gives places all over
  * the model, and dimensions by their texts. `own` are the dimensions the app added, which nobody can move.
  */
-export function crowded(sheet: { width: number; height: number; views: PlacedView[]; texts: SheetText[] }, own: Set<number>, points: () => V3[], label: (view: number) => string): Doubt[] {
-  const { width, height, views, texts } = sheet, out: Doubt[] = [];
+export function crowded(sheet: { width: number; height: number; views: PlacedView[]; texts: SheetText[]; tables?: V2[][] }, own: Set<number>, points: () => V3[], label: (view: number) => string): Doubt[] {
+  const { width, height, views, texts, tables = [] } = sheet, out: Doubt[] = [];
   const block = blockOf(width);
   const past = (p: V2[]) => {
     const over = (l: number, b: number, r: number, t: number) => p.some(([x, y]) => x < l || y < b || x > r || y > t);
@@ -192,6 +195,7 @@ export function crowded(sheet: { width: number; height: number; views: PlacedVie
     const off = past(box(v));
     if (off) out.push({ view: v.id, text: `it ${off}` });
     if (meet(v, block, () => block)) out.push({ view: v.id, text: 'it lies over the title block' });
+    if (tables.some((t) => meet(v, t, () => t))) out.push({ view: v.id, text: 'it lies over the parts list' });
     for (const w of views.slice(i + 1)) if (meet(v, box(w), () => outline(w))) out.push({ view: v.id, text: `it lies over ${label(w.id)}` });
   });
   const free = texts.filter((t) => !t.block && t.shown.trim()).map((t) => ({ t, box: boxOf(t), mine: t.dim !== undefined && !own.has(t.dim) ? t.dim : undefined }));
@@ -202,6 +206,7 @@ export function crowded(sheet: { width: number; height: number; views: PlacedVie
     const off = past(box);
     if (off) about(off);
     if (depth(box, block) > TEXTS) about('lies over the title block');
+    if (tables.some((x) => depth(box, x) > TEXTS)) about('lies over the parts list');
     for (const o of free.slice(i + 1)) {
       if ((t.dim !== undefined && t.dim === o.t.dim) || depth(box, o.box) <= TEXTS) continue;
       // The one somebody can move is the one it's said of.
