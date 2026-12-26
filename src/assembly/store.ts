@@ -4,7 +4,7 @@ import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, eachLimit, isFolders, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
-import { betweenFrame, refind, shapeOf } from './connectors';
+import { betweenFrame, lostWords, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData, type SubData } from './model';
 import { derivedCopies, explodeShifts, replicatePlaces, replicateSpot } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
@@ -15,6 +15,7 @@ import { dragTo, freedom, IDENTITY, jointValue, MATE_LIMITS, MATE_OFFSETS, mateT
 import { isTrial, standardOf } from '../standard/parts';
 import { shortName } from '../standard/tables';
 import type { StandardItem } from '../standard/store';
+import { heavyText } from '../engine/client';
 import { sourceOf, tabName, wouldLoop } from './source';
 import { anchors, bringUp, isInner, isUnder, partsUnder, topOf } from './sub';
 import { canRelate, coupledValues, RELATION_NAMES, relationNumbers, relationProblem, relationRatio, relationRests, toSolverRelation, type RelationType } from './relations';
@@ -277,8 +278,7 @@ function liveMates(data: AssemblyData, failures: Map<string, string>): SolverMat
     }
     const ca = refind(pa, m.ca), cb = refind(pb, m.cb);
     if (!ca || !cb) {
-      const gone = !ca ? m.ca : m.cb;
-      failures.set(m.id, `The ${gone.kind} its ${!ca ? 'first' : 'second'} connector was on is gone from its part. Edit this mate to pick another.`);
+      failures.set(m.id, `${lostWords(!ca ? pa : pb, !ca ? m.ca : m.cb, `its ${!ca ? 'first' : 'second'} connector`)} Edit this mate to pick one.`);
       continue;
     }
     m.ca = ca;
@@ -303,9 +303,56 @@ function liveMates(data: AssemblyData, failures: Map<string, string>): SolverMat
   return out;
 }
 
+/** Every connector of an assembly's own that was kept before connectors knew what they're at, with its instance and how to put another in its place. */
+function unsurePlaces(data: AssemblyData) {
+  const out: { instance: string; connector: ConnectorRef; put: (c: ConnectorRef) => void }[] = [];
+  const add = (instance: string, connector: ConnectorRef, put: (c: ConnectorRef) => void) => { if (connector?.how && connector.kind !== 'between' && !connector.at && !connector.lost) out.push({ instance, connector, put }); };
+  for (const m of data.mates) if (!isInner(m.id)) { add(m.a, m.ca, (c) => { m.ca = c; }); add(m.b, m.cb, (c) => { m.cb = c; }); }
+  for (const p of data.patterns ?? []) { const axis = p.axis; if (!isInner(p.id) && typeof axis !== 'string') add(axis.instance, axis.connector, (connector) => { p.axis = { ...axis, connector }; }); }
+  for (const r of data.replicates ?? []) if (!isInner(r.id)) add(r.target, r.connector, (c) => { r.connector = c; });
+  return out;
+}
+/**
+ * Finds out for assemblies that aren't open what their connectors are at, while their parts are still as they were: once
+ * a hole has moved, a point is all that's left to tell it by. Only the first change of a document from before needs this.
+ */
+assemblies.remember = async () => {
+  for (const t of tabs()) {
+    if (t.kind !== 'assembly' || t.id === here) continue;
+    const text = storage.get(assemblyKey(t.id)), data = parseAssembly(text), list = unsurePlaces(data);
+    if (!text || !list.length) continue;
+    const all = sourceOf(t.id)?.instances ?? [];
+    let found = false;
+    for (const x of list) {
+      const i = all.find((y) => y.id === x.instance), of = i && tabById(i.tab), studio = of && tabDocumentText(of.id);
+      // A large import takes minutes to build.
+      if (!i || !studio || (heavyText(studio) && knownStudio(i.tab)?.text !== studio)) continue;
+      const part = (await loadStudio(i.tab, studio)).parts.find((p) => p.body === i.body), now = part && refind(part, x.connector);
+      if (now) { x.put(now); found = true; }
+    }
+    if (found && storage.get(assemblyKey(t.id)) === text) storage.set(assemblyKey(t.id), JSON.stringify(data));
+  }
+};
+
+/** All that can fail to hold, or lose the place it's at. */
+export const everything = (d: AssemblyData): { id: string; name: string }[] => [...d.mates, ...(d.groups ?? []), ...(d.relations ?? []), ...(d.patterns ?? []), ...(d.replicates ?? [])];
+
+/** The same for the faces and edges that patterns go along and replicates go by. */
+function livePlaces(data: AssemblyData, failures: Map<string, string>) {
+  const again = (id: string, c: ConnectorRef, [of, so]: [string, string]): ConnectorRef => {
+    const i = data.instances.find((x) => x.id === id), part = i && partOf(i);
+    // A subassembly's own X, Y or Z isn't on anything.
+    const now = part && c.how ? refind(part, c) : c;
+    if (!now) failures.set(of, `${lostWords(part!, c, 'it')} ${so} Edit it to pick one.`);
+    return now ?? c;
+  };
+  for (const p of data.patterns ?? []) if (!p.suppressed && typeof p.axis !== 'string') p.axis = { ...p.axis, connector: again(p.axis.instance, p.axis.connector, [p.id, 'It keeps the direction it had.']) };
+  for (const r of data.replicates ?? []) if (!r.suppressed) r.connector = again(r.target, r.connector, [r.id, 'It makes no copies.']);
+}
+
 /** The first thing wrong, in the status bar as a failed feature is, in plain words. */
 function reportProblems(data: AssemblyData, failures: Map<string, string>) {
-  const first = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((m) => failures.has(m.id));
+  const first = everything(data).find((m) => failures.has(m.id));
   const instance = data.instances.find((i) => instanceProblem(i));
   const text = first ? `${first.name}: ${failures.get(first.id)}` : instance ? `${instanceName(instance)}: ${instanceProblem(instance)}` : null;
   setDoc('failed', text);
@@ -371,6 +418,7 @@ function recouple(data: AssemblyData, list: RelationData[], failures: Map<string
 function settle(data: AssemblyData, light?: string[], was?: { data: AssemblyData; mate: string }) {
   const failures = new Map<string, string>();
   let mates = liveMates(data, failures);
+  livePlaces(data, failures);
   const relations = liveRelations(data, mates, failures);
   if (relations.some((r) => r.loose && r.phase !== undefined)) recouple(data, relations.filter((r) => r.phase !== undefined), failures);
   for (const r of relations) delete r.loose;

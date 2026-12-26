@@ -1,6 +1,6 @@
 import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
 import { loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
-import { suppose } from '../assembly/store';
+import { everything, suppose } from '../assembly/store';
 import { checksIn } from '../checks/model';
 import { parseDrawing, type DrawingData } from '../drawing/store';
 import { heavyText } from '../engine/client';
@@ -89,7 +89,7 @@ async function comparedAssembly(a: Side, b: Side, solved: boolean) {
   }
   out.checks = listed(checksIn(a.data), checksIn(b.data));
   if (x && y) {
-    const label = (id: string) => `${id} ${[...b.data.mates, ...(b.data.groups ?? []), ...(b.data.relations ?? [])].find((m) => m.id === id)?.name ?? ''}`.trim();
+    const label = (id: string) => `${id} ${everything(b.data).find((m) => m.id === id)?.name ?? ''}`.trim();
     out.breaks = [...[...y.failures].filter(([id]) => !x.failures.has(id)).map(([id, why]) => ({ what: label(id), why })), ...y.gone.filter((id) => !x.gone.includes(id)).map((id) => ({ instance: named(id), why: 'Its part is gone.' }))];
     out.mended = [...x.failures.keys()].filter((id) => !y.failures.has(id) && b.data.mates.some((m) => m.id === id)).map(label);
     if (x.dof !== y.dof) out.ways_to_move = [x.dof, y.dof];

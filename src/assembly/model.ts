@@ -2,6 +2,12 @@ import type { CheckData } from '../checks/model';
 import type { Frame, Limits, MateType, Offset, Pose } from './solver';
 
 /**
+ * An edge that makes a connector's point, such as a hole's rim or one of the two that meet at a corner: the kernel's
+ * selection of it, which piece of how many if that picks several (null if they have no order), and which end is there.
+ */
+export interface Mark { on: unknown; piece?: [number, number] | null; end?: 0 | 1 }
+
+/**
  * What an Assembly tab keeps. Parts are referred to by their Part Studio's tab and the kernel's body name, and connectors
  * by the kernel's stable name for a face or edge, so they follow the part when it changes.
  */
@@ -16,6 +22,15 @@ export interface ConnectorRef {
   how: string;
   /** Where it was last, in the part's own coordinates. */
   frame: Frame;
+  /**
+   * The edges that tell it from other points of the same kind there, none where it's the only one. Connectors kept before
+   * 2026-12-26 don't have it until they've been found where they were.
+   */
+  at?: Mark[];
+  /** On a round face, whether Z goes along the kernel's own axis of it, or against it. */
+  way?: 1 | -1;
+  /** Set where the part was replaced by one it can't be told on: the part it was on. It holds nothing until it's picked again. */
+  lost?: string;
 }
 
 /** What a joint can be set to: how far it's turned, in degrees, and how far along it is, in mm. */

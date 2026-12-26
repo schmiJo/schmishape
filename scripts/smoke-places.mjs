@@ -125,6 +125,94 @@ s = await pin();
 check('a mate without its edge’s selection opens where it was', dist(s.at, [50, 5, 5]) < 1e-6 && !s.failed.length && s.n === 1, JSON.stringify([s.at, s.failed]));
 check('and has it from then on', !!s.mate.ca.select && !!s.mate.cb.select);
 
+console.log('Several places on one face');
+// A mate on a flat face at one of its holes, corners or edges. The face's key is the same for all of them, so only what makes the point says which it is.
+const poly = (pts) => sketch(pts.map((p, i) => ({ id: i + 1, type: 'line', start: p, end: pts[(i + 1) % pts.length] })));
+const hole = (at, diameter) => ({ type: 'hole', plane: { point: [0, 0, 5], normal: [0, 0, 1] }, points: at, style: 'simple', diameter, end: 'through_all', bodies });
+/** An arm with a large hole at its end and four screw holes round that, all of which go along with its length. */
+const arm = (l) => [poly([[0, 0], [l + 20, 0], [l + 20, 40], [0, 40]]), hole([[l, 20]], 8), hole([[l - 12, 8], [l + 12, 8], [l + 12, 32], [l - 12, 32]], 3)];
+await does('tab_new', { kind: 'part-studio', name: 'Arm' });
+const armTab = await page.evaluate(() => window.schmishape.tabs.activeTabId());
+const [outline, big, screws] = arm(60);
+await does('feature_add', { feature: outline });
+await does('feature_add', { feature: { type: 'extrude', sketch: 1, length: 5, mode: 'new_body' } });
+await does('feature_add', { feature: { ...big, bodies: ['f2'] } });
+await does('feature_add', { feature: { ...screws, bodies: ['f2'] } });
+await does('tab_new', { kind: 'assembly', name: 'Reach' });
+const reachTab = await page.evaluate(() => window.schmishape.tabs.activeTabId());
+await does('instance_add', { tab: 'Arm' });
+await does('instance_add', { tab: 'Pin' });
+await does('instance_edit', { instance: 'i1', fixed: true });
+const topOf = async (id) => (await does('connectors_list', { instance: id })).find((f) => f.surface === 'plane' && f.normal[2] > 0.9).face;
+const [armTop, pinTop] = [await topOf('i1'), await topOf('i2')];
+const edits = async (list) => { await does('tab_open', { tab: 'Arm' }); for (const [id, feature] of list) await page.evaluate((id, feature) => window.schmishape.mutate('feature_edit', { id, feature }), id, feature); await does('tab_open', { tab: 'Reach' }); await settle(); return pin(); };
+const reach = (l) => { const [a, b, c] = arm(l); return edits([[1, a], [3, { ...b, bodies: ['f2'] }], [4, { ...c, bodies: ['f2'] }]]); };
+const mateAt = async (near, face = armTop) => {
+  await page.evaluate(() => { const a = window.schmishape.assembly; for (const m of [...a.asm().mates]) a.deleteMate(m.id); });
+  await does('mate_set', { type: 'fastened', first: { instance: 'i2', face: pinTop }, second: { instance: 'i1', face, near } });
+  return pin();
+};
+for (const [what, x, y] of [['large hole', 0, 20], ['screw hole beside it', 12, 32], ['corner', 20, 0], ['middle of its far edge', 20, 20]]) {
+  s = await mateAt([60 + x, y, 5]);
+  const first = dist(s.at, [60 + x, y, 5]) < 1e-6;
+  s = await reach(72);
+  check(`the ${what} keeps its mate when the arm is longer`, first && dist(s.at, [72 + x, y, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed, s.mate.cb]));
+  s = await reach(35);
+  check('and shorter', dist(s.at, [35 + x, y, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed]));
+  s = await reach(60);
+  check('and as it was', dist(s.at, [60 + x, y, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed]));
+}
+// Only one screw hole is left, and it's the first, so the third's gone.
+s = await mateAt([72, 32, 5]);
+s = await edits([[4, { ...screws, points: [[48, 8]], bodies: ['f2'] }]]);
+check('one whose hole is gone says that it can\u2019t be told, and stays', dist(s.at, [72, 32, 5]) < 1e-6 && s.failed.length === 1 && /Which hole or arc its second connector was on can.t be told/.test(s.failed[0]), JSON.stringify([s.at, s.failed]));
+const listed = await does('assembly_show');
+check('and Claude is told too', /can.t be told/.test(listed.mates[0].problem ?? ''), JSON.stringify(listed.mates));
+s = await edits([[4, { ...screws, bodies: ['f2'] }]]);
+check('with the hole back it holds again', dist(s.at, [72, 32, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed]));
+
+console.log('Mates kept before their place was');
+const forget = async (l) => {
+  await does('tab_open', { tab: 'Arm' });
+  await page.evaluate((k) => { const d = JSON.parse(localStorage.getItem(`schmishape.assembly.${k}`)); for (const m of d.mates) for (const c of [m.ca, m.cb]) { delete c.at; delete c.way; } localStorage.setItem(`schmishape.assembly.${k}`, JSON.stringify(d)); }, reachTab);
+  return reach(l);
+};
+s = await mateAt([60, 20, 5]);
+s = await forget(60);
+check('one opens where it was, and has its place from then on', dist(s.at, [60, 20, 5]) < 1e-6 && !s.failed.length && s.mate.cb.at?.length === 1, JSON.stringify([s.at, s.failed, s.mate.cb]));
+s = await reach(72);
+check('so it goes along', dist(s.at, [72, 20, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed]));
+s = await forget(60);
+check('one whose arm has changed since is never put on another hole', s.failed.length === 1 && /can.t be told/.test(s.failed[0]) && dist(s.at, [72, 20, 5]) < 1e-6, JSON.stringify([s.at, s.failed]));
+
+console.log('A step whose two sides change places');
+const step = (a, b) => poly([[0, 0], [a, 0], [a, 20], [b, 20], [b, 40], [0, 40]]);
+const plain = [3, 4].map((id) => [id, null]);
+await does('tab_open', { tab: 'Arm' });
+for (const [id] of plain) await does('feature_suppress', { id, suppressed: true });
+s = await edits([[1, step(60, 40)]]);
+s = await mateAt([60, 20, 5]);
+s = await edits([[1, step(30, 60)]]);
+check('a corner goes with its own edges, though another is where it was', dist(s.at, [30, 20, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed, s.mate.cb]));
+
+console.log('A pattern along an edge, and one of its copies gone');
+const row = (count) => ({ type: 'pattern', of: [6], direction: [1, 0, 0], count, spacing: 14 });
+await does('tab_open', { tab: 'Arm' });
+await page.evaluate((f) => window.schmishape.mutate('feature_edit', { id: 1, feature: f }), arm(60)[0]);
+await does('feature_add', { feature: sketch([circle(1, 10, 10, 2)], { origin: [0, 0, 5] }) });
+await does('feature_add', { feature: { type: 'extrude', sketch: 5, length: 3, mode: 'remove', opposite: true, bodies: ['f2'] } });
+await does('feature_add', { feature: row(4) });
+await does('tab_open', { tab: 'Reach' });
+s = await mateAt([52, 10, 5]);
+s = await edits([[7, row(3)]]);
+check('the last of a pattern that\u2019s gone doesn\u2019t become the first', s.failed.length === 1 && dist(s.at, [52, 10, 5]) < 1e-6, JSON.stringify([s.at, s.failed, s.mate.cb]));
+s = await edits([[7, row(4)]]);
+s = await mateAt([24, 10, 5]);
+s = await edits([[7, { ...row(4), spacing: 20 }]]);
+check('and the second goes along with the spacing', dist(s.at, [30, 10, 5]) < 1e-6 && !s.failed.length, JSON.stringify([s.at, s.failed]));
+
+await t.shot('one-face');
+
 console.log('A part mirrored whole');
 await does('tab_new', { kind: 'part-studio', name: 'Half' });
 await does('feature_add', { feature: box(30, 40, 5) });

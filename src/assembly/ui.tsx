@@ -11,14 +11,13 @@ import { isInner, isUnder, topOf } from './sub';
 import { sourceOf } from './source';
 import {
   editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
-  acceptMate, asm, asmFreedom, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
+  acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
 } from './store';
 import { activateTab, activeTab, tabById } from '../store/tabs';
-import { refind } from './connectors';
 import { replicateFrom } from './extras';
 import { StandardDialog } from '../standard/Dialog';
 import { openResize, openStandard } from '../standard/store';
@@ -79,7 +78,7 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
   const parts = () => asm().instances.filter((i) => isUnder(i.id, props.id));
   const hidden = () => parts().every((i) => i.hidden);
   const problem = () => {
-    const s = sub(), failed = [...asm().mates, ...(asm().groups ?? []), ...(asm().relations ?? [])].find((m) => isUnder(m.id, props.id) && mateFailures().has(m.id));
+    const s = sub(), failed = everything(asm()).find((m) => isUnder(m.id, props.id) && mateFailures().has(m.id));
     const part = parts().map(instanceProblem).find(Boolean);
     return !s ? null : subProblem(s) ?? (failed ? `${failed.name}: ${mateFailures().get(failed.id)}` : part ?? null);
   };
@@ -369,12 +368,6 @@ function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => voi
   );
 }
 
-/** What a pattern or replicate says when the face or edge it was given isn't on the part any more. */
-function placeGone(instance: string, c: ConnectorRef, so: string) {
-  const i = instanceById(instance), part = i && partOf(i);
-  return part && !refind(part, c) ? `Its ${c.kind === 'edge' ? 'edge' : 'face'} is gone from ${instanceName(i!)}. ${so} Edit it to pick another.` : null;
-}
-
 type ExtraKind = 'pattern' | 'replicate' | 'explode' | 'position';
 const EXTRA_WORDS: Record<ExtraKind, string> = { pattern: 'pattern', replicate: 'replicate', explode: 'exploded view', position: 'position' };
 
@@ -427,10 +420,10 @@ export function AssemblyPanels() {
           <For each={own(asm().relations)}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
           <For each={own(asm().groups)}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
           <For each={own(asm().patterns)}>
-            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} problem={patternProblem(p) ?? (typeof p.axis === 'string' ? null : placeGone(p.axis.instance, p.axis.connector, 'It keeps the direction it had.'))} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
+            {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} problem={patternProblem(p) ?? mateFailures().get(p.id)} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
           </For>
           <For each={asm().replicates ?? []}>
-            {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} problem={placeGone(r.target, r.connector, 'It makes no copies.')} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
+            {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} problem={mateFailures().get(r.id)} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
           </For>
         </div>
       </section>

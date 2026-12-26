@@ -1,4 +1,4 @@
-import { acrossOf, betweenFrame, connectorAt, faceSpots, type Spot } from '../assembly/connectors';
+import { acrossOf, betweenFrame, connectorAt, faceSpots, pointedAt, type Spot } from '../assembly/connectors';
 import { assemblyOf } from '../assembly/source';
 import { isInner, partsUnder, topOf } from '../assembly/sub';
 import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assembly/store';
@@ -125,8 +125,7 @@ function connectorFrom(c: any): PickedConnector {
   }
   const near = c.near as V3 | undefined;
   const away = (s: Spot) => Math.hypot(s.frame.o[0] - near![0], s.frame.o[1] - near![1], s.frame.o[2] - near![2]);
-  const spot = near ? spots.reduce((a, b) => (away(b) < away(a) ? b : a)) : spots[0];
-  return { instance: i.id, connector: connectorAt(spot) };
+  return { instance: i.id, connector: near ? pointedAt(spots.reduce((a, b) => (away(b) < away(a) ? b : a))) : connectorAt(spots[0]) };
 }
 
 /** A mate's end as mate_set takes it, so it can be given back. One the person put on an edge has that in place of a face. */
@@ -162,8 +161,8 @@ function showPosition(p: PositionData) {
 
 const axisOf = (a: PatternData['axis']) => (typeof a === 'string' ? a : endOf(a.instance, a.connector));
 const showPatterns = () => [
-  ...(asm().patterns ?? []).map((p) => ({ id: p.id, name: p.name, type: p.type, instances: p.of, axis: axisOf(p.axis), ...(p.type === 'linear' ? { spacing: p.typed?.spacing ?? p.spacing } : { degrees: p.typed?.degrees ?? p.degrees }), count: p.typed?.count ?? p.count, ...(p.typed ? { now: { count: p.count, ...(p.type === 'linear' ? { spacing: p.spacing } : { degrees: p.degrees }) } } : {}), ...(patternProblem(p) ? { problem: patternProblem(p) } : {}), ...(p.suppressed ? { suppressed: true } : {}) })),
-  ...(asm().replicates ?? []).map((r) => ({ id: r.id, name: r.name, type: 'replicate', instances: r.of, at: endOf(r.target, r.connector), copies: copies().filter((c) => c.from === r.id).length, ...(r.suppressed ? { suppressed: true } : {}) })),
+  ...(asm().patterns ?? []).map((p) => ({ id: p.id, name: p.name, type: p.type, instances: p.of, axis: axisOf(p.axis), ...(p.type === 'linear' ? { spacing: p.typed?.spacing ?? p.spacing } : { degrees: p.typed?.degrees ?? p.degrees }), count: p.typed?.count ?? p.count, ...(p.typed ? { now: { count: p.count, ...(p.type === 'linear' ? { spacing: p.spacing } : { degrees: p.degrees }) } } : {}), ...(patternProblem(p) ?? mateFailures().get(p.id) ? { problem: patternProblem(p) ?? mateFailures().get(p.id) } : {}), ...(p.suppressed ? { suppressed: true } : {}) })),
+  ...(asm().replicates ?? []).map((r) => ({ id: r.id, name: r.name, type: 'replicate', instances: r.of, at: endOf(r.target, r.connector), copies: copies().filter((c) => c.from === r.id).length, ...(mateFailures().get(r.id) ? { problem: mateFailures().get(r.id) } : {}), ...(r.suppressed ? { suppressed: true } : {}) })),
 ];
 
 /** A subassembly by its id or name. */

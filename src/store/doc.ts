@@ -804,6 +804,7 @@ export function changeShared(c: SharedChange): Promise<void> {
     if (c.rename && c.rename.from !== c.rename.to) ops.push({ rename: c.rename.from, to: c.rename.to });
     if (c.folders && !sameItems(c.folders, sharedFolders())) ops.push({ folders: c.folders, was: c.rename ? foldersAfter(sharedFolders(), ops, () => {}) : sharedFolders() });
     if (!ops.length && !c.own) return;
+    if (ops.some((o) => !isFolders(o) && !isRename(o))) await assemblies.remember();
     await shareNow(ops, goal);
     if (outside) await outside.follow(inverse(ops));
     else pushUndo(renamed(before, ops), inverse(ops));
