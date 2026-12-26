@@ -13,7 +13,7 @@ use coreshape::saved::{self, SavedError};
 use coreshape_document::{FeatureId, FlatEdge, FlatPattern};
 use coreshape_drawing::{find_on, Found, Thing};
 use coreshape_mcp::{ImportSource, Server, Session};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -619,15 +619,20 @@ pub extern "C" fn sx_measuring(quick: u32) {
             return;
         }
         e.session.set_measuring(way);
+        WAY.with(|w| w.set(way));
         e.meshes.retain(|_, m| !depends_on_measuring(&m.body));
         e.draft_meshes.retain(|_, m| !depends_on_measuring(&m.body));
         e.filled = None;
     })
 }
 
-/// The way chosen, where the engine isn't at hand.
+// The way chosen, for what's measured while the engine is held for something else, as an assembly's parts are.
+thread_local! {
+    static WAY: Cell<Measuring> = const { Cell::new(Measuring::Quick) };
+}
+
 fn way_now() -> Measuring {
-    ENGINE.with(|e| e.borrow().session.measuring())
+    WAY.with(Cell::get)
 }
 
 /// Lets go of the last answer, as after a large one has been copied out.
