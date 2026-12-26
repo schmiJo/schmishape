@@ -220,7 +220,7 @@ check('one kept by another build of the app isn’t shown', !(await seen()).last
 
 console.log('Stopped');
 await S(() => window.schmishape.stopEngine());
-check('stopped in the middle, it says it isn’t opened, and why', await said(/couldn't be opened\. (It was )?[Ss]topped/), (await toasts()).join(' | '));
+check('stopped in the middle, it says it isn’t opened, and why', await said(/couldn't be opened\. It was stopped\./), (await toasts()).join(' | '));
 await hold(false);
 await S(() => window.release());
 await settle();

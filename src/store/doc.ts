@@ -1258,7 +1258,7 @@ function standInFor(text: string | null) {
 }
 export const NOT_OPENED = 'It’s empty for now, and stays kept as it was until you make something here. After that, Versions has it.';
 /** Why something couldn't be opened, for reading. */
-export const whyNot = (e: unknown) => ((e as Error).message === 'Stopped' ? 'It was stopped.' : (e as Error).message.replace(/ The model is back to its last good state\.$/, ''));
+export const whyNot = (e: unknown) => (e as Error).message.replace(/ The model is back to its last good state\.$/, '').replace(/^Stopped\.?$/, 'It was stopped.');
 
 /** How long the tab that was left stays in view while another opens without anything to show of it yet. */
 const STAYS = 700;
