@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { loadStudio } from '../assembly/parts';
 import { tabById, tabDocumentText, tabs } from '../store/tabs';
 import { toast } from '../store/ui';
@@ -776,18 +776,37 @@ function BreakForm() {
 function SpotField(props: { label: string; value: Spot | null; set: (s: Spot | null) => void; testid: string; none?: string; take: (p: Picked) => void }) {
   const points = createMemo(() => sketchPoints(drawingData()?.source));
   const [text, setText] = createSignal('');
-  createEffect(() => { if (Array.isArray(props.value)) setText(props.value.join(', ')); });
+  /** Typing a place, which has a row of its own. One picked on the sheet hasn't, so nothing moves under the pointer. */
+  const [typing, setTyping] = createSignal(false);
+  const [bounds] = createResource(() => drawingData()?.source, sourceBounds);
+  // A place that comes from elsewhere, as from a click on the sheet, ends the typing.
+  createEffect(on(() => props.value, (v) => {
+    if (!v || (typing() && String(v) === String(typedPoint(text())))) return;
+    setTyping(false);
+    if (Array.isArray(v)) setText(v.join(', '));
+  }));
+  /** Why what's typed isn't a place on the model, if it isn't. */
+  const wrong = (t: string) => {
+    const p = typedPoint(t), b = bounds();
+    if (!p) return 'A place is three numbers, like 10, 0, 5.';
+    return b && p.some((v, k) => v < b.min[k] - 1e-3 || v > b.max[k] + 1e-3) ? 'That place is outside the part.' : null;
+  };
+  const typed = (t: string) => {
+    setText(t);
+    props.set(wrong(t) ? null : typedPoint(t));
+  };
   const pick = (v: string) => {
-    if (v === 'typed') return props.set(typedPoint(text()) ?? [0, 0, 0]);
+    setTyping(v === 'typed');
+    if (v === 'typed') return typed(text());
     if (v === 'corner') return;
     const p = v ? points()[Number(v)] : null;
     props.set(p ? p.spot : null);
   };
   const chosen = () => {
+    if (typing()) return 'typed';
     const v = props.value;
     if (!v) return '';
-    if (Array.isArray(v)) return 'typed';
-    if (!('sketch' in v)) return 'corner';
+    if (Array.isArray(v) || !('sketch' in v)) return 'corner';
     const i = points().findIndex((p) => p.spot.sketch === v.sketch && p.spot.point === v.point);
     return i >= 0 ? String(i) : '';
   };
@@ -805,11 +824,12 @@ function SpotField(props: { label: string; value: Spot | null; set: (s: Spot | n
           <PickButton field={props.testid} take={props.take} />
         </span>
       </label>
-      <Show when={chosen() === 'typed'}>
+      <Show when={typing()}>
         <label class="field">
           <span class="field-label" />
-          <span class="field-input"><input data-testid={`${props.testid}-xyz`} value={text()} aria-label={`${props.label} x, y, z`} onInput={(e) => setText(e.currentTarget.value)} onChange={() => pick('typed')} onKeyDown={formKey()} /></span>
+          <span class="field-input"><input data-testid={`${props.testid}-xyz`} value={text()} placeholder="x, y, z" aria-label={`${props.label} x, y, z`} onInput={(e) => typed(e.currentTarget.value)} onKeyDown={formKey()} /></span>
         </label>
+        <Show when={text().trim() && wrong(text())}><p class="field-hint" role="alert" data-testid={`${props.testid}-wrong`}>{wrong(text())}</p></Show>
       </Show>
     </>
   );
