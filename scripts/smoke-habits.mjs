@@ -127,6 +127,7 @@ console.log('up to a face behind the sketch');
 await t.fresh();
 await add('Floor', box(40, 20, 4));
 await add('Boss', sketch([circle(1, 20, 10, 3)], { origin: [0, 0, 24] }));
+await page.click('[data-feature="2"]'); await settle(200);
 await page.evaluate(() => window.schmishape.startFeature('extrude')); await page.waitForSelector('[data-testid=dialog]'); await settle(500);
 await page.evaluate(async () => { window.schmishape.dialogSetValue('end', 'up_to_face'); window.schmishape.dialogSetValue('endFace', 'f1:end'); }); await settle(900);
 d = await t.state();
