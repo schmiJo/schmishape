@@ -882,6 +882,8 @@ await press('e', ['Shift']); await settle(500);
 check('Shift E extrudes', !!(await page.$('[data-testid=dialog]')));
 await press('Escape'); await settle(400);
 check('Esc cancels a dialog', !(await page.$('[data-testid=dialog]')) && (await docState()).features.length === 1);
+// Esc has cleared the selection as well, so the sketch is chosen again.
+await page.click('.feature-row[data-index="0"]'); await settle(200);
 await press('e', ['Shift']); await settle(500);
 await page.$eval('[data-testid=dialog-ok]', (e) => e.focus());
 await page.keyboard.press('Enter'); await settle(500);
@@ -1047,8 +1049,10 @@ const [nearX, nearY] = perpAt(22);
 await hoverAt(nearX + 0.7, nearY + 0.5);
 let sn = await snapNow();
 check('near a right angle, it snaps to it', sn?.perp !== undefined, JSON.stringify(sn));
-const off0 = (sn.p[0] - 30) * 30 + (sn.p[1] - 10) * 10;
-check('and the snap is a true right angle', Math.abs(off0) < 1e-6, `${off0}`);
+// From where the line really ends, which is only as near to 30, 10 as the mouse can go.
+const line0 = await ses(`(s) => JSON.parse(JSON.stringify(s.data.entities.at(-1)))`);
+const off0 = ((sn.p[0] - line0.end[0]) * (line0.end[0] - line0.start[0]) + (sn.p[1] - line0.end[1]) * (line0.end[1] - line0.start[1])) / u0;
+check('and the snap is a true right angle', Math.abs(off0) < 1e-9, `${off0}`);
 await shot('70-right-angle-snap');
 await page.$eval('[data-testid=snap-toggle]', (e) => e.click());
 await hoverAt(nearX + 0.7, nearY + 0.5);
