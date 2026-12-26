@@ -454,8 +454,9 @@ async function theKernel() {
     // Or others, as a list with colons between them. They're only copied.
     for (const file of (process.env.SCHMISHAPE_TEST_DOCUMENTS ?? join(root, 'examples/robot-arm.schmishape')).split(':')) {
       const at = join(dir, `both-${basename(file)}`), saw = [];
-      writeFileSync(at, readFileSync(file));
-      for (const native of [true, false, true]) {
+      // Each from the file as it is, and then each from what the other saved.
+      for (const [native, anew] of [[true, true], [false, true], [true, false], [false, false]]) {
+        if (anew) writeFileSync(at, readFileSync(file));
         if (native) delete env.SCHMISHAPE_KERNEL; else env.SCHMISHAPE_KERNEL = '/nothing';
         a = await start(at);
         const p = (await windows(a)).at(-1);
@@ -474,8 +475,10 @@ async function theKernel() {
         await keys(p, 's', true);
         await a.stop();
       }
-      const differ = Object.keys(saw[0].entries).filter((k) => saw.some((x) => x.entries[k] !== saw[0].entries[k]));
-      check(`${basename(file)} isn’t counted as changed, native, in WebAssembly, and native again, with every tab looked at`, saw.every((x) => !x.changed && x.was === x.native), `${saw.map((x) => `${x.was ? 'native' : 'WebAssembly'}: ${x.changed ? 'changed' : 'not'}`).join(', ')}${differ.length ? `; texts that differ: ${differ}` : ', the same texts'}`);
+      const differ = Object.keys(saw[0].entries).filter((k) => saw.some((x) => x.entries[k] !== saw[0].entries[k])), told = `${saw.map((x) => `${x.was ? 'native' : 'WebAssembly'}: ${x.changed ? 'changed' : 'not'}`).join(', ')}${differ.length ? `; texts that differ: ${differ}` : ', the same texts'}`;
+      // One from an older version may get something added when it's first looked at, whichever kernel does it.
+      check(`${basename(file)} comes to the same in both, every tab looked at`, saw.every((x, i) => x.was === !(i % 2)) && saw[0].changed === saw[1].changed, told);
+      check('and what one saved isn’t counted as changed in the other', !saw[2].changed && !saw[3].changed);
       if (differ.length && process.env.SCHMISHAPE_TEST_SHOTS) writeFileSync(join(process.env.SCHMISHAPE_TEST_SHOTS, `${basename(file)}.json`), JSON.stringify(saw));
     }
     delete env.SCHMISHAPE_KERNEL;
