@@ -49,8 +49,8 @@ export function sketchLineSpots(sketches: any[]): LineSpot[] {
 export function sketchCurveSegments(f: any, only?: number[]): { entity: number; a: V3; b: V3 }[] {
   const plane = sketchPlane(f);
   const out: { entity: number; a: V3; b: V3 }[] = [];
-  for (const e of f.sketch?.entities ?? []) {
-    if (e.type === 'point' || (only ? !only.includes(e.id) : e.construction)) continue;
+  for (const e of (f.sketch?.entities ?? []).map(drawn)) {
+    if (e.type === 'point' || e.type === 'none' || (only ? !only.includes(e.id) : e.construction)) continue;
     const pts = polyline(e);
     for (let i = 0; i + 1 < pts.length; i++) out.push({ entity: e.id, a: toWorld(plane, pts[i]), b: toWorld(plane, pts[i + 1]) });
   }

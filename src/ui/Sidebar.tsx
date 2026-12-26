@@ -8,7 +8,7 @@ import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketch
 import { PLANES } from '../sketch/geometry';
 import { clickRow, keyInList, type PickList } from './listPick';
 import { tintsOf } from '../features/tints';
-import { activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeatures, deleteParts, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
+import { renaming, setRenaming, activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeatures, deleteParts, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
 import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeatures, selectedGeometry, selectedParts, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedFeatures, setSelectedPart, setSelectedParts, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { openPreview } from '../preview/store';
@@ -151,7 +151,6 @@ function DefaultGeometry(props: { openMenu: (m: Menu) => void }) {
 
 export function Features() {
   const [menu, setMenu] = createSignal<Menu | null>(null);
-  const [renaming, setRenaming] = createSignal<number | null>(null);
   const [filter, setFilter] = createSignal('');
   let list!: HTMLDivElement;
 

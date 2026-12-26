@@ -14,7 +14,7 @@ import { MATE_TYPES } from './assembly/model';
 import { selectInstances, setHidden, showAll, showOnly, asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/store';
 import { mateTypeName } from './assembly/solver';
-import { busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
+import { setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
 import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
@@ -430,7 +430,8 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'j') return toggleSnaps();
     if (key === 'enter') return s.enterKey();
     if (key === 'escape') {
-      if (!s.escape()) void finishSketch();
+      // As in Onshape, Esc never closes a sketch with something in it: once too often pressed, it would be gone from view.
+      if (!s.escape() && !s.data.entities.length) void finishSketch();
       return;
     }
     if (key === 'delete' || key === 'backspace') {
@@ -455,6 +456,10 @@ export function handleKey(e: KeyboardEvent) {
     if (activeDef()) void escapeDialog();
     else clearSelection();
     return;
+  }
+  if (key === 'f2' && !inAssembly() && !activeDef() && selectedFeature() !== null) {
+    e.preventDefault();
+    return void setRenaming(selectedFeature());
   }
   if (key === 'enter' && activeDef()) {
     e.preventDefault();

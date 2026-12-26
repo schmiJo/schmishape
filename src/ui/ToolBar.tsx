@@ -5,6 +5,7 @@ import { command } from '../commands';
 import { activeDef } from '../features/dialog';
 import { cancelSketch, finishSketch, session } from '../sketch/controller';
 import type { SketchSession, Tool } from '../sketch/session';
+import { heldTwice } from '../sketch/session';
 import { MATE_TYPES } from '../assembly/model';
 import { AssemblyStatus } from '../assembly/ui';
 import { report } from '../assembly/report';
@@ -78,7 +79,7 @@ export const CONSTRAINTS: { type: string; icon: string; label: string; key?: str
 function SketchStatus(props: { session: SketchSession }) {
   const status = () => {
     const a = props.session.analysis[0]();
-    if (a.redundant.length) return { text: 'More constraints than it needs', tone: 'warn' };
+    if (heldTwice(a).length) return { text: 'More constraints than it needs', tone: 'warn' };
     if (!props.session.data.entities.length) return { text: 'Start drawing', tone: '' };
     if (a.dof === 0) return { text: 'Fully defined', tone: 'done' };
     return { text: `${a.dof} ${a.dof === 1 ? 'freedom' : 'freedoms'} left`, tone: '' };
@@ -103,7 +104,7 @@ function SketchTools(props: { session: SketchSession }) {
           <button class="tool" classList={{ held: s().constructing[0]() }} aria-label="Construction geometry" aria-pressed={s().constructing[0]()} data-tip={s().picks().edges.length ? 'Make the selection construction geometry' : 'Draw construction geometry'} data-keys="Q" onClick={() => s().toggleConstruction()} data-tool="construction">
             <Icon name="construction" />
           </button>
-          <button class="tool" aria-label="Use" data-tip="Use: bring the selected part edges into the sketch, still following the part" data-keys="U" disabled={!s().canUse()} onClick={() => s().useSelection()} data-tool="use">
+          <button class="tool" aria-label="Use" data-tip="Use: bring the selected part edges into the sketch, still following the part" data-keys="U" classList={{ off: !s().canUse() }} onClick={() => s().useSelection()} data-tool="use">
             <Icon name="use" />
           </button>
           {toolButton({ tool: 'dimension', icon: 'dimension', label: 'Dimension', key: 'D' })}

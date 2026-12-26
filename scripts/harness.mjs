@@ -65,7 +65,8 @@ export async function open(suite) {
     },
     near: (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)),
     shot: (name) => page.screenshot({ path: `${out}/${name}.png` }),
-    async fresh() { await mutate('document_new', {}); await settle(300); },
+    // Esc leaves a sketch open, so one still drawn in is finished first.
+    async fresh() { await page.evaluate(() => window.schmishape.session() && window.schmishape.finishSketch()); await mutate('document_new', {}); await settle(300); },
     async command(id) { await page.$eval(`[data-command="${id}"]`, (e) => e.click()); await settle(500); },
     async fit() { await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('f'); await settle(450); },
     async clickWorld(x, y, z = 0, options) { const [a, b] = await toScreen(x, y, z); await clickAt(a, b, options); await settle(200); },

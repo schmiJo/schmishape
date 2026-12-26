@@ -1295,6 +1295,7 @@ export const pointsForHoles = (sketch: number) => sketchPointsOf(sketch, true);
 /** What a kernel's error about a feature says to a person, with the dialog's names for things: its points and its buttons. */
 export function failureWords(error: string, f?: any, at?: HolePoint[]): string {
   const flip = `Flip direction, beside ${f?.type === 'hole' ? 'Termination' : 'End type'}, goes the other way.`;
+  if (f?.type === 'rib' && /runs on past the parts without meeting them/.test(error)) return 'The rib doesn’t meet the part. Flip direction, or draw its line so that the part closes it in.';
   return tidyError(error)
     .replace(/^It’s too much for the part’s shape (.*?), where an edge would shrink away or turn round/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the part’s shape ${at}. Try a thinner one` : whole))
     .replace(/^The new surfaces no longer meet at the corner (near \([^)]*\))/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the corner ${at}. Try a thinner one` : whole))
@@ -1464,7 +1465,7 @@ const RIB_DEF: FeatureDef = {
       key: 'direction',
       label: 'Rib extrusion direction',
       kind: 'segment',
-      options: [{ value: 'parallel', label: 'Parallel to sketch plane' }, { value: 'normal', label: 'Normal to sketch plane' }],
+      options: [{ value: 'parallel', label: 'Parallel to sketch' }, { value: 'normal', label: 'Normal to sketch' }],
       hint: 'Parallel fills between each line and the part. Normal runs out of the sketch plane, as a rib down to a floor.',
     },
     { key: 'extend', label: 'Extend profiles to part', kind: 'check' },

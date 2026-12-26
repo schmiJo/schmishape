@@ -9,7 +9,7 @@ import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
-import { toLocal, PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
+import { drawn, toLocal, PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawLitDimensions, litDimensions } from '../sketch/lit';
 import { facesOf } from '../assembly/store';
@@ -968,8 +968,8 @@ export function Viewport() {
         if (f.id === editing) continue;
         const plane = sketchPlane(f);
         const helpers = sketchLinksOf(f.id).helpers;
-        for (const e of f.sketch?.entities ?? []) {
-          if (String(e.id) in helpers) continue;
+        for (const e of (f.sketch?.entities ?? []).map(drawn)) {
+          if (String(e.id) in helpers || e.type === 'none') continue;
           const pts = polyline(e);
           for (let i = 0; i + 1 < pts.length; i++) {
             if (!e.construction) {
@@ -1770,9 +1770,17 @@ export function Viewport() {
   };
 
   const onDown = (e: PointerEvent) => {
-    if (glProblem() || session()?.editing[0]()) return;
+    if (glProblem()) return;
     host.setPointerCapture(e.pointerId);
     const [x, y] = rel(e);
+    // A click elsewhere takes what was typed, and the keyboard goes back to the view with it.
+    const ed = session()?.editing[0]();
+    if (ed) {
+      if (dimInput && dimInput.value !== ed.text) session()!.setDimension(ed.id, dimInput.value);
+      else session()!.closeEditor();
+    }
+    const typing = document.activeElement;
+    if (typing instanceof HTMLInputElement && typing.closest('[data-testid=dialog]')) typing.blur();
     const s = session();
     const sketch = !!s && e.button === 0;
     drag = { button: e.button, x, y, px: x, py: y, moved: false, sketch, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, pivot: e.button === 2 ? rotationPivot(mesh(), renderer, x, y) : renderer.camera.target };
@@ -1944,7 +1952,7 @@ export function Viewport() {
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === 'Enter') session()?.setDimension(ed().id, e.currentTarget.value);
-                if (e.key === 'Escape') session()?.editing[1](null);
+                if (e.key === 'Escape') session()?.closeEditor();
               }}
             />
             <Show when={typedWorth()}><span class="dim-worth" data-testid="dim-worth">{typedWorth()}</span></Show>

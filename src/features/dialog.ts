@@ -7,7 +7,7 @@ import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, i
 import type { MeshData } from '../engine/client';
 import { clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
-import { failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { lastSketchId, failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
 import { oneEdge, canonical, isSketchPath, type SketchPath } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
@@ -243,6 +243,17 @@ async function applyOnce() {
     await mutate('feature_edit', { id: featureId, feature: { ...json, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
   }
   touched = true;
+  // A new rib that misses the part on the side it starts on goes to the other, if it meets it there, and so does an extrude up to a face behind it.
+  const behind = def.id === 'rib' ? /without meeting/ : def.id === 'extrude' ? /isn't ahead of the sketch/ : null;
+  if (behind && editingId() === null && !aimed && !again && behind.test(doc.steps.find((s) => s.id === featureId)?.error ?? '')) {
+    const was = !!values.flip;
+    setValues('flip', !was);
+    await mutate('feature_edit', { id: featureId, feature: featureJson(def) });
+    if (doc.steps.find((s) => s.id === featureId)?.state === 'failed') {
+      setValues('flip', was);
+      await mutate('feature_edit', { id: featureId, feature: featureJson(def) });
+    }
+  }
   // A cut into the air goes the other way, if that cuts anything.
   if (values.mode === 'remove' && mayAim() && !(aimedWith && values.mode === aimedWith.mode) && idleNow()) {
     for (let turn = 0; turn < 2 && (turn === 0 || idleNow()); turn++) {
@@ -251,7 +262,8 @@ async function applyOnce() {
     }
   }
   const step = doc.steps.find((s) => s.id === featureId);
-  setDialogError(step?.state === 'failed' ? failureWords(step.error ?? 'This feature failed.', json, values.at) : null);
+  // With something changed meanwhile, what went wrong was with the settings before.
+  setDialogError(step?.state === 'failed' && !again ? failureWords(step.error ?? 'This feature failed.', json, values.at) : null);
   await findMerged(json);
 }
 
@@ -259,6 +271,7 @@ async function applyOnce() {
 export function applyPreview() {
   if (working) {
     again = true;
+    setDialogError(null);
     return settle;
   }
   working = true;
@@ -269,7 +282,7 @@ export function applyPreview() {
       try {
         await applyOnce();
       } catch (e) {
-        setDialogError((e as Error).message);
+        setDialogError(again ? null : (e as Error).message);
       }
     } while (again);
     working = false;
@@ -892,6 +905,14 @@ export function startPlaneAt(ref: unknown) {
 }
 
 /** Starts a feature with whatever's already selected in the viewport, if it can use it. */
+/** The sketch a new sweep starts with as its path: the one selected, or else the last, if it's open and another has an area to sweep. */
+function openPath(chosen: number | null): number | null {
+  const id = chosen ?? lastSketchId(), profile = lastSketchId(true);
+  if (id === null || profile === null || id === profile || sketchRegions().get(id)?.length) return null;
+  // Only when its curves make one way to go: of several, it's for a click to say which.
+  const curves = pathCurves(entitiesOf(id));
+  return curves.length && chainThrough(entitiesOf(id), curves[0]).length === curves.length ? id : null;
+}
 export async function startFeature(defId: string) {
   const def = defById(defId);
   if (!def) return;
@@ -900,7 +921,9 @@ export async function startFeature(defId: string) {
   const picked = doc.features.find((f) => f.id === selectedFeature());
   const chosenSketch = picked && isSketchFeature(picked) ? (picked.id as number) : selectedRegions()?.sketch ?? null;
   const points = sel.points ?? [];
-  await openDialog(defId, null, regionField(def) ? regionsFromSelection() : defId === 'plane' && points.length ? planeThrough(sel) : undefined);
+  // An open sketch is what a sweep goes along, not what it sweeps.
+  const along = defId === 'sweep' ? openPath(chosenSketch) : null;
+  await openDialog(defId, null, along !== null ? { pathPick: [{ sketch: along }] } : regionField(def) ? regionsFromSelection() : defId === 'plane' && points.length ? planeThrough(sel) : undefined);
   const sketchField = def.fields.find((f) => f.kind === 'sketch');
   if (sketchField && chosenSketch !== null && activeDef()) setValue(sketchField.key, chosenSketch);
   if (defId === 'hole' && chosenSketch !== null && activeDef()) pickSketchPoints(chosenSketch);

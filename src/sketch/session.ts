@@ -38,6 +38,8 @@ export interface Snap {
   /** A right angle to mark, at this corner, and the line it's against. */
   corner?: { at: V2; along: V2 };
 }
+/** What the sketch holds twice over. One that's half held already, as a midpoint of a point that's level with it, still does its other half. */
+export const heldTwice = (a: Analysis) => a.redundant.filter((r) => !r.partial);
 export interface Analysis { dof: number; free: string[]; redundant: { constraint: number; partial: boolean; with: number[] }[] }
 
 type Draft =
@@ -474,7 +476,7 @@ export class SketchSession {
   change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: (number | string)[]; /** It isn't told why it was refused, as something else is tried next. */ quiet?: boolean } = {}): Promise<boolean> {
     return this.enqueue(async () => {
       const before = this.snapshot();
-      const redundantBefore = this.analysis[0]().redundant.length;
+      const redundantBefore = heldTwice(this.analysis[0]()).length;
       const analysisBefore = this.analysis[0]();
       edit(this.data);
       tidyLinks(this.data, this.links);
@@ -483,9 +485,9 @@ export class SketchSession {
       this.stampIds();
       if (opts.hold?.length) await this.solveHolding(opts.hold);
       const res = await this.solve();
-      const extra = res.ok && opts.refuseRedundant && this.analysis[0]().redundant.length > redundantBefore ? this.analysis[0]().redundant.at(-1)! : null;
+      const extra = res.ok && opts.refuseRedundant && heldTwice(this.analysis[0]()).length > redundantBefore ? heldTwice(this.analysis[0]()).at(-1)! : null;
       const clash = this.clashOf(res.clash ?? (extra ? [extra.constraint, ...extra.with] : []), JSON.parse(before).d, !!extra);
-      const refuse = !res.ok ? res.message! : opts.refuseRedundant && this.analysis[0]().redundant.length > redundantBefore ? opts.refuseRedundant : null;
+      const refuse = !res.ok ? res.message! : opts.refuseRedundant && heldTwice(this.analysis[0]()).length > redundantBefore ? opts.refuseRedundant : null;
       if (refuse) {
         this.restore(before);
         this.analysis[1](analysisBefore);
@@ -883,7 +885,8 @@ export class SketchSession {
   }
 
   hit(sx: number, sy: number): string | null {
-    for (const l of this.labels) if (sx >= l.x && sx <= l.x + l.w && sy >= l.y && sy <= l.y + l.h) return l.key;
+    // A size's label comes before the small signs beside it, which it's drawn over.
+    for (const l of [...this.labels.filter((x) => 'text' in x), ...this.labels.filter((x) => !('text' in x))]) if (sx >= l.x && sx <= l.x + l.w && sy >= l.y && sy <= l.y + l.h) return l.key;
     let best: string | null = null;
     let bestD = POINT_HIT;
     const consider = (ref: string, p: V2) => {
@@ -1507,6 +1510,8 @@ export class SketchSession {
     }, soft);
   }
 
+  /** The radius typed last for a corner. */
+  private lastRadius: number | null = null;
   /**
    * Rounds the corner where two lines meet. The sharp corner stays on as a construction point, so everything that
    * measured to it still does, and the sketch doesn't move.
@@ -1529,7 +1534,9 @@ export class SketchSession {
     if (half < 0.02 || half > Math.PI / 2 - 0.02) return toast('These two lines run straight on, so there is no corner to round.');
     const room = Math.min(dist2(far(l1, e1), at), dist2(far(l2, e2), at)) * 0.3;
     const step = this.step();
-    const r = Math.max(step, Math.round((room * Math.tan(half)) / step) * step);
+    // The radius of the last corner, where it fits, as a plate's corners are mostly all alike.
+    const fits = this.lastRadius !== null && this.lastRadius / Math.tan(half) < Math.min(dist2(far(l1, e1), at), dist2(far(l2, e2), at)) * 0.95;
+    const r = fits ? this.lastRadius! : Math.max(step, Math.round((room * Math.tan(half)) / step) * step);
     const reach = r / Math.tan(half);
     const p1: V2 = [at[0] + u1[0] * reach, at[1] + u1[1] * reach], p2: V2 = [at[0] + u2[0] * reach, at[1] + u2[1] * reach];
     const b = (() => { const v: V2 = [u1[0] + u2[0], u1[1] + u2[1]]; const n = Math.hypot(v[0], v[1]); return [v[0] / n, v[1] / n] as V2; })();
@@ -2174,8 +2181,7 @@ export class SketchSession {
       this.selection[1]([]);
       return true;
     }
-    // A sketch with nothing in it has nothing to come back to, so the first Esc can leave.
-    if (this.tool[0]() !== 'select' && this.data.entities.length) {
+    if (this.tool[0]() !== 'select') {
       this.setTool('select');
       return true;
     }
@@ -2451,7 +2457,7 @@ export class SketchSession {
   /** Onshape's Use: the part's edges and corners selected come into the sketch as its own curves, still following the part. */
   useSelection() {
     const refs = this.selection[0]().filter(isPartRef);
-    if (!refs.length) return;
+    if (!refs.length) return toast('Click the part’s edges to bring in, with Shift for more than one, and then Use.');
     void this.change((d) => {
       for (const ref of refs) this.linkTo(ref, d, false);
     }).then((ok) => {
@@ -2575,15 +2581,17 @@ export class SketchSession {
     const d = this.draft;
     if (d?.kind !== 'dim') return null;
     const near = !d.second && this.hover && this.hover !== d.first && !isConstraintKey(this.hover) ? this.hover : null;
-    return this.measureFor(d.first, d.second ?? near, this.cursor) ?? this.measureFor(d.first, d.second ?? null, this.cursor);
+    const m = this.measureFor(d.first, d.second ?? near, this.cursor) ?? this.measureFor(d.first, d.second ?? null, this.cursor);
+    return m?.value === 0 ? null : m;
   }
 
   private placeDimension() {
     const d = this.draft;
     if (d?.kind !== 'dim') return;
     const m = this.measureFor(d.first, d.second ?? null, this.cursor);
-    if (!m) {
-      toast('Click a second thing to measure this against.');
+    if (!m || m.value === 0) {
+      // A point by itself has no size, and neither have two things in one place.
+      toast(d.second ? 'These two lie on each other, so there’s nothing to measure. A coincident constraint (I) keeps them there.' : 'Click a second thing to measure this against.');
       return;
     }
     this.draft = null;
@@ -2612,12 +2620,20 @@ export class SketchSession {
     this.invalidate();
   }
 
+  /** Closes the size being typed without taking it, and draws its label again. */
+  closeEditor() {
+    this.editing[1](null);
+    this.invalidate();
+  }
+
   setDimension(id: number, text: string) {
     this.editing[1](null);
     const typed = numberOr(text);
     // Emptied, it stays as it was, and its label is drawn again.
     if (typed === '') return this.invalidate();
-    const hold = this.links.ties.find((t) => t.lead === id)?.hold ?? this.roundedCorner(id);
+    const corner = this.roundedCorner(id);
+    if (corner && typeof typed === 'number' && typed) this.lastRadius = Math.abs(typed);
+    const hold = this.links.ties.find((t) => t.lead === id)?.hold ?? corner;
     void this.change((d) => {
       const c = d.constraints.find((x) => x.id === id);
       if (!c) return;

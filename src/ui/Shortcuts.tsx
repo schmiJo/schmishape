@@ -15,6 +15,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['Enter', 'Accept the dialog. With Shift, open the same tool again'],
       ['Space', 'Clear the selection'],
       ['Esc', 'Cancel, then clear the selection'],
+      ['F2', 'Rename the feature selected in the list'],
     ],
   },
   {
@@ -67,7 +68,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['0 to 9, Tab', 'Size what was just drawn, then its next size'],
       ['Ctrl A', 'Select everything drawn'],
       ['Ctrl C, Ctrl V', 'Copy the selection, and paste it at the pointer, in this sketch or another'],
-      ['Esc', 'Stop the tool, clear the selection, then leave the sketch'],
+      ['Esc', 'Stop the tool and clear the selection, and leave an empty sketch'],
       ['Ctrl Enter', 'Finish the sketch'],
       ['Shift E, Shift W', 'Finish the sketch and extrude or revolve it'],
     ],

@@ -110,7 +110,7 @@ kbd { font: inherit; font-size: 11px; color: var(--text-2); }
 .tool-end { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .tool { width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--radius); flex: none; }
 .tool:hover:not(:disabled) { background: var(--alloy-2); }
-.tool:disabled { opacity: .35; }
+.tool:disabled, .tool.off { opacity: .35; }
 .tool.on, .tool.on:hover:not(:disabled) { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
 .tool.held { background: var(--alloy-2); box-shadow: inset 0 0 0 1px var(--alloy-3); }
 .tool.held:hover:not(:disabled) { background: var(--alloy-3); }

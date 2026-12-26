@@ -167,7 +167,7 @@ export async function finishSketch() {
     if (step?.state === 'failed') toast(`${s.name} can’t be used as it is. ${tidyError(step.error ?? '')}`, 'error');
     else if (s.featureId === null && !s.regions.length) {
       const [open] = nearlyClosed(data.entities);
-      toast(`This sketch has no closed area yet, so it can’t be extruded.${open ? ` ${gapText(open.gaps)}.` : ''}`);
+      toast(open ? `This sketch isn’t closed. ${gapText(open.gaps)}.` : 'This sketch has no closed area. It’ll do for a path, a rib or a surface, but not for a solid extrude.');
     }
   } catch (e) {
     toast((e as ToolError).message, 'error');
