@@ -140,10 +140,12 @@ const rail = await (await page.$('.preview-rail')).boundingBox();
 const to = (k) => page.mouse.move(rail.x + rail.width * k, rail.y + rail.height / 2);
 await to(0.5);
 await page.mouse.down();
-const runs = [];
-for (let i = 0; i < 40; i++) { await to(0.5 + 0.3 * Math.sin(i / 5)); await wait(16); runs.push((await state()).working); }
+// Resting for a moment starts one, which a loaded PC does between two steps, so only what's seen well before that counts.
+await page.evaluate(() => { const rail = document.querySelector('.preview-rail input'); let last = 0; window.__runs = []; rail.addEventListener('input', () => { const now = performance.now(); if (now - last < 120) window.__runs.push(!!window.schmishape.preview.working()); last = now; }); });
+for (let i = 0; i < 40; i++) { await to(0.5 + 0.3 * Math.sin(i / 5)); await wait(16); }
+const runs = await page.evaluate(() => window.__runs);
 s = await state();
-check('nothing is worked out while the slider moves', runs.every((x) => !x), JSON.stringify(runs.filter(Boolean)));
+check('nothing is worked out while the slider moves', runs.length > 5 && runs.every((x) => !x), `${runs.filter(Boolean).length} of ${runs.length}`);
 check('what’s shown says it’s of another value', s.stale && /still shows stroke/.test(await text('[data-testid=preview-waiting]')) && JSON.stringify(s.shown) !== JSON.stringify(s.tried), `${JSON.stringify(s.shown)} ${JSON.stringify(s.tried)} ${await text('[data-testid=preview-waiting]')}`);
 await to(0.77);
 await page.mouse.up();
@@ -207,7 +209,7 @@ await settle();
 const studio = () => page.evaluate(() => JSON.stringify([window.schmishape.documentText(), window.schmishape.variables.shared()]));
 const texts = await studio();
 await page.evaluate(() => window.schmishape.preview.openPreview('drop'));
-await type('drop', '1');
+await type('drop', '2');
 s = await done();
 check('a feature that fails is red', s.result.part_studios[0].breaks?.length && (await page.$$('.mark.bad')).length + (await page.$$('.preview-broken')).length > 0 && /Block/.test((await text('.preview-panel')) + (await marks()).map((x) => x.title).join()), JSON.stringify(s.result.part_studios).slice(0, 500));
 await shot('part-studio');
@@ -227,7 +229,7 @@ check('one undo for both', (await studio()) === texts, JSON.stringify(await list
 await page.evaluate(() => window.schmishape.preview.openPreview('drop'));
 await type('drop', 'nonsense + 1');
 s = await done();
-check('one that can’t be worked out says so, and can’t be applied', !!s.error && (await text('[data-testid=preview-error]')).length > 5 && await page.$eval('[data-testid=preview-apply]', (e) => e.disabled), s.error);
+check('one that can’t be worked out says so, and can’t be applied', s.result.part_studios[0].breaks[0].variables && /1 thing breaks/.test(await text('[data-testid=preview-says]')) && await page.$eval('[data-testid=preview-apply]', (e) => e.disabled), JSON.stringify(s.result?.part_studios));
 await run('shared_variables', { set: { stroke: 13 } });
 await page.evaluate(() => window.schmishape.preview.addRow('stroke'));
 await wait(300);

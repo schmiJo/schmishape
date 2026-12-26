@@ -712,7 +712,11 @@ export class Renderer {
     const cam = this.camera;
     const was = { target: cam.target, rot: cam.rot, halfH: cam.halfH };
     if (from) cam.fitBox(from.min, from.max, 0, from.rot);
+    // It's of the document as it is, whatever values are being previewed.
+    const other = this.other;
+    this.other = null;
     this.draw();
+    this.other = other;
     const k = Math.min(1, longest / Math.max(this.canvas.width, this.canvas.height));
     const copy = document.createElement('canvas');
     copy.width = Math.max(1, Math.round(this.canvas.width * k));

@@ -153,6 +153,8 @@ function Told() {
 export function PreviewPanel() {
   followDocument();
   const nothing = () => !Object.keys(changed()).length;
+  /** Variables that can't be worked out aren't taken, so there's no use in asking. */
+  const refused = () => !stale() && (!!shown()?.error || !!shown()?.breaks.some((b) => b.kind === 'variables'));
   return (
     <Show when={previewOpen()}>
       <section class="preview-panel" aria-label="Preview other values" data-testid="preview-panel">
@@ -160,7 +162,7 @@ export function PreviewPanel() {
           <h2>Preview other values</h2>
           <button class="mini preview-eye" classList={{ on: labelsOn() }} aria-pressed={labelsOn()} aria-label="Labels for what changes" data-tip={labelsOn() ? 'Only label what breaks' : 'Label what changes too'} onClick={() => setLabelsOn(!labelsOn())}><Icon name={labelsOn() ? 'eye' : 'eye-off'} /></button>
           <button class="btn" data-testid="preview-discard" disabled={applying()} onClick={closePreview}>Discard</button>
-          <button class="btn primary" data-testid="preview-apply" disabled={applying() || nothing() || (!!shown()?.error && !stale())} data-tip={stale() ? 'Not worked out yet. It can be undone.' : undefined} onClick={() => void applyTried()}>Apply</button>
+          <button class="btn primary" data-testid="preview-apply" disabled={applying() || nothing() || refused()} data-tip={stale() ? 'Not worked out yet. It can be undone.' : undefined} onClick={() => void applyTried()}>Apply</button>
         </header>
         <div class="preview-body">
           <For each={rows().map((r) => r.name)}>{(name) => <Show when={rows().find((r) => r.name === name)}>{(r) => <Track row={r()} />}</Show>}</For>
@@ -210,7 +212,7 @@ export function PreviewMarks() {
     if (!cam || !s || !list.length) { setLaid(null); setLeftOver([]); return; }
     const [left, top, right] = covered(), tools = document.querySelector('.toolbar')?.getBoundingClientRect();
     const room: Rect = { x: left + 10, y: top + 8, w: cam.width - left - right - 20, h: (tools?.top ?? cam.height) - top - 16 };
-    const blocked = [...document.querySelectorAll('.preview-panel, .cube-wrap, .over-top > *, .toasts > *, .panel-opener')].map((e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; }).filter((b) => b.w && b.h);
+    const blocked = [...document.querySelectorAll('.preview-panel, .cube-wrap, .readout, .over-top > *, .toasts > *, .panel-opener')].map((e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; }).filter((b) => b.w && b.h);
     const model = s.items.flatMap((i) => (hidden()(i) || !i.now ? [] : cornersOf(i.now).map((c) => cam.project(c))));
     if (!model.length) model.push([cam.width / 2, cam.height / 2]);
     const boxes = list.map((n) => ({ from: n.spots.map((p) => cam.project(p)), h: els.get(n)?.offsetHeight ?? 48 }));
