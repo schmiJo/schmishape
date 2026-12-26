@@ -91,17 +91,18 @@ export function isClosed(s: Solid): boolean {
   return s.count > 0 && !sides.size;
 }
 
+/** Straight in from a point on the surface, to where it comes out through a face looking the other way, or null where that isn't a wall. */
+export function through(s: Solid, p: V3, d: V3, from = s.rounding * 4) {
+  const h = ray(s, p, d, Infinity, 1, from);
+  return h && dot(normalAt(s, h.tri, along(p, d, h.t)), d) >= FACING ? h : null;
+}
+
 /** All of a part's walls and tips, with those under a thickness. */
 export function findWalls(s: Solid, under = 0): Walls {
   const span = spanFor(s, Math.max(0.4, Math.min(under ? under * 0.7 : Infinity, s.size / 80)), PLACES);
   const best = new Map<string, Found>(), area = new Map<string, number>(), thin: number[] = [];
   const least = s.rounding * 4;
   const pair = (a: number, b: number) => pairOf(s.face[a], s.face[b]);
-  /** Straight in from a point, to where it comes out through a face looking the other way. */
-  const through = (p: V3, d: V3, from = least) => {
-    const h = ray(s, p, d, Infinity, 1, from);
-    return h && dot(normalAt(s, h.tri, along(p, d, h.t)), d) >= FACING ? h : null;
-  };
   const keep = (f: Found) => {
     const k = pair(f.tri, f.hit), was = best.get(k);
     if (!was || f.t < was.t) best.set(k, f);
@@ -146,7 +147,7 @@ export function findWalls(s: Solid, under = 0): Walls {
       for (const w of [0, 1] as const) {
         const side = e.n[w], end = e.n[1 - w], lean = dot(side, end);
         if (Math.abs(lean) > 0.26) continue;
-        const d = unit([-side[0] + end[0] * lean, -side[1] + end[1] * lean, -side[2] + end[2] * lean])!, p = along(mid, e.into[w], 2e-4), h = through(p, d, 1e-3);
+        const d = unit([-side[0] + end[0] * lean, -side[1] + end[1] * lean, -side[2] + end[2] * lean])!, p = along(mid, e.into[w], 2e-4), h = through(s, p, d, 1e-3);
         if (h) keep({ t: h.t, p, d, tri: e.tris[w], hit: h.tri, sampled: false });
       }
     } else {
@@ -195,7 +196,7 @@ export function findWalls(s: Solid, under = 0): Walls {
     // How thin it could be between two rays, by as much as its sides may lean.
     const loose = f.t - s.off[f.tri] - s.off[f.hit] - s.rounding - span * 0.6;
     const closely = f.sampled && (i < CLOSELY || (i < AT_MOST && loose < Math.max(under, thinnest)));
-    const g = closely ? closer(s, f, span, through) : f;
+    const g = closely ? closer(s, f, span) : f;
     thinnest = Math.min(thinnest, g.t);
     lowest = Math.min(lowest, f.sampled && !closely ? loose : g.t - s.off[g.tri] - s.off[g.hit] - s.rounding);
     places.push({ thickness: g.t, offBy: s.off[g.tri] + s.off[g.hit] + s.rounding, from: g.p, to: along(g.p, g.d, g.t), faces: [s.face[g.tri], s.face[g.hit]], runsOut: false, area: area.get(k) ?? 0 });
@@ -288,7 +289,7 @@ function tipsOf(s: Solid, leaning: Map<string, { p: V3; q: V3; a: V3; b: V3 }>, 
 }
 
 /** Goes about on the face from a place found, to where the wall is thinnest nearby. */
-function closer(s: Solid, f: Found, span: number, through: (p: V3, d: V3) => { t: number; tri: number } | null): Found {
+function closer(s: Solid, f: Found, span: number): Found {
   let now = f;
   for (let step = span; step > 5e-4; step /= 2) for (let moved = true, n = 0; moved && n < 8; n++) {
     moved = false;
@@ -298,7 +299,7 @@ function closer(s: Solid, f: Found, span: number, through: (p: V3, d: V3) => { t
       const over: V3 = [now.p[0] + x[0] * c + y[0] * e + up[0] * step, now.p[1] + x[1] * c + y[1] * e + up[1] * step, now.p[2] + x[2] * c + y[2] * e + up[2] * step];
       const on = ray(s, over, now.d, step * 2, -1);
       if (!on || s.face[on.tri] !== s.face[f.tri]) continue;
-      const p = along(over, now.d, on.t), d = minus(normalAt(s, on.tri, p)), h = through(p, d);
+      const p = along(over, now.d, on.t), d = minus(normalAt(s, on.tri, p)), h = through(s, p, d);
       if (h && h.t < now.t - 1e-7 && s.face[h.tri] === s.face[f.hit]) { now = { t: h.t, p, d, tri: on.tri, hit: h.tri, sampled: true }; moved = true; break; }
     }
   }

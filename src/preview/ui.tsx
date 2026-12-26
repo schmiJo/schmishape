@@ -6,10 +6,11 @@ import { covered } from '../ui/layout';
 import { frame, view } from '../viewport/instance';
 import { place, type P2, type Placed, type Rect } from './place';
 import { cornersOf, drawingOf } from './scene';
-import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, nowOf, numberFor, others, othersByFolder, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Mark, type Row } from './store';
+import { stretches } from './range';
+import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, nowOf, numberFor, others, othersByFolder, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, stopRange, timeLeft, touched, tried, typeValue, usualTime, wanted, working, type Mark, type Range, type Row } from './store';
 import { closeFinding, finding, setFinding, slidersHidden } from '../variants/store';
 import { VariantsPart } from '../variants/ui';
-import { lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
+import { breaksWords, lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
 
 /** Whether the labels that only tell of changes show. Broken ones always do. */
 const [labelsOn, setLabelsOn] = createSignal(true);
@@ -20,31 +21,59 @@ const [leftOver, setLeftOver] = createSignal<Note[]>([]);
 const notes = createMemo(() => { const p = shown(), t = activeTab(); return p?.result && t ? notesOf(p.result, p.scene, t) : []; });
 const MOST = 8, WIDTH = 190;
 
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const ofWhole = (r: Row) => (v: number) => (r.step >= 1 ? String(Math.round(v)) : num(v));
 const lasting = (ms: number) => { const s = Math.round(ms / 1000); return s < 60 ? `${Math.max(1, s)} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
 
-/** Which values broke, by those really tried: the two nearest the variable's own value it changes between, not a range. */
-function verdict(r: Row, points: Mark[]) {
+/** Between which values it works, by those really tried, in the few words there's room for beside the slider. */
+function verdict(r: Row, { points, span, left }: Range): { bad: boolean; text: string } {
   const n = points.length, say = ofWhole(r);
   if (n < 2) return { bad: false, text: '' };
-  const open = points.filter((p) => p.open).length;
-  if (!points.some((p) => p.bad)) return open ? { bad: false, text: `Unsure at ${open} of ${n} checked` } : { bad: false, text: `Holds at all ${n} checked` };
-  if (points.every((p) => p.bad)) return { bad: true, text: `Breaks at all ${n} checked` };
-  const turns = points.slice(1).flatMap((b, i) => (points[i].bad !== b.bad ? [points[i].bad ? [points[i], b] : [b, points[i]]] : []));
-  const [bad, good] = turns.sort((a, b) => Math.abs(a[0].at - r.now) - Math.abs(b[0].at - r.now))[0];
-  return { bad: true, text: `Breaks at ${say(bad.at)}, ${good.open ? `${say(good.at)} unsure` : `not at ${say(good.at)}`}` };
+  if (!span) return { bad: true, text: left ? `Breaks at all ${n} so far` : `Breaks at all ${n} tried` };
+  const { low, high, below, above, sure } = span, to = (a: Mark, b: Mark) => (a === b ? `at ${say(a.at)}` : `${say(a.at)} to ${say(b.at)}`);
+  if (!sure) return { bad: false, text: `Unsure ${to(low, high)}` };
+  return { bad: false, text: `Works ${to(sure.low, sure.high)}${left && !(below && above) ? ' so far' : ''}` };
+}
+const first = (s: string) => s.split(/(?<=\.) /)[0];
+/** What's at one end of the range: what breaks there and at which value that was, or that nothing did as far as the slider goes. */
+function endOf(r: Row, { span, left }: Range, side: 'low' | 'high'): { text: string; why: string; bad: boolean } | null {
+  if (!span) return null;
+  const say = ofWhole(r), at = span[side], past = side === 'low' ? span.below : span.above, word = side === 'low' ? 'Below' : 'Above', end = side === 'low' ? r.lo : r.hi;
+  if (past) return { text: `${word} ${say(at.at)}, ${breaksWords(past.broken)} (tried ${say(past.at)}).`, why: past.broken.map((b) => `${b.name}: ${b.why}`).join('\n'), bad: true };
+  return Math.abs(at.at - end) < r.step / 2 ? { text: `Nothing breaks ${side === 'low' ? 'down' : 'up'} to ${say(at.at)}, the slider’s end.`, why: '', bad: false } : left ? { text: `${word} ${say(at.at)} isn’t known yet.`, why: '', bad: false } : null;
+}
+/** What breaks at each end of a range, under its slider, and how much of it is known. */
+function Ends(props: { row: Row; range: Range }) {
+  const r = () => props.row, g = () => props.range, say = (v: number) => ofWhole(r())(v), span = () => g().span;
+  const ends = () => (['low', 'high'] as const).flatMap((side) => endOf(r(), g(), side) ?? []);
+  /** The first of the values at one side of what works that can't be told, with why. */
+  const doubt = () => { const s = span(); return s ? g().points.find((p) => p.open && p.at >= s.low.at && p.at <= s.high.at) : undefined; };
+  const all = () => g().points.filter((p) => p.bad), again = () => span()?.again.filter((p) => !p.open) ?? [];
+  return (
+    <div class="preview-ends" data-testid="preview-ends">
+      <For each={ends()}>{(e) => <span classList={{ bad: e.bad }} data-tip={e.why || undefined}>{e.text}</span>}</For>
+      <Show when={!span() && all().length}><span class="bad" data-tip={all().map((p) => `${say(p.at)}: ${p.broken.map((b) => `${b.name}: ${first(b.why)}`).join(' ')}`).join('\n')}>{sentence(breaksWords(all()[0].broken))} at {say(all()[0].at)}.</span></Show>
+      <Show when={again().length}><span>Past that it works again at {again().map((p) => say(p.at)).slice(0, 3).join(', ')}.</span></Show>
+      <Show when={doubt()}>{(p) => <span class="open" data-tip={p().unsure.join('\n')}>Not everything can be told at {say(p().at)}.</span>}</Show>
+      <Show when={g().already.length}><span data-tip={g().already.map((b) => `${b.name}: ${b.why}`).join('\n')}>{g().already.length === 1 ? g().already[0].name : `${g().already.length} things`} {g().already.length === 1 ? 'is' : 'are'} broken whatever it is, and not counted.</span></Show>
+      <Show when={g().points.length > 1}><span>Only the {g().points.length} marked values were worked out, and nothing is proven between them.</span></Show>
+      <Show when={g().unseen.length}><span data-tip={g().unseen.map((x) => sentence(x)).join('\n')}>Not everything is looked at{g().unseen.some((x) => /in the same place/.test(x)) ? ', such as parts that run into each other' : ''}.</span></Show>
+    </div>
+  );
 }
 
 function Track(props: { row: Row }) {
   const r = () => props.row, range = createMemo(() => rangeOf(r()));
   const pc = (v: number) => `${Math.max(0, Math.min(100, ((v - r().lo) / (r().hi - r().lo)) * 100))}%`;
   const inside = () => range().points.filter((p) => p.at >= r().lo - 1e-9 && p.at <= r().hi + 1e-9);
-  /** From one that broke to the next that did, with none that held between them. */
-  const bad = () => inside().slice(1).flatMap((p, i) => (p.bad && inside()[i].bad ? [[inside()[i].at, p.at]] : []));
   const at = () => numberFor(r()) ?? r().now;
   const moved = () => tried()[r().name] !== r().value;
-  const told = createMemo(() => verdict(r(), range().points));
-  const all = () => range().points.length + range().left;
+  const told = createMemo(() => verdict(r(), range()));
+  const going = () => range().left > 0 && !range().waits;
+  const tip = () => {
+    const { waits, left, points } = range(), t = timeLeft(left);
+    return waits ? `${waits === 'slow' ? 'One value takes long, so it’s only done when you ask' : waits === 'time' ? 'It stopped, as it had its time' : 'You stopped it'}. ${t.least ? 'At least' : 'About'} ${lasting(t.ms)} for ${left} more ${left === 1 ? 'value' : 'values'}, while you go on working` : points.length > 1 ? 'With the other variables as they stand' : undefined;
+  };
   const end = (which: 'lo' | 'hi') => (
     <input
       class="preview-end" classList={{ hi: which === 'hi' }} value={num(r()[which])} aria-label={`${which === 'lo' ? 'Least' : 'Most'} for the ${r().name} slider`} spellcheck={false} disabled={searching()}
@@ -53,12 +82,13 @@ function Track(props: { row: Row }) {
     />
   );
   return (
+    <>
     <div class="preview-row" data-preview={r().name}>
       <span class="variable-name" data-tip={typeof r().value === 'string' ? `${r().name} = ${r().value}` : undefined}>{r().name}</span>
       {end('lo')}
       <div class="preview-rail">
         <div class="preview-line" />
-        <For each={bad()}>{([a, b]) => <div class="preview-bad" style={{ left: pc(a), right: `calc(100% - ${pc(b)})` }} />}</For>
+        <For each={stretches(inside())}>{(s) => <div class={s.state === 'works' ? 'preview-works' : 'preview-bad'} style={{ left: pc(s.from), right: `calc(100% - ${pc(s.to)})` }} />}</For>
         <For each={inside()}>{(p) => <i classList={{ bad: p.bad, open: p.open }} style={{ left: pc(p.at) }} data-at={p.at} />}</For>
         <div class="preview-now" style={{ left: pc(r().now) }} />
         <div class="preview-thumb" classList={{ moved: moved() }} style={{ left: pc(at()) }} />
@@ -75,13 +105,15 @@ function Track(props: { row: Row }) {
         onChange={(e) => { const v = numberOr(e.currentTarget.value); if (v === '') e.currentTarget.value = String(tried()[r().name]); else typeValue(r().name, v); }}
         onKeyDown={(e) => fieldKey(e, String(tried()[r().name]))}
       />
-      <Show when={range().waits} fallback={
-        <span class="preview-verdict" classList={{ bad: told().bad && !range().left }} data-testid="preview-verdict" data-tip={told().text ? 'At the values marked on the slider, with the others as they stand' : undefined}>{range().left ? `Checked ${range().points.length} of ${all()}` : told().text}</span>
-      }>
-        <button class="link preview-ask" data-tip={`About ${lasting(usualTime() * range().left)} for ${range().left} values`} onClick={() => checkRange(r().name)}>Check the range</button>
-      </Show>
+      <span class="preview-verdict" classList={{ bad: told().bad }} data-testid="preview-verdict" data-tip={tip()}>
+        <Show when={going()}><button class="preview-going" aria-label={`Stop looking for ${r().name}’s range`} data-tip={`Stop looking for its range. ${range().points.length} of about ${range().points.length + range().left} values are done`} data-testid="preview-stop" disabled={searching()} onClick={() => stopRange(r().name)}><i /></button></Show>
+        <span>{told().text}</span>
+        <Show when={range().waits}><button class="link preview-ask" data-testid="preview-ask" disabled={searching()} onClick={() => checkRange(r().name)}>{range().points.length > 1 ? 'Go on' : 'Find the range'}</button></Show>
+      </span>
       <button class="mini" aria-label={`Leave ${r().name} as it is`} data-tip="Leave as it is" disabled={searching()} onClick={() => removeRow(r().name)}><Icon name="minus" size={13} /></button>
     </div>
+    <Show when={touched() === r().name && range().points.length > 1}><Ends row={r()} range={range()} /></Show>
+    </>
   );
 }
 /** Escape in a box takes back what was typed in it, and only outside one ends the preview. */

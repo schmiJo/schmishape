@@ -1,6 +1,6 @@
 import type { MeshData } from '../engine/client';
 import { Camera } from './camera';
-import { add, cross, normalize, scale, type Quat, type V3 } from './math';
+import { add, cross, normalize, quatRotate, scale, type Quat, type V3 } from './math';
 
 const TEX_W = 2048;
 const MARK_RGBA = [0.91, 0.55, 0.03, 1];
@@ -65,6 +65,7 @@ uniform float uOverlay;
 uniform float uAlpha;
 uniform float uPaper;
 uniform vec3 uAlloy, uGround;
+uniform float uPlain;
 uniform vec4 uClip;
 uniform float uClipOn;
 out vec4 o;
@@ -88,7 +89,7 @@ void main(){
   float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
   float lum = 0.40 + 0.50 * wrap + 0.10 * sky;
   // A part given a color of its own has it in its faces' texel, and the rest stay alloy grey.
-  vec3 base = vColor.a > 0.5 ? vColor.rgb : uAlloy;
+  vec3 base = vColor.a > 0.5 && uPlain < 0.5 ? vColor.rgb : uAlloy;
   vec3 c = base * lum + vec3(gloss * 0.16 + rim * 0.10);
   // Hidden edges removed: a line drawing, the faces left as plain paper.
   if (uPaper > 0.5) c = uGround;
@@ -221,6 +222,59 @@ precision highp float;
 uniform vec4 uColor;
 out vec4 o;
 void main(){ o = uColor; }`;
+
+/** How thick each part is, in color: its surface in small triangles over the part itself, where there's a wall. */
+const THICK_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in uint aFace;
+layout(location=3) in float aThick;
+uniform mat4 uVP;
+uniform mat3 uTurn;
+uniform vec3 uMove;
+uniform float uBias;
+uniform uint uFirst;
+uniform highp usampler2D uStates;
+out vec3 vN;
+out vec3 vW;
+centroid out float vThick;
+flat out uint vState;
+void main(){
+  int face = int(aFace + uFirst);
+  vN = uTurn * aNormal;
+  vW = uTurn * aPos + uMove;
+  vThick = aThick;
+  vState = texelFetch(uStates, ivec2(face % ${TEX_W}, face / ${TEX_W}), 0).r;
+  gl_Position = vState == 4u || aThick < 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : uVP * vec4(vW, 1.0);
+  gl_Position.z -= uBias;
+}`;
+const THICK_FS = `#version 300 es
+precision highp float;
+in vec3 vN;
+in vec3 vW;
+// Never past a triangle's own edge, where a value between its corners would become one of its own.
+centroid in float vThick;
+flat in uint vState;
+uniform vec3 uRight, uUp, uBack;
+uniform vec3 uNone, uUnder, uOver, uThick;
+uniform float uLimit, uTop, uStripe;
+uniform vec4 uClip;
+uniform float uClipOn;
+out vec4 o;
+void main(){
+  if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
+  // The same as toneOf.
+  vec3 base = vThick < uLimit ? mix(uNone, uUnder, max(vThick, 0.0) / uLimit) : mix(uOver, uThick, min(1.0, log(vThick / uLimit) / log(uTop / uLimit)));
+  vec3 N = normalize(vN);
+  vec3 L = normalize(uRight * 0.38 + uUp * 0.62 + uBack * 0.70);
+  float wrap = dot(N, L) * 0.5 + 0.5;
+  // Flatter than a part is lit, so that a color in the shade is still the legend's.
+  vec3 c = base * (0.78 + 0.22 * wrap * wrap);
+  // Selected, it's striped, as a tint would change what the color says.
+  if (vState >= 2u && vState != 4u) c = mix(c, vec3(1.0), 0.75 * smoothstep(0.55, 0.75, abs(fract((gl_FragCoord.x + gl_FragCoord.y) / uStripe) * 2.0 - 1.0)));
+  else if (vState == 1u) c = mix(c, vec3(1.0), 0.18);
+  o = vec4(c, 1.0);
+}`;
 
 /** What a print check marks on a part: thin walls plain, and what overhangs striped, so the two tell apart in one color. */
 const MARKS_VS = `#version 300 es
@@ -366,6 +420,11 @@ class StateTex {
   }
 }
 
+/** A part's surface in small triangles, nine numbers each, with its face's number and how thick it is at each corner, or -1. */
+export interface ThickShape { positions: Float32Array; normals: Int8Array; faces: Uint32Array; mm: Float32Array }
+/** Parts to show by thickness: their shapes, where each stands, and the mesh's number for its first face. */
+export interface Thickness { items: { shape: ThickShape; pose: { p: V3; q: Quat } | null; first: number }[]; limit: number; top: number; tones: { none: V3; under: V3; over: V3; thick: V3 } }
+
 /** A plane drawn as a square. `pickable: false` shows it without letting a click land on it, as the plane being made. */
 export interface PlaneQuad { id: number; origin: V3; u: V3; v: V3; half: number; lit: boolean; pickable?: boolean }
 export interface PickHit { kind: 'face' | 'edge' | 'plane' | 'region'; id: number }
@@ -373,7 +432,7 @@ export interface PickHit { kind: 'face' | 'edge' | 'plane' | 'region'; id: numbe
 export class Renderer {
   gl: WebGL2RenderingContext;
   camera = new Camera();
-  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked; private changed;
+  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked; private changed; private byThickness;
   private marks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; thin: number; over: number } | null = null;
   private regions: GpuRegions | null = null;
   private quad: WebGLBuffer;
@@ -424,6 +483,7 @@ export class Renderer {
     this.region = program(gl, REGION_VS, REGION_FS);
     this.pickRegion = program(gl, REGION_VS, PICK_FS);
     this.marked = program(gl, MARKS_VS, MARKS_FS);
+    this.byThickness = program(gl, THICK_VS, THICK_FS);
     this.emptyStates = new StateTex(gl);
     this.quad = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -731,6 +791,71 @@ export class Renderer {
     this.invalidate();
   }
 
+  private thickness: Thickness | null = null;
+  private thickShapes = new Map<ThickShape, { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; count: number }>();
+  /** Shows the parts by how thick they are. A shape stays with the graphics card for as long as it's among them. */
+  setThickness(t: Thickness | null) {
+    const gl = this.gl, used = new Set(t?.items.map((i) => i.shape));
+    for (const [shape, g] of this.thickShapes) {
+      if (used.has(shape)) continue;
+      gl.deleteVertexArray(g.vao);
+      g.buffers.forEach((b) => gl.deleteBuffer(b));
+      this.thickShapes.delete(shape);
+    }
+    for (const shape of used) {
+      if (this.thickShapes.has(shape)) continue;
+      const vao = gl.createVertexArray()!, corners = shape.mm.length, faces = new Uint32Array(corners);
+      for (let i = 0; i < corners; i++) faces[i] = shape.faces[(i / 3) | 0];
+      gl.bindVertexArray(vao);
+      const buffers = ([[shape.positions, 3, gl.FLOAT], [shape.normals, 3, gl.BYTE], [faces, 1, gl.UNSIGNED_INT], [shape.mm, 1, gl.FLOAT]] as const).map(([data, n, type], at) => {
+        const b = gl.createBuffer()!;
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(at);
+        if (type === gl.UNSIGNED_INT) gl.vertexAttribIPointer(at, n, type, 0, 0);
+        else gl.vertexAttribPointer(at, n, type, type === gl.BYTE, 0, 0);
+        return b;
+      });
+      gl.bindVertexArray(null);
+      this.thickShapes.set(shape, { vao, buffers, count: corners });
+    }
+    this.thickness = t;
+    this.invalidate();
+  }
+  /** Whether that's what's to be seen just now, and not a preview. */
+  private get showsThickness() { return !!this.thickness && !this.other; }
+
+  private drawThickness(vp: Float32Array, r: V3, u: V3, b: V3) {
+    if (!this.showsThickness || !this.mesh) return;
+    const gl = this.gl, p = this.byThickness, { items, limit, top, tones } = this.thickness!;
+    gl.useProgram(p.p);
+    this.setClip(p, true);
+    gl.uniformMatrix4fv(p.u.uVP, false, vp);
+    gl.uniform1f(p.u.uBias, 3e-4 + (1e-3 * this.meshSize) / this.camera.depthRange());
+    gl.uniform3fv(p.u.uRight, r);
+    gl.uniform3fv(p.u.uUp, u);
+    gl.uniform3fv(p.u.uBack, b);
+    gl.uniform3fv(p.u.uNone, tones.none);
+    gl.uniform3fv(p.u.uUnder, tones.under);
+    gl.uniform3fv(p.u.uOver, tones.over);
+    gl.uniform3fv(p.u.uThick, tones.thick);
+    gl.uniform1f(p.u.uLimit, limit);
+    gl.uniform1f(p.u.uTop, top);
+    gl.uniform1f(p.u.uStripe, 9 * this.dpr);
+    this.mesh.faceStates.bind(0);
+    gl.uniform1i(p.u.uStates, 0);
+    gl.enable(gl.CULL_FACE);
+    for (const { shape, pose, first } of items) {
+      const g = this.thickShapes.get(shape)!, q = pose?.q ?? [0, 0, 0, 1];
+      gl.uniformMatrix3fv(p.u.uTurn, false, ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as V3[]).flatMap((v) => quatRotate(q, v)));
+      gl.uniform3fv(p.u.uMove, pose?.p ?? [0, 0, 0]);
+      gl.uniform1ui(p.u.uFirst, first);
+      gl.bindVertexArray(g.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, g.count);
+    }
+    gl.disable(gl.CULL_FACE);
+  }
+
   /** They're from a finer mesh than what's drawn, so they're brought forward by as much as the two can be apart. */
   private drawMarks(vp: Float32Array) {
     if (!this.marks) return;
@@ -801,7 +926,7 @@ export class Renderer {
     const gl = this.gl, cam = this.camera;
     const k = Math.min(1, longest / Math.max(this.canvas.width, this.canvas.height));
     const [w, h] = o.size ?? [Math.max(1, Math.round(this.canvas.width * k)), Math.max(1, Math.round(this.canvas.height * k))];
-    const { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, meshSize } = this;
+    const { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, thickness, meshSize } = this;
     const model = o.model && this.makeMesh(o.model.mesh);
     const fbos = [gl.createFramebuffer()!, gl.createFramebuffer()!], buffers = [gl.createRenderbuffer()!, gl.createRenderbuffer()!, gl.createRenderbuffer()!];
     const [drawn, flat] = fbos, [color, depth, plain] = buffers;
@@ -825,7 +950,7 @@ export class Renderer {
       if (model) {
         const { min, max } = o.model!.mesh;
         model.faceColors.set(o.model!.colors);
-        Object.assign(this, { mesh: model, sketchLines: null, regions: null, pickMesh: null, planes: [], marks: null, section: null, displayMode: 'shaded', ghostPreview: false, meshSize: Math.hypot(...max.map((v, i) => v - min[i])) });
+        Object.assign(this, { mesh: model, sketchLines: null, regions: null, pickMesh: null, planes: [], marks: null, thickness: null, section: null, displayMode: 'shaded', ghostPreview: false, meshSize: Math.hypot(...max.map((v, i) => v - min[i])) });
       }
       if (o.section) {
         // Only what's drawn solid is filled in where it's cut.
@@ -851,7 +976,7 @@ export class Renderer {
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     } finally {
       this.aside = null;
-      Object.assign(this, { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, meshSize });
+      Object.assign(this, { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, thickness, meshSize });
       this.freeMesh(model ?? null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       fbos.forEach((f) => gl.deleteFramebuffer(f));
@@ -979,7 +1104,7 @@ export class Renderer {
       // It leaves the stencil empty for the next part.
       gl.stencilFunc(gl.NOTEQUAL, 0, 255);
       gl.stencilOp(gl.ZERO, gl.ZERO, gl.ZERO);
-      const own = this.colors.main.get(r.face);
+      const own = this.showsThickness ? undefined : this.colors.main.get(r.face);
       // A part selected whole is marked, as in the rest of the view, and one with only a face selected isn't.
       const marked = r.faces.every((f) => m.faceStates.data[f] >= 2);
       const base = own ? own.map((x) => x * 0.8) : this.shades.cut;
@@ -1009,6 +1134,7 @@ export class Renderer {
     m.faceColors.bind(1);
     gl.uniform1i(prog.u.uColors, 1);
     if (prog.u.uAlloy) gl.uniform3fv(prog.u.uAlloy, this.shades.alloy);
+    if (prog.u.uPlain) gl.uniform1f(prog.u.uPlain, this.showsThickness ? 1 : 0);
     if (prog.u.uGround) gl.uniform3fv(prog.u.uGround, this.shades.ground);
     gl.bindVertexArray(m.vao);
     gl.drawElements(gl.TRIANGLES, m.indexCount, gl.UNSIGNED_INT, 0);
@@ -1064,7 +1190,8 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     const vp = cam.viewProj();
     const r = cam.right(), u = cam.up(), b = cam.back();
-    const display = this.displayMode;
+    // Colors by thickness are for a solid part.
+    const display = this.showsThickness && this.displayMode !== 'no-edges' && this.displayMode !== 'hidden-edges' ? 'shaded' : this.displayMode;
     const opaque = display !== 'translucent' && display !== 'wireframe';
     if (this.other && opaque) this.drawWas(vp);
 
@@ -1106,7 +1233,8 @@ export class Renderer {
       this.drawMeshSolid(this.solid, this.mesh, vp);
     }
 
-    this.drawMarks(vp);
+    if (this.showsThickness) this.drawThickness(vp, r, u, b);
+    else this.drawMarks(vp);
 
     if (this.mesh) {
       gl.useProgram(this.line.p);
