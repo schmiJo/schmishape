@@ -104,7 +104,7 @@ export async function runBatch(a: { steps: Step[]; all_or_nothing?: boolean }, r
       const ids = madeBy(s.tool, text);
       made.push(ids);
       pictures.push(...answer.content.filter((c) => c.type === 'image'));
-      const reads = /_list$|_show$|_guide$|^selection$|_check$|^what_if$|^diff$|^sketch_(solve|regions|arrangement)$|^flat_pattern$/.test(s.tool) || (s.tool === 'shared_variables' && !args.set && !args.remove && !args.share);
+      const reads = /_list$|_show$|_guide$|^selection$|_check$|^what_if$|^variants_find$|^diff$|^sketch_(solve|regions|arrangement)$|^flat_pattern$/.test(s.tool) || (s.tool === 'shared_variables' && !args.set && !args.remove && !args.share);
       let notes: string[] | undefined;
       const words = text.split('\n').filter((l) => { if (!/^[[{]/.test(l)) return !!l.trim(); try { notes ??= JSON.parse(l).notes; } catch { /* Not a line of its own. */ } return false; });
       done.push({ step: i + 1, tool: s.tool, ...(ids.length ? { made: ids.length > 1 ? ids : ids[0] } : {}), ...(reads ? { answer: text } : words.length && !ids.length ? { did: words.join(' ') } : {}), ...(!reads && activeTab()?.kind === 'part-studio' && notes?.length ? { notes } : {}) });

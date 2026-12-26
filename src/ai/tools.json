@@ -127,6 +127,28 @@
       }
     },
     {
+      "name": "variants_find",
+      "description": "Looks for values of some variables that make one number least or most while the document's checks hold, and answers with three to five clearly different variants, each with its values, the number, how that compares with now, and its checks. It works on copies: nothing in the document changes. Say what has to hold with check_set first, limits such as a largest size included, as there's no other way to give them here. It changes values only, never shapes, and tries some 70 to 200 of them, so a large model takes several calls with go_on. Something that can't be built or a mate that couldn't hold rules values out, and a check that can't be told is never said to hold. If nothing holds, in_the_way says which check was broken and how close it came. It knows nothing of strength: made as light as possible, walls go to the thinnest that the checks and ranges allow, so choose those with that in mind and tell the person. To apply one, set its values: shared ones with shared_variables, all in one call, and a Part Studio's own with parameter_set and values, each one step to undo. what_if with them says beforehand what else would change, drawings included.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "make": { "type": "string", "enum": ["least", "most"] },
+          "what": { "type": "string", "enum": ["volume", "mass", "size_x", "size_y", "size_z", "check"], "description": "The number to make least or most. mass needs a material on every part. check is what a check measures, such as a gap or a wall." },
+          "of": { "type": "string", "description": "The Part Studio or assembly the volume, mass or size is of, by its id or name. The open one if left out." },
+          "body": { "type": "string", "description": "One part of that Part Studio, by its body in bodies_list. All of them if left out." },
+          "check": { "type": "string", "description": "For what check: which one, like t2.c1." },
+          "free": {
+            "type": "object",
+            "additionalProperties": { "type": "object", "properties": { "least": { "type": "number" }, "most": { "type": "number" }, "whole": { "type": "boolean" } }, "required": ["least", "most"] },
+            "description": "The variables that may change, 8 at most, and how far, like {\"wall\": {\"least\": 1.2, \"most\": 4}, \"ribs\": {\"least\": 2, \"most\": 8, \"whole\": true}}. All others stay. whole is for one that counts something, and is found out for a pattern's count or a gear's teeth if left out."
+          },
+          "tab": { "type": "string", "description": "The Part Studio whose own variables are meant, by its id or name. The open one, if left out." },
+          "seconds": { "type": "number", "minimum": 1, "maximum": 40, "description": "How long to search at most, 30 if left out." },
+          "go_on": { "type": "boolean", "description": "Goes on with the last search, if it ran out of time. Give nothing else with it but seconds." }
+        }
+      }
+    },
+    {
       "name": "version_save",
       "description": "Keeps the whole document as it is now as a version, by name, as Create version in the app's Versions panel does. The person can go back to it there. Good before a change that reaches far, and diff then says what the change did.",
       "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "V1, V2 and so on, if left out." }, "description": { "type": "string" } } }

@@ -7,9 +7,9 @@ import { activeDef } from '../features/dialog';
 import { session } from '../sketch/controller';
 import { changeShared, doc, mesh, ownParameters, storage } from '../store/doc';
 import { activeTab, activeTabId, inAssembly, inDrawing, tabDocumentText, tabs } from '../store/tabs';
-import { mode, toast } from '../store/ui';
+import { hiddenParts, mode, toast } from '../store/ui';
 import { namesIn, shared, sharedByName, workOut, type Value } from '../store/variables';
-import { sceneOf, type Scene } from './scene';
+import { sceneOf, type Item, type Scene } from './scene';
 import { brokenChecks, checks } from '../checks/store';
 import { checkDraft } from '../checks/ui';
 import { breaksOf, openChecks, type Broken } from './words';
@@ -20,7 +20,8 @@ import { breaksOf, openChecks, type Broken } from './words';
  */
 
 /** A variable being tried: how it is in the document, and how far its slider goes. */
-export interface Row { name: string; own: boolean; value: Value; now: number; lo: number; hi: number; step: number }
+/** `whole` is one that counts something. */
+export interface Row { name: string; own: boolean; value: Value; now: number; lo: number; hi: number; step: number; whole?: boolean }
 /** What came out for some values. `scene` is what there is to draw, if anything. With many points the older ones' is `dropped` again. */
 export interface Point { key: string; values: Record<string, Value>; result: any; breaks: Broken[]; /** Checks that can't be said to hold. */ open: number; scene: Scene | null; dropped?: boolean; error?: string }
 
@@ -34,6 +35,8 @@ export const [shown, setShown] = createSignal<Point | null>(null);
 export const [working, setWorking] = createSignal<{ key: string; values: Record<string, Value>; since: number; ready: () => number } | null>(null);
 export const [applying, setApplying] = createSignal(false);
 export const [applyFailed, setApplyFailed] = createSignal('');
+/** A search for variants is under way (src/variants), which everything else here waits for. */
+export const [searching, setSearching] = createSignal(false);
 /** The row last touched, whose range is checked first. */
 export const [touched, setTouched] = createSignal('');
 
@@ -64,15 +67,18 @@ function counting(): Set<string> {
   for (const t of tabs()) {
     if (t.kind === 'assembly') {
       for (const r of (JSON.parse(storage.get(`schmishape.assembly.${t.id}`) ?? '{}') as Partial<AssemblyData>).relations ?? []) for (const [k, e] of Object.entries(r.typed ?? {})) if (k.startsWith('teeth')) add(e);
+      for (const p of (JSON.parse(storage.get(`schmishape.assembly.${t.id}`) ?? '{}') as Partial<AssemblyData>).patterns ?? []) add(p.typed?.count);
     } else if (t.kind === 'part-studio') {
       for (const f of JSON.parse(tabDocumentText(t.id) || '{}').features ?? []) add(f.count);
     }
   }
   return out;
 }
+/** Whether a variable counts something as far as can be seen, so that only whole numbers make sense. */
+export const countsThings = (name: string, now: number) => Number.isInteger(now) && now > 1 && counting().has(name);
 /** From a quarter of the value to two and a half times it. Someone who wants to go further types it. */
-function reach(name: string, now: number): Pick<Row, 'lo' | 'hi' | 'step'> {
-  if (Number.isInteger(now) && now > 1 && counting().has(name)) return { lo: Math.max(1, Math.round(now / 2)), hi: now * 2, step: 1 };
+function reach(name: string, now: number): Pick<Row, 'lo' | 'hi' | 'step' | 'whole'> {
+  if (countsThings(name, now)) return { whole: true, lo: Math.max(1, Math.round(now / 2)), hi: now * 2, step: 1 };
   if (Math.abs(now) < 1e-9) return { lo: -10, hi: 10, step: 0.1 };
   const size = Math.abs(now), step = nice((size * 2.25) / 100), near = snap(size / 4, step * 5) || step, far = snap(size * 2.5, step * 5);
   return now > 0 ? { lo: near, hi: far, step } : { lo: -far, hi: -near, step };
@@ -101,7 +107,9 @@ const whyNot = () =>
 
 let signature = '', tab = '';
 /** Everything `whatIf` goes by. When any of it changes, nothing worked out before counts. */
-const signed = () => JSON.stringify([shared(), brokenChecks().map((c) => c.key), ...tabs().map((t) => [t.id, t.name, t.kind === 'part-studio' ? tabDocumentText(t.id) : storage.get(`schmishape.${t.kind}.${t.id}`)])]);
+const signed = () => JSON.stringify([brokenChecks().map((c) => c.key), documentSigned()]);
+/** The document alone: its variables and every tab's text. */
+export const documentSigned = () => JSON.stringify([shared(), ...tabs().map((t) => [t.id, t.name, t.kind === 'part-studio' ? tabDocumentText(t.id) : storage.get(`schmishape.${t.kind}.${t.id}`)])]);
 
 export function openPreview(name?: string) {
   const why = whyNot();
@@ -141,6 +149,7 @@ export function closePreview() {
   setApplyFailed('');
   known.clear();
   asked.clear();
+  also = [];
   times.length = 0;
 }
 
@@ -163,6 +172,32 @@ export function typeValue(name: string, v: Value) {
     if (tried()[name] === v) place(n);
   });
 }
+/** These values as they'd be tried: only what differs, and a variable's own value where it's the same. */
+const differing = (values: Record<string, number>) => Object.fromEntries(rows().flatMap((r) => (values[r.name] === undefined || Math.abs(values[r.name] - r.now) < 1e-9 ? [] : [[r.name, values[r.name] as Value]])));
+/** Puts every slider these are of there at once. */
+export function tryAll(values: Record<string, number>) {
+  const to = differing(values);
+  setApplyFailed('');
+  setTried(Object.fromEntries(rows().map((r) => [r.name, to[r.name] ?? r.value])));
+  setRows(rows().map((r) => (typeof to[r.name] === 'number' ? holding(r, to[r.name] as number) : r)));
+  moved();
+}
+export const isTried = (values: Record<string, number>) => keyOf(differing(values)) === wanted();
+/** Values to work out next, after those on the sliders. */
+let also: Record<string, Value>[] = [];
+export function workOutToo(list: Record<string, number>[]) {
+  also = list.map(differing);
+  schedule(0);
+}
+/** What's known of some values, or undefined while it isn't. */
+export const pointFor = (values: Record<string, number>) => { knownCount(); return known.get(keyOf(differing(values))); };
+/** Holds everything still for a search, or lets it go on. */
+export function search(on: boolean) {
+  if (on) stop();
+  setSearching(on);
+  if (!on && previewOpen()) schedule(0);
+}
+
 function setValue(name: string, v: Value) {
   setTouched(name);
   setApplyFailed('');
@@ -173,8 +208,8 @@ function setValue(name: string, v: Value) {
 export function setReach(name: string, end: 'lo' | 'hi', v: number) {
   setRows(rows().map((r) => {
     if (r.name !== name || !Number.isFinite(v) || (end === 'lo' ? v >= r.hi : v <= r.lo)) return r;
-    const to = { ...r, [end]: v };
-    return holding({ ...to, step: r.step === 1 && Number.isInteger(v) ? 1 : nice((to.hi - to.lo) / 100) }, numberFor(r) ?? r.now);
+    const to = { ...r, [end]: r.whole ? Math.round(v) : v };
+    return holding({ ...to, step: r.whole || (r.step === 1 && Number.isInteger(v)) ? 1 : nice((to.hi - to.lo) / 100) }, numberFor(r) ?? r.now);
   }));
   schedule(0);
 }
@@ -224,10 +259,12 @@ function nearest(): Point | null {
 }
 
 function next() {
-  if (!previewOpen() || run || applying()) return;
+  if (!previewOpen() || run || applying() || searching()) return;
   const key = wanted(), at = known.get(key);
   if (key !== keyOf({}) && (!at || at.dropped)) return void start(changed());
   if (held) return;
+  const too = also.find((v) => keyOf(v) !== keyOf({}) && !known.has(keyOf(v)));
+  if (too) return void start(too);
   const more = nextToCheck();
   if (more) start(more);
 }
@@ -322,6 +359,9 @@ export function checkRange(name: string) {
   noteKnown();
   schedule(0);
 }
+
+/** Tells whether a part is hidden in the open tab. */
+export const hiddenHere = () => { const names = inAssembly() ? [] : [...hiddenParts()].map((i) => mesh()?.parts[i]?.name); return (i: Item) => names.includes(i.kernel); };
 
 // ---- The end of it ----
 

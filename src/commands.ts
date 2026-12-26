@@ -24,7 +24,8 @@ import { closeSimulator, openSimulator, robotOpen, setRobotOpen, simulating } fr
 import { massOpen, setMassOpen } from './ui/MassPanel';
 import { buttonHas } from './ui/focus';
 import { export3mf, printOpen, setPrintOpen, solidParts } from './print/check';
-import { applying, closePreview, openPreview, previewOpen } from './preview/store';
+import { applying, closePreview, openPreview, previewOpen, searching } from './preview/store';
+import { startFinding, stopSearch } from './variants/store';
 import { shared } from './store/variables';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
@@ -214,6 +215,7 @@ export const COMMANDS: Command[] = [
   { id: 'mass', title: 'Mass properties', icon: 'mass', group: 'Inspect', enabled: () => inPart() && !!mesh()?.parts.some((p) => !p.sheet), checked: massOpen, run: () => { setMassOpen(!massOpen()); } },
   { id: 'print', title: 'Print check', icon: 'print', group: 'Inspect', enabled: () => (inPart() && solidParts().length > 0) || (inAsm() && asm().instances.length > 0), checked: () => printOpen(), run: () => { setPrintOpen(!printOpen()); } },
   { id: 'preview', title: 'Preview other values', icon: 'preview', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), checked: () => previewOpen(), run: () => (previewOpen() ? closePreview() : openPreview()) },
+  { id: 'variants', title: 'Find variants', icon: 'variants', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), run: startFinding },
   { id: 'check.add', title: 'Add a check', icon: 'check', group: 'Inspect', enabled: canCheck, run: () => startCheck() },
   { id: 'view.section', title: 'Section view', icon: 'section', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
@@ -349,7 +351,7 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'n') return looksAtSketch();
     return;
   }
-  if (key === 'escape' && previewOpen()) return void (applying() || closePreview());
+  if (key === 'escape' && previewOpen()) return void (searching() ? stopSearch() : applying() || closePreview());
   if (inAssembly() && asmKey(key)) {
     e.preventDefault();
     return;

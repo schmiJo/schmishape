@@ -78,7 +78,7 @@ const asCheck = (d: Draft): Omit<CheckData, 'id'> & { id?: string } => {
 };
 
 /** A check's mark: a tick, a cross, a question mark, or a ring for what isn't checked yet. */
-function Mark(props: { state: Shown['state']; running?: boolean }) {
+export function Mark(props: { state: Shown['state']; running?: boolean }) {
   return (
     <span class={`check-mark ${props.state}`} classList={{ running: props.running }}>
       <Show when={props.state === 'holds'}><Icon name="check" size={12} /></Show>

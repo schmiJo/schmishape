@@ -768,11 +768,12 @@ export class Renderer {
    * It's drawn apart from the canvas, so what's on screen stays as it is, and at once, so it works while the page is in
    * the background.
    */
-  picture(o: { rot?: Quat; points?: Float32Array; size?: [number, number]; section?: Renderer['section'] } = {}, longest = 1200): string {
+  picture(o: { rot?: Quat; points?: Float32Array; size?: [number, number]; section?: Renderer['section']; /** Another model instead, by itself. */ model?: { mesh: MeshData; colors: Map<number, V3> } } = {}, longest = 1200): string {
     const gl = this.gl, cam = this.camera;
     const k = Math.min(1, longest / Math.max(this.canvas.width, this.canvas.height));
     const [w, h] = o.size ?? [Math.max(1, Math.round(this.canvas.width * k)), Math.max(1, Math.round(this.canvas.height * k))];
-    const { dpr, section, displayMode, ghostPreview, other } = this;
+    const { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, meshSize } = this;
+    const model = o.model && this.makeMesh(o.model.mesh);
     const fbos = [gl.createFramebuffer()!, gl.createFramebuffer()!], buffers = [gl.createRenderbuffer()!, gl.createRenderbuffer()!, gl.createRenderbuffer()!];
     const [drawn, flat] = fbos, [color, depth, plain] = buffers;
     const pixels = new Uint8ClampedArray(w * h * 4);
@@ -792,6 +793,11 @@ export class Renderer {
       // It's of the document as it is, whatever values are being previewed.
       this.other = null;
       if (o.section !== undefined) this.section = o.section;
+      if (model) {
+        const { min, max } = o.model!.mesh;
+        model.faceColors.set(o.model!.colors);
+        Object.assign(this, { mesh: model, sketchLines: null, regions: null, pickMesh: null, planes: [], marks: null, section: null, displayMode: 'shaded', ghostPreview: false, meshSize: Math.hypot(...max.map((v, i) => v - min[i])) });
+      }
       if (o.section) {
         // Only what's drawn solid is filled in where it's cut.
         if (displayMode === 'translucent' || displayMode === 'wireframe') this.displayMode = 'shaded';
@@ -816,7 +822,8 @@ export class Renderer {
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     } finally {
       this.aside = null;
-      Object.assign(this, { dpr, section, displayMode, ghostPreview, other });
+      Object.assign(this, { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, meshSize });
+      this.freeMesh(model ?? null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       fbos.forEach((f) => gl.deleteFramebuffer(f));
       buffers.forEach((b) => gl.deleteRenderbuffer(b));

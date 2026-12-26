@@ -42,6 +42,7 @@ import { runBatch, wrongSteps } from './batch';
 import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
+import { findFor } from '../variants/tool';
 import { madeFrom, whatIf } from './whatif';
 
 /** What an AI gets back, as an MCP server gives it, and a file for the bridge to save, which isn't sent on. */
@@ -986,6 +987,11 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (of && of.kind !== 'part-studio') throw new Refused(`${of.name} is ${KINDS[of.kind]}. Only a Part Studio has variables of its own.`);
       return say(await whatIf(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, numberOr(String(v))])), of));
     }
+    case 'variants_find': {
+      const [of, goal] = [a.tab, a.of].map((t) => (t === undefined ? undefined : findTab(t)));
+      if (of && of.kind !== 'part-studio') throw new Refused(`${of.name} is ${KINDS[of.kind]}. Only a Part Studio has variables of its own.`);
+      return say(await findFor(a, of, goal));
+    }
     case 'version_save': {
       await loadVersions();
       const name = String(a.name ?? '').trim();
@@ -1171,7 +1177,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'print_check', 'what_if', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'print_check', 'what_if', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);

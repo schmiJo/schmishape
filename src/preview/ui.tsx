@@ -1,14 +1,14 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import { numberOr } from '../store/doc';
-import { activeTab, inAssembly } from '../store/tabs';
-import { hiddenParts } from '../store/ui';
-import { mesh } from '../store/doc';
+import { activeTab } from '../store/tabs';
 import { Icon } from '../ui/icons';
 import { covered } from '../ui/layout';
 import { frame, view } from '../viewport/instance';
 import { place, type P2, type Placed, type Rect } from './place';
-import { cornersOf, drawingOf, type Item } from './scene';
-import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hold, nowOf, numberFor, others, previewOpen, rangeOf, removeRow, rows, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Mark, type Row } from './store';
+import { cornersOf, drawingOf } from './scene';
+import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, nowOf, numberFor, others, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, tried, typeValue, usualTime, wanted, working, type Mark, type Row } from './store';
+import { closeFinding, finding, setFinding, slidersHidden } from '../variants/store';
+import { VariantsPart } from '../variants/ui';
 import { lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
 
 /** Whether the labels that only tell of changes show. Broken ones always do. */
@@ -47,7 +47,7 @@ function Track(props: { row: Row }) {
   const all = () => range().points.length + range().left;
   const end = (which: 'lo' | 'hi') => (
     <input
-      class="preview-end" classList={{ hi: which === 'hi' }} value={num(r()[which])} aria-label={`${which === 'lo' ? 'Least' : 'Most'} for the ${r().name} slider`} spellcheck={false}
+      class="preview-end" classList={{ hi: which === 'hi' }} value={num(r()[which])} aria-label={`${which === 'lo' ? 'Least' : 'Most'} for the ${r().name} slider`} spellcheck={false} disabled={searching()}
       onChange={(e) => { setReach(r().name, which, Number(e.currentTarget.value)); e.currentTarget.value = num(r()[which]); }}
       onKeyDown={(e) => fieldKey(e, num(r()[which]))}
     />
@@ -63,7 +63,7 @@ function Track(props: { row: Row }) {
         <div class="preview-now" style={{ left: pc(r().now) }} />
         <div class="preview-thumb" classList={{ moved: moved() }} style={{ left: pc(at()) }} />
         <input
-          type="range" min={r().lo} max={r().hi} step={r().step} value={at()} aria-label={`Try ${r().name}`} disabled={applying()}
+          type="range" min={r().lo} max={r().hi} step={r().step} value={at()} aria-label={`Try ${r().name}`} disabled={applying() || searching()}
           onPointerDown={() => hold(true)} onPointerUp={() => hold(false)} onPointerCancel={() => hold(false)} onLostPointerCapture={() => hold(false)}
           onInput={(e) => slideTo(r().name, e.currentTarget.valueAsNumber)}
         />
@@ -71,7 +71,7 @@ function Track(props: { row: Row }) {
       {end('hi')}
       <span class="preview-was">{num(r().now)}{'\u00a0'}→</span>
       <input
-        class="preview-value" value={String(tried()[r().name])} aria-label={`Value to try for ${r().name}`} spellcheck={false} autocomplete="off" disabled={applying()}
+        class="preview-value" value={String(tried()[r().name])} aria-label={`Value to try for ${r().name}`} spellcheck={false} autocomplete="off" disabled={applying() || searching()}
         onChange={(e) => { const v = numberOr(e.currentTarget.value); if (v === '') e.currentTarget.value = String(tried()[r().name]); else typeValue(r().name, v); }}
         onKeyDown={(e) => fieldKey(e, String(tried()[r().name]))}
       />
@@ -80,7 +80,7 @@ function Track(props: { row: Row }) {
       }>
         <button class="link preview-ask" data-tip={`About ${lasting(usualTime() * range().left)} for ${range().left} values`} onClick={() => checkRange(r().name)}>Check the range</button>
       </Show>
-      <button class="mini" aria-label={`Leave ${r().name} as it is`} data-tip="Leave as it is" onClick={() => removeRow(r().name)}><Icon name="minus" size={13} /></button>
+      <button class="mini" aria-label={`Leave ${r().name} as it is`} data-tip="Leave as it is" disabled={searching()} onClick={() => removeRow(r().name)}><Icon name="minus" size={13} /></button>
     </div>
   );
 }
@@ -164,22 +164,25 @@ export function PreviewPanel() {
         <header class="flat-head">
           <h2>Preview other values</h2>
           <button class="mini preview-eye" classList={{ on: labelsOn() }} aria-pressed={labelsOn()} aria-label="Labels for what changes" data-tip={labelsOn() ? 'Only label what breaks' : 'Label what changes too'} onClick={() => setLabelsOn(!labelsOn())}><Icon name={labelsOn() ? 'eye' : 'eye-off'} /></button>
+          <button class="mini preview-eye" classList={{ on: finding() }} aria-pressed={finding()} aria-label="Find variants" data-tip={finding() ? 'Put the search for variants away' : 'Find variants: values that make something least or most while the checks hold'} data-testid="variants-toggle" disabled={searching()} onClick={() => (finding() ? closeFinding() : setFinding(true))}><Icon name="variants" /></button>
           <button class="btn" data-testid="preview-discard" disabled={applying()} onClick={closePreview}>Discard</button>
-          <button class="btn primary" data-testid="preview-apply" disabled={applying() || nothing() || refused()} data-tip={stale() ? 'Not worked out yet. It can be undone.' : undefined} onClick={() => void applyTried()}>Apply</button>
+          <button class="btn primary" data-testid="preview-apply" disabled={applying() || searching() || nothing() || refused()} data-tip={stale() ? 'Not worked out yet. It can be undone.' : undefined} onClick={() => void applyTried()}>Apply</button>
         </header>
         <div class="preview-body">
+          <Show when={!slidersHidden()}>
           <For each={rows().map((r) => r.name)}>{(name) => <Show when={rows().find((r) => r.name === name)}>{(r) => <Track row={r()} />}</Show>}</For>
           <Show when={others().length}>
             <label class="preview-add">
               <Icon name="plus" size={13} />
-              <select class="select" aria-label="Add a variable" onChange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) addRow(v); }}>
+              <select class="select" aria-label="Add a variable" disabled={searching()} onChange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) addRow(v); }}>
                 <option value="" selected>{rows().length ? 'Add a variable' : 'Choose a variable'}</option>
                 <For each={others()}>{(n) => <option value={n}>{n} ({num(nowOf(n))})</option>}</For>
               </select>
             </label>
           </Show>
+          </Show>
           <Show when={rows().length}>
-            <div class="preview-told" aria-live="polite">
+            <div class="preview-told" classList={{ first: slidersHidden() }} aria-live="polite">
               <Show when={applyFailed()}><p class="preview-says preview-error" role="alert">{applyFailed()}</p></Show>
               <Show when={!applying()} fallback={<p class="preview-says"><span class="spinner" />Applying.</p>}>
                 <Show when={!nothing()} fallback={<p class="preview-says preview-soft">These are the values the model has.</p>}>
@@ -190,6 +193,7 @@ export function PreviewPanel() {
               </Show>
             </div>
           </Show>
+          <VariantsPart />
         </div>
       </section>
     </Show>
@@ -199,7 +203,7 @@ export function PreviewPanel() {
 /** The other model in the view, and the labels beside it. */
 export function PreviewMarks() {
   const scene = () => (previewOpen() ? shown()?.scene ?? null : null);
-  const hidden = createMemo(() => { const names = inAssembly() ? [] : [...hiddenParts()].map((i) => mesh()?.parts[i]?.name); return (i: Item) => names.includes(i.kernel); });
+  const hidden = createMemo(hiddenHere);
   createEffect(() => {
     const s = scene();
     const of = hidden();

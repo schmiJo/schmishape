@@ -51,11 +51,16 @@ export function same({ was, now }: Item) {
   if (a === b) return true;
   return a.segments.length === b.segments.length && a.segments.every((x, k) => near(x, b.segments[k], 1e-4));
 }
+/** Parts where they are as one mesh, with the colors they were given. */
+export function meshOf(parts: Seen[]) {
+  const { mesh } = bakeParts(parts), colors = new Map<number, V3>();
+  for (const p of mesh.parts) { const c = p.color ? hex(p.color) : null; if (c) for (const f of p.faces) colors.set(f, c); }
+  return { mesh, colors };
+}
 /** What the renderer draws for it, without the parts that are hidden. */
 export function drawingOf(s: Scene, hidden: (i: Item) => boolean): { now: MeshData; was: MeshData; outline: MeshData; colors: Map<number, V3>; marked: number[] } {
   const items = s.items.filter((i) => !hidden(i)), some = (x: (Seen | undefined)[]) => x.filter((y): y is Seen => !!y);
-  const now = bakeParts(some(items.map((i) => i.now))).mesh, colors = new Map<number, V3>();
-  for (const p of now.parts) { const c = p.color ? hex(p.color) : null; if (c) for (const f of p.faces) colors.set(f, c); }
+  const { mesh: now, colors } = meshOf(some(items.map((i) => i.now)));
   // One that's larger or smaller every way, as another size of screw, is new all over rather than in patches.
   const marked = items.filter((i) => i.now).flatMap(({ was, now: n }, k) => (!was || [0, 1, 2].every((a) => !near(n!.part.max[a] - n!.part.min[a], was.part.max[a] - was.part.min[a], 1e-6)) ? now.parts[k].faces : []));
   for (const f of marked) colors.set(f, [0.97, 0.72, 0.24]);
