@@ -1,6 +1,6 @@
-import { betweenFrame, faceSpots, type Spot } from '../assembly/connectors';
+import { acrossOf, betweenFrame, connectorAt, faceSpots, type Spot } from '../assembly/connectors';
 import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
-import { replicatePlaces } from '../assembly/extras';
+import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
@@ -117,14 +117,13 @@ function connectorFrom(c: any): PickedConnector {
   const near = c.near as V3 | undefined;
   const away = (s: Spot) => Math.hypot(s.frame.o[0] - near![0], s.frame.o[1] - near![1], s.frame.o[2] - near![2]);
   const spot = near ? spots.reduce((a, b) => (away(b) < away(a) ? b : a)) : spots[0];
-  const connector: ConnectorRef = { kind: spot.kind, ref: spot.ref, how: spot.how, frame: spot.frame };
-  return { instance: i.id, connector };
+  return { instance: i.id, connector: connectorAt(spot) };
 }
 
 /** A mate's end as mate_set takes it, so it can be given back. One the person put on an edge has that in place of a face. */
 function endOf(instance: string, c: ConnectorRef) {
   if (c.kind === 'between') {
-    const [face, across] = c.ref.split('|');
+    const [face, across] = acrossOf(c.ref);
     return { instance, face, across };
   }
   return { instance, [c.kind]: c.ref, near: r3(c.frame.o) };
@@ -201,6 +200,9 @@ function showAssembly() {
 const LISTS = ['instances', 'mates', 'groups', 'relations', 'patterns', 'positions', 'exploded_views'] as const;
 /** More of one list than this isn't told one by one. */
 const MANY = 40;
+/** What there is to say of the model besides failures. Of a feature that left no faces, whether it changed anything is what's said. */
+const notesOf = (list: string[]) => [...list.filter((n) => !/^f\d+ .*left no faces on the solid/.test(n)), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
+
 /**
  * A change's answer: what was done, what's different for it, and what's wrong. assembly_show gives all there is, which is
  * a lot to read after each step. Something new is told whole, and of the rest only what changed, with null for what it
@@ -439,7 +441,8 @@ function addReplicate(a: any) {
   if (!places) throw new Refused(`${instanceName(i)} has no other face like ${at.connector.ref}, so there's nowhere to put copies. Holes are alike if they have the same radius and point the same way, and flat faces if they face the same way.`);
   const id = was?.id ?? `r${asm().next}`;
   setReplicate({ id, name: a.name ?? was?.name ?? '', of, target: at.instance, connector: at.connector, suppressed: a.suppressed ?? was?.suppressed ?? false, ...(whole ? { whole } : {}) });
-  return { replicate: id, places, copies: copies().filter((c) => c.from === id).length };
+  const mated = replicateFrom(asm(), { of, target: at.instance, connector: at.connector, whole }, part)?.mated;
+  return { replicate: id, places, copies: copies().filter((c) => c.from === id).length, ...(mated ? {} : { note: `No mate holds those instances to ${instanceName(i)}, so the copies are placed as if they were at the face you gave.` }) };
 }
 
 const standardKind = (v: unknown) => {
@@ -1153,7 +1156,7 @@ async function setSeveral(a: any): Promise<Answer> {
   if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) throw new Refused('values is like {"width": 40, "half": "width / 2"}.');
   const wrong = Object.entries(values).find(([, v]) => typeof v !== 'string' && !Number.isFinite(v));
   if (wrong) throw new Refused(`${wrong[0]} has to be a number or an expression.`);
-  const notes = [...doc.notes];
+  const notes = modelNotes(doc.notes);
   const r = await setParameters(values);
   return r ? changed(r, `Set ${Object.entries(values).map(([k, v]) => `${k} to ${v}`).join(', ')}.`, notes) : say('They have those values already, so nothing changed.');
 }
@@ -1173,6 +1176,9 @@ function deedOf(name: string, a: any): string {
   return '';
 }
 
+/** What there is to say of the model besides failures. Of a feature that left no faces, whether it changed anything is what's said. */
+const modelNotes = (list: string[]) => [...list.filter((n) => !/^f\d+ .*left no faces on the solid/.test(n)), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
+
 /**
  * A change's answer: what was done, what's wrong, and the parts it left. The kernel's own lists every step of the history
  * each time, which features_list gives when it's wanted. `before` is the notes there were, which aren't said again.
@@ -1185,7 +1191,7 @@ function changed(r: ToolResult, did: string, before: string[], also: string[] = 
   const { solid } = summary;
   // The kernel leaves the built part as it was before the first feature that failed.
   const waiting = summary.features.filter((s: any) => s.state === 'blocked').length;
-  const notes = [...(summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n)).map(tidyNote), ...also];
+  const notes = [...modelNotes(summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n)).map(tidyNote), ...also];
   return say([...words, did, JSON.stringify({
     ...(summary.failed ? { failed: summary.failed } : {}),
     ...(waiting ? { not_built_after_it: waiting } : {}),
@@ -1269,9 +1275,12 @@ async function runOne(name: string, args: any): Promise<Answer> {
     }
     if (changes) {
       if (name === 'feature_add') given.position ??= insertPosition();
-      const did = deedOf(name, given), notes = [...doc.notes];
+      const did = deedOf(name, given), notes = modelNotes(doc.notes), had = [...(mesh()?.parts ?? [])];
       const also = name === 'feature_add' && given.feature?.type === 'sketch' ? ['the person can see this sketch in the app but not open it, as it\'s of the plain sketch type. A constrained_sketch can be opened, and can hold a curve by a formula too: see Curves by a formula in format_guide'] : [];
-      const answer = changed(await commit(name, given), did, notes, also);
+      const r = await commit(name, given), left = mesh()?.parts ?? [];
+      // Parts joined to others by an Add that lists no bodies are easily missed.
+      const gone = name === 'feature_add' || name === 'feature_edit' ? had.filter((p) => !left.some((q) => q.name === p.name)).map((p) => `${p.name} (${partLabel(had, p.name, partLooks())})`) : [];
+      const answer = changed(r, [did, gone.length ? `No longer a part of its own, joined to another or cut away: ${gone.join(', ')}. The parts are now ${left.map((p) => p.name).join(', ') || 'none'}.` : ''].filter(Boolean).join('\n'), notes, also);
       showNew(before);
       return answer;
     }

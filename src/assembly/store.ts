@@ -4,9 +4,9 @@ import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
 import { assemblies, eachLimit, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { bakeParts, ownerOf, type Baked } from './bake';
-import { betweenFrame, findSpot, shapeOf } from './connectors';
+import { betweenFrame, refind, shapeOf } from './connectors';
 import { emptyAssembly, parseAssembly, readable, type AssemblyData, type ConnectorRef, type ExplodeData, type GroupData, type InstanceData, type JointValue, type MateData, type PatternData, type PositionData, type RelationData, type ReplicateData } from './model';
-import { derivedCopies, explodeShifts, replicatePlaces } from './extras';
+import { derivedCopies, explodeShifts, replicatePlaces, replicateSpot } from './extras';
 import { knownStudio, loadStudio, type PartMesh } from './parts';
 import { loopTies, mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
 import { fmtNum } from '../features/words';
@@ -257,14 +257,14 @@ function liveMates(data: AssemblyData, failures: Map<string, string>): SolverMat
       failures.set(m.id, 'One of its parts is gone.');
       continue;
     }
-    const fa = findSpot(pa, m.ca), fb = findSpot(pb, m.cb);
-    if (!fa || !fb) {
-      const gone = !fa ? m.ca : m.cb;
-      failures.set(m.id, `The ${gone.kind} its ${!fa ? 'first' : 'second'} connector was on is gone from its part. Edit this mate to pick another.`);
+    const ca = refind(pa, m.ca), cb = refind(pb, m.cb);
+    if (!ca || !cb) {
+      const gone = !ca ? m.ca : m.cb;
+      failures.set(m.id, `The ${gone.kind} its ${!ca ? 'first' : 'second'} connector was on is gone from its part. Edit this mate to pick another.`);
       continue;
     }
-    m.ca = { ...m.ca, frame: fa };
-    m.cb = { ...m.cb, frame: fb };
+    m.ca = ca;
+    m.cb = cb;
     const wrong = wrongNumbers(m);
     if (wrong) {
       failures.set(m.id, wrong);
@@ -1385,9 +1385,10 @@ export function pickExtraConnector(picked: PickedConnector) {
     if (d.item.of.includes(picked.instance)) return toast('Click a face of the part the copies go on, not of one being copied.');
     const inst = instanceById(picked.instance);
     const part = inst && partOf(inst);
-    if (picked.connector.kind !== 'face' || !part) return toast('Click a face, such as the hole a screw is in.');
-    if (!replicatePlaces(part, picked.connector, d.item.whole).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
-    updateExtra({ target: picked.instance, connector: picked.connector }, false);
+    const connector = part && replicateSpot(part, picked.connector);
+    if (!connector) return toast('Click a face, such as the hole a screw is in.');
+    if (!replicatePlaces(part, connector, d.item.whole).length) toast('That part has no other face like this one, so there’s nowhere to put copies.');
+    updateExtra({ target: picked.instance, connector }, false);
   }
 }
 

@@ -1,6 +1,6 @@
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
 import type { ConnectorRef } from './model';
-import type { EdgeData, PartMesh } from './parts';
+import type { EdgeData, FaceData, PartMesh } from './parts';
 import { symEig, type Frame } from './solver';
 
 /**
@@ -9,7 +9,7 @@ import { symEig, type Frame } from './solver';
  * has them along its axis, at the middle and ends. A straight edge has them at its middle and ends, and a round edge at
  * its center.
  */
-export interface Spot { kind: 'face' | 'edge'; ref: string; how: string; frame: Frame; /** The radii of the circles it's the center of. */ circles?: number[] }
+export interface Spot { kind: 'face' | 'edge'; ref: string; how: string; frame: Frame; /** For one on an edge, the kernel's own selection of it. */ select?: unknown; /** The radii of the circles it's the center of. */ circles?: number[] }
 
 /** A consistent X for a Z, so a connector's sideways direction doesn't depend on anything but the part. */
 function sideways(z: V3): V3 {
@@ -130,11 +130,45 @@ function oneWay(axis: V3): V3 {
   return normalize(axis[big] < 0 ? scale(axis, -1) : axis);
 }
 
-function adjacentFaces(part: PartMesh, e: EdgeData) {
-  const between = (e.select as { between?: string[] } | undefined)?.between;
-  if (between) return part.faces.filter((f) => between.includes(f.key));
-  const names = e.name.split('|');
-  return part.faces.filter((f) => names.includes(f.name));
+/** What a face's key comes from: the name, which copies and pieces of it share. */
+const nameOf = (key: string) => key.split(/[@[{~#]/, 1)[0];
+
+const beside = new WeakMap<EdgeData, FaceData[]>();
+/**
+ * The faces an edge is between. Its selection says them by name alone where the names meet nowhere else, and then a name
+ * that several faces have means the one that's really there.
+ */
+export function adjacentFaces(part: PartMesh, e: EdgeData): FaceData[] {
+  let found = beside.get(e);
+  if (found) return found;
+  const between = (e.select as { between?: string[] } | undefined)?.between ?? e.name.split('|');
+  found = between.flatMap((b) => {
+    const exact = part.faces.filter((f) => f?.key === b);
+    if (exact.length) return exact;
+    const named = part.faces.filter((f) => f?.name === b);
+    return new Set(named.map((f) => f.key)).size > 1 ? named.filter((f) => touches(part, part.faces.indexOf(f), part.edges.indexOf(e))) : named;
+  });
+  beside.set(e, found);
+  return found;
+}
+
+const corners = new WeakMap<PartMesh, Map<number, Set<string>>>();
+/** Whether a piece of an edge has both its ends among a face's own points. The mesh gives them the same ones. */
+function touches(part: PartMesh, face: number, edge: number): boolean {
+  let all = corners.get(part);
+  if (!all) {
+    corners.set(part, (all = new Map()));
+    for (let v = 0; v < part.faceIds.length; v++) {
+      let own = all.get(part.faceIds[v]);
+      if (!own) all.set(part.faceIds[v], (own = new Set()));
+      own.add(part.positions.subarray(v * 3, v * 3 + 3).join());
+    }
+  }
+  const own = all.get(face);
+  for (let s = 0; own && s < part.segmentIds.length; s++) {
+    if (part.segmentIds[s] === edge && own.has(part.segments.subarray(s * 6, s * 6 + 3).join()) && own.has(part.segments.subarray(s * 6 + 3, s * 6 + 6).join())) return true;
+  }
+  return false;
 }
 
 const isBoundary = (part: PartMesh, e: EdgeData, face: number) => adjacentFaces(part, e).includes(part.faces[face]);
@@ -278,40 +312,38 @@ export function faceSpots(part: PartMesh, face: number): Spot[] {
 export function edgeSpots(part: PartMesh, edge: number): Spot[] {
   const e = part.edges[edge];
   if (!e) return [];
-  return remembered(part, `e${edge}`, () => {
-    const ref = e.name;
-    if (e.curve === 'line') {
-      const along = e.direction ?? normalize(sub(e.end, e.start));
-      const flat = planeOfEdge(part, e);
-      const z = flat ?? sideways(along);
-      return uniqueSpots([
-        { kind: 'edge', ref, how: 'mid', frame: frameAt(e.midpoint, z, along) },
-        { kind: 'edge', ref, how: 'end', frame: frameAt(e.start, z, along) },
-        { kind: 'edge', ref, how: 'end', frame: frameAt(e.end, z, along) },
-      ]);
-    }
-    if (e.center) {
-      const z = roundNormal(part, e);
-      const spots: Spot[] = [{ kind: 'edge', ref, how: 'center', frame: frameAt(e.center, z) }];
-      if (!isWholeCircle(part.edges.filter(Boolean), e)) {
-        spots.push({ kind: 'edge', ref, how: 'mid', frame: frameAt(e.midpoint, z) });
-        spots.push({ kind: 'edge', ref, how: 'end', frame: frameAt(e.start, z) });
-        spots.push({ kind: 'edge', ref, how: 'end', frame: frameAt(e.end, z) });
-      }
-      return uniqueSpots(spots);
-    }
-    return uniqueSpots([
-      { kind: 'edge', ref, how: 'mid', frame: frameAt(e.midpoint, sideways(normalize(sub(e.end, e.start)))) },
-      { kind: 'edge', ref, how: 'end', frame: frameAt(e.start, sideways(normalize(sub(e.end, e.start)))) },
-      { kind: 'edge', ref, how: 'end', frame: frameAt(e.end, sideways(normalize(sub(e.end, e.start)))) },
-    ]);
-  });
+  return remembered(part, `e${edge}`, () => spotsAlong(part, e).map((s) => ({ ...s, select: e.select })));
 }
 
-/**
- * Finds a connector again after its part has changed: the same inference point on the same face or edge, nearest where
- * it was. Null means the face or edge has gone.
- */
+function spotsAlong(part: PartMesh, e: EdgeData): Spot[] {
+  const ref = e.name;
+  if (e.curve === 'line') {
+    const along = e.direction ?? normalize(sub(e.end, e.start));
+    const flat = planeOfEdge(part, e);
+    const z = flat ?? sideways(along);
+    return uniqueSpots([
+      { kind: 'edge', ref, how: 'mid', frame: frameAt(e.midpoint, z, along) },
+      { kind: 'edge', ref, how: 'end', frame: frameAt(e.start, z, along) },
+      { kind: 'edge', ref, how: 'end', frame: frameAt(e.end, z, along) },
+    ]);
+  }
+  if (e.center) {
+    const z = roundNormal(part, e);
+    const spots: Spot[] = [{ kind: 'edge', ref, how: 'center', frame: frameAt(e.center, z) }];
+    if (!isWholeCircle(part.edges.filter(Boolean), e)) {
+      spots.push({ kind: 'edge', ref, how: 'mid', frame: frameAt(e.midpoint, z) });
+      spots.push({ kind: 'edge', ref, how: 'end', frame: frameAt(e.start, z) });
+      spots.push({ kind: 'edge', ref, how: 'end', frame: frameAt(e.end, z) });
+    }
+    return uniqueSpots(spots);
+  }
+  return uniqueSpots([
+    { kind: 'edge', ref, how: 'mid', frame: frameAt(e.midpoint, sideways(normalize(sub(e.end, e.start)))) },
+    { kind: 'edge', ref, how: 'end', frame: frameAt(e.start, sideways(normalize(sub(e.end, e.start)))) },
+    { kind: 'edge', ref, how: 'end', frame: frameAt(e.end, sideways(normalize(sub(e.end, e.start)))) },
+  ]);
+}
+
 /**
  * Midway between two parallel flat faces, as the kernel's `between` connector: the first's centroid moved halfway to the
  * second's plane, Z along the first's normal. For a width mate, across a slot and across a tab.
@@ -335,29 +367,102 @@ export function shapeOf(part: PartMesh, c: ConnectorRef): { surface: 'plane' | '
   return { surface: f.surface as 'plane' | 'cylinder' | 'sphere', radius: f.radius ?? 0 };
 }
 
+/** A connector as an assembly keeps it. */
+export const connectorAt = (s: Spot): ConnectorRef => ({ kind: s.kind, ref: s.ref, how: s.how, frame: s.frame, ...(s.select === undefined ? {} : { select: s.select }) });
+
+/** The two faces a `between` connector's ref names. A key can have a | of its own, in brackets. */
+export function acrossOf(ref: string): [string, string] {
+  let depth = 0;
+  for (let i = 0; i < ref.length; i++) {
+    if ('[{'.includes(ref[i])) depth++;
+    if (']}'.includes(ref[i])) depth--;
+    if (ref[i] === '|' && !depth) return [ref.slice(0, i), ref.slice(i + 1)];
+  }
+  return [ref, ''];
+}
+
+/** A key's parts: `f2:end@f5.1{f6:side.1}` is f2:end, @f5.1 and {f6:side.1}. */
+function partsOfKey(key: string): string[] {
+  const out = [''];
+  let depth = 0;
+  for (const c of key) {
+    if (!depth && '@[{~#'.includes(c)) out.push('');
+    if ('[{'.includes(c)) depth++;
+    if (']}'.includes(c)) depth--;
+    out[out.length - 1] += c;
+  }
+  return out;
+}
+
+/**
+ * Whether two keys may be one face, before and after its part changed: a face gets more to its key when it's copied or
+ * split, and less when that's undone. Another copy, or another piece, has something else there.
+ */
+function mayBe(a: string, b: string) {
+  const x = partsOfKey(a), y = partsOfKey(b);
+  return x[0] === y[0] && (x.every((p) => y.includes(p)) || y.every((p) => x.includes(p)));
+}
+
+const betweenOf = (select: unknown) => (select as { between?: string[] } | null | undefined)?.between;
+/** A selection as text, the same whichever of an edge's faces is named first. */
+const written = (select: unknown) => { const b = betweenOf(select); return JSON.stringify(b ? { ...(select as object), between: [...b].sort() } : select); };
+
+/**
+ * Finds a connector again after its part has changed: the same inference point on the same face or edge. Holes, patterns
+ * and mirrors make many that share a name, so it goes by the face's key or the edge's own selection, which tell them
+ * apart. Where those have changed, it's the one that can only be it, or that is right where it was. Never one somewhere
+ * else: null means the face or edge has gone.
+ */
 export function findSpot(part: PartMesh, c: ConnectorRef): Frame | null {
   if (c.kind === 'between') {
-    const [a, b] = c.ref.split('|');
+    const [a, b] = acrossOf(c.ref);
     return betweenFrame(part, a, b);
   }
-  let spots: Spot[] = [];
-  if (c.kind === 'face') {
-    const i = part.faces.findIndex((f) => f.key === c.ref);
-    if (i >= 0) spots = faceSpots(part, i);
-  } else {
-    const i = part.edges.findIndex((e) => e?.name === c.ref);
-    if (i >= 0) spots = edgeSpots(part, i);
+  return spotAgain(part, c)?.frame ?? null;
+}
+
+/** The same with what it's on as it's called now, to keep in place of the connector. */
+export function refind(part: PartMesh, c: ConnectorRef): ConnectorRef | null {
+  if (c.kind === 'between') {
+    const frame = findSpot(part, c);
+    return frame && { ...c, frame };
   }
-  const same = spots.filter((s) => s.how === c.how);
-  const list = same.length ? same : spots;
-  if (!list.length) return null;
-  let best = list[0], bestD = Infinity;
-  for (const s of list) {
-    const d = Math.hypot(s.frame.o[0] - c.frame.o[0], s.frame.o[1] - c.frame.o[1], s.frame.o[2] - c.frame.o[2]);
-    if (d < bestD) {
-      bestD = d;
-      best = s;
-    }
-  }
-  return best.frame;
+  const s = spotAgain(part, c);
+  return s && { ...c, ref: s.ref, frame: s.frame, ...(s.select === undefined ? {} : { select: s.select }) };
+}
+
+/** The faces a connector is on: its own, or those its edge is between. */
+export function facesAt(part: PartMesh, c: ConnectorRef): FaceData[] {
+  const now = refind(part, c);
+  if (!now || now.kind === 'between') return [];
+  if (now.kind === 'face') return part.faces.filter((f) => f?.key === now.ref);
+  return part.edges.filter((e) => e && written(e.select) === written(now.select)).flatMap((e) => adjacentFaces(part, e));
+}
+
+function spotAgain(part: PartMesh, c: ConnectorRef): Spot | null {
+  const off = (s: Spot) => Math.hypot(...sub(s.frame.o, c.frame.o));
+  const spotsOf = (i: number) => {
+    const spots = c.kind === 'face' ? faceSpots(part, i) : edgeSpots(part, i), same = spots.filter((s) => s.how === c.how);
+    return same.length ? same : spots;
+  };
+  const nearest = (which: number[]) => which.flatMap(spotsOf).reduce<Spot | null>((a, b) => (a && off(a) <= off(b) ? a : b), null);
+  const things: ({ name: string } | undefined)[] = c.kind === 'face' ? part.faces : part.edges;
+  const name = c.kind === 'face' ? nameOf(c.ref) : c.ref;
+  const named = things.flatMap((x, i) => (x?.name === name ? [i] : []));
+  const now = (i: number) => (c.kind === 'face' ? part.faces[i].key : written(part.edges[i].select));
+  // One kept before edges had their selection with them was found by its name and its place alone.
+  if (c.kind === 'edge' && c.select === undefined) return nearest(named);
+  const was = c.kind === 'face' ? c.ref : written(c.select);
+  const exact = named.filter((i) => now(i) === was);
+  if (exact.length) return nearest(exact);
+  const faces = c.kind === 'face' ? [c.ref] : [...new Set(betweenOf(c.select))];
+  // A sheet's open edge has only its place to go by.
+  if (!faces.length) return nearest(named);
+  const fits = named.filter((i) => {
+    const own = c.kind === 'face' ? [part.faces[i].key] : [...new Set(adjacentFaces(part, part.edges[i]).map((f) => f.key))];
+    return own.length === faces.length && (own.every((k, n) => mayBe(k, faces[n])) || own.every((k, n) => mayBe(k, faces[own.length - 1 - n])));
+  });
+  if (new Set(fits.map(now)).size === 1) return nearest(fits);
+  const here = nearest(named);
+  return here && here.how === c.how && off(here) < 1e-4 && dot(here.frame.z, c.frame.z) > 1 - 1e-6 ? here : null;
 }
