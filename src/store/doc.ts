@@ -163,6 +163,8 @@ let standIn: string | null = null;
 export const standsIn = () => standIn !== null && lastGood === standIn;
 /** The document a change would be made to, a save has to save, and an assembly is made from. */
 export const openText = () => (opens() || standsIn() ? arriving : lastGood);
+/** The text as it was opened, until it's changed. It's kept already, and another window may have kept a newer one since. */
+let untouched: string | null = null;
 /** What a document was opened from, and what it came to: the same, unless an older version had written it. */
 let cameFrom: { given: string; good: string } | null = null;
 export const alsoFrom = () => (cameFrom?.good === lastGood ? cameFrom.given : undefined);
@@ -422,8 +424,8 @@ function saveSoon() {
   saveTimer = window.setTimeout(write, 400);
 }
 function write() {
-  if (!lastGood || !saveKey || opens() || standsIn()) return;
-  standIn = null;
+  if (!lastGood || !saveKey || opens() || standsIn() || lastGood === untouched) return;
+  standIn = untouched = null;
   storage.set(saveKey, lastGood);
 }
 
@@ -1221,7 +1223,7 @@ let before: string | null = null;
  */
 async function bringUp(text: string | null, look: { rollback: number | null; seen?: () => void } | null, run: () => Promise<unknown>) {
   arriving = text;
-  standIn = null;
+  standIn = untouched = null;
   before = null;
   asGiven = true;
   setOpens(true);
@@ -1238,6 +1240,7 @@ async function bringUp(text: string | null, look: { rollback: number | null; see
   looking++;
   cameFrom = text && asGiven ? { given: text, good: lastGood } : null;
   arriving = null;
+  untouched = text;
   setOpens(false);
   saveSoon();
 }
@@ -1283,6 +1286,7 @@ export async function showDoc(m: DocMemory, tab?: string, { seen, instead }: { s
     if (here && !crashed(e)) {
       // The kernel still has what was open here.
       lastGood = was.good;
+      untouched = null;
       setDoc('rollback', was.rollback);
       arriving = null;
       setOpens(false);

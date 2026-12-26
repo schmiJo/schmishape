@@ -188,6 +188,20 @@ const newer = await kept();
 await start();
 check('a change made in another window stays when this one goes away in the middle', newer !== theirs && (await kept()) === newer);
 
+await isHeld();
+await tool('parameter_set', { name: 'width', value: 63 }, other);
+await other.waitForFunction(() => /63/.test(localStorage.getItem('schmishape.document.t1')), { timeout: 10000, polling: 50 });
+const newest = await kept();
+await page.bringToFront();
+await release();
+await wait(1000);
+await S(() => window.dispatchEvent(new Event('pagehide')));
+check('and so does one made while this one was opening, once it’s open and nothing was changed here', (await kept()) === newest);
+await tool('parameter_set', { name: 'width', value: 62 }, other);
+await other.waitForFunction(() => /62/.test(localStorage.getItem('schmishape.document.t1')), { timeout: 10000, polling: 50 });
+await page.bringToFront();
+await start();
+
 console.log('Not its shape any more');
 await page.waitForFunction(() => !window.schmishape.lastTime(), { timeout: 5000, polling: 50 }).catch(() => {});
 await wait(600);
