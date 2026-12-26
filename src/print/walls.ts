@@ -59,6 +59,8 @@ const BLUNT = 60;
 const PLACES = 40_000;
 /** This many are looked into closely, and at least this many come back. */
 const CLOSELY = 60, FEW = 3;
+/** and as many more as could still be the thinnest, or under what's allowed, but no more than this. */
+const AT_MOST = 6000;
 
 /** Whether a wall is under a thickness, and not only by what can't be told. */
 export const isUnder = (w: Pick<Wall, 'thickness' | 'offBy'>, limit: number) => w.thickness < limit - w.offBy - 1e-6;
@@ -186,13 +188,16 @@ export function findWalls(s: Solid, under = 0): Walls {
 
   const order = [...best].sort((a, b) => Number(b[1].sampled) - Number(a[1].sampled) || a[1].t - b[1].t);
   const places: Wall[] = [...sharp.values()].filter((w) => w.long > 0.05).map(({ long: _, ...w }) => w);
-  let lowest = places.length ? 0 : Infinity;
+  let lowest = places.length ? 0 : Infinity, thinnest = Infinity;
   for (const [i, [k, f]] of order.entries()) {
     // Found from an edge, it can be the end of a wall that's there already.
     if (!f.sampled && places.some((w) => !w.runsOut && Math.abs(w.thickness - f.t) <= w.offBy + s.off[f.hit] + 2e-3 && w.faces.some((x) => x === s.face[f.tri] || x === s.face[f.hit]))) continue;
-    const g = f.sampled && i < CLOSELY ? closer(s, f, span, through) : f;
-    // One not looked into closely can be thinner between two rays, by as much as its sides may lean.
-    lowest = Math.min(lowest, g.t - s.off[g.tri] - s.off[g.hit] - s.rounding - (f.sampled && i >= CLOSELY ? span * 0.6 : 0));
+    // How thin it could be between two rays, by as much as its sides may lean.
+    const loose = f.t - s.off[f.tri] - s.off[f.hit] - s.rounding - span * 0.6;
+    const closely = f.sampled && (i < CLOSELY || (i < AT_MOST && loose < Math.max(under, thinnest)));
+    const g = closely ? closer(s, f, span, through) : f;
+    thinnest = Math.min(thinnest, g.t);
+    lowest = Math.min(lowest, f.sampled && !closely ? loose : g.t - s.off[g.tri] - s.off[g.hit] - s.rounding);
     places.push({ thickness: g.t, offBy: s.off[g.tri] + s.off[g.hit] + s.rounding, from: g.p, to: along(g.p, g.d, g.t), faces: [s.face[g.tri], s.face[g.hit]], runsOut: false, area: area.get(k) ?? 0 });
   }
   places.sort((a, b) => a.thickness - b.thickness);

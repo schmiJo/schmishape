@@ -304,5 +304,15 @@ console.log('3MF');
   }
 }
 
+{
+  // More walls than are looked into closely whatever they are, on a part so large that the rays are far apart.
+  const many = Array.from({ length: 100 }, (_, i) => {
+    const x = (i % 10) * 50, y = Math.floor(i / 10) * 50, loop = straight([x, y], [x + 20, y], [x + 20, y + 20], [x, y + 20]), h = 1 + (i % 7) * 0.05;
+    return [lid(loop, 0, false), lid(loop, h, true), ...sides(loop, 0, h)];
+  }).flat();
+  const w = findWalls(solidOf(mesh(many)), 0.8);
+  check('with a hundred walls the least any can be is told, not 0', w.least > 0.99 && w.least <= 1 && Math.abs(w.most - 1) < 0.01, `${w.least} to ${w.most}`);
+}
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);
