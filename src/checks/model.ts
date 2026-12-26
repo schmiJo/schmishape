@@ -50,6 +50,13 @@ export interface Verdict {
   instances?: string[];
   at?: string;
   poses?: Map<string, { p: [number, number, number]; q: [number, number, number, number] }>;
+  /** What was measured, for a search to go by: its number, or a size's along each axis. */
+  value?: Between;
+  sizes?: Between[];
+  /** If it's broken, how far it is from holding, as a share of what's asked: 0.1 is a tenth too much. */
+  by?: number;
+  /** How much its limits leave, by the same measure, and less than 0 where it's past them. */
+  room?: number;
   /** What was left out of it, to be told whatever it found. */
   note?: string;
   /** Pairs found in the same place, for letting them be. */
@@ -65,6 +72,14 @@ export function judge(v: Between, least: number | null, most: number | null, sla
   if (!(v.least <= v.most)) return 'unsure';
   if (v.most < lo || v.least > hi) return 'broken';
   return v.least >= lo && v.most <= hi ? 'holds' : 'unsure';
+}
+
+/** How far something is past its limits, as a share of them. */
+export const past = (v: Between, least: number | null, most: number | null) => Math.max(0, -room(v, least, most));
+/** How much something has left to its limits, as a share of them: less than 0 if it's past one. */
+export function room(v: Between, least: number | null, most: number | null) {
+  const by = (limit: number, left: number) => left / Math.max(Math.abs(limit), Math.abs(v.least), 1e-9);
+  return Math.min(least === null ? Infinity : by(least, v.most - least), most === null ? Infinity : by(most, most - v.least));
 }
 
 export const num = (v: number) => String(Number(v.toFixed(3)));

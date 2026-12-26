@@ -6,7 +6,7 @@ import { placedUses, type Use } from './place';
 import { boxGap, fineTreeOf, gapBetween, mayBeInside, treeOf } from '../assembly/gap';
 import { parseAssembly, type AssemblyData, type InstanceData, type JointValue } from '../assembly/model';
 import type { PartMesh, StudioParts } from '../assembly/parts';
-import { MATE_LIMITS, poseFrom, type Pose } from '../assembly/solver';
+import { apply, MATE_LIMITS, poseFrom, type Pose } from '../assembly/solver';
 import { asm, mateFailures, partOf, suppose } from '../assembly/store';
 import type { Engine } from '../engine/client';
 import { jointWay, positionWay, sweep, type Way } from '../assembly/travel';
@@ -18,8 +18,9 @@ import type { EdgeInfo, FaceInfo, HoleInfo } from '../store/doc';
 import { tidyError } from '../store/doc';
 import { activeTabId, tabById } from '../store/tabs';
 import { evaluate, workOut, type Shared } from '../store/variables';
+import { quatRotate, type V3 } from '../viewport/math';
 import { overlaps, pairsApart, pairsShare, volumesOf } from './kernel';
-import { amount, judge, limitWords, num, type Between, type CheckData, type CheckKind, type Verdict } from './model';
+import { amount, judge, limitWords, num, past, room, type Between, type CheckData, type CheckKind, type Verdict } from './model';
 
 /** The document, as it is or as it might be. `over` says that the answer isn't wanted any more. */
 export interface World {
@@ -80,7 +81,7 @@ function partsFor(s: StudioParts, c: CheckData): PartMesh[] {
 
 const say = (v: Between, unit: string, least: number | null, most: number | null, slack: number): Verdict => {
   const state = judge(v, least, most, slack), now = amount(v, unit), need = limitWords(least, most, unit);
-  return { state, now, ...(state === 'holds' ? {} : { why: state === 'broken' ? `It’s ${now}, and has to be ${need}.` : `It’s ${now}, which is too rough to tell if it’s ${need}.` }) };
+  return { state, now, value: v, room: room(v, least, most), ...(state === 'broken' ? { by: past(v, least, most) } : {}), ...(state === 'holds' ? {} : { why: state === 'broken' ? `It’s ${now}, and has to be ${need}.` : `It’s ${now}, which is too rough to tell if it’s ${need}.` }) };
 };
 
 /** The faces and edges a measure is about, found again by their names, or what's gone. */
@@ -143,7 +144,7 @@ const density = (p: PartMesh) => MATERIALS.find((m) => m.name === p.material)?.d
 // Assemblies
 
 /** An assembly with its parts where its mates put them, hidden ones too, as a promise is about all of it. */
-export interface Stand { data: AssemblyData; partOf: (i: InstanceData) => PartMesh | undefined; names: Map<string, string>; holesOf: (tab: string) => HoleInfo[] | undefined; wrong: string | null; gone: string[] }
+export interface Stand { data: AssemblyData; partOf: (i: InstanceData) => PartMesh | undefined; names: Map<string, string>; holesOf: (tab: string) => HoleInfo[] | undefined; wrong: string | null; gone: string[]; /** What can't hold, by the mate's, group's, relation's or pattern's id. */ failures: Map<string, string> }
 export function standOf(w: World, tab: string): Promise<Stand> {
   w.stands ??= new Map();
   let s = w.stands.get(tab);
@@ -160,10 +161,10 @@ async function stand(w: World, tab: string): Promise<Stand> {
   }
   for (const i of data.instances) i.hidden = false;
   const partOf = (i: InstanceData) => studios.get(i.tab)?.parts.find((p) => p.body === i.body);
-  const { failures, gone, names } = await suppose(data, partOf, w.shared);
+  const { failures, patterns, gone, names } = await suppose(data, partOf, w.shared);
   for (const [id, s] of studios) if (s.failed || s.error) wrong ??= `${tabById(id)?.name} isn’t built to the end. ${tidyError(s.failed ?? s.error ?? '')}`;
   for (const [id, why] of failures) wrong ??= `${[...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((m) => m.id === id)?.name ?? id} can’t hold, so the parts may not be where they should. ${why}`;
-  return { data, partOf, names, holesOf: (id) => studios.get(id)?.holes, wrong, gone };
+  return { data, partOf, names, holesOf: (id) => studios.get(id)?.holes, wrong, gone, failures: new Map([...failures, ...patterns]) };
 }
 /** A verdict that holds only holds if the parts are where they should be. */
 const unless = (wrong: string | null, v: Verdict): Verdict => (wrong && v.state === 'holds' ? { ...v, state: 'unsure', why: wrong } : v);
@@ -212,6 +213,8 @@ async function wayOf(w: World, tab: string, s: Stand, c: CheckData, limit: Limit
   return way;
 }
 
+/** Parts in each other are further from holding the more they share, and further than any gap that's too small. */
+const inside = (volume: number) => 1 + Math.min(1, Math.log1p(volume) / 20);
 /** Gaps and walls this much too small are only rounding. */
 const HAIR = 1e-4;
 /** So many pairs at most are measured exactly for a gap. */
@@ -265,7 +268,7 @@ async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): 
     for (const [n, x] of r) {
       const d = some[n], on = way ? `, with ${jointWords(s, way.places[d.place].joints)}` : '';
       if ('why' in x) return { state: 'unsure', why: `${d.pair[0].name} and ${d.pair[1].name} may run into each other${on}: ${x.why}`, ...where(d.pair, d.place) };
-      if (x.volume > (x.off_by ?? 0)) return { state: 'broken', now: '0 mm', why: `${d.pair[0].name} and ${d.pair[1].name} run into each other${on}.`, ...where(d.pair, d.place) };
+      if (x.volume > (x.off_by ?? 0)) return { state: 'broken', now: '0 mm', value: { least: 0, most: 0 }, by: inside(x.volume), why: `${d.pair[0].name} and ${d.pair[1].name} run into each other${on}.`, ...where(d.pair, d.place) };
       floor = 0;
     }
   }
@@ -322,11 +325,43 @@ async function collisionVerdict(w: World, tab: string, c: CheckData, limit: Limi
   if (hits.length) {
     const worst = hits.reduce((a, b) => (b.volume > a.volume ? b : a)), pairs = [...new Map(hits.map((h) => [[...h.instances].sort().join(), h.instances as [string, string]])).values()];
     const at = way && worst.place !== undefined ? { at: jointWords(s, way.places[worst.place].joints), poses: way.places[worst.place].poses } : {};
-    return { state: 'broken', now: pairs.length === 1 ? '1 pair' : `${pairs.length} pairs`, why: `${worst.names} run into each other, by ${num(worst.volume)} mm³${at.at ? `, with ${at.at}` : ''}.${pairs.length > 1 ? ` So ${pairs.length === 2 ? 'does another pair' : `do ${pairs.length - 1} other pairs`}.` : ''}`, instances: [...new Set(worst.instances)], pairs, ...note, ...at };
+    return { state: 'broken', by: inside(hits.reduce((t, h) => t + h.volume, 0)), now: pairs.length === 1 ? '1 pair' : `${pairs.length} pairs`, why: `${worst.names} run into each other, by ${num(worst.volume)} mm³${at.at ? `, with ${at.at}` : ''}.${pairs.length > 1 ? ` So ${pairs.length === 2 ? 'does another pair' : `do ${pairs.length - 1} other pairs`}.` : ''}`, instances: [...new Set(worst.instances)], pairs, ...note, ...at };
   }
   if (doubts.length) return { state: 'unsure', why: `${doubts[0]}${doubts.length > 1 ? ` And ${doubts.length - 1} more like it.` : ''}`, ...note };
   if (s.gone.length) return { state: 'unsure', why: `The part of ${s.names.get(s.gone[0])} is gone, so it wasn’t looked at.` };
   return unless(s.wrong, { state: 'holds', now: 'none', ...note });
+}
+
+/** The parts it's about with their volumes, how far off those are together, and why an assembly's may not all be right. */
+async function weighed(w: World, tab: string, c: CheckData): Promise<{ parts: { mesh: PartMesh; volume: number }[]; roughly: number; wrong: string | null }> {
+  if (tabById(tab)?.kind === 'assembly') {
+    const s = await standOf(w, tab), uses = placedUses(s).filter((u) => !u.mesh.sheet), volumes = await volumesOf(w, uses);
+    if (s.gone.length) throw new Unsure(`The part of ${s.names.get(s.gone[0])} is gone.`);
+    return { parts: uses.map((u, i) => ({ mesh: u.mesh, volume: volumes[i] })), roughly: 0, wrong: s.wrong };
+  }
+  const s = await solidStudio(w, tab);
+  return { parts: partsFor(s, c).map((mesh) => ({ mesh, volume: s.volumes?.[mesh.kernel] ?? NaN })), roughly: s.roughly ?? 0, wrong: null };
+}
+/** The parts it's about, an assembly's where they stand. */
+async function placedMeshes(w: World, tab: string, c: CheckData): Promise<PartMesh[]> {
+  if (tabById(tab)?.kind !== 'assembly') return partsFor(await solidStudio(w, tab), c);
+  const s = await standOf(w, tab);
+  if (s.gone.length) throw new Unsure(`The part of ${s.names.get(s.gone[0])} is gone.`);
+  if (s.wrong) throw new Unsure(s.wrong);
+  const uses = placedUses(s).filter((u) => !u.mesh.sheet);
+  if (!uses.length) throw new Unsure('There are no parts yet.');
+  return uses.map(({ mesh, pose }) => {
+    const turned = (from: Float32Array, move: boolean) => {
+      const out = new Float32Array(from.length);
+      for (let i = 0; i < from.length; i += 3) {
+        const p: V3 = [from[i], from[i + 1], from[i + 2]];
+        out.set(move ? apply(pose, p) : quatRotate(pose.q, p), i);
+      }
+      return out;
+    };
+    // Its round faces' axes are where the part was drawn.
+    return { ...mesh, positions: turned(mesh.positions, true), normals: turned(mesh.normals, false), faces: [] };
+  });
 }
 
 interface Kind { run: (w: World, tab: string, c: CheckData, limit: LimitOf) => Promise<Verdict> }
@@ -342,35 +377,25 @@ export const KINDS: Record<CheckKind, Kind> = {
   },
   size: {
     async run(w, tab, c, limit) {
-      const box = (c.box ?? []).map(limit), size = reach(partsFor(await solidStudio(w, tab), c));
-      const each = [0, 1, 2].filter((i) => (box[i] ?? null) !== null).map((i) => ({ i, v: { least: size.least[i], most: size.most[i] }, state: judge({ least: size.least[i], most: size.most[i] }, null, box[i], HAIR) }));
+      const box = (c.box ?? []).map(limit), size = reach(await placedMeshes(w, tab, c)), sizes = [0, 1, 2].map((i) => ({ least: size.least[i], most: size.most[i] }));
+      const each = [0, 1, 2].filter((i) => (box[i] ?? null) !== null).map((i) => ({ i, v: sizes[i], state: judge(sizes[i], null, box[i], HAIR) }));
       const now = `${size.most.map(num).join(' × ')} mm`, bad = each.find((e) => e.state === 'broken') ?? each.find((e) => e.state === 'unsure');
-      if (!bad) return { state: 'holds', now };
+      const left = Math.min(...each.map((e) => room(e.v, null, box[e.i])));
+      if (!bad) return { state: 'holds', now, sizes, room: left };
       const is = `Along ${'XYZ'[bad.i]} it’s ${amount(bad.v, ' mm')}`;
-      return { state: bad.state, now, why: bad.state === 'broken' ? `${is}, and has to be at most ${num(box[bad.i]!)} mm.` : `${is}, which is too rough to tell if it’s at most ${num(box[bad.i]!)} mm.` };
+      return { state: bad.state, now, sizes, room: left, ...(bad.state === 'broken' ? { by: -left } : {}), why: bad.state === 'broken' ? `${is}, and has to be at most ${num(box[bad.i]!)} mm.` : `${is}, which is too rough to tell if it’s at most ${num(box[bad.i]!)} mm.` };
     },
   },
   volume: {
     async run(w, tab, c, limit) {
-      const least = limit(c.least), most = limit(c.most), s = await solidStudio(w, tab), parts = partsFor(s, c), off = s.roughly ?? 0;
-      const v = parts.reduce((t, p) => t + (s.volumes?.[p.kernel] ?? NaN), 0);
-      return say({ least: v - off, most: v + off }, ' mm³', least, most, 1e-6 * Math.max(1, v));
+      const { parts, roughly: off } = await weighed(w, tab, c), v = parts.reduce((t, p) => t + p.volume, 0);
+      return say({ least: v - off, most: v + off }, ' mm³', limit(c.least), limit(c.most), 1e-6 * Math.max(1, v));
     },
   },
   mass: {
     async run(w, tab, c, limit) {
-      const least = limit(c.least), most = limit(c.most);
-      let parts: { mesh: PartMesh; volume: number }[], off = 0, wrong: string | null = null;
-      if (tabById(tab)?.kind === 'assembly') {
-        const s = await standOf(w, tab), uses = placedUses(s).filter((u) => !u.mesh.sheet), volumes = await volumesOf(w, uses);
-        if (s.gone.length) throw new Unsure(`The part of ${s.names.get(s.gone[0])} is gone.`);
-        parts = uses.map((u, i) => ({ mesh: u.mesh, volume: volumes[i] }));
-        wrong = s.wrong;
-      } else {
-        const s = await solidStudio(w, tab);
-        parts = partsFor(s, c).map((mesh) => ({ mesh, volume: s.volumes?.[mesh.kernel] ?? NaN }));
-        off = (s.roughly ?? 0) * Math.max(0, ...parts.map((p) => density(p.mesh) ?? 0)) * 1e-3;
-      }
+      const least = limit(c.least), most = limit(c.most), { parts, roughly, wrong } = await weighed(w, tab, c);
+      const off = roughly * Math.max(0, ...parts.map((p) => density(p.mesh) ?? 0)) * 1e-3;
       if (!parts.length) throw new Unsure('There are no parts yet.');
       const grams = parts.reduce((t, p) => t + p.volume * (density(p.mesh) ?? 0) * 1e-3, 0), bare = parts.find((p) => density(p.mesh) === undefined);
       const v = say({ least: grams - off, most: grams + off }, ' g', least, most, 1e-6 * Math.max(1, grams));

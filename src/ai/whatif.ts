@@ -6,6 +6,7 @@ import { typedDoubt } from '../drawing/callout';
 import { layOut, modelOfParts, movedCircles } from '../drawing/follow';
 import { readSheet } from '../drawing/sheet';
 import { parseDrawing, type DrawingData } from '../drawing/store';
+import { Bench } from '../engine/bench';
 import { Engine, EngineCrash, heavyText } from '../engine/client';
 import { storage, tidyError, tidyNote } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, tabs, type Tab } from '../store/tabs';
@@ -32,18 +33,23 @@ export function madeFrom(studios: Set<string>, also = new Set<string>()): Tab[] 
 }
 
 export interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts }
-async function build(e: Engine, text: string): Promise<Built> {
+/** With `strict`, one that has a failure isn't read any further, and has no parts. */
+export async function build(e: Engine, text: string, strict = false): Promise<Built> {
   const opened = await e.call('document_open', { text });
   if (!opened.ok) throw new Error(tidyError(opened.text));
   const summary = JSON.parse((await e.call('rebuild')).text);
+  const failed = new Map<number, { name: string; why: string }>(summary.features.filter((f: any) => f.state === 'failed').map((f: any) => [f.id, { name: f.name, why: tidyError(f.error ?? 'It can’t be built.') }]));
+  if (strict && failed.size) return { failed, blocked: 0, notes: [], bodies: new Map(), studio: { text, parts: [] } };
   const listed = await e.call('bodies_list');
   const bodies = listed.ok ? JSON.parse(listed.text) as { body: string; volume?: number; box_min: number[]; box_max: number[] }[] : [];
+  const studio = await readStudio(e, text);
+  studio.volumes ??= Object.fromEntries(bodies.map((b) => [b.body, b.volume ?? NaN]));
   return {
-    failed: new Map(summary.features.filter((f: any) => f.state === 'failed').map((f: any) => [f.id, { name: f.name, why: tidyError(f.error ?? 'It can’t be built.') }])),
+    failed,
     blocked: summary.features.filter((f: any) => f.state === 'blocked').length,
     notes: summary.notes ?? [],
     bodies: new Map(bodies.map((b) => [b.body, { volume: b.volume ?? 0, size: b.box_max.map((x, i) => x - b.box_min[i]) }])),
-    studio: await readStudio(e, text),
+    studio,
   };
 }
 
@@ -172,44 +178,43 @@ const WORKERS = 3;
 const LARGE = 1e6;
 const importBytes = (text: string) => [...text.matchAll(/"bytes"\s*:\s*(\d+)/g)].reduce((n, m) => n + Number(m[1]), 0);
 
+/** How many engines to build these texts in at once. */
+export const enginesFor = (texts: string[]) => (texts.some((t) => importBytes(t) > LARGE) ? 1 : Math.min(WORKERS, texts.length, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2))));
+
 /** Builds texts in a few engines of their own at once, the longest first, and draws the drawings of each while it's open there. */
 async function buildAll(jobs: { text: string; drawings: DrawingData[]; done: (r: Seen | Error) => void }[], signal?: AbortSignal) {
-  const left = [...jobs].sort((a, b) => b.text.length - a.text.length);
-  const engines = left.some((j) => importBytes(j.text) > LARGE) ? 1 : Math.min(WORKERS, left.length, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
-  await Promise.all(Array.from({ length: engines }, async () => {
-    signal?.throwIfAborted();
-    let e = new Engine();
-    // Stopping ends the engines at once, and what was waiting for one comes back as a crash.
-    const stop = () => e.dispose();
-    signal?.addEventListener('abort', stop);
-    try {
-      for (let j = left.shift(); j; j = left.shift()) {
-        const { text, drawings, done } = j;
-        const again = () => { e.dispose(); e = new Engine(); };
-        try {
-          const seen: Seen = { text, built: await build(e, text), drawn: new Map() };
+  if (!jobs.length) return;
+  signal?.throwIfAborted();
+  const bench = new Bench(enginesFor(jobs.map((j) => j.text)));
+  // Stopping ends the engines at once, and what was waiting for one comes back as a crash.
+  const stop = () => bench.dispose();
+  signal?.addEventListener('abort', stop);
+  try {
+    await Promise.all([...jobs].sort((a, b) => b.text.length - a.text.length).map(async ({ text, drawings, done }, n) => {
+      try {
+        done(await bench.use(String(n), async (p) => {
+          const seen: Seen = { text, built: await build(p.engine, text), drawn: new Map() };
           for (const d of drawings) {
             const key = JSON.stringify(d);
             try {
-              seen.drawn.set(key, await drawn(e, d, seen.built.studio));
+              seen.drawn.set(key, await drawn(p.engine, d, seen.built.studio));
             } catch (x) {
               signal?.throwIfAborted();
               seen.drawn.set(key, (x as Error).message);
-              if (x instanceof EngineCrash) { again(); await e.call('document_open', { text }); }
+              if (x instanceof EngineCrash) { p.again(); await p.engine.call('document_open', { text }); }
             }
           }
-          done(seen);
-        } catch (x) {
-          signal?.throwIfAborted();
-          if (x instanceof EngineCrash) again();
-          done(x as Error);
-        }
+          return seen;
+        }));
+      } catch (x) {
+        signal?.throwIfAborted();
+        done(x as Error);
       }
-    } finally {
-      signal?.removeEventListener('abort', stop);
-      e.dispose();
-    }
-  }));
+    }));
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    bench.dispose();
+  }
 }
 
 /** Builds each Part Studio as it is on two sides, but for what's known already. `ready` hears of each second side once it's built. */
@@ -228,8 +233,19 @@ export async function seeBoth(list: { id: string; sides: { text: string; drawing
   return results;
 }
 
+/** The document with other values, as texts: nothing of it is built yet. */
+export interface Supposed {
+  /** Each variable that would change, as it is and as it would be. */
+  took: Record<string, unknown[]>;
+  /** The shared variables as they'd be. */
+  next: Shared[];
+  /** The Part Studios whose texts would differ, or what's wrong with their variables. */
+  changed: { t: Tab; before: string; after: string; wrong?: string }[];
+  /** Those that would, but take minutes to build. */
+  heavy: Tab[];
+}
 /** `of` is the Part Studio whose own variables may be meant, if there is one. An error is something wrong with what was asked. */
-export async function whatIf(values: Record<string, Value>, of: Tab | undefined = activeTab(), watch?: Watch) {
+export async function supposing(values: Record<string, Value>, of: Tab | undefined = activeTab()): Promise<Supposed> {
   const studio = of?.kind === 'part-studio' ? of : undefined;
   const text = studio && tabDocumentText(studio.id);
   const d = text ? JSON.parse(text) : { parameters: [] };
@@ -246,33 +262,48 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   const list = applied(shared(), ops), worked = await evaluate(list);
   const next = list.map((v) => ({ ...v, now: worked.get(v.name)! }));
   for (const v of next) { const was = sharedByName(v.name)!.now; if (!same(was, v.now)) took[v.name] = [r3(was), r3(v.now)]; }
-
-  const not: string[] = [], stays: string[] = [];
-  const studios: object[] = [], assemblies: object[] = [], drawings: object[] = [];
-  const was: Parts = watch?.was ?? new Map(), now: Parts = watch?.now ?? new Map(), unknown = new Set<string>();
-  const texts = new Map<string, [string, string]>(), seen = new Map<string, [Seen, Seen]>(), found: { t: Tab; before: string; after: string; wrong?: object }[] = [];
+  const changed: Supposed['changed'] = [], heavy: Tab[] = [];
   for (const t of ofKind('part-studio')) {
     const before = tabDocumentText(t.id);
     if (!before) continue;
-    const changed = JSON.parse(before);
-    if (t === studio) for (const p of changed.parameters ?? []) if (Object.hasOwn(own, p.name)) p.value = own[p.name];
-    const after = upToDate(JSON.stringify(changed), next);
+    const d = JSON.parse(before);
+    if (t === studio) for (const p of d.parameters ?? []) if (Object.hasOwn(own, p.name)) p.value = own[p.name];
+    const after = upToDate(JSON.stringify(d), next);
     const goal = JSON.parse(after);
     if (JSON.stringify(goal) === JSON.stringify(JSON.parse(before))) continue;
     if (heavyText(before)) {
-      not.push(`${t.name}, as its large import takes minutes to build`);
-      unknown.add(t.id);
+      heavy.push(t);
       continue;
     }
     try {
       await evaluate(goal.parameters ?? []);
     } catch (x) {
-      found.push({ t, before, after, wrong: { variables: `They can’t be worked out: ${(x as Error).message}` } });
+      changed.push({ t, before, after, wrong: `They can’t be worked out: ${(x as Error).message}` });
       continue;
     }
-    for (const f of goal.features ?? []) if (f.type === 'hole' && typeof f.size === 'string' && !f.suppressed) stays.push(`${t.name}, f${f.id} ${f.name}: size ${f.size}`);
-    found.push({ t, before, after });
+    changed.push({ t, before, after });
   }
+  return { took, next, changed, heavy };
+}
+
+/** The checks that could come out otherwise with changes to these Part Studios and variables. */
+export const checksReached = (studios: Set<string>, changing: Set<string>) => checks().filter((c) =>
+  studios.has(c.tab.id) || (c.tab.kind === 'assembly' && assemblyOf(c.tab).instances.some((i) => studios.has(i.tab))) || [...limitNames([c.check])].some((n) => changing.has(n)) || (c.tab.kind === 'assembly' && [...changing].some((n) => usingAssemblies.using(n).some((t) => t.id === c.tab.id))));
+/** The assemblies whose mates, positions or patterns use one of these variables. */
+export const matedBy = (names: Iterable<string>) => new Set([...names].flatMap((n) => usingAssemblies.using(n)).map((x) => x.id));
+
+/** The document as it would be, for asking whether something holds. `texts` has what's different, and `now` the parts built from it. */
+export const supposedWorld = (next: Shared[], texts: (id: string) => string | undefined, now: Parts, over: () => boolean, kernel: () => Engine): World => ({
+  ...world(over), text: (id) => texts(id) ?? (tabById(id)?.kind === 'assembly' ? assemblyText(id) : tabDocumentText(id)) ?? '', studio: async (id) => now.get(id) ?? loadStudio(id, tabDocumentText(id)), shared: next, supposed: true, stands: new Map(), kernel,
+});
+
+export async function whatIf(values: Record<string, Value>, of: Tab | undefined = activeTab(), watch?: Watch) {
+  const { took, next, changed: found, heavy } = await supposing(values, of);
+  const not = heavy.map((t) => `${t.name}, as its large import takes minutes to build`), stays: string[] = [];
+  const studios: object[] = [], assemblies: object[] = [], drawings: object[] = [];
+  const was: Parts = watch?.was ?? new Map(), now: Parts = watch?.now ?? new Map(), unknown = new Set(heavy.map((t) => t.id));
+  const texts = new Map<string, [string, string]>(), seen = new Map<string, [Seen, Seen]>();
+  for (const { t, after, wrong } of found) if (!wrong) for (const f of JSON.parse(after).features ?? []) if (f.type === 'hole' && typeof f.size === 'string' && !f.suppressed) stays.push(`${t.name}, f${f.id} ${f.name}: size ${f.size}`);
   const results = await seeBoth(found.filter((x) => !x.wrong).map(({ t, before, after }) => {
     const drawings = ofKind('drawing').flatMap((x) => { const d = drawingOf(x); return d?.source.tab === t.id ? [d] : []; });
     return { id: t.id, sides: [{ text: before, drawings }, { text: after, drawings }] };
@@ -281,7 +312,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     const [a, b] = results.get(t.id) ?? [], failed = [a, b].find((x) => x instanceof Error) as Error | undefined;
     if (wrong || failed) {
       unknown.add(t.id);
-      studios.push({ tab: t.name, breaks: [wrong ?? { why: failed instanceof EngineCrash ? 'The kernel crashed on it.' : failed!.message }] });
+      studios.push({ tab: t.name, breaks: [wrong ? { variables: wrong } : { why: failed instanceof EngineCrash ? 'The kernel crashed on it.' : failed!.message }] });
       continue;
     }
     const both = [a, b] as [Seen, Seen];
@@ -292,8 +323,8 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
     texts.set(t.id, [before, after]);
   }
   // An assembly may only use one in its mates.
-  const mated = next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).flatMap((v) => usingAssemblies.using(v.name)).map((x) => x.id);
-  const reached = madeFrom(new Set([...seen.keys(), ...unknown]), new Set(mated));
+  const mated = matedBy(next.filter((v) => !same(sharedByName(v.name)!.now, v.now)).map((v) => v.name));
+  const reached = madeFrom(new Set([...seen.keys(), ...unknown]), mated);
   for (const t of reached.filter((x) => x.kind === 'assembly')) {
     watch?.signal.throwIfAborted();
     const uses = new Set(assemblyOf(t).instances.map((i) => i.tab));
@@ -318,13 +349,12 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   }
   // What has to hold, in the document as it would be. Its kernel is a new one, as nothing else is asked of this one.
   let promises: { would_break?: object[]; would_not_be_known?: object[]; would_hold_again?: string[] } | null = null;
-  const changing = new Set(Object.keys(took));
-  const touched = checks().filter((c) => texts.has(c.tab.id) || unknown.has(c.tab.id) || (c.tab.kind === 'assembly' && [...assemblyOf(c.tab).instances.map((i) => i.tab)].some((id) => texts.has(id) || unknown.has(id))) || [...limitNames([c.check])].some((n) => changing.has(n)) || (c.tab.kind === 'assembly' && [...changing].some((n) => usingAssemblies.using(n).some((t) => t.id === c.tab.id))));
+  const touched = checksReached(new Set([...texts.keys(), ...unknown]), new Set(Object.keys(took)));
   if (touched.length) {
     const until = performance.now() + 20_000;
     let own: Engine | null = null;
     watch?.signal.addEventListener('abort', () => own?.dispose());
-    const after: World = { ...world(() => performance.now() > until || !!watch?.signal.aborted), text: (id) => texts.get(id)?.[1] ?? (tabById(id)?.kind === 'assembly' ? assemblyText(id) : tabDocumentText(id)) ?? '', studio: async (id) => now.get(id) ?? loadStudio(id, tabDocumentText(id)), shared: next, supposed: true, stands: new Map(), kernel: () => (own ??= new Engine()) };
+    const after = supposedWorld(next, (id) => texts.get(id)?.[1], now, () => performance.now() > until || !!watch?.signal.aborted, () => (own ??= new Engine()));
     const breaks: object[] = [], doubts: object[] = [], mends: string[] = [];
     try {
       for (const c of touched) {
