@@ -523,9 +523,10 @@ function stepsBetween(fromText: string, toText: string): Change[] | null {
     const { app: oldApp, ...oldOp } = opOf(old);
     const { app: newApp, ...newOp } = opOf(f);
     if (!sameJson(oldOp, newOp)) {
-      // An edit keeps the parts it doesn't mention, so going back to all of them says so. The same goes for the numbers its
-      // holes have, and those that are gone.
-      const cleared = Object.fromEntries(['numbers', 'gone'].filter((k) => k in oldOp && !(k in newOp)).map((k) => [k, null]));
+      // An edit keeps the parts it doesn't mention, so going back to all of them says so. The same goes for the
+      // numbers a hole feature's holes have, and those that are gone. Neither is written while the numbers are only the
+      // order, so it's said even if neither text has them.
+      const cleared = f.type === 'hole' ? Object.fromEntries(['numbers', 'gone'].filter((k) => !(k in newOp)).map((k) => [k, null])) : {};
       steps.push({ tool: 'feature_edit', args: { id: f.id, feature: { ...newOp, ...cleared, ...(newOp.bodies ? {} : { bodies: [] }) } }, rebuilds: true });
     }
     if (!sameJson(oldApp, newApp)) steps.push({ tool: 'app_set', args: newApp === undefined ? { id: f.id } : { id: f.id, app: newApp }, rebuilds: false });

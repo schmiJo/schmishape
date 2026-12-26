@@ -262,4 +262,30 @@ await settle(900);
 s = await read();
 check('and so is the first', s.count === 2 && t.near(s.volume, 2000), `${s.count} ${s.volume}`);
 
+console.log('undo of a hole’s points');
+{
+  const at = (ids) => ({ type: 'hole', sketch: 2, points: ids, style: 'simple', diameter: 4, end: 'through_all' });
+  const edges = () => page.evaluate(async () => JSON.stringify(JSON.parse((await window.schmishape.engine.call('faces_list')).text)).match(/f3:bore[.\d]*/g) ?? []);
+  const known = async () => [...new Set(await edges())].sort().join();
+  const start = async (ids) => {
+    await page.evaluate(() => window.schmishape.mutate('document_new', {}));
+    await commit('feature_add', { feature: box(60, 20, 10), name: 'Plate' });
+    await commit('feature_add', { feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 10] }, sketch: { format: 'coreshape-sketch', version: 1, entities: [1, 2, 3].map((id) => ({ id, type: 'point', at: [id * 15, 10] })), constraints: [] } }, name: 'Places' });
+    await commit('feature_add', { feature: at(ids), name: 'Holes' });
+  };
+  // One taken out, one added at the end, whose numbers are only their order, and one added between the others.
+  for (const [first, then, what] of [[['1', '2', '3'], ['1', '3'], 'one taken out'], [['1', '3'], ['1', '3', '2'], 'one added at the end'], [['1', '3'], ['1', '2', '3'], 'one added between']]) {
+    await start(first);
+    const before = await read(), names = await known();
+    n = await opens();
+    await commit('feature_edit', { id: 3, feature: at(then) });
+    const after = await read(), others = await known();
+    check(`${what}: the holes that stay keep their names`, first.length > then.length ? others === 'f3:bore.0,f3:bore.2' : names.split(',').every((x) => others.split(',').includes(x)), `${names} then ${others}`);
+    await undo();
+    check(`${what}: undo gives the same text and names`, (await read()).text === before.text && (await known()) === names, `${await known()} ${JSON.stringify(JSON.parse((await read()).text).features[2])}`);
+    await redo();
+    check(`${what}: and so does redo, neither opening the document`, (await read()).text === after.text && (await known()) === others && (await opens()) === n, `${await known()} ${(await opens()) - n} opens`);
+  }
+}
+
 await t.done();
