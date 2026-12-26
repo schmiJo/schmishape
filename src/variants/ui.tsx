@@ -81,7 +81,7 @@ function Results() {
   const said = () => {
     const n = f().picks.length, sure = f().picks.filter((p) => !p.doubts).length, tried = `Tried ${f().tried} in ${Math.round(f().spent / 1000)} s, ${f().holding || 'none'} ${f().holding === 1 ? 'holds' : 'hold'}${f().unsure ? `, ${f().unsure} not known` : ''}.`;
     if (!n) return f().holding || f().unsure ? `${tried} None is better than now.` : tried;
-    return `${tried}${!sure ? ' None is known to hold.' : n < 3 ? ` Only ${n === 1 ? 'one is' : `${n} are`} better than now and clearly different.` : ''}`;
+    return `${tried}${!sure ? ' None is known to hold.' : f().now.off || f().now.wrong ? ' What there is now doesn’t hold, so a variant’s number can be worse.' : n < 3 ? ` Only ${n === 1 ? 'one is' : `${n} are`} better than now and clearly different.` : ''}`;
   };
   return (
     <>

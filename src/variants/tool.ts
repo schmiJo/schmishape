@@ -69,7 +69,7 @@ export async function findFor(a: any, of: Tab | undefined, goalTab: Tab | undefi
   const names = free.map((x) => x.name), sharedOnes = names.filter((n) => !own.includes(n)), typed = sharedOnes.filter((n) => typeof sharedByName(n)?.value === 'string');
   const n = f.picks.length, sure = f.picks.filter((p) => !p.doubts).length;
   return {
-    result: !n ? (f.holding || f.unsure ? 'Nothing tried is better than what there is now.' : 'Nothing tried holds.') : sure ? `${n === 1 ? 'One variant' : `${n} variants`} better than now${sure < n ? `, of which ${sure} ${sure === 1 ? 'is' : 'are'} known to hold` : ''}.` : 'None is known to hold: these are the ones where nothing was seen to break.',
+    result: n && sure && (now.off || now.wrong) ? `${sure === 1 ? 'One variant is' : `${sure} variants are`} known to hold, which what there is now doesn’t. Their numbers can be worse than now’s, as change says.` : !n ? (f.holding || f.unsure ? 'Nothing tried is better than what there is now.' : 'Nothing tried holds.') : sure ? `${n === 1 ? 'One variant' : `${n} variants`} better than now${sure < n ? `, of which ${sure} ${sure === 1 ? 'is' : 'are'} known to hold` : ''}.` : 'None is known to hold: these are the ones where nothing was seen to break.',
     goal: label,
     now: { values: Object.fromEntries(names.map((x) => [x, r(finder.valueNow(x))])), ...about(now) },
     ...(n ? { variants: f.picks.map((p) => ({ values: p.values, change: change(p.goal, now.goal) || undefined, ...about(p) })) } : {}),

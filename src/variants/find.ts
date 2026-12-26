@@ -7,7 +7,7 @@ import { Engine, EngineCrash } from '../engine/client';
 import { tidyError } from '../store/doc';
 import { activeTab, tabById, tabDocumentText, type Tab } from '../store/tabs';
 import { sharedByName, type Value } from '../store/variables';
-import { MOST_DIMS, run, Search, stepFor, type Outcome } from './search';
+import { PICKS, MOST_DIMS, run, Search, stepFor, type Outcome } from './search';
 
 /**
  * Goal in, variants out: tries values of some variables on copies of the document, by what `whatIf` is made of, and keeps
@@ -38,7 +38,7 @@ export interface Answer {
   /** Whether it ended by itself: there was nothing left to try, or enough was. */
   ended: 'all' | 'tries' | 'stopped';
   /** What stood in the way, how often of the times it was looked at, and the nearest any came to it. The most often first. */
-  blocks: { name: string; tab: string; times: number; looked: number; closest: string; values: Record<string, Value> }[];
+  blocks: { name: string; tab: string; times: number; looked: number; /** It came out as far off whatever the values. */ same: boolean; closest: string; values: Record<string, Value> }[];
   /** The one that came nearest to holding, if none does. */
   nearest: Judged | null;
 }
@@ -303,18 +303,21 @@ export class Finder {
   }
   answer(): Answer {
     const { now, search } = this, all = search.tried.map((t) => t.out).filter((o) => o !== now);
-    const good = !now.wrong && !now.off, picks = search.picks(good ? now.goal : null).map((t) => t.out).filter((o) => o !== now);
-    const blocks = new Map<string, { name: string; tab: string; times: number; looked: number; by: number; closest: string; values: Record<string, Value> }>();
+    const good = !now.wrong && !now.off, better = (o: Judged) => o.goal !== null && now.goal !== null && (this.goal.make === 'least' ? o.goal < now.goal : o.goal > now.goal);
+    // Where what there is now breaks something, one that holds is worth having though its number is worse, but no more than three are filled up with those.
+    const picks = search.picks(good ? now.goal : null).map((t) => t.out).filter((o) => o !== now).filter((o, i) => good || i < PICKS.least || better(o));
+    const blocks = new Map<string, { name: string; tab: string; times: number; looked: number; by: number; far: number; closest: string; values: Record<string, Value> }>();
     for (const o of all) for (const x of o.wrong ? [{ key: o.wrong.replace(/\d[\d.]*/g, ''), name: '', tab: '', by: 1, why: o.wrong }] : o.checks.filter((c) => c.state === 'broken')) {
-      const b = blocks.get(x.key) ?? { name: x.name, tab: x.tab, times: 0, looked: o.wrong ? all.length : all.filter((y) => y.checks.some((c) => c.key === x.key && c.state !== 'left')).length, by: Infinity, closest: '', values: {} };
+      const b = blocks.get(x.key) ?? { name: x.name, tab: x.tab, times: 0, looked: o.wrong ? all.length : all.filter((y) => y.checks.some((c) => c.key === x.key && c.state !== 'left')).length, by: Infinity, far: 0, closest: '', values: {} };
       b.times++;
+      b.far = Math.max(b.far, x.by ?? Infinity);
       if ((x.by ?? 1) < b.by) Object.assign(b, { by: x.by ?? 1, closest: x.why ?? '', values: o.values });
       blocks.set(x.key, b);
     }
     return {
       now, picks, tried: all.length, ended: this.ended,
       holding: all.filter((o) => !o.off && !o.doubts).length, unsure: all.filter((o) => !o.off && o.doubts).length, failing: all.filter((o) => o.wrong).length,
-      blocks: [...blocks.values()].sort((a, b) => b.times - a.times).map(({ by: _, ...b }) => b),
+      blocks: [...blocks.values()].sort((a, b) => b.times - a.times).map(({ by, far, ...b }) => ({ ...b, same: !!b.name && b.times === b.looked && b.times >= 8 && Number.isFinite(far) && far - by <= 0.05 * far })),
       nearest: picks.length ? null : [...all].filter((o) => !o.wrong).sort(search.order)[0] ?? null,
     };
   }

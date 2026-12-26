@@ -134,7 +134,9 @@ const valuesOf = (v: Record<string, unknown>) => Object.entries(v).map(([k, x]) 
 export function inTheWay(a: Answer): string[] {
   const all = a.tried;
   if (!all) return ['Nothing could be tried in the time there was.'];
-  return a.blocks.slice(0, 3).map((b) => (b.name
+  return a.blocks.slice(0, 3).map((b) => (b.same
+    ? `${b.name} was broken all ${b.looked} times it was looked at, and by as much each time, so none of these variables seems to change it: ${b.closest.charAt(0).toLowerCase()}${b.closest.slice(1)}`
+    : b.name
     ? `${b.name} was broken ${b.times === b.looked ? (b.looked === 1 ? 'the one time' : `all ${b.looked} times`) : `${b.times} of the ${b.looked} times`} it was looked at. The closest was with ${valuesOf(b.values)}: ${b.closest.charAt(0).toLowerCase()}${b.closest.slice(1)}`
     : `In ${b.times === all ? `all ${all}` : `${b.times} of ${all}`}: ${b.closest}`));
 }

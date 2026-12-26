@@ -11,14 +11,14 @@
 .variants-going { position: relative; display: flex; align-items: center; gap: 8px; margin-top: 6px; padding-bottom: 6px; }
 .variants-told { flex: 1; min-width: 0; }
 .variants-bar { position: absolute; left: 0; bottom: 0; height: 2px; border-radius: 1px; background: var(--marker); transition: width .25s linear; }
-.variants-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(104px, 1fr); gap: 6px; margin-top: 8px; overflow-x: auto; }
+.variants-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(104px, 168px); gap: 6px; margin-top: 8px; overflow-x: auto; }
 .variant { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0 0 5px; overflow: hidden; text-align: left; border: 1px solid var(--alloy-3); border-radius: var(--radius); }
-.variant:hover:not(:disabled) { border-color: #9ea5ab; }
+.variant:hover:not(:disabled, .on) { border-color: #9ea5ab; }
 .variant.on { border-color: var(--marker); box-shadow: inset 0 0 0 1px var(--marker); }
 .variant > :not(.variant-picture) { margin: 0 7px; }
 .variant-picture { display: grid; place-items: center; aspect-ratio: 3 / 2; margin: 2px 2px 1px; background: #fbfcfc; border-radius: 3px; }
 .variant-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.variant-goal { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 6px; }
+.variant-goal { display: flex; flex-direction: column; }
 .variant-goal b { font-weight: 600; white-space: nowrap; }
 .variant-goal span { color: var(--text-2); font-size: 11px; white-space: nowrap; }
 .variant-values { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; font-size: 11px; }

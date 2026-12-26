@@ -136,6 +136,13 @@ for (const [what, args, says] of [
 const most = (await run('variants_find', { ...ask, make: 'most', what: 'check', check: 'Holds enough', free: { wide: { least: 10, most: 60 }, tall: { least: 5, most: 60 } } })).json;
 check('the most of what a check measures, within another: 55 × 20 × 30', near(most?.variants?.[0]?.goal, 33000, 0.02), JSON.stringify(most?.variants?.[0]));
 
+await run('shared_variables', { set: { wall: 1 } });
+await settle(300);
+const mend = (await run('variants_find', ask)).json;
+check('when now breaks a check it says so, and doesn’t call heavier ones better', /doesn’t/.test(mend?.result) && !/better than now/.test(mend.result) && mend.variants.every((x, i) => x.checks === 'all hold' && (i < 3 || x.goal < mend.now.goal)), JSON.stringify(mend).slice(0, 700));
+await run('shared_variables', { set: { wall: 3 } });
+await settle(300);
+
 console.log('when nothing holds');
 await page.evaluate(() => { const s = window.schmishape; s.preview.openPreview(); s.variants.startFinding(); });
 await page.evaluate(() => { const p = window.schmishape.preview; p.addRow('wall'); p.typeValue('wall', 1); });
