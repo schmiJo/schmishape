@@ -25,6 +25,7 @@ export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast
 /** What the pointer rests on or the last pick, in words, for the status bar. */
 export const [hoverText, setHoverText] = createSignal('');
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
+export const [documentsOpen, setDocumentsOpen] = createSignal(false);
 
 /** `points` are corners of parts, and points of the sketches on show, in the order they were clicked. */
 export interface Selection { faces: number[]; edges: number[]; points?: PointSpot[] }

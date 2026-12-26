@@ -34,7 +34,10 @@ export type FaceData = FaceInfo & { body?: string };
 export type EdgeData = EdgeInfo & { body?: string; center?: V3; direction?: V3 };
 
 /** `planes` has where each of its sketches is, among others, and `holes` what its hole features made. */
-export interface StudioParts { text: string | null; parts: PartMesh[]; planes?: PlaneInfo[]; holes?: HoleInfo[]; error?: string; /** The first feature that can't be built, with why: the parts are as they were before it. */ failed?: string; /** Each body's volume by the kernel, if the document has promises to check, and how far off they can be. */ volumes?: Record<string, number>; roughly?: number }
+export interface StudioParts { text: string | null; parts: PartMesh[]; planes?: PlaneInfo[]; holes?: HoleInfo[]; error?: string; /** The first feature that can't be built, with why: the parts are as they were before it. */ failed?: string; /** Each body's volume by the kernel, if the document has promises to check, and how far off they can be. */ volumes?: Record<string, number>; roughly?: number; /** Each body's box by the kernel, if they're asked for. */ boxes?: Record<string, [V3, V3]> }
+
+/** Set where parts are read to say how large they are: a mesh's own box is a little less than a round part's. */
+export const asked = { boxes: false };
 
 /** The names, colors and materials a Part Studio's parts were given, which its file keeps as the app's own data. */
 function looksIn(text: string): Record<string, PartLook> {
@@ -116,10 +119,10 @@ export async function readStudio(from: Engine, text: string): Promise<StudioPart
   const planes = await from.call('planes_list');
   const holes = /"type"\s*:\s*"hole"/.test(text) ? await from.call('holes_list') : null;
   const summary = built.text.includes('{') ? JSON.parse(built.text.slice(built.text.indexOf('{'))) : {};
-  const bodies = /"checks"\s*:/.test(text) ? await from.call('bodies_list') : null;
+  const bodies = asked.boxes || /"checks"\s*:/.test(text) ? await from.call('bodies_list') : null;
   const rough = (summary.notes ?? []).map((n: string) => /^the volume is only good to within ([\d.eE+-]+)/.exec(n)?.[1]).find(Boolean);
   const mesh = await from.mesh(null);
-  return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(summary.failed ? { failed: String(summary.failed) } : {}), ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}), ...(rough ? { roughly: Number(rough) } : {}) };
+  return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(summary.failed ? { failed: String(summary.failed) } : {}), ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}), ...(bodies?.ok && asked.boxes ? { boxes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, [b.box_min, b.box_max]])) } : {}), ...(rough ? { roughly: Number(rough) } : {}) };
 }
 
 // A kernel of its own: the main one holds whichever document is open, and reading a part mustn't disturb that.

@@ -14,6 +14,22 @@ interface Desktop {
   /** Light, dark or as the computer is, for the window. A package from before this hasn't got it. */
   theme?: (theme: 'auto' | 'light' | 'dark') => Promise<void>;
   onOpen: (f: (file: Given) => void) => Promise<void>;
+  // The list of documents. A package from before 2026-12-26 hasn't got these.
+  /** The documents used with the app, and those in the folders added to it, which can be read by their ids. */
+  documents?: () => Promise<Listing>;
+  /** Asks for a folder to look in, beginning at the person's documents. False if none was chosen. */
+  addFolder?: () => Promise<boolean>;
+  removeFolder?: (id: string) => Promise<void>;
+  showInFolder?: (id: string) => Promise<void>;
+  /** Says that one from the list is being opened, and so may be saved into from now on. */
+  opened?: (id: string) => Promise<void>;
+}
+export interface Listing {
+  /** Each by its path, with ~ for the person's own folder. */
+  folders: { id: string; path: string; gone: boolean }[];
+  files: { id: string; name: string; folder: string; size: number; modified: number; open: boolean }[];
+  /** There was more than is looked through. */
+  cut: boolean;
 }
 export const desktop: Desktop | null = (window as any).schmishapeDesktop ?? null;
 

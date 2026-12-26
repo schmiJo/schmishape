@@ -1,6 +1,11 @@
 // The desktop app with its file dialogs answered by a script, for scripts/desktop-test.mjs. It isn't in the package.
-import { dialog } from 'electron';
+import { dialog, shell } from 'electron';
+import { writeFileSync } from 'node:fs';
 const next = () => process.env.SCHMISHAPE_TEST_SAVE;
 dialog.showSaveDialog = async () => ({ canceled: !next(), filePath: next() });
-dialog.showOpenDialog = async () => ({ canceled: !process.env.SCHMISHAPE_TEST_OPEN, filePaths: [process.env.SCHMISHAPE_TEST_OPEN] });
+dialog.showOpenDialog = async (_win, options) => {
+  const path = options.properties.includes('openDirectory') ? process.env.SCHMISHAPE_TEST_FOLDER : process.env.SCHMISHAPE_TEST_OPEN;
+  return { canceled: !path, filePaths: [path] };
+};
+shell.showItemInFolder = (path) => writeFileSync(process.env.SCHMISHAPE_TEST_SHOWN, path);
 await import('./main.mjs');

@@ -16,7 +16,7 @@ import { mateTypeName } from './assembly/solver';
 import { busy, canRedo, canUndo, deleteFeature, deleteParts, doc, faceList, mesh, redo, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs, toggleTabManager } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setDocumentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -190,6 +190,7 @@ export const COMMANDS: Command[] = [
   { id: 'save.document', title: 'Save the whole document to a file', icon: 'download', keys: 'Ctrl Shift S', group: 'File', enabled: notSketching, run: () => saveWholeDocument() },
   ...(desktop ? [{ id: 'save.document.as', title: 'Save the whole document as another file', icon: 'download', group: 'File', enabled: notSketching, run: () => saveWholeDocument(undefined, true) } satisfies Command] : []),
   { id: 'open.document', title: 'Open a document file', icon: 'import', group: 'File', enabled: notSketching, run: openWholeDocument },
+  { id: 'documents', title: 'Documents', icon: 'folder', keys: 'Shift D', group: 'File', enabled: () => mode() !== 'sketch', run: () => { setDocumentsOpen(true); } },
   { id: 'versions', title: 'Versions', icon: 'versions', group: 'File', enabled: notSketching, run: () => { if (!versionsOpen()) void loadVersions(); setVersionsOpen(!versionsOpen()); } },
   { id: 'claude', title: 'Connect Claude Code', icon: 'claude', group: 'File', checked: claudeOpen, run: () => { setClaudeOpen(!claudeOpen()); } },
   { id: 'import.onshape', title: 'Import from Onshape', icon: 'import', group: 'File', enabled: notSketching, checked: onshapeOpen, run: () => { setOnshapeOpen(!onshapeOpen()); } },
@@ -262,7 +263,7 @@ const runIfAllowed = (id: string) => {
 export function handleKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
-  if (paletteOpen() || shortcutsOpen()) return;
+  if (paletteOpen() || shortcutsOpen() || documentsOpen()) return;
   if (ctrl && key === 'k') {
     e.preventDefault();
     setPaletteOpen(true);
@@ -397,6 +398,11 @@ export function handleKey(e: KeyboardEvent) {
     return;
   }
   if (e.shiftKey && key === 'h') return runIfAllowed('view.sketches');
+  if (e.shiftKey && key === 'd') {
+    // Its search takes the keyboard at once, and would get the letter too.
+    e.preventDefault();
+    return runIfAllowed('documents');
+  }
   if (inAssembly() && key === 'i') return runIfAllowed('asm.insert');
   if (inAssembly() && key === 'm') return runIfAllowed('asm.mate.fastened');
   const single: Record<string, string> = { s: 'sketch', e: 'extrude', g: 'fillet', f: 'fit', n: 'view.normal', p: 'view.planes', '0': 'view.iso', '1': 'view.top', '2': 'view.front', '3': 'view.right' };

@@ -2,7 +2,7 @@
 // profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app]
 import puppeteer from 'puppeteer-core';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ const check = (name, ok, detail = '') => { ok ? passed++ : failures.push(name); 
 // The sandbox needs the installed package's rights, which a test has no way to have.
 const flags = ['--no-sandbox', '--ozone-platform=headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--user-data-dir=${join(dir, 'profile')}`];
 const [bin, args] = packaged ? [packaged, []] : [createRequire(import.meta.url)('electron'), [join(root, 'desktop/test-main.mjs')]];
-const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data') };
+const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown') };
 delete env.ELECTRON_RUN_AS_NODE;
 const problems = [];
 
@@ -127,6 +127,64 @@ try {
     writeFileSync(other, '');
     await keys(a.page, 's', true);
     check('and is saved into from then on', readFileSync(other, 'utf8').length > 100, (await state(a.page)).toasts.join());
+
+    console.log('the list of documents');
+    const library = join(dir, 'library'), outside = join(dir, 'outside');
+    for (const d of [join(library, 'grippers/old'), join(library, '.hidden'), join(library, 'node_modules'), outside]) mkdirSync(d, { recursive: true });
+    const file = JSON.stringify(first);
+    for (const f of ['top.schmishape', 'grippers/old/nested.schmishape', '.hidden/hidden.schmishape', 'node_modules/package.schmishape', 'swapped.schmishape']) writeFileSync(join(library, f), file);
+    writeFileSync(join(library, 'notes.txt'), 'x');
+    writeFileSync(join(outside, 'secret.schmishape'), file);
+    symlinkSync(outside, join(library, 'way-out'));
+    symlinkSync(library, join(library, 'round'));
+    symlinkSync(join(outside, 'secret.schmishape'), join(library, 'linked.schmishape'));
+    const listing = () => a.page.evaluate(() => window.schmishapeDesktop.documents());
+    const can = (what, id, more) => a.page.evaluate((w, i, m) => window.schmishapeDesktop[w](i, m).then(() => true, () => false), what, id, more);
+    let found = await listing();
+    const names = () => found.files.map((f) => f.name).sort().join();
+    check('it has what was opened and saved with the app, and looks nowhere else unasked', names() === ['bracket é.coreshape', 'other.schmishape', 'picked.schmishape'].sort().join() && !found.folders.length, names());
+    check('and knows which one is open', found.files.filter((f) => f.open).map((f) => f.name).join() === 'other.schmishape');
+    await a.page.keyboard.down('Shift');
+    await a.page.keyboard.press('D');
+    await a.page.keyboard.up('Shift');
+    await a.page.waitForSelector('[data-testid=documents-add]', { timeout: 10000 });
+    await a.page.click('[data-testid=documents-add]');
+    await a.page.waitForSelector('[data-document="nested.schmishape"]', { timeout: 10000 });
+    found = await listing();
+    check('a folder that’s added is looked through, but not hidden ones, packages or links', names() === ['bracket é.coreshape', 'other.schmishape', 'picked.schmishape', 'top.schmishape', 'nested.schmishape', 'swapped.schmishape'].sort().join(), names());
+    const idOf = (name) => found.files.find((f) => f.name === name).id;
+    check('the page gets ids, not paths it could use', await can('read', idOf('top.schmishape')) && !(await can('read', join(library, 'top.schmishape'))) && !(await can('read', join(outside, 'secret.schmishape'))) && !(await can('read', join(library, 'notes.txt'))));
+    check('one in the list can’t be written', !(await can('write', idOf('top.schmishape'), 'x')) && readFileSync(join(library, 'top.schmishape'), 'utf8') === file);
+    rmSync(join(library, 'swapped.schmishape'));
+    symlinkSync(join(outside, 'secret.schmishape'), join(library, 'swapped.schmishape'));
+    check('nor read or opened once a link out of the folder is in its place', !(await can('read', idOf('swapped.schmishape'))) && !(await can('opened', idOf('swapped.schmishape'))) && !(await can('setDocument', idOf('swapped.schmishape'))));
+    await a.page.waitForFunction(() => [...document.querySelectorAll('.document')].every((x) => x.querySelector('img, .document-why')), { timeout: 120000 });
+    const said = await a.page.$eval('[data-document="swapped.schmishape"] .document-why', (e) => e.textContent);
+    check('which its card says, in words', said === 'It can’t be read. That file isn’t in the list of documents any more.', said);
+    check('they get their pictures here too', (await a.page.$$eval('.document', (e) => e.filter((x) => x.querySelector('img')).length)) >= 4);
+    await a.page.click('[data-document="top.schmishape"]');
+    await a.page.waitForFunction(() => window.schmishape.documents.preview()?.shown, { timeout: 60000 });
+    check('and one that’s chosen is previewed', true);
+    if (process.env.SCHMISHAPE_TEST_SHOTS) await a.page.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, 'desktop.png') });
+    await a.page.click('[data-testid=documents-show]');
+    await wait(300);
+    check('Show in folder shows it', existsSync(env.SCHMISHAPE_TEST_SHOWN) && readFileSync(env.SCHMISHAPE_TEST_SHOWN, 'utf8') === join(realpathSync(library), 'top.schmishape'));
+    await a.page.click('[data-testid=documents-open]');
+    await wait(3000);
+    await up(a.page);
+    writeFileSync(join(library, 'top.schmishape'), '');
+    await keys(a.page, 's', true);
+    check('one that’s opened from it is saved into from then on', readFileSync(join(library, 'top.schmishape'), 'utf8').length > 100, (await state(a.page)).toasts.join());
+    await a.stop();
+    a = await start();
+    found = await listing();
+    check('the folder is remembered after a restart', found.folders.length === 1 && found.files.some((f) => f.name === 'nested.schmishape') && found.files.find((f) => f.open)?.name === 'top.schmishape', names());
+    const nested = idOf('nested.schmishape');
+    await a.page.evaluate((id) => window.schmishapeDesktop.removeFolder(id), found.folders[0].id);
+    check('and taken away, its files can’t be read any more, and are still there', !(await can('read', nested)) && existsSync(join(library, 'grippers/old/nested.schmishape')));
+    rmSync(join(dir, 'other.schmishape'));
+    found = await listing();
+    check('a file that’s gone isn’t listed', !names().includes('other.schmishape') && !names().includes('nested') && names().includes('top'), names());
   }
   await a.stop();
 

@@ -9,6 +9,7 @@ import { doc, flushAutosave, setAutosaveKey, storage, UNTITLED } from './doc';
 /** What a version or a document file holds: the browser's keys for this document, and what's in them. */
 const WORKSPACE = /^schmishape\.(tabs|title|variables|variable-folders|(document|assembly|drawing|dimension-places)\.[^.]+)$/;
 export const FILE_FORMAT = 'schmishape-document';
+const FILE_VERSION = 1;
 
 export interface VersionInfo { id: string; name: string; description: string; created: number; auto: boolean }
 interface Version extends VersionInfo { entries: Record<string, string> }
@@ -115,7 +116,7 @@ export async function renameVersion(id: string, name: string, description?: stri
  * Puts a document in place of this one and opens it. What's here now is kept as a version first, so going back is
  * never a loss. Opening it fresh, as the page does at the start, is what makes every tab read it.
  */
-async function replaceWith(entries: Record<string, string>, before: string, blobs: Record<string, string> = {}) {
+async function replaceWith(entries: Record<string, string>, before: string, blobs: Record<string, string> = {}, from?: string) {
   await createVersion(before, '', true);
   for (const [hash, text] of Object.entries(blobs)) await storeBlob(hash, text);
   // Nothing of the old document may be written back over the new one before the page opens it.
@@ -127,6 +128,8 @@ async function replaceWith(entries: Record<string, string>, before: string, blob
   }
   for (const k of old) storage.remove(k);
   for (const [k, v] of Object.entries(entries)) if (WORKSPACE.test(k)) storage.set(k, v);
+  if (from) storage.set(FROM, from);
+  else storage.remove(FROM);
   location.reload();
 }
 
@@ -155,18 +158,33 @@ export async function documentFile(id?: string): Promise<string> {
     Object.assign(blobs, (await blobsFor(text)) ?? {});
   }
   const title = (entries['schmishape.title'] ?? doc.title) || UNTITLED;
-  return JSON.stringify({ format: FILE_FORMAT, version: 1, title, saved: new Date().toISOString(), entries, blobs });
+  return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, title, saved: new Date().toISOString(), entries, blobs });
+}
+
+/** The file the document was opened from in a browser, as the list of documents knows it. It isn't part of the document. */
+const FROM = 'schmishape.opened-from';
+export const openedFrom = () => storage.get(FROM);
+
+/** What's in a document file, or in words why it can't be opened. */
+export function readDocument(text: string): { title: string; saved: string | null; entries: Record<string, string>; blobs: Record<string, string> } {
+  let d: any;
+  try {
+    d = JSON.parse(text);
+  } catch {
+    throw new Error('It’s damaged or cut short.');
+  }
+  if (d?.format !== FILE_FORMAT || !d.entries || typeof d.entries !== 'object') throw new Error('It isn’t a schmishape document.');
+  if (typeof d.version === 'number' && d.version > FILE_VERSION) throw new Error('A newer schmishape saved it. Update this one to open it.');
+  if (!Object.keys(d.entries).some((k) => k === 'schmishape.tabs')) throw new Error('It has no tabs in it.');
+  const texts = (o: object) => Object.fromEntries(Object.entries(o).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  return { title: typeof d.title === 'string' ? d.title : '', saved: typeof d.saved === 'string' ? d.saved : null, entries: Object.fromEntries(Object.entries(texts(d.entries)).filter(([k]) => WORKSPACE.test(k))), blobs: texts(d.blobs ?? {}) };
 }
 
 /** Whether a file's text is a whole document, rather than one Part Studio. */
 export const isDocumentFile = (text: string) => new RegExp(`^\\s*\\{\\s*"format"\\s*:\\s*"${FILE_FORMAT}"`).test(text.slice(0, 200));
 
-/** Opens a document file in place of this document, after keeping this one as a version. */
-export async function openDocumentFile(text: string, name: string) {
-  const d = JSON.parse(text);
-  if (d?.format !== FILE_FORMAT || !d.entries || typeof d.entries !== 'object') throw new Error('It isn’t a schmishape document.');
-  if (!Object.keys(d.entries).some((k) => k === 'schmishape.tabs')) throw new Error('It has no tabs in it.');
-  const entries = Object.fromEntries(Object.entries(d.entries).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  const blobs = Object.fromEntries(Object.entries(d.blobs ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  await replaceWith(entries, `Before opening ${name}`, blobs);
+/** Opens a document file in place of this document, after keeping this one as a version. `from` is where the list of documents has it. */
+export async function openDocumentFile(text: string, name: string, from?: string) {
+  const { entries, blobs } = readDocument(text);
+  await replaceWith(entries, `Before opening ${name}`, blobs, from);
 }

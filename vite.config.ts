@@ -9,6 +9,7 @@ export default defineConfig(({ command }) => ({
   plugins: [solid()],
   worker: { format: 'es' },
   // Colors are light-dark(), which has to stay as it is: written out for older browsers, a white sheet in a dark app goes dark.
-  build: { target: 'es2022', cssTarget: 'chrome123', assetsInlineLimit: 0 },
+  // apart.html is the frame documents are previewed in, apart from the open one.
+  build: { target: 'es2022', cssTarget: 'chrome123', assetsInlineLimit: 0, rolldownOptions: { input: ['index.html', 'apart.html'] } },
   server: { port: 5183, strictPort: false },
 }));
