@@ -53,7 +53,10 @@ export interface AssemblyResult {
   found?: { a: number; b: number; volume: number; off_by?: number }[];
   unknown?: { a: number; b: number; why: string }[];
   parts?: { volume: number; area: number }[];
+  /** For each pair asked about. The true distance is `distance` if it's exact, and otherwise between `at_least` and that. */
+  distances?: Distance[];
 }
+export type Distance = { distance: number; from: V3; to: V3; exact: boolean; at_least: number } | { why: string };
 
 /** The kernel panicked, or was stopped. The instance is gone, and so is its document. */
 export class EngineCrash extends Error {}

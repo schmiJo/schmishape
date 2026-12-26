@@ -2,7 +2,7 @@ import { acrossOf, betweenFrame, connectorAt, faceSpots, type Spot } from '../as
 import type { ConnectorRef, JointValue, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
-import { assemblyFile, checkInterference, clashes, clashesStale, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
+import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { parseAssembly } from '../assembly/model';
@@ -1099,6 +1099,14 @@ async function runApp(name: string, a: any): Promise<Answer> {
       else showExplode(findExplode(a.id).id, Number.isFinite(a.amount) ? Math.min(1, Math.max(0, a.amount)) : 1);
       return say(a.id ? 'Shown. Give no id to put the parts back together.' : 'The parts are back together.');
     }
+    case 'distance': {
+      needs('assembly');
+      const [x, y] = [a.a, a.b].map((id: any) => { const i = asm().instances.find((k) => k.id === id) ?? asm().instances.find((k) => instanceName(k) === id); if (!i) throw new Refused(`There's no instance ${JSON.stringify(id)}. assembly_show lists them.`); return i.id; });
+      if (x === y) throw new Refused('That\'s one instance twice.');
+      const d = await distanceBetween(x, y);
+      if (typeof d === 'string') throw new Refused(d);
+      return say({ between: d.names, distance: Number(d.distance.toFixed(6)), ...(d.exact ? {} : { at_least: Number(d.atLeast.toFixed(6)), why: 'It couldn\'t be told exactly: it\'s between at_least and distance.' }), from: r3(d.from), to: r3(d.to), ...(d.distance > 0 ? {} : { touching: 'They touch or run into each other. assembly_check says which.' }) });
+    }
     case 'assembly_check': {
       needs('assembly');
       if (['joint', 'along', 'from', 'to', 'steps', 'parts', 'pairs', 'go_on'].some((k) => a[k] !== undefined)) return say(await checkWay(a));
@@ -1132,7 +1140,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'assembly_check', 'print_check', 'what_if', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'print_check', 'what_if', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);

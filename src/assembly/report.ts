@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
-import { engine, type AssemblyResult } from '../engine/client';
+import { engine, type AssemblyResult, type Distance } from '../engine/client';
+import type { V3 } from '../viewport/math';
 import { base64Bytes, saveBlob } from '../files';
 import { activeTabId, tabById } from '../store/tabs';
 import { toast } from '../store/ui';
@@ -38,8 +39,8 @@ const forEngine = (p: Pick<Placed, 'docs' | 'parts' | 'uses'>) => ({
   uses: p.uses.map(({ part, name, at }) => ({ part, name, at })),
 });
 
-export async function ask(doing: string, placed: Pick<Placed, 'docs' | 'parts' | 'uses'>): Promise<AssemblyResult> {
-  const r = await engine.assembly({ do: doing, name: tabById(activeTabId())?.name ?? 'Assembly', ...forEngine(placed) });
+export async function ask(doing: string, placed: Pick<Placed, 'docs' | 'parts' | 'uses'>, more: object = {}): Promise<AssemblyResult> {
+  const r = await engine.assembly({ ...more, do: doing, name: tabById(activeTabId())?.name ?? 'Assembly', ...forEngine(placed) });
   if (!r.ok) throw new Error(r.error);
   return r;
 }
@@ -102,7 +103,23 @@ async function checkNow(): Promise<string | null> {
   return why;
 }
 
-const fileName = () => (tabById(activeTabId())?.name ?? 'assembly').replace(/[^\w\- ]+/g, '').trim() || 'assembly';
+export interface Apart { distance: number; exact: boolean; atLeast: number; from: V3; to: V3; /** Which of each one's copies. */ names: [string, string] }
+/** The least distance between two instances where they stand now, or of a pattern's the copies nearest each other. Gives why it can't be told, if so. */
+export async function distanceBetween(a: string, b: string): Promise<Apart | string> {
+  await assemblyRead();
+  const all = await placedParts(asm(), true), uses = all.uses.filter((u) => u.instance === a || u.instance === b);
+  const at = (id: string) => uses.flatMap((u, i) => (u.instance === id ? [i] : [])), pairs = at(a).flatMap((i) => at(b).map((j) => [i, j]));
+  if (!pairs.length) return 'One of them has no part in it.';
+  if (pairs.length > 200) return `They're patterns with ${pairs.length} pairs of copies, which is too many to measure.`;
+  const used = [...new Set(uses.map((u) => u.part))], docs = [...new Set(used.map((p) => all.parts[p].doc))];
+  const few = { docs: docs.map((d) => all.docs[d]), parts: used.map((p) => ({ ...all.parts[p], doc: docs.indexOf(all.parts[p].doc) })), uses: uses.map((u) => ({ ...u, part: used.indexOf(u.part) })) };
+  const r = (await ask('distance', few, { pairs })).distances!, bad = r.find((x) => 'why' in x);
+  if (bad && 'why' in bad) return `The distance couldn't be worked out: ${bad.why}`;
+  const told = r.map((x, i) => ({ ...(x as Exclude<Distance, { why: string }>), pair: pairs[i] })), best = told.reduce((m, x) => (x.distance < m.distance ? x : m)), atLeast = Math.min(...told.map((x) => (x.exact ? x.distance : x.at_least)));
+  return { distance: best.distance, exact: atLeast >= best.distance, atLeast, from: best.from, to: best.to, names: [uses[best.pair[0]].name, uses[best.pair[1]].name] };
+}
+
+const fileName = () => (tabById(activeTabId())?.name ?? 'assembly').replace(/[^\p{L}\p{N}_\- ]+/gu, '').trim() || 'assembly';
 
 /** The parts shown, where they are: a STEP assembly's text of named parts, or one STL of it all in base64. */
 export async function assemblyFile(format: 'step' | 'stl'): Promise<string> {

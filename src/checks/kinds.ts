@@ -18,7 +18,7 @@ import type { EdgeInfo, FaceInfo, HoleInfo } from '../store/doc';
 import { tidyError } from '../store/doc';
 import { activeTabId, tabById } from '../store/tabs';
 import { evaluate, workOut, type Shared } from '../store/variables';
-import { overlaps, pairsShare, volumesOf } from './kernel';
+import { overlaps, pairsApart, pairsShare, volumesOf } from './kernel';
 import { amount, judge, limitWords, num, type Between, type CheckData, type CheckKind, type Verdict } from './model';
 
 /** The document, as it is or as it might be. `over` says that the answer isn't wanted any more. */
@@ -214,6 +214,8 @@ async function wayOf(w: World, tab: string, s: Stand, c: CheckData, limit: Limit
 
 /** Gaps and walls this much too small are only rounding. */
 const HAIR = 1e-4;
+/** So many pairs at most are measured exactly for a gap. */
+const EXACT = 24;
 
 async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): Promise<Verdict> {
   const least = limit(c.least), most = limit(c.most), s = await standOf(w, tab);
@@ -224,7 +226,7 @@ async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): 
   const way = await wayOf(w, tab, s, c, limit);
   const total = way?.places.length ?? 1;
   let near: { gap: Between; pair: [Use, Use]; place: number } | null = null, floor = Infinity, last = performance.now();
-  const doubts: { pair: [Use, Use]; place: number }[] = [];
+  const doubts: { pair: [Use, Use]; place: number }[] = [], seen: { gap: Between; pair: [Use, Use]; place: number }[] = [];
   for (let place = 0; place < total; place++) {
     const uses = placedUses(s, way?.places[place].poses);
     const [a, b] = sides.map((ids) => uses.filter((u) => ids.includes(u.instance)));
@@ -241,6 +243,7 @@ async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): 
         g = { least: Math.max(g.least, Math.min(f.least, g.most)), most: Math.min(g.most, f.most) };
         apart ||= f.least > 0 && !mayBeInside(c, d, from);
       }
+      seen.push({ gap: g, pair: [x, y], place });
       if (apart) {
         floor = Math.min(floor, g.least);
         if (g.most < below) near = { gap: g, pair: [x, y], place };
@@ -252,7 +255,7 @@ async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): 
     }
   }
   if (!near) throw new Unsure('There’s nothing to measure between.');
-  const found = near as { gap: Between; pair: [Use, Use]; place: number };
+  let found = near as { gap: Between; pair: [Use, Use]; place: number };
   const where = (pair: [Use, Use], place: number) => ({ instances: [...new Set(pair.map((u) => u.instance))], ...(way ? { at: jointWords(s, way.places[place].joints), poses: way.places[place].poses } : {}) });
   // Where their meshes touch, or one may be in the other, the kernel says whether they share any room. All of them are
   // asked about, as a part deep inside another is nowhere near its surface.
@@ -266,7 +269,18 @@ async function gapVerdict(w: World, tab: string, c: CheckData, limit: LimitOf): 
       floor = 0;
     }
   }
-  const gap = { least: Math.max(0, Math.min(floor, found.gap.most)), most: found.gap.most };
+  let gap: Between = { least: Math.max(0, Math.min(floor, found.gap.most)), most: found.gap.most };
+  // The kernel measures those that could be the nearest exactly. Of a great many only the first, and the meshes stand for the rest.
+  const could = seen.filter((x) => x.gap.least <= gap.most).sort((x, y) => x.gap.most - y.gap.most), few = could.slice(0, EXACT);
+  const told = await pairsApart(w, few.map((x) => x.pair));
+  goOn(w);
+  if (told.every((x) => x)) {
+    // Where it only knows bounds, the meshes' may be closer.
+    const both = (t: Between | null, g: Between): Between => (t ? { least: Math.min(t.most, Math.max(t.least, g.least)), most: t.most } : g);
+    const all = could.map((x, i) => ({ ...x, gap: both(told[i], x.gap) }));
+    found = all.reduce((m, x) => (x.gap.most < m.gap.most ? x : m));
+    gap = { least: Math.min(...all.map((x) => x.gap.least)), most: found.gap.most };
+  }
   const v = say(gap, ' mm', least, most, HAIR), at = where(found.pair, found.place);
   const who = `${found.pair[0].name} and ${found.pair[1].name}`;
   if (v.why) v.why = `${v.why.replace(/^It’s/, `Between ${who} it’s`)}${at.at ? ` That’s with ${at.at}.` : ''}`;

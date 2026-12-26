@@ -739,7 +739,7 @@ fn studio_step(e: &mut Engine, args: &Value) -> Result<Value, String> {
 /// What the kernel makes of an assembly the app has placed: a STEP assembly, an STL of it all, which parts run into each
 /// other, or each part's exact volume and area.
 ///
-/// `{"do": "step" | "stl" | "interference" | "parts", "name", "docs": ["<.coreshape text>"], "parts": [{"doc": 0, "body":
+/// `{"do": "step" | "stl" | "interference" | "distance" | "parts", "name", "docs": ["<.coreshape text>"], "parts": [{"doc": 0, "body":
 /// "f2", "name", "color": "#rrggbb"}], "uses": [{"part": 0, "name", "at": {"origin", "x", "y", "z"}}]}`. Answers `{"ok": true}` with `data`
 /// (STEP text, or the STL in base64), `found` and `unknown` pairs of uses, or `parts`; or `{"ok": false, "error"}`. A pair found
 /// has `off_by` if its volume could be off by that much, as where the parts are within rounding of only touching.
@@ -818,7 +818,22 @@ fn assembly(args: &Value) -> Result<Value, String> {
             });
             ok("parts", Value::Arr(rows.collect()))
         }
-        other => Err(format!("unknown \"do\": \"{other}\"; expected step, stl, interference or parts")),
+        // Pairs of uses, each by itself. One that can't be measured says why, and the others are told all the same.
+        "distance" => {
+            let point = |v: Vec3| Value::Arr([v.x, v.y, v.z].map(Value::Num).to_vec());
+            let mut rows = Vec::new();
+            for pair in list("pairs")? {
+                let [a, b] = pair.as_array().unwrap_or(&[]) else { return Err("a pair is two places in \"uses\"".into()) };
+                let of = |v: &Value| v.as_f64().and_then(|n| uses.get(n as usize)).map(|(p, _, at)| parts[*p].1.transformed(at)).ok_or("a pair is two places in \"uses\"");
+                rows.push(match coreshape::distance::nearest(&of(a)?, &of(b)?, None) {
+                    Ok(Some(n)) => Value::obj(vec![("distance", Value::Num(n.distance)), ("from", point(n.a)), ("to", point(n.b)), ("exact", Value::Bool(n.exact)), ("at_least", Value::Num(n.at_least))]),
+                    Ok(None) => Value::obj(vec![("why", Value::str("nothing was found between them"))]),
+                    Err(why) => Value::obj(vec![("why", Value::str(why.to_string()))]),
+                });
+            }
+            ok("distances", Value::Arr(rows))
+        }
+        other => Err(format!("unknown \"do\": \"{other}\"; expected step, stl, interference, distance or parts")),
     }
 }
 

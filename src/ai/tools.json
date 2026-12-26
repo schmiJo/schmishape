@@ -425,6 +425,11 @@
       "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "amount": { "type": "number", "minimum": 0, "maximum": 1, "description": "How far, 1 for all the way, which is the default." } } }
     },
     {
+      "name": "distance",
+      "description": "The least distance between two instances where they stand now, exact, in mm, with the point on each. Of a pattern it's the copies nearest each other. 0 is touching or in each other.",
+      "inputSchema": { "type": "object", "properties": { "a": { "type": "string", "description": "An instance, by its id or name." }, "b": { "type": "string", "description": "The other one." } }, "required": ["a", "b"] }
+    },
+    {
       "name": "assembly_check",
       "description": "What's wrong with the open assembly and what it's made of: the parts that are in the same place as each other, with the volume they share, the pairs that couldn't be checked, which may be too, and the parts list with quantities and masses. With a joint, or with two named positions as from and to, it checks the whole way instead: which parts run into each other on it, how much they share at worst and where, and how close the closest others come, give or take off_by_up_to, or touching_or_nearly where it can't be told from none. Pairs that turn in place, as a pin in its bearing, are listed apart from those. It may stop before all places are checked: go_on goes on from there. parts or pairs hold it to what you want to know, which is quicker. No part moves for it. total_grams leaves out what's listed in without_a_mass.",
       "inputSchema": {

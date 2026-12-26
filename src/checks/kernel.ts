@@ -9,8 +9,8 @@ import type { Use } from './place';
 
 type Asked = Pick<Placed, 'docs' | 'parts' | 'uses'>;
 /** What the kernel is asked about parts of an assembly. It's one beside the page's own, so nothing waits for it. */
-const asker = (w: World) => async (doing: string, { docs, parts, uses }: Asked): Promise<AssemblyResult> => {
-  const r = await w.kernel().assembly({ do: doing, name: 'Checks', docs, parts: parts.map(({ doc, body, name }) => ({ doc, body, name })), uses: uses.map(({ part, name, at }) => ({ part, name, at })) });
+const asker = (w: World) => async (doing: string, { docs, parts, uses }: Asked, more: object = {}): Promise<AssemblyResult> => {
+  const r = await w.kernel().assembly({ ...more, do: doing, name: 'Checks', docs, parts: parts.map(({ doc, body, name }) => ({ doc, body, name })), uses: uses.map(({ part, name, at }) => ({ part, name, at })) });
   if (!r.ok) throw new Error(r.error);
   return r;
 };
@@ -54,6 +54,13 @@ export async function pairsShare(w: World, pairs: [Use, Use][]): Promise<Map<num
   const p = await placed(w, uses), ask = asker(w), r = await ask('interference', p), all = [...r.found!, ...r.unknown!];
   const besides = await besidesThreads(p, all.map((x) => ({ a: p.uses[x.a], b: p.uses[x.b] })), ask);
   return new Map(all.map((x, i): [number, Shared] => [x.a >> 1, besides[i] ?? x]));
+}
+
+/** How far apart each pair is by itself, exactly or between two bounds. Null where the kernel can't tell. */
+export async function pairsApart(w: World, pairs: [Use, Use][]): Promise<({ least: number; most: number } | null)[]> {
+  if (!pairs.length) return [];
+  const p = await placed(w, pairs.flat()), r = await asker(w)('distance', p, { pairs: pairs.map((_, i) => [2 * i, 2 * i + 1]) });
+  return r.distances!.map((x) => ('why' in x ? null : { least: x.exact ? x.distance : x.at_least, most: x.distance }));
 }
 
 /** Each part's volume, exactly. */
