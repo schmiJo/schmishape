@@ -80,8 +80,9 @@ void main(){
 }`;
 
 /**
- * A section view's cap: the inside of a part, seen from behind through the cut, drawn flat and at the cut's depth, so
- * the cut looks filled in and nothing inside shows through it.
+ * A section view's cap: where the first thing behind the cut is the back of a face, the cut goes through the inside of a
+ * part, and it's drawn flat there. First each back face where it is, so that one with a wall in front of it, on the far
+ * side of a hollow, isn't taken for the cut. Then its depth is moved to the cut, so nothing inside shows through.
  */
 const CAP_FS = `#version 300 es
 precision highp float;
@@ -93,6 +94,7 @@ flat in vec4 vColor;
 uniform vec3 uBack;
 uniform vec4 uClip;
 uniform mat4 uVP;
+uniform float uAtCut;
 out vec4 o;
 const vec3 MARK = vec3(0.91, 0.55, 0.03);
 // Whether a triangle faces the camera. Not every face's triangles wind the same way, so it goes by the normal, against
@@ -105,7 +107,7 @@ bool facing(vec3 w, vec3 n, vec3 back){
 void main(){
   if (facing(vW, vN, uBack) || dot(vW, uClip.xyz) > uClip.w) discard;
   float along = dot(uBack, uClip.xyz);
-  vec3 p = abs(along) > 1e-6 ? vW + uBack * ((uClip.w - dot(vW, uClip.xyz)) / along) : vW;
+  vec3 p = uAtCut > 0.5 && abs(along) > 1e-6 ? vW + uBack * ((uClip.w - dot(vW, uClip.xyz)) / along) : vW;
   vec4 c = uVP * vec4(p, 1.0);
   gl_FragDepth = clamp((c.z / c.w) * 0.5 + 0.5, 0.0, 1.0);
   vec3 cap = vColor.a > 0.5 ? vColor.rgb * 0.8 : vec3(0.62, 0.66, 0.69);
@@ -348,7 +350,7 @@ export class Renderer {
   private raf = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     if (!gl) throw new Error('This browser has no WebGL2.');
     this.gl = gl;
     this.solid = program(gl, SOLID_VS, SOLID_FS);
@@ -720,7 +722,22 @@ export class Renderer {
       if (this.section) {
         gl.useProgram(this.cap.p);
         gl.uniform3fv(this.cap.u.uBack, b);
+        gl.clearStencil(0);
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilFunc(gl.ALWAYS, 1, 1);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+        gl.uniform1f(this.cap.u.uAtCut, 0);
         this.drawMeshSolid(this.cap, this.mesh, vp);
+        gl.stencilFunc(gl.EQUAL, 1, 1);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        gl.depthFunc(gl.ALWAYS);
+        gl.colorMask(false, false, false, false);
+        gl.uniform1f(this.cap.u.uAtCut, 1);
+        this.drawMeshSolid(this.cap, this.mesh, vp);
+        gl.colorMask(true, true, true, true);
+        gl.depthFunc(gl.LEQUAL);
+        gl.disable(gl.STENCIL_TEST);
       }
     }
 
