@@ -161,8 +161,8 @@ export function usesOf(scope: Scope, name: string, home = activeTabId()): Uses {
   return { uses, followers };
 }
 
-/** What a tab's names come to: the shared ones, and a Part Studio's own over them. One that isn't known yet is left out. */
-export function envOf(tab: string | null): Env {
+/** What a tab's names come to: the shared ones, and a Part Studio's own over them. `waiting` gets those that aren't known yet. */
+export function envOf(tab: string | null, waiting = new Set<string>()): Env {
   workedOut();
   const env: Env = Object.fromEntries(shared().map((v) => [v.name, v.now]));
   if (tab === null) return env;
@@ -172,10 +172,11 @@ export function envOf(tab: string | null): Env {
     more = false;
     for (const p of [...left]) {
       if (typeof p.value === 'string' && namesIn(p.value).some((n) => left.some((x) => x.name === n))) continue;
-      const v = typeof p.value === 'number' ? p.value : valueOf(p.value, env);
+      const v = typeof p.value === 'number' ? p.value : namesIn(p.value).some((n) => waiting.has(n)) ? undefined : valueOf(p.value, env);
       left.splice(left.indexOf(p), 1);
       more = true;
       if (typeof v === 'number') env[p.name] = v;
+      else if (v === undefined) waiting.add(p.name);
     }
   }
   return env;
@@ -183,7 +184,8 @@ export function envOf(tab: string | null): Env {
 /** What a use comes to now: null if it can't be worked out, and undefined until it's known. */
 export function worth(u: Site): number | null | undefined {
   workedOut();
-  return valueOf(u.expression, envOf(u.tab));
+  const waiting = new Set<string>(), env = envOf(u.tab, waiting);
+  return namesIn(u.expression).some((n) => waiting.has(n)) ? undefined : valueOf(u.expression, env);
 }
 
 /** The variable whose uses are on show. An own one goes with the Part Studio it's in. */

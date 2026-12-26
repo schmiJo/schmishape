@@ -308,6 +308,12 @@ r = await tool('shared_variables', { uses: ['bore'] });
 const told = r.json?.uses?.[0];
 check('Claude is told the same', told?.folder === 'Housing' && told.uses.some((u) => u.kind === 'dimension' && u.now === 15 && u.constraint === 10) && told.uses.some((u) => u.through?.[0] === 'half') && told.uses.some((u) => u.kind === 'mate' && u.now === -12), r.text);
 
+await activate(first);
+r = await tool('shared_variables', { set: { bore: 14 }, uses: ['bore'] });
+check('right after a change too, by way of another tab’s own variable', r.json?.uses?.[0].uses.some((u) => u.expression === 'half * 2 + 1' && u.now === 15) && r.json.uses[0].uses.every((u) => typeof u.now === 'number'), r.text);
+await undo();
+await activate(studio);
+
 console.log('What a dimension comes to');
 await t.edit(1);
 const labels = () => page.evaluate(() => window.schmishape.session().labels.filter((x) => x.text).map((x) => ({ text: x.text, worked: x.worked, w: x.w, x: x.x, y: x.y })));
