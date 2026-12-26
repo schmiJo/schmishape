@@ -1,14 +1,15 @@
 import { desktop } from '../desktop';
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { loadRegions, regionCopySource, type SketchRegion } from '../sketch/regions';
-import { engine, EngineCrash, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
+import { loadRegions, putSolved, regionCopySource, type SketchRegion } from '../sketch/regions';
+import { engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { V3 } from '../viewport/math';
+import type { LastShape } from './last';
 import { importRunning, updateImport } from './imports';
-import { loadSheetParts, setSheetParts } from './sheetmetal';
-import { dismissToast, setSelectedFeature, setSelectedRegions, toast } from './ui';
+import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './sheetmetal';
+import { dismissToast, setHiddenParts, setSelectedFeature, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
 import { readItems, sameItems, type Item } from './folders';
 import { eachExpression, FOLDERS_KEY, foldersAfter, isFolders, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
@@ -53,6 +54,16 @@ export class ToolError extends Error {
   constructor(message: string, readonly crash?: string) {
     super(message);
   }
+}
+
+/** A change refused because the document it would be made to isn't open yet. */
+export class StillOpening extends ToolError {
+  constructor() { super('This Part Studio is still being opened. It can be changed once it’s open.'); }
+}
+let saidOpening = -1;
+/** Says so, once at a time however often it's asked for. */
+export function sayOpening() {
+  if (!toasts().some((t) => t.id === saidOpening)) saidOpening = toast(new StillOpening().message, 'info');
 }
 
 const TITLE_KEY = 'schmishape.title';
@@ -138,6 +149,26 @@ const onProgress = (p: Progress) => {
   if (importRunning()) updateImport({ kernel: p });
 };
 
+/**
+ * A document is on its way into the kernel, as the app starts or for a tab. Until it's there `lastGood` isn't it, and
+ * neither is what the page shows: no change is taken, and nothing is written where it's kept.
+ */
+export const [opens, setOpens] = createSignal(false);
+/** What's on show meanwhile is that document's shape as it was kept, from src/store/last.ts. */
+export const [lastTime, setLastTime] = createSignal(false);
+/** The text on its way, or the one that couldn't be opened while an empty document stands in for it. */
+let arriving: string | null = null;
+/** That empty document's text. It's never written over the one it stands in for, until something is made in it. */
+let standIn: string | null = null;
+export const standsIn = () => standIn !== null && lastGood === standIn;
+/** The document a change would be made to, a save has to save, and an assembly is made from. */
+export const openText = () => (opens() || standsIn() ? arriving : lastGood);
+/** What a document was opened from, and what it came to: the same, unless an older version had written it. */
+let cameFrom: { given: string; good: string } | null = null;
+export const alsoFrom = () => (cameFrom?.good === lastGood ? cameFrom.given : undefined);
+/** It was opened as it was given, with nothing suppressed on the way. */
+let asGiven = true;
+
 let lastGood = '';
 let undoStack: UndoStep[] = [];
 let redoStack: UndoStep[] = [];
@@ -222,6 +253,15 @@ export function serial<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** The same for what changes the document, which is refused while one is being opened: it was meant for what's on show. */
+function change<T>(fn: () => Promise<T>): Promise<T> {
+  if (opens()) return Promise.reject(new StillOpening());
+  return serial(() => {
+    if (opens()) throw new StillOpening();
+    return fn();
+  });
+}
+
 function readSummary(text: string) {
   const i = text.indexOf('{');
   if (i < 0) return null;
@@ -274,6 +314,67 @@ export const besidesIdle = (notes: string[]) => notes.filter((n) => !IDLE.test(n
 /** Top, Front and Right, as the kernel places them. */
 let basePlanes: PlaneInfo[] | null = null;
 
+/** All that's shown of a document beside its text, as the kernel worked it out. */
+export interface Shown {
+  steps: Step[]; failed: string | null; notes: string[]; solid: SolidInfo | null; env: Record<string, number>; planes: PlaneInfo[];
+  regions: Map<number, SketchRegion[]>; holes: Map<number, HoleInfo[]>; sheets: SheetPart[]; mesh: MeshData | null;
+}
+function show(d: any, s: Shown) {
+  setDoc('parameters', reconcile(d.parameters ?? []));
+  setDoc('app', reconcile(d.app && typeof d.app === 'object' ? d.app : {}));
+  setDoc('features', reconcile(d.features ?? [], { key: 'id' }));
+  setDoc('steps', reconcile(s.steps, { key: 'id' }));
+  setDoc('failed', s.failed);
+  setDoc('notes', s.notes);
+  setDoc('solid', reconcile(s.solid) as any);
+  setDoc('env', reconcile(s.env));
+  setDoc('planes', reconcile(s.planes));
+  setSketchRegions(s.regions);
+  setHoles(s.holes);
+  setSheetParts(s.sheets);
+  // The engine hands back the mesh the page has when nothing in it changed, so the view isn't sent it again.
+  if (s.mesh !== mesh()) setMesh(s.mesh);
+}
+
+/** Goes up when what was kept of a document isn't wanted any more: the kernel has it, or it couldn't be opened. */
+let looking = 0;
+/** Shows a document as it was kept, if it was, until the kernel has it. `seen` is called once it's on show. */
+async function showLast(text: string, rollback: number | null, seen?: () => void) {
+  const mine = ++looking;
+  // Loaded late, as it uses this file.
+  const s = await import('./last').then((l) => l.findLast(text, rollback)).catch(() => null);
+  if (!s || mine !== looking || !opens()) return;
+  facesCache = s.faces;
+  edgesCache = s.edges;
+  putSolved(s.solved);
+  batch(() => {
+    show(JSON.parse(s.text), s);
+    setLastTime(true);
+  });
+  // After the view has the mesh, which hides parts by their places in it.
+  setHiddenParts(new Set((s.mesh?.parts ?? []).flatMap((p, i) => (s.hidden.includes(p.name) ? [i] : []))));
+  seen?.();
+}
+/** Takes away what's on show without anything in its place yet. */
+function clearShown() {
+  facesCache = edgesCache = null;
+  batch(() => {
+    show({}, { steps: [], failed: null, notes: [], solid: null, env: {}, planes: basePlanes ?? [], regions: new Map(), holes: new Map(), sheets: [], mesh: null });
+    setLastTime(false);
+  });
+}
+function dropLast() {
+  looking++;
+  if (lastTime()) clearShown();
+}
+
+/** What a document's shape is kept from, as it's on show. */
+export const shownNow = (): Shown => ({ ...JSON.parse(JSON.stringify({ steps: doc.steps, failed: doc.failed, notes: doc.notes, solid: doc.solid, env: doc.env, planes: doc.planes })), regions: sketchRegions(), holes: holes(), sheets: sheetParts(), mesh: mesh() });
+
+const synced: ((ms: number) => void)[] = [];
+/** Called when the page has caught up with the kernel, with how long it took. */
+export const onSynced = (f: (ms: number) => void) => { synced.push(f); };
+
 async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): Promise<void> {
   // An imported file's text stays in the kernel and in the blob store: the page keeps a document without it, so an
   // edit after importing a 114 MB file doesn't copy it back, nor into each step of undo.
@@ -305,30 +406,25 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
   edgesCache = null;
+  looking++;
   batch(() => {
-    setDoc('parameters', reconcile(parsed.parameters ?? []));
-    setDoc('app', reconcile(parsed.app && typeof parsed.app === 'object' ? parsed.app : {}));
-    setDoc('features', reconcile(parsed.features ?? [], { key: 'id' }));
-    setDoc('steps', reconcile(summary?.features ?? [], { key: 'id' }));
-    setDoc('failed', summary?.failed ? String(summary.failed).replace(/invalid (input|profile): /i, '') : null);
-    setDoc('notes', summary?.notes ?? []);
-    setDoc('solid', reconcile(summary?.solid ?? null) as any);
-    setDoc('env', reconcile(env));
-    setDoc('planes', reconcile(planes));
+    show(parsed, { steps: summary?.features ?? [], failed: summary?.failed ? String(summary.failed).replace(/invalid (input|profile): /i, '') : null, notes: summary?.notes ?? [], solid: summary?.solid ?? null, env, planes, regions, holes: holeMap, sheets, mesh: m });
     setDoc('ms', Math.round(performance.now() - t0));
-    setSketchRegions(regions);
-    setHoles(holeMap);
-    setSheetParts(sheets);
-    // The engine hands back the mesh the page has when nothing in it changed, so the view isn't sent it again.
-    if (m !== mesh()) setMesh(m);
+    setLastTime(false);
     setEdition((n) => n + 1);
   });
+  for (const f of synced) f(doc.ms);
   if (m.error) toast(`The solid couldn't be meshed: ${m.error}`, 'error');
   saveSoon();
 }
 function saveSoon() {
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => { if (saveKey) storage.set(saveKey, lastGood); }, 400);
+  saveTimer = window.setTimeout(write, 400);
+}
+function write() {
+  if (!lastGood || !saveKey || opens() || standsIn()) return;
+  standIn = null;
+  storage.set(saveKey, lastGood);
 }
 
 /**
@@ -386,10 +482,12 @@ async function restoreOnce(failed: number) {
   // The same thing isn't tried over and over: once with a large import left off, then empty, with what was kept aside.
   if (failed >= 2) {
     const held = lastGood;
-    setAsideAutosave();
     await engine.call('document_new');
     if (held) pushUndo(held);
+    // It stays where it's kept, for the next start to try again.
+    arriving = held || arriving;
     await syncFrom(null, performance.now());
+    standIn = lastGood;
     toast('The model couldn’t be opened again after the kernel crashed, so this Part Studio is empty for now. Undo brings it back to try again.', 'error');
     return;
   }
@@ -400,6 +498,7 @@ async function restoreOnce(failed: number) {
   const off = on !== null && lastGood ? suppressedIn(lastGood, on) : null;
   if (off) {
     const name = doc.features.find((f) => f.id === on)?.name ?? 'The feature it was on';
+    asGiven = false;
     await engine.call('document_open', { text: off });
     pushUndo(lastGood);
     await syncFrom(null, performance.now());
@@ -412,12 +511,18 @@ async function restoreOnce(failed: number) {
   await syncFrom(null, performance.now());
 }
 
+/** Whether the last restore brought the document back, once it's through. */
+let restored: Promise<boolean> = Promise.resolve(false);
 // A crash or a stop can come from any call, including the sketch solver, and either one empties the kernel.
 const onCrash = (message: string) => {
   // A stop while opening a document is taken care of by the open that was stopped.
   if (message === 'Stopped' && opening !== null) return;
   // A restore that crashes is followed by another, which tries less.
-  void serial(restore).catch((e) => { if (!(e instanceof EngineCrash)) toast(`The model couldn't be restored. ${(e as Error).message}`, 'error'); });
+  restored = serial(restore).then(() => !standsIn(), (e) => {
+    if (e instanceof EngineCrash) return restored;
+    toast(`The model couldn't be restored. ${(e as Error).message}`, 'error');
+    return false;
+  });
   // An import says what happened in its own card.
   if (message !== 'Stopped' && !importRunning()) toast(`The kernel crashed, so the model went back to its last good state. ${message}`, 'error');
 };
@@ -437,7 +542,7 @@ export const tidyNote = (n: string) => n.replace(/: the curves of entities ([\d,
  * it can say how things are going, or take the change back in the kernel and throw, and then nothing on the page moves.
  */
 export function mutate(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
-  return serial(() => mutateNow(tool, args, called));
+  return change(() => mutateNow(tool, args, called));
 }
 
 /**
@@ -538,7 +643,7 @@ function stepsBetween(fromText: string, toText: string): Change[] | null {
  */
 export function returnTo(text: string): Promise<ToolResult> {
   // Shared variables may have changed since it was that.
-  return serial(() => returnNow(upToDate(text)));
+  return change(() => returnNow(upToDate(text)));
 }
 
 /**
@@ -772,7 +877,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
 /** What can be asked of the shared variables at once, as one step to undo. `share` takes names of the open Part Studio's own. */
 export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string }; /** The open Part Studio's own variables, changed in the same step. */ own?: Record<string, Value>; /** The folders they're in after it all. */ folders?: Item[] }
 export function changeShared(c: SharedChange): Promise<void> {
-  return serial(async () => {
+  return change(async () => {
     const before = lastGood;
     const ops: SharedOp[] = [];
     let goal = before;
@@ -814,7 +919,7 @@ export function changeShared(c: SharedChange): Promise<void> {
 
 /** Has the open Part Studio use the shared variable in place of its own of the same name. */
 export function useSharedFor(name: string): Promise<void> {
-  return serial(async () => {
+  return change(async () => {
     const before = lastGood;
     await returnNow(upToDate(madeCopy(before, name)), true);
     pushUndo(before);
@@ -822,7 +927,7 @@ export function useSharedFor(name: string): Promise<void> {
 }
 /** Keeps the promises the open Part Studio is checked for, in its app data, as one step to undo. */
 export function keepChecks(list: object[]): Promise<void> {
-  return serial(async () => {
+  return change(async () => {
     const before = lastGood, d = JSON.parse(before);
     const { checks: _, ...app } = d.app ?? {};
     if (list.length) app.checks = list;
@@ -834,7 +939,7 @@ export function keepChecks(list: object[]): Promise<void> {
 }
 /** Keeps the folders the open Part Studio's own variables are in, as one step to undo. */
 export function keepOwnFolders(items: Item[]): Promise<void> {
-  return serial(async () => {
+  return change(async () => {
     const before = lastGood, d = JSON.parse(before);
     const { variable_folders: was, ...app } = d.app ?? {};
     if (sameItems(readItems(was), items)) return;
@@ -850,7 +955,7 @@ export const sharedUsers = (name: string) => usersOf(name, lastGood);
 const staysWords = (why: string) => `The shared variables stay as they are. ${why}`;
 /** Takes the shared variables a step back or forward for an assembly or a drawing. What undoes that, or null if they had to stay. */
 export function returnShared(ops: SharedOp[]): Promise<SharedOp[] | null> {
-  return serial(async () => {
+  return change(async () => {
     try {
       await shareNow(ops, lastGood);
       return inverse(ops);
@@ -938,7 +1043,8 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
       // Adding at the rollback bar moves the bar past the new feature, and deleting above it keeps it where it was.
       if (tool === 'feature_add' && doc.rollback !== null && ((args as { position?: number }).position ?? Infinity) <= doc.rollback + 1) setDoc('rollback', doc.rollback + 1);
       if (deleting >= 0 && doc.rollback !== null && deleting <= doc.rollback) setDoc('rollback', Math.max(doc.rollback - 1, 0));
-      if (tool === 'document_new' || tool === 'document_open') {
+      // What's selected on a document's shape of last time is there in the document too.
+      if ((tool === 'document_new' || tool === 'document_open') && !lastTime()) {
         setSelectedFeature(null);
         setSelectedRegions(null);
       }
@@ -953,6 +1059,9 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         stoppedOn = null;
         const off = on !== null ? suppressedIn(text, on) : null;
         if (off) {
+          asGiven = false;
+          // The shape of last time has the feature in it that's left off now.
+          dropLast();
           await engine.ready;
           const r = await engine.call('document_open', { text: off });
           if (r.ok) {
@@ -1053,7 +1162,7 @@ export async function applyConfiguration(name: string) {
  * Studio uses it, stays, and that's said.
  */
 function takeStep(from: () => UndoStep[], to: () => UndoStep[]) {
-  return serial(async () => {
+  return change(async () => {
     const step = from().pop();
     if (!step) return;
     const here: UndoStep = { text: lastGood };
@@ -1085,7 +1194,7 @@ export const redo = () => takeStep(() => redoStack, () => undoStack);
 /** Writes the autosave now, for when the page is about to go away. */
 export function flushAutosave() {
   clearTimeout(saveTimer);
-  if (lastGood && saveKey) storage.set(saveKey, lastGood);
+  write();
 }
 // A change made just before the page is closed or reloaded would otherwise wait for a timer that never fires.
 window.addEventListener('pagehide', () => flushAutosave());
@@ -1102,18 +1211,87 @@ export function setAsideAutosave() {
 export interface DocMemory { text: string | null; rollback: number | null; undo: UndoStep[]; redo: UndoStep[] }
 export const rememberDoc = (): DocMemory => ({ text: lastGood, rollback: doc.rollback, undo: undoStack, redo: redoStack });
 
-/** Replaces the open document with a tab's. If it can't be read this throws, and the kernel keeps what it had. */
-export async function showDoc(m: DocMemory, tab?: string) {
+const crashed = (e: unknown) => e instanceof EngineCrash || (e instanceof ToolError && !!e.crash);
+/** What the engine being brought up to date held before, which isn't the document yet. */
+let before: string | null = null;
+/**
+ * Brings a document up in the kernel. From the start until it's there it counts as being opened, and its shape of last
+ * time is shown if it's been kept. If it can't be opened this throws and it still counts so, for whoever asked to put
+ * something in its place.
+ */
+async function bringUp(text: string | null, look: { rollback: number | null; seen?: () => void } | null, run: () => Promise<unknown>) {
+  arriving = text;
+  standIn = null;
+  before = null;
+  asGiven = true;
+  setOpens(true);
+  if (text && look) void showLast(text, look.rollback, look.seen);
+  try {
+    await serial(run);
+  } catch (e) {
+    // Stopped or crashed after the kernel had it, as while it's drawn, it's opened again by itself.
+    if (!crashed(e) || !lastGood || lastGood === before || !(await restored)) {
+      dropLast();
+      throw e;
+    }
+  }
+  looking++;
+  cameFrom = text && asGiven ? { given: text, good: lastGood } : null;
+  arriving = null;
+  setOpens(false);
+  saveSoon();
+}
+/**
+ * Has the empty document that's open now stand in for one that couldn't be opened. That stays where it's kept until
+ * something is made in this one, and is in a version of its own for after that.
+ */
+function standInFor(text: string | null) {
+  if (!text) return;
+  arriving = text;
+  standIn = lastGood;
+  if (!saveKey || storage.get(`${saveKey}.unopened`) === text) return;
+  storage.set(`${saveKey}.unopened`, text);
+  void import('./versions').then((v) => v.createVersion(`Before ${studios.here()} couldn’t be opened`, '', true)).catch(() => {});
+}
+export const NOT_OPENED = 'It’s empty for now, and stays kept as it was until you make something here. After that, Versions has it.';
+/** Why something couldn't be opened, for reading. */
+export const whyNot = (e: unknown) => ((e as Error).message === 'Stopped' ? 'It was stopped.' : (e as Error).message.replace(/ The model is back to its last good state\.$/, ''));
+
+/** How long the tab that was left stays in view while another opens without anything to show of it yet. */
+const STAYS = 700;
+/**
+ * Replaces the open document with a tab's. If it can't be read this throws, and the kernel keeps what it had. `seen` is
+ * called when its shape of last time is on show. `instead` is the document this one stands in for.
+ */
+export async function showDoc(m: DocMemory, tab?: string, { seen, instead }: { seen?: () => void; instead?: string | null } = {}) {
+  const here = tab === undefined || engineTab() === tab, was = { good: '', rollback: doc.rollback }, built = !here && !!m.text && heldEngine(tab!)?.text === m.text;
   setDoc('rollback', m.rollback);
-  await serial(async () => {
-    await catching;
-    // The tab's own engine, if it's been kept, still has its document built: only what changed since is done again.
-    const held = tab !== undefined ? useEngine(tab, lastGood || null).text : null;
-    if (held !== null && m.text) {
-      lastGood = held;
-      await returnNow(m.text);
-    } else await mutateNow(m.text ? 'document_open' : 'document_new', m.text ? { text: m.text } : {});
-  });
+  const late = here || !m.text ? 0 : window.setTimeout(() => { if (opens() && !lastTime()) clearShown(); }, STAYS);
+  try {
+    await bringUp(m.text, built ? null : { rollback: m.rollback, seen }, async () => {
+      await catching;
+      was.good = lastGood;
+      // The tab's own engine, if it's been kept, still has its document built: only what changed since is done again.
+      const held = tab !== undefined ? useEngine(tab, lastGood || null).text : null;
+      lastGood = '';
+      if (held !== null && m.text) {
+        lastGood = before = held;
+        await returnNow(m.text);
+      } else await mutateNow(m.text ? 'document_open' : 'document_new', m.text ? { text: m.text } : {});
+    });
+  } catch (e) {
+    if (here && !crashed(e)) {
+      // The kernel still has what was open here.
+      lastGood = was.good;
+      setDoc('rollback', was.rollback);
+      arriving = null;
+      setOpens(false);
+    }
+    throw e;
+  } finally {
+    clearTimeout(late);
+  }
+  if (instead) standInFor(instead);
   undoStack = m.undo;
   redoStack = m.redo;
   setCanUndo(undoStack.length > 0);
@@ -1133,14 +1311,14 @@ async function rollTo(index: number | null) {
   await syncFrom(null, t0);
 }
 
-export const setRollback = (index: number | null) => serial(() => rollTo(index));
+export const setRollback = (index: number | null) => change(() => rollTo(index));
 
 /** Where the rollback bar is, by feature as well as position, while editing takes it somewhere else for a moment. */
 export interface HeldBar { index: number | null; feature: number | null }
 export const holdBar = (): HeldBar => ({ index: doc.rollback, feature: doc.rollback === null ? null : doc.features[doc.rollback]?.id ?? null });
 
 /** Puts the bar back on the feature it was on. Hidden sketches coming and going may have moved that feature's position. */
-export const returnBar = (held: HeldBar) => serial(() => {
+export const returnBar = (held: HeldBar) => change(() => {
   if (held.index === null) return rollTo(null);
   const at = doc.features.findIndex((f) => f.id === held.feature);
   return rollTo(at >= 0 ? at : held.index);
@@ -1160,6 +1338,8 @@ export const listsNow = () => (facesCache && edgesCache ? { faces: facesCache, e
 
 export async function faceList(): Promise<FaceInfo[]> {
   if (facesCache) return facesCache;
+  // They'd come once the document is open, minutes from now. Whoever asked looks again when the model is there.
+  if (lastTime()) return [];
   return serial(async () => {
     const r = await engine.call('faces_list');
     return (facesCache = r.ok ? JSON.parse(r.text) : []);
@@ -1168,6 +1348,7 @@ export async function faceList(): Promise<FaceInfo[]> {
 
 export async function edgeList(): Promise<EdgeInfo[]> {
   if (edgesCache) return edgesCache;
+  if (lastTime()) return [];
   return serial(async () => {
     const r = await engine.call('edges_list');
     return (edgesCache = r.ok ? JSON.parse(r.text) : []);
@@ -1207,17 +1388,22 @@ export function numberOr(text: string): number | string {
   return t;
 }
 
-export async function boot() {
-  await engine.ready;
+/** `again` opens it once more, if it couldn't be. */
+export async function boot(again: () => void) {
   const saved = saveKey ? storage.get(saveKey) : null;
+  let ready = false;
   try {
-    if (saved) await mutate('document_open', { text: saved });
-    else await mutate('document_new');
+    await bringUp(saved, { rollback: null }, async () => {
+      await engine.ready;
+      ready = true;
+      await mutateNow(saved ? 'document_open' : 'document_new', saved ? { text: saved } : {});
+    });
   } catch (e) {
-    // Keep what was saved: a new document's autosave would otherwise overwrite it.
-    if (saved) storage.set(`${saveKey}.unopened`, saved);
-    toast(`The saved model couldn't be opened, so this is a new one. ${(e as Error).message}`, 'error');
-    await mutate('document_new');
+    // The kernel itself couldn't be started. What's kept stays as it is.
+    if (!ready) throw e;
+    await bringUp(null, null, () => mutateNow('document_new'));
+    standInFor(saved);
+    if (saved) toast(`${studios.here()} couldn't be opened. ${whyNot(e)} ${NOT_OPENED}`, 'error', { label: 'Try again', run: again }, true);
   }
   setBooted(true);
   // Another window's undo may still need some that no kept document names.

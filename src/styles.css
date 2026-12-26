@@ -442,6 +442,8 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .status-failed, .status-busy { max-width: 100%; margin-bottom: 4px; padding: 6px 10px; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); text-align: left; pointer-events: auto; }
 .status-failed { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; max-height: 76px; overflow-y: auto; color: var(--oxide); border-color: light-dark(#dcab9f, #74402f); font-size: 12px; line-height: 15px; overflow-wrap: anywhere; }
 .status-busy { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.status-last { flex: 1 1 100%; max-width: 300px; margin: 0; color: var(--text-2); text-wrap: pretty; }
+.status-last b { color: var(--text); font-weight: 600; }
 .status-time, .status-waiting { white-space: nowrap; }
 
 /* Keyboard shortcuts */
