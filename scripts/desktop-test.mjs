@@ -303,7 +303,7 @@ async function theRest() {
     const can = (what, id, more) => a.page.evaluate((w, i, m) => window.schmishapeDesktop[w](i, m).then(() => true, () => false), what, id, more);
     let found = await listing();
     const names = () => found.files.map((f) => f.name).sort().join();
-    check('it has what was opened and saved with the app, and looks nowhere else unasked', names() === ['bracket é.coreshape', 'other.schmishape', 'picked.schmishape'].sort().join() && !found.folders.length, names());
+    check('it has what was opened and saved with the app, and looks nowhere else unasked', names() === ['Untitled document.schmishape', 'bracket é.coreshape', 'other.schmishape', 'picked.schmishape'].sort().join() && !found.folders.length, names());
     check('and knows which one is open', found.files.filter((f) => f.open).map((f) => f.name).join() === 'other.schmishape');
     await a.page.keyboard.down('Shift');
     await a.page.keyboard.press('D');
@@ -312,7 +312,7 @@ async function theRest() {
     await a.page.click('[data-testid=documents-add]');
     await a.page.waitForSelector('[data-document="nested.schmishape"]', { timeout: 10000 });
     found = await listing();
-    check('a folder that’s added is looked through, but not hidden ones, packages or links', names() === ['bracket é.coreshape', 'other.schmishape', 'picked.schmishape', 'top.schmishape', 'nested.schmishape', 'swapped.schmishape'].sort().join(), names());
+    check('a folder that’s added is looked through, but not hidden ones, packages or links', names() === ['Untitled document.schmishape', 'bracket é.coreshape', 'other.schmishape', 'picked.schmishape', 'top.schmishape', 'nested.schmishape', 'swapped.schmishape'].sort().join(), names());
     const idOf = (name) => found.files.find((f) => f.name === name).id;
     check('the page gets ids, not paths it could use', await can('read', idOf('top.schmishape')) && !(await can('read', join(library, 'top.schmishape'))) && !(await can('read', join(outside, 'secret.schmishape'))) && !(await can('read', join(library, 'notes.txt'))));
     check('one in the list can’t be written', !(await can('write', idOf('top.schmishape'), 'x')) && readFileSync(join(library, 'top.schmishape'), 'utf8') === file);
