@@ -1,5 +1,6 @@
 // The document's tabs along the bottom: Part Studios, Assemblies and folders, driven with the mouse in the real app.
 // Usage: node scripts/smoke-tabs.mjs <url> <screenshot folder>
+import { quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { mkdirSync } from 'node:fs';
 
@@ -26,7 +27,7 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 300) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(60); };
+const settle = async (ms = 300) => { await wait(ms); await quiet(page); await wait(60); };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 
 const bar = () => page.$$eval('.tabbar .tab', (t) => t.map((x) => x.querySelector('.tab-name')?.textContent ?? ''));
@@ -142,14 +143,14 @@ check('and the other tab’s redo is still waiting', (await features()).join() =
 console.log('the view stays with its tab');
 const camera = () => page.evaluate(() => { const c = window.schmishape.view.renderer.camera; return { halfH: c.halfH, back: c.back() }; });
 await page.keyboard.press('1');
-await wait(500);
+await settle(300);
 const secondView = await camera();
 await clickTab('Part Studio 1');
 await page.keyboard.press('2');
-await wait(500);
+await settle(300);
 await clickTab('Part Studio 2');
 const backAgain = await camera();
-check('coming back restores how it was looked at', near(backAgain.back[2], secondView.back[2], 1e-2) && near(backAgain.halfH, secondView.halfH, 1e-2), JSON.stringify(backAgain));
+check('coming back restores how it was looked at', near(backAgain.back[2], secondView.back[2], 1e-2) && near(backAgain.halfH, secondView.halfH, 1e-2), JSON.stringify([secondView, backAgain]));
 
 console.log('an Assembly');
 await clickTab('Assembly 1');
