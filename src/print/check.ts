@@ -20,7 +20,7 @@ import { isUnder, type Wall } from './walls';
  */
 export interface PrintSettings { wall: number; overhang: number; bridge: number; bed: V3; up: Record<string, string> }
 export const DEFAULTS: Readonly<PrintSettings> = { wall: 1.2, overhang: 45, bridge: 10, bed: [220, 220, 250], up: {} };
-const AXES: Record<string, V3> = { z: [0, 0, 1], '-z': [0, 0, -1], x: [1, 0, 0], '-x': [-1, 0, 0], y: [0, 1, 0], '-y': [0, -1, 0] };
+export const AXES: Readonly<Record<string, V3>> = { z: [0, 0, 1], '-z': [0, 0, -1], x: [1, 0, 0], '-x': [-1, 0, 0], y: [0, 1, 0], '-y': [0, -1, 0] };
 export const AXIS_NAMES = Object.keys(AXES);
 
 const between = (v: unknown, least: number, most: number, or: number) => (typeof v === 'number' && v >= least && v <= most ? v : or);

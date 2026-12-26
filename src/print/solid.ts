@@ -190,7 +190,7 @@ function midOf(p: number[], n: ArrayLike<number>, a: number, b: number, s: numbe
     }
     const d = t[0] * c[0] + t[1] * c[1] + t[2] * c[2], k = Math.sign(d) / Math.hypot(...t);
     // One that sets off far from where it's going isn't a curve to be trusted.
-    return Math.abs(d) * Math.abs(k) < 0.75 * l ? null : [t[0] * k, t[1] * k, t[2] * k];
+    return Math.abs(d) * Math.abs(k) >= 0.75 * l ? [t[0] * k, t[1] * k, t[2] * k] : null;
   };
   const u = way(0), v = way(1);
   if (!u || !v) return null;

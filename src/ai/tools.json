@@ -374,6 +374,23 @@
       }
     },
     {
+      "name": "print_check",
+      "description": "Whether a part can be 3D printed as it is: walls that are too thin, with how thick they are, between which faces and where, what overhangs and needs support, how much it stands on, whether it fits the bed, and the flat faces that are best to lay it on. In a Part Studio it takes a body, in an assembly an instance. It goes by the settings kept with the Part Studio, and what's given here counts for this check only unless keep is true. Walls are measured straight through between surfaces that face away from each other, so corners and fillets aren't thin places, and an outside edge sharper than 30° is a wall of 0. A surface at just the overhang's limit, a ceiling or a hole's top held on both sides within the bridge, and the first 0.3 mm over the bed need no support. All of it is in mm, mm² and degrees, and places are in the part's own coordinates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": { "type": "string", "description": "Which part of the Part Studio, by its body, like f1, or its name. Not needed if there's one." },
+          "instance": { "type": "string", "description": "Which part of the assembly, by its id or name." },
+          "up": { "type": "string", "description": "Which way is up on the bed: z, -z, x, -x, y or -y, or the key of the flat face that goes on the bed, from faces_list. Z if neither this nor a kept one says otherwise." },
+          "wall": { "type": "number", "description": "The thinnest wall allowed, in mm. 1.2 by default, three lines of a 0.4 mm nozzle." },
+          "overhang": { "type": "number", "minimum": 0, "maximum": 89, "description": "How far a surface may lean from the vertical without support, in degrees. 45 by default." },
+          "bridge": { "type": "number", "minimum": 0, "description": "How far the printer may go in the air between two sides, in mm. 10 by default, 0 for not at all." },
+          "bed": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The printer's width, depth and height, in mm. 220, 220 and 250 by default." },
+          "keep": { "type": "boolean", "description": "Keeps what's given as the Part Studio's settings, as one step to undo, so the person's Print check goes by them too." }
+        }
+      }
+    },
+    {
       "name": "drawing_show",
       "description": "The open drawing: its sheet, views, dimensions and title block, with anything that couldn't be drawn. Each dimension has the value it measures now, and \"follows\": false where it isn't tied to the model, with why in notes, and what it \"says\" of a hole by itself. A view tied to the model has the place that is in now_at. Look at notes after the model changes, and once the drawing is done: they say all that's doubtful, as a section that lost a hole it was cut through, a text that says M4 at an M5 hole, texts or views over each other, and what's off the sheet. A number or a section that may be out of date has (check) beside it on the sheet. title_filled_in is what an empty title block says by itself. look gives a picture of it.",
       "inputSchema": { "type": "object", "properties": {} }
@@ -402,8 +419,8 @@
     },
     {
       "name": "export_file",
-      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP or STL, a Part Studio as a .coreshape file with its history, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
-      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." } }, "required": ["path"] }
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP, STL or 3MF, which is what to give a slicer, with each part's name and color, a Part Studio as a .coreshape file with its history, an assembly as a robot, a .zip with its URDF and meshes, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." }, "body": { "type": "string", "description": "For a 3MF of one part of a Part Studio, by its body or name. All of them if left out." }, "instance": { "type": "string", "description": "For a 3MF of one part of an assembly, by its id or name." }, "up": { "type": "string", "description": "For a 3MF of one part: turns it to lie on the bed this way up, said as in print_check. As it's modelled if left out." } }, "required": ["path"] }
     }
   ]
 }

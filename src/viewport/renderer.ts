@@ -190,6 +190,31 @@ uniform vec4 uColor;
 out vec4 o;
 void main(){ o = uColor; }`;
 
+/** What a print check marks on a part: thin walls plain, and what overhangs striped, so the two tell apart in one color. */
+const MARKS_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uVP;
+uniform float uBias;
+out vec3 vW;
+void main(){
+  vW = aPos;
+  gl_Position = uVP * vec4(aPos, 1.0);
+  gl_Position.z -= uBias;
+}`;
+const MARKS_FS = `#version 300 es
+precision highp float;
+in vec3 vW;
+uniform vec4 uClip;
+uniform float uClipOn;
+uniform float uStripe;
+out vec4 o;
+void main(){
+  if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
+  float a = 0.8;
+  if (uStripe > 0.0) a = mix(0.2, 0.62, smoothstep(0.4, 0.6, abs(fract((gl_FragCoord.x + gl_FragCoord.y) / uStripe) * 2.0 - 1.0)));
+  o = vec4(0.91, 0.55, 0.03, a);
+}`;
+
 const REGION_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in uint aRegion;
@@ -312,7 +337,8 @@ export interface PickHit { kind: 'face' | 'edge' | 'plane' | 'region'; id: numbe
 export class Renderer {
   gl: WebGL2RenderingContext;
   camera = new Camera();
-  private solid; private cap; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion;
+  private solid; private cap; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked;
+  private marks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; thin: number; over: number } | null = null;
   private regions: GpuRegions | null = null;
   private quad: WebGLBuffer;
   private fillVao: WebGLVertexArrayObject;
@@ -359,6 +385,7 @@ export class Renderer {
     this.fill = program(gl, FILL_VS, FILL_FS);
     this.region = program(gl, REGION_VS, REGION_FS);
     this.pickRegion = program(gl, REGION_VS, PICK_FS);
+    this.marked = program(gl, MARKS_VS, MARKS_FS);
     this.emptyStates = new StateTex(gl);
     this.quad = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -568,6 +595,46 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, this.regions!.count);
   }
 
+  /** Areas marked on the parts, three world points to a triangle, wound to face outward: thin walls and overhangs. */
+  setMarks(m: { thin: Float32Array; over: Float32Array } | null) {
+    const gl = this.gl;
+    if (this.marks) {
+      gl.deleteVertexArray(this.marks.vao);
+      gl.deleteBuffer(this.marks.buffer);
+      this.marks = null;
+    }
+    if (m && m.thin.length + m.over.length) {
+      const vao = gl.createVertexArray()!, buffer = gl.createBuffer()!;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, (m.thin.length + m.over.length) * 4, gl.STATIC_DRAW);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.thin);
+      gl.bufferSubData(gl.ARRAY_BUFFER, m.thin.length * 4, m.over);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      this.marks = { vao, buffer, thin: m.thin.length / 3, over: m.over.length / 3 };
+    }
+    this.invalidate();
+  }
+
+  /** They're from a finer mesh than what's drawn, so they're brought forward by as much as the two can be apart. */
+  private drawMarks(vp: Float32Array) {
+    if (!this.marks) return;
+    const gl = this.gl, p = this.marked;
+    gl.useProgram(p.p);
+    this.setClip(p, true);
+    gl.uniformMatrix4fv(p.u.uVP, false, vp);
+    gl.uniform1f(p.u.uBias, 3e-4 + (1e-3 * this.meshSize) / this.camera.depthRange());
+    gl.enable(gl.CULL_FACE);
+    gl.bindVertexArray(this.marks.vao);
+    gl.uniform1f(p.u.uStripe, 9 * this.dpr);
+    gl.drawArrays(gl.TRIANGLES, this.marks.thin, this.marks.over);
+    gl.uniform1f(p.u.uStripe, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, this.marks.thin);
+    gl.disable(gl.CULL_FACE);
+  }
+
   setPlanes(planes: PlaneQuad[]) {
     this.planes = planes;
     this.freeLines(this.planeLines);
@@ -739,6 +806,8 @@ export class Renderer {
       gl.uniform1f(this.solid.u.uPaper, 0);
       this.drawMeshSolid(this.solid, this.mesh, vp);
     }
+
+    this.drawMarks(vp);
 
     if (this.mesh) {
       gl.useProgram(this.line.p);

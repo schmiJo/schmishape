@@ -26,6 +26,7 @@ import { documentFile } from '../store/versions';
 import { view } from '../viewport/instance';
 import { quatRotate, type V3 } from '../viewport/math';
 import { runBatch, wrongSteps } from './batch';
+import { printCheck, threeMfFor } from './print';
 import defs from './tools.json';
 import { madeFrom, whatIf } from './whatif';
 
@@ -584,11 +585,18 @@ function verdict() {
   ].filter(Boolean).join(' ');
 }
 
-const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', 'coreshape'], assembly: ['step', 'stl', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
-async function exportFile(path: string): Promise<Answer> {
+const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', '3mf', 'coreshape'], assembly: ['step', 'stl', '3mf', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
+async function exportFile(a: any): Promise<Answer> {
+  const path = String(a.path ?? '');
   const kind = activeTab()?.kind ?? 'folder';
   const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
   if (!FILES[kind]?.includes(format)) throw new Refused(`${activeTab()?.name} can be saved as ${FILES[kind]?.join(', ')}, by what the path ends in.`);
+  if (format !== '3mf' && ['body', 'instance', 'up'].some((k) => a[k] !== undefined)) throw new Refused('body, instance and up are for a .3mf file. The others have all of the tab, as it is.');
+  if (format === '3mf') {
+    const made = await threeMfFor(a);
+    if (typeof made === 'string') throw new Refused(made);
+    return { content: [], file: { base64: base64(made) } };
+  }
   if (kind === 'drawing') {
     const data = await drawingFile(format as DrawingFormat);
     return { content: [], file: format === 'pdf' || format === 'png' ? { base64: data } : { text: data } };
@@ -815,19 +823,25 @@ async function runApp(name: string, a: any): Promise<Answer> {
         parts: partsRows().map((p) => ({ name: p.name, part_studio: p.studio, quantity: p.count, material: p.material, mm3_each: r3([p.volume])[0], grams_each: p.mass === null ? null : r3([p.mass])[0] })),
       });
     }
+    case 'print_check': {
+      if (activeTab()?.kind !== 'assembly') needs('part-studio');
+      const found = await printCheck(a);
+      if (typeof found === 'string') throw new Refused(found);
+      return say(found);
+    }
     case 'drawing_show': needs('drawing'); return say(showDrawing());
     case 'drawing_edit': needs('drawing'); return say(await editDrawing(a));
     case 'document_save': {
       if (!/\.schmishape$/i.test(String(a.path ?? ''))) throw new Refused('The whole document is saved as a .schmishape file, so the path has to end in that.');
       return { content: [], file: { text: await documentFile() } };
     }
-    case 'export_file': return exportFile(String(a.path ?? ''));
+    case 'export_file': return exportFile(a);
   }
   throw new Refused(`There's no tool ${name}.`);
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'assembly_check', 'print_check', 'what_if', 'drawing_show', 'document_save', 'export_file']);
 
 interface Schema { type?: string | string[]; properties?: Record<string, Schema>; items?: Schema; $ref?: string; $defs?: Record<string, Schema> }
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
@@ -939,7 +953,7 @@ export async function runTool(name: string, args: any): Promise<Answer> {
     const reads = defs.kernel.read.includes(name), changes = defs.kernel.change.includes(name);
     // Without anything to change, it only lists them.
     const lists = name === 'shared_variables' && !a.set && !a.remove && !a.share;
-    if (!reads && !lists && !LOOKING.has(name)) {
+    if (!reads && !lists && (!LOOKING.has(name) || (name === 'print_check' && a.keep))) {
       const busy = inTheWay();
       if (busy) throw new Refused(busy);
     }

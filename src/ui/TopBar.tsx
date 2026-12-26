@@ -11,11 +11,11 @@ import { TabBar } from './TabBar';
 type MenuEntry = string | { heading: string } | null;
 const APP_MENU: MenuEntry[] = [
   { heading: 'File' },
-  'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', ...(desktop ? ['save.document.as'] : []), 'open.document', null, 'import', 'import.onshape', 'export.step', 'export.stl', 'export.urdf', 'export.dxf', null, 'example',
+  'new', 'tab.assembly', 'tab.drawing', 'tab.folder', null, 'open', 'save', null, 'versions', 'save.document', ...(desktop ? ['save.document.as'] : []), 'open.document', null, 'import', 'import.onshape', 'export.step', 'export.stl', 'export.3mf', 'export.urdf', 'export.dxf', null, 'example',
   { heading: 'Edit' },
   'undo', 'redo', 'palette', null, 'claude',
   { heading: 'View' },
-  'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'tab.manager',
+  'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'print', 'tab.manager',
   { heading: 'Help' },
   'shortcuts',
 ];

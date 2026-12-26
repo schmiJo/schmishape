@@ -10,6 +10,7 @@ import { PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../
 import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
 import { drawSketch } from '../sketch/overlay';
 import { measureLine } from './Measure';
+import { printMarks } from '../print/check';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
@@ -545,7 +546,7 @@ export function Viewport() {
       const origin = !geometryHidden().has('origin');
       if (wasSketching && !s) overlay.width = Math.round(renderer.camera.width * renderer.dpr);
       wasSketching = !!s;
-      const measured = !s && !activeDef() ? measureLine() : null;
+      const measured = !s && !activeDef() ? printMarks()?.line ?? measureLine() : null;
       if (s || labels.length || origin || inAssembly() || marks || arrow || turn || measured) {
         const d = renderer.dpr;
         overlay.style.display = '';
@@ -825,6 +826,8 @@ export function Viewport() {
       measureLine();
       renderer.invalidate();
     });
+
+    createEffect(() => renderer.setMarks(printMarks()));
 
     createEffect(() => {
       renderer.displayMode = displayMode();

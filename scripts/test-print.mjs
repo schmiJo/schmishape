@@ -1,10 +1,7 @@
 // The print check's plain parts, against answers worked out by hand: wall thickness, overhangs, what lies on the bed, which
 // way to lay a part, and 3MF files, read back. Usage: node scripts/test-print.mjs
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { read3mf } from './read-3mf.mjs';
 
 // The source imports without extensions, as the bundler wants. Node needs them spelled out.
 registerHooks({
@@ -147,6 +144,7 @@ const shell = (w, h, z, r, ri, t, f) => { const o = rounded(w, h, r), i = rounde
   const rib = mesh([...sides(outline, 0, 30), strip(0, false), strip(30, true)]);
   check('the rib is closed, so it’s a fair test', open(solidOf(rib)) === 0 && m.indices.length > 0, String(open(solidOf(rib))));
   const w = thinnestWall(turned(rib)), some = findWalls(solidOf(rib), 1.2);
+  check('and each thickness has how far off it can be', some.places.every((x) => Number.isFinite(x.offBy)), some.places.map(said).join(' | '));
   check('a rib on a plate is as thick as it is, whatever its fillets', is(w, 0.8), said(w));
   const lowest = some.thin.reduce((l, v, i) => (i % 3 === 1 ? Math.min(l, v) : l), Infinity);
   check('and only the rib is under 1.2, down to its fillets', some.places.length === 1 || some.places.filter((x) => isUnder(x, 1.2)).every((x) => x.from[1] > 4.8), `${some.places.map(said).join(' | ')}, lowest ${lowest.toFixed(2)}`);
@@ -240,32 +238,8 @@ console.log('3MF');
   const pin = solidOf(prism(circle(4), 0, 12)), plate = solidOf(box(30, 20, 5));
   const at = { x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1], origin: [100, 50, 5] };
   const bytes = await threeMf([{ name: 'Gehäuse <A> & "B"', color: '#3f6fb0', solid: plate, at: [turnedUp(plate, [1, 0, 0])] }, { name: 'Pin', solid: pin, at: [at, { ...at, origin: [0, 0, 0] }] }]);
-  const dir = mkdtempSync(join(tmpdir(), 'schmishape-3mf-')), path = join(dir, 'x.3mf');
-  writeFileSync(path, bytes);
-  // Read by another program's zip and XML, so a mistake here isn't made twice.
-  const read = spawnSync('python3', ['-I', '-c', `
-import sys, json, zipfile, xml.etree.ElementTree as E
-z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
-n = '{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}'
-E.fromstring(z.read('[Content_Types].xml')); target = E.fromstring(z.read('_rels/.rels'))[0].get('Target')
-m = E.fromstring(z.read(target[1:])); objs = {}; colors = [b.get('displaycolor') for b in m.iter(n + 'base')]
-for o in m.iter(n + 'object'):
-  v = [[float(p.get(k)) for k in 'xyz'] for p in o.iter(n + 'vertex')]; t = [[int(p.get(k)) for k in ('v1', 'v2', 'v3')] for p in o.iter(n + 'triangle')]
-  edges = {}
-  for a in t:
-    for i in range(3): edges[(a[i], a[(i + 1) % 3])] = edges.get((a[i], a[(i + 1) % 3]), 0) + 1
-  vol = sum(sum(v[a][i] * (v[b][(i + 1) % 3] * v[c][(i + 2) % 3] - v[b][(i + 2) % 3] * v[c][(i + 1) % 3]) for i in range(3)) for a, b, c in t) / 6
-  objs[o.get('id')] = dict(name=o.get('name'), color=colors[int(o.get('pindex'))] if o.get('pindex') else None, v=v, volume=vol, closed=all(c == 1 and edges.get((b, a)) == 1 for (a, b), c in edges.items()))
-items = []
-for i in m.iter(n + 'item'):
-  o = objs[i.get('objectid')]; f = [float(x) for x in i.get('transform').split()]
-  p = [[sum(q[r] * f[r * 3 + k] for r in range(3)) + f[9 + k] for k in range(3)] for q in o['v']]
-  items.append(dict(name=o['name'], lo=[min(q[k] for q in p) for k in range(3)], hi=[max(q[k] for q in p) for k in range(3)]))
-print(json.dumps(dict(unit=m.get('unit'), objects=[{k: x for k, x in o.items() if k != 'v'} for o in objs.values()], items=items)))
-`, path], { encoding: 'utf8' });
-  rmSync(dir, { recursive: true });
-  const f = read.status === 0 ? JSON.parse(read.stdout) : null;
-  check('another program reads it', !!f, read.stderr);
+  const { read: f, why } = read3mf(bytes);
+  check('another program reads it', !!f, why);
   if (f) {
     check('with the unit, names and color', f.unit === 'millimeter' && f.objects.map((o) => o.name).join('|') === 'Gehäuse <A> & "B"|Pin' && f.objects.map((o) => o.color).join() === '#3F6FB0,', JSON.stringify(f.objects));
     check('closed meshes facing out, with the right volume', f.objects.every((o) => o.closed) && about(f.objects[0].volume, 3000, 1e-6) && about(f.objects[1].volume, Math.PI * 16 * 12, 2e-3), f.objects.map((o) => o.volume.toFixed(3)).join());
