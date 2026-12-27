@@ -2,6 +2,7 @@
 .asm-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 4px; }
 .asm-row { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 4px; padding: 0 4px 0 8px; border-radius: var(--radius); cursor: default; user-select: none; }
 .asm-row:hover { background: var(--alloy-1); }
+.asm-row.holds { background: color-mix(in srgb, var(--selected) 50%, transparent); }
 .asm-row.selected { background: var(--selected); }
 .asm-row.off .feature-name, .asm-row.off > .icon { opacity: .45; }
 .asm-row.failed .feature-name { color: var(--oxide); }
