@@ -15,7 +15,7 @@ const APP_MENU: MenuEntry[] = [
   { heading: 'Edit' },
   'undo', 'redo', 'palette', null, 'claude', 'settings',
   { heading: 'View' },
-  'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'print', 'tab.manager',
+  'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'print', 'variables', 'tab.manager',
   { heading: 'Help' },
   'shortcuts',
 ];

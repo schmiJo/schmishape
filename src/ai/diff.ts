@@ -6,7 +6,7 @@ import { parseDrawing, type DrawingData } from '../drawing/store';
 import { heavyText } from '../engine/client';
 import { tabById, tabDocumentText, type Tab } from '../store/tabs';
 import { namesUnder, pathTo, readItems, type Item } from '../store/folders';
-import { copiesIn, FOLDERS_KEY, readFolders, readShared, SHARED_KEY } from '../store/variables';
+import { copiesIn, FOLDERS_KEY, NOTES_KEY, notesFrom, readFolders, readNotes, readShared, SHARED_KEY } from '../store/variables';
 import { compareDrawing, compareStudio, r3, seeBoth, type Drawn, type Seen } from './whatif';
 
 /**
@@ -60,6 +60,7 @@ function editedStudio(a: any, b: any) {
   const order = (d: any, other: any) => (d.features ?? []).map((f: any) => f.id).filter((id: number) => (other.features ?? []).some((f: any) => f.id === id)).join();
   return filled({
     variables: differences(own(a), own(b)),
+    variable_notes: differences(notesFrom(a.app?.variable_notes), notesFrom(b.app?.variable_notes)),
     variable_folders: differences(folderEach(readItems(a.app?.variable_folders)), folderEach(readItems(b.app?.variable_folders))),
     features: { ...listed(a.features, b.features, (f) => `f${f.id} ${f.name}`), ...(order(a, b) === order(b, a) ? {} : { order: 'changed' }) },
     checks: listed(checksIn(a), checksIn(b)),
@@ -165,6 +166,7 @@ export async function difference(a: Entries, b: Entries) {
   const out = filled({
     tabs: listed(was.map(({ id, name }) => ({ id, name })), is.map(({ id, name }) => ({ id, name }))),
     shared_variables: differences(...[sharedThen, sharedNow].map((l) => Object.fromEntries(l.map((v) => [v.name, typeof v.value === 'string' ? `${v.value} = ${r3(v.now)}` : v.value]))) as [object, object]),
+    shared_notes: differences(readNotes(a[NOTES_KEY] ?? null), readNotes(b[NOTES_KEY] ?? null)),
     shared_folders: differences(folderEach(readFolders(a[FOLDERS_KEY] ?? null)), folderEach(readFolders(b[FOLDERS_KEY] ?? null))),
     part_studios: studios, assemblies, drawings,
   });

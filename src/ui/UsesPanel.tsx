@@ -9,7 +9,7 @@ import { fmt } from '../sketch/dimension';
 import { doc, isSketchFeature, mesh, namedValues, ownParameters } from '../store/doc';
 import { activateTab, activeTabId, inAssembly, inDrawing, tabById } from '../store/tabs';
 import { clearSelection, mode, setLit, setSelectedFeature, toast, type Lit } from '../store/ui';
-import { setUsesShown, usesOf, usesShown, worth, type Shown, type Use, type UseKind } from '../store/uses';
+import { setUsesShown, usesOf, usesShown, worth, type Shown, type Use, type UseKind, type Uses } from '../store/uses';
 import { sharedByName } from '../store/variables';
 import { unfoldTo } from '../store/varfolders';
 import { Icon, iconForFeature } from './icons';
@@ -35,11 +35,11 @@ function litBy(uses: Use[]): Lit {
   };
 }
 
-const busyWith = () => (session() || mode() !== 'part' ? 'Finish the sketch first.' : activeDef() || mateDraft() || extraDraft() || checkDraft() ? 'Close the open dialog first.' : previewOpen() ? 'Close the preview first.' : null);
+export const busyWith = () => (session() || mode() !== 'part' ? 'Finish the sketch first.' : activeDef() || mateDraft() || extraDraft() || checkDraft() ? 'Close the open dialog first.' : previewOpen() ? 'Close the preview first.' : null);
 const toRow = (selector: string) => requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({ block: 'nearest' }));
 
 /** Takes the person to a use, in whichever tab it is. */
-async function goTo(u: Use, edit = false) {
+export async function goTo(u: Use, edit = false) {
   const why = busyWith();
   if (why) return void toast(why);
   if (u.tab && u.tab !== activeTabId()) await activateTab(u.tab);
@@ -75,7 +75,8 @@ async function goTo(u: Use, edit = false) {
 
 const fail = (e: unknown) => toast((e as Error).message, 'error');
 
-function UseRow(props: { use: Use; hover: (u: Use | null) => void }) {
+type Go = (u: Use, edit?: boolean) => Promise<unknown>;
+function UseRow(props: { use: Use; hover: (u: Use | null) => void; go: Go }) {
   const u = () => props.use;
   const icon = () => (u().look ? iconForFeature(u().look!) : ICONS[u().kind]);
   const value = () => { const v = worth(u()); return typeof v === 'number' ? ` = ${fmt(v)}${u().unit === '°' ? '°' : u().unit ? ` ${u().unit}` : ''}` : v === null ? ' can’t be worked out' : ''; };
@@ -90,14 +91,48 @@ function UseRow(props: { use: Use; hover: (u: Use | null) => void }) {
       onPointerLeave={() => props.hover(null)}
       onFocus={() => props.hover(u())}
       onBlur={() => props.hover(null)}
-      onClick={(e) => { if (e.detail < 2) void goTo(u()).catch(fail); }}
-      onDblClick={() => void goTo(u(), true).catch(fail)}
+      onClick={(e) => { if (e.detail < 2) void props.go(u()).catch(fail); }}
+      onDblClick={() => void props.go(u(), true).catch(fail)}
     >
       <Icon name={icon()} size={14} />
       <span class="use-where">{u().where}<Show when={u().what}><span class="use-what"> · {u().what}</span></Show></span>
       <span class="use-expression">{u().expression}<span class="use-worth">{value()}</span></span>
       <Show when={u().through.length || u().off}><span class="use-through">{[u().off ? 'suppressed' : '', u().through.length ? `through ${u().through.join(', then ')}` : ''].filter(Boolean).join(', ')}</span></Show>
     </button>
+  );
+}
+
+/** The uses by the tab they're in, and then the tabs that only show what those change. */
+export function UsesLists(props: { found: Uses; hover: (u: Use | null) => void; go: Go }) {
+  /** The document's own lists first, then each tab with the open one before the others. */
+  const groups = createMemo(() => {
+    const out: { tab: string | null; title: string; uses: Use[] }[] = [];
+    for (const u of props.found.uses) {
+      let g = out.find((x) => x.tab === u.tab);
+      if (!g) out.push((g = { tab: u.tab, title: u.tab === null ? 'Shared variables' : tabById(u.tab)?.name ?? '', uses: [] }));
+      g.uses.push(u);
+    }
+    const rank = (g: { tab: string | null }) => (g.tab === activeTabId() ? 0 : g.tab === null ? 1 : 2);
+    return out.sort((a, b) => rank(a) - rank(b));
+  });
+  return (
+    <>
+      <For each={groups()}>
+        {(g) => (
+          <div class="uses-group" data-uses-tab={g.tab ?? 'shared'}>
+            <h3>{g.title}</h3>
+            <For each={g.uses}>{(u) => <UseRow use={u} hover={props.hover} go={props.go} />}</For>
+          </div>
+        )}
+      </For>
+      <Show when={props.found.followers.length}>
+        <div class="uses-group" data-uses-tab="followers">
+          <h3>Also show what it changes</h3>
+          <For each={props.found.followers}>{(f) => <button class="use-row follower" data-follower={f.tab} onClick={() => { const why = busyWith(); if (why) toast(why); else void activateTab(f.tab); }}><Icon name={f.kind} size={14} /><span class="use-where">{f.name}</span></button>}</For>
+          <p class="uses-note">These are made from the tabs above. Which of their parts, views or dimensions change isn’t told here.</p>
+        </div>
+      </Show>
+    </>
   );
 }
 
@@ -112,17 +147,6 @@ function Panel(props: { shown: Shown }) {
   const [hovered, setHovered] = createSignal<Use | null>(null);
   const there = () => (s().scope === 'shared' ? !!sharedByName(s().name) : s().tab !== activeTabId() ? !!tabById(s().tab) : ownParameters().some((p) => p.name === s().name));
   const now = () => (s().scope === 'shared' ? sharedByName(s().name)?.now : s().tab === activeTabId() ? namedValues()[s().name] : undefined);
-  /** The document's own lists first, then each tab with the open one before the others. */
-  const groups = createMemo(() => {
-    const out: { tab: string | null; title: string; uses: Use[] }[] = [];
-    for (const u of found().uses) {
-      let g = out.find((x) => x.tab === u.tab);
-      if (!g) out.push((g = { tab: u.tab, title: u.tab === null ? 'Shared variables' : tabById(u.tab)?.name ?? '', uses: [] }));
-      g.uses.push(u);
-    }
-    const rank = (g: { tab: string | null }) => (g.tab === activeTabId() ? 0 : g.tab === null ? 1 : 2);
-    return out.sort((a, b) => rank(a) - rank(b));
-  });
   createEffect(() => {
     const h = hovered(), all = found().uses;
     // In a preview the view shows other shapes than these.
@@ -170,21 +194,7 @@ function Panel(props: { shown: Shown }) {
           <Show when={found().uses.length} fallback={<p class="uses-note" data-testid="uses-none">{s().name} isn’t used anywhere, so changing it changes nothing.</p>}>
             <p class="uses-note" data-testid="uses-total">{total()}</p>
           </Show>
-          <For each={groups()}>
-            {(g) => (
-              <div class="uses-group" data-uses-tab={g.tab ?? 'shared'}>
-                <h3>{g.title}</h3>
-                <For each={g.uses}>{(u) => <UseRow use={u} hover={setHovered} />}</For>
-              </div>
-            )}
-          </For>
-          <Show when={found().followers.length}>
-            <div class="uses-group" data-uses-tab="followers">
-              <h3>Also show what it changes</h3>
-              <For each={found().followers}>{(f) => <button class="use-row follower" data-follower={f.tab} onClick={() => { const why = busyWith(); if (why) toast(why); else void activateTab(f.tab); }}><Icon name={f.kind} size={14} /><span class="use-where">{f.name}</span></button>}</For>
-              <p class="uses-note">These are made from the tabs above. Which of their parts, views or dimensions change isn’t told here.</p>
-            </div>
-          </Show>
+          <UsesLists found={found()} hover={setHovered} go={goTo} />
         </Show>
       </div>
     </section>

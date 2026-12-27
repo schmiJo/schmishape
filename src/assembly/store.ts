@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
 import { setHoverText, setSelection, toast } from '../store/ui';
-import { assemblies, eachLimit, isFolders, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
+import { assemblies, eachLimit, isAside, limitNames, namesIn, pushStep, renameIn, shared, undoStacks, workOut, type Shared, type SharedOp, type UndoStep } from '../store/variables';
 import { writeFollowing } from '../store/versions';
 import { bakeParts, ownerOf, type Baked } from './bake';
 import { betweenFrame, lostWords, refind, shapeOf } from './connectors';
@@ -680,7 +680,7 @@ async function takeStep(from: UndoStep[], to: UndoStep[]) {
   setAsmCanUndo(stack().undo.length > 0);
   setAsmCanRedo(stack().redo.length > 0);
   const { shared } = step;
-  if (shared?.every(isFolders)) now.shared = (await returnShared(shared)) ?? undefined;
+  if (shared?.every(isAside)) now.shared = (await returnShared(shared)) ?? undefined;
   else if (shared) {
     await whileReading(false, async () => {
       goingTo = step;
@@ -818,7 +818,7 @@ const LEFT_KEPT = 3;
 /** A shared variable changed with this assembly open: its parts are read again, and it's a step to undo here. */
 async function followShared(undoing: SharedOp[]) {
   // Folders move nothing here.
-  if (undoing.every(isFolders)) return commit(snapshot(), undoing);
+  if (undoing.every(isAside)) return commit(snapshot(), undoing);
   motionHooks.settle();
   const before = snapshot(), tab = here, was = sideOf(asm());
   const data: AssemblyData = JSON.parse(before);

@@ -126,11 +126,12 @@ const whyNot = () =>
 let signature = '', tab = '';
 /** Everything `whatIf` goes by. When any of it changes, nothing worked out before counts. */
 const signed = () => JSON.stringify([brokenChecks().map((c) => c.key), documentSigned()]);
-/** Folders of variables change nothing a preview shows. */
+/** Folders of variables, and what's written about them, change nothing a preview shows. */
 const withoutFolders = (text: string | null) => {
-  if (!text?.includes('"variable_folders"')) return text;
+  if (!text || !/"variable_(folders|notes)"/.test(text)) return text;
   const d = JSON.parse(text);
-  delete d.app.variable_folders;
+  delete d.app?.variable_folders;
+  delete d.app?.variable_notes;
   return JSON.stringify(d);
 };
 /** The document alone: its variables and every tab's text. */

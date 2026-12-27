@@ -14,7 +14,7 @@ import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './she
 import { dismissToast, setHiddenParts, setSelectedFeature, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
 import { readItems, sameItems, type Item } from './folders';
-import { eachExpression, FOLDERS_KEY, foldersAfter, isFolders, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
+import { eachExpression, FOLDERS_KEY, foldersAfter, isAside, NOTES_KEY, notesAfter, notesFrom, readNotes, setSharedNotes, sharedNotes, type Notes, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
 export interface Step {
   id: number; name: string; type: string; state: string; error?: string; notes?: string[];
@@ -74,7 +74,7 @@ export const UNTITLED = 'Untitled document';
 let warnedFull = false;
 /** Goes up when anything the document is made of may have changed, whichever tab it's in. */
 export const [edition, setEdition] = createSignal(0);
-const OF_THE_DOCUMENT = /^schmishape\.(tabs|variables|variable-folders|(document|assembly)\.[^.]+)$/;
+const OF_THE_DOCUMENT = /^schmishape\.(tabs|variables|variable-folders|variable-notes|(document|assembly)\.[^.]+)$/;
 export const storage = {
   get(key: string) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -99,6 +99,7 @@ export const storage = {
 
 setShared(readShared(storage.get(SHARED_KEY)));
 setSharedFolders(readFolders(storage.get(FOLDERS_KEY)));
+setSharedNotes(readNotes(storage.get(NOTES_KEY)));
 const savedTitle = storage.get(TITLE_KEY);
 
 export const [doc, setDoc] = createStore({
@@ -719,12 +720,13 @@ async function takeSteps(on: Engine, steps: Change[], text: string): Promise<{ l
   }
 }
 
-/** Whether two texts differ in the folders of the variables and nothing else. */
+/** Whether two texts differ in the folders of the variables, or what's written about them, and nothing else. */
 function onlyFolders(a: string, b: string) {
-  if (!a || !(a.includes('"variable_folders"') || b.includes('"variable_folders"'))) return false;
+  if (!a || !/"variable_(folders|notes)"/.test(a) && !/"variable_(folders|notes)"/.test(b)) return false;
   const without = (text: string) => {
     const d = JSON.parse(text);
     delete d.app?.variable_folders;
+    delete d.app?.variable_notes;
     if (d.app && !Object.keys(d.app).length) delete d.app;
     return comparable(d);
   };
@@ -857,15 +859,23 @@ const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).jo
 async function shareNow(ops: SharedOp[], goal: string) {
   // Folders alone change no value and no text.
   const folders = foldersAfter(sharedFolders(), ops, () => {
-    if (ops.every(isFolders)) throw new ToolError('Their folders have been changed since.');
+    if (ops.every(isAside)) throw new ToolError('Their folders have been changed since.');
+  });
+  const notes = notesAfter(sharedNotes(), ops, () => {
+    if (ops.every(isAside)) throw new ToolError('What’s written about it has been changed since.');
   });
   const keepFolders = () => {
+    if (JSON.stringify(notes) !== JSON.stringify(sharedNotes())) {
+      setSharedNotes(notes);
+      if (Object.keys(notes).length) storage.set(NOTES_KEY, JSON.stringify(notes));
+      else storage.remove(NOTES_KEY);
+    }
     if (sameItems(folders, sharedFolders())) return;
     setSharedFolders(folders);
     if (folders.length) storage.set(FOLDERS_KEY, JSON.stringify(folders));
     else storage.remove(FOLDERS_KEY);
   };
-  if (ops.every(isFolders)) {
+  if (ops.every(isAside)) {
     const text = upToDate(goal);
     if (text !== lastGood) await returnNow(text, true);
     return keepFolders();
@@ -876,7 +886,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
   let next: Shared[];
   try {
     for (const o of ops) {
-      if (isFolders(o)) continue;
+      if (isAside(o)) continue;
       if (isRename(o)) {
         for (const t of texts) {
           const d = JSON.parse(t.text || '{}');
@@ -916,7 +926,7 @@ async function shareNow(ops: SharedOp[], goal: string) {
 }
 
 /** What can be asked of the shared variables at once, as one step to undo. `share` takes names of the open Part Studio's own. */
-export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string }; /** The open Part Studio's own variables, changed in the same step. */ own?: Record<string, Value>; /** The folders they're in after it all. */ folders?: Item[] }
+export interface SharedChange { set?: Record<string, Value>; remove?: string[]; share?: string[]; rename?: { from: string; to: string }; /** The open Part Studio's own variables, changed in the same step. */ own?: Record<string, Value>; /** What's written about some of them, or empty. */ notes?: Notes; /** The folders they're in after it all. */ folders?: Item[] }
 export function changeShared(c: SharedChange): Promise<void> {
   return change(async () => {
     const before = lastGood;
@@ -930,6 +940,9 @@ export function changeShared(c: SharedChange): Promise<void> {
       const p = ownParameters().find((x) => x.name === name);
       if (!p) throw new ToolError(`This Part Studio has no variable ${name} of its own.`);
       ops.push({ name, from: null, to: p.value });
+      // What's written about it goes along, over whatever there was of one of that name before.
+      const text = ownNotes()[name] ?? null;
+      if (text !== (sharedNotes()[name] ?? null)) ops.push({ note: name, from: sharedNotes()[name] ?? null, to: text });
       goal = madeCopy(goal, name);
     }
     if (c.own && Object.keys(c.own).length) {
@@ -947,11 +960,13 @@ export function changeShared(c: SharedChange): Promise<void> {
       const v = sharedByName(name);
       if (!v) throw new ToolError(`There’s no shared variable ${name}.`);
       ops.push({ name, from: v.value, to: null });
+      if (sharedNotes()[name]) ops.push({ note: name, from: sharedNotes()[name], to: null });
     }
+    for (const [name, to] of Object.entries(c.notes ?? {})) if ((sharedNotes()[name] ?? '') !== to) ops.push({ note: name, from: sharedNotes()[name] ?? null, to: to || null });
     if (c.rename && c.rename.from !== c.rename.to) ops.push({ rename: c.rename.from, to: c.rename.to });
     if (c.folders && !sameItems(c.folders, sharedFolders())) ops.push({ folders: c.folders, was: c.rename ? foldersAfter(sharedFolders(), ops, () => {}) : sharedFolders() });
     if (!ops.length && !c.own) return;
-    if (ops.some((o) => !isFolders(o) && !isRename(o))) await assemblies.remember();
+    if (ops.some((o) => !isAside(o) && !isRename(o))) await assemblies.remember();
     await shareNow(ops, goal);
     if (outside) await outside.follow(inverse(ops));
     else pushUndo(renamed(before, ops), inverse(ops));
@@ -979,12 +994,22 @@ export function keepChecks(list: object[]): Promise<void> {
   });
 }
 /** Keeps the folders the open Part Studio's own variables are in, as one step to undo. */
-export function keepOwnFolders(items: Item[]): Promise<void> {
+export const keepOwnFolders = (items: Item[]) => keepAside('variable_folders', (was) => (sameItems(readItems(was), items) ? null : items.length ? items : undefined));
+/** What's written about the open Part Studio's own variables. */
+export const ownNotes = (): Notes => notesFrom(doc.app?.variable_notes);
+/** Writes something about some of them, or nothing where it's empty, as one step to undo. */
+export const keepOwnNotes = (texts: Notes) => keepAside('variable_notes', (kept) => {
+  const was = notesFrom(kept), names = ownParameters().map((p) => p.name);
+  const now = notesFrom(Object.fromEntries(Object.entries({ ...was, ...texts }).filter(([n]) => names.includes(n))));
+  return JSON.stringify(now) === JSON.stringify(was) ? null : Object.keys(now).length ? now : undefined;
+});
+/** Keeps something in the open Part Studio's app data that nothing is built by. `next` gives null to leave it, or undefined to take it out. */
+function keepAside(key: 'variable_folders' | 'variable_notes', next: (was: unknown) => unknown): Promise<void> {
   return change(async () => {
     const before = lastGood, d = JSON.parse(before);
-    const { variable_folders: was, ...app } = d.app ?? {};
-    if (sameItems(readItems(was), items)) return;
-    if (items.length) app.variable_folders = items;
+    const { [key]: was, ...app } = d.app ?? {}, to = next(was);
+    if (to === null) return;
+    if (to !== undefined) app[key] = to;
     if (Object.keys(app).length) d.app = app;
     else delete d.app;
     await takeFolders(JSON.stringify(d));

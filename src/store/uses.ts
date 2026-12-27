@@ -130,8 +130,9 @@ function readTab(id: string) {
   return now;
 }
 
-/** Every use of a variable, direct ones first in the order the document has them, and the tabs that only show what they change. */
-export function usesOf(scope: Scope, name: string, home = activeTabId()): Uses {
+/** Every expression a list's variables can be used in, by the name it uses, so that all of them can be looked up at once. */
+export interface Gathered { scope: Scope; home: string; sites: Site[]; order: Map<Site, number>; at: Map<string, Site[]>; node: (tab: string | null, name: string) => string }
+export function gatherUses(scope: Scope, home = activeTabId()): Gathered {
   edition();
   const all = tabs();
   for (const id of read.keys()) if (!all.some((t) => t.id === id)) read.delete(id);
@@ -142,16 +143,30 @@ export function usesOf(scope: Scope, name: string, home = activeTabId()): Uses {
   ];
   // A name in a Part Studio means its own variable if it has one, and the shared one if not.
   const node = (tab: string | null, n: string) => (tab !== null && readTab(tab).own.some((p) => p.name === n) ? `${tab}/${n}` : `/${n}`);
+  const at = new Map<string, Site[]>(), order = new Map(sites.map((s, i) => [s, i]));
+  for (const s of sites) for (const k of new Set(namesIn(s.expression).map((n) => node(s.tab, n)))) {
+    const there = at.get(k);
+    if (there) there.push(s); else at.set(k, [s]);
+  }
+  return { scope, home, sites, order, at, node };
+}
+/** What of it uses one variable, direct uses first in the order the document has them. */
+export function usesIn({ scope, home, order, at, node }: Gathered, name: string): Use[] {
   const start = scope === 'own' ? `${home}/${name}` : `/${name}`;
-  const found = new Map<string, Use>(), queue: { at: string; through: string[] }[] = [{ at: start, through: [] }], seen = new Set([start]);
-  for (const { at, through } of queue) for (const s of sites) {
-    if (found.has(s.key) || !namesIn(s.expression).some((n) => node(s.tab, n) === at)) continue;
-    found.set(s.key, { ...s, through });
+  const found = new Map<Site, Use>(), queue: { on: string; through: string[] }[] = [{ on: start, through: [] }], seen = new Set([start]);
+  for (const { on, through } of queue) for (const s of at.get(on) ?? []) {
+    if (found.has(s)) continue;
+    found.set(s, { ...s, through });
     if (s.kind !== 'variable') continue;
     const next = node(s.tab, s.id!);
-    if (!seen.has(next)) { seen.add(next); queue.push({ at: next, through: [...through, s.id!] }); }
+    if (!seen.has(next)) { seen.add(next); queue.push({ on: next, through: [...through, s.id!] }); }
   }
-  const uses = sites.flatMap((s) => found.get(s.key) ?? []).sort((a, b) => Number(!!a.through.length) - Number(!!b.through.length));
+  return [...found].sort(([a, x], [b, y]) => Number(!!x.through.length) - Number(!!y.through.length) || order.get(a)! - order.get(b)!).map(([, u]) => u);
+}
+
+/** Every use of a variable, direct ones first in the order the document has them, and the tabs that only show what they change. */
+export function usesOf(scope: Scope, name: string, home = activeTabId()): Uses {
+  const all = tabs(), uses = usesIn(gatherUses(scope, home), name);
   // What's made from a tab that a use changes shows it.
   const changed = new Set(uses.filter((u) => u.tab && !u.off && u.kind !== 'variable' && u.kind !== 'check' && u.kind !== 'configuration' && u.kind !== 'position').map((u) => u.tab!)), followers: Follower[] = [];
   for (let more = true; more;) {
