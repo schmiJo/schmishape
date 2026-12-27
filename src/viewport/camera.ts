@@ -151,6 +151,10 @@ export class Camera {
     return true;
   }
 
+  get moving() {
+    return !!this.anim;
+  }
+
   /** Where the view is heading, so quick clicks add up instead of fighting the animation. */
   goalRot(): Quat {
     return this.anim?.to.rot ?? this.rot;
