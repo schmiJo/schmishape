@@ -3,6 +3,7 @@
 import { direction, isSelection, selectionText } from './query';
 import { type Names } from './names';
 import { isNumber } from './expression';
+import { sum } from './scan';
 
 /** Where a number is a feature's. */
 export const FEATURE = new Set(['sketch', 'guide', 'guides', 'of', 'on_plane', 'sections', 'plane', 'planes', 'reference', 'neutral', 'face']);
@@ -69,7 +70,7 @@ export const usualX = (z: unknown[]) => (Array.isArray(z) && Math.abs(Number(z[0
 
 /** A word or an expression, in quotes only where it would read as something else without. */
 export function scalar(s: string): string {
-  if (!s || s !== s.trim() || isNumber(s) || /^(true|false|null|[+-][xyz])$/.test(s) || /["#\n{}[\]:]|\/\//.test(s) || (/\s/.test(s) && !/[-+*/^(]/.test(s))) return JSON.stringify(s);
+  if (!s || s !== s.trim() || isNumber(s) || /^(true|false|null|[+-][xyz])$/.test(s) || /^\d+[\p{L}_]/u.test(s) || /["#\n{}[\]:]|\/\//.test(s) || (/\s/.test(s) && !/[-+*/^(]/.test(s))) return JSON.stringify(s);
   let depth = 0;
   for (const c of s) {
     if (c === '(') depth++;
@@ -79,11 +80,17 @@ export function scalar(s: string): string {
   return depth ? JSON.stringify(s) : s;
 }
 
+/** From here on a text, such as an imported file, is folded. */
+const LONG = 1000;
+/** What stands for a folded text. */
+export const isFolded = (v: any) => !!v && typeof v === 'object' && typeof v.characters === 'number' && typeof v.sum === 'string' && Object.keys(v).length === 2;
+
 /** A field's value as text. `sketch` is the sketch whose curves a name beside it means. */
 export function valueText(v: any, key: string, names: Names, sketch: number | null = null): string {
   if (typeof v === 'number') return FEATURE.has(key) && names.has(v) ? names.feature(v) : key === 'line' || key === 'curves' ? names.curve(sketch, v) : String(v);
   if (v === null || typeof v === 'boolean') return String(v);
   if (typeof v === 'string') {
+    if (names.fold && v.length > LONG) return valueText({ characters: v.length, sum: sum(v) }, key, names);
     if (SELECTION.has(key) && v === 'all') return 'all';
     if (/^f\d+:/.test(v) || (BODY.has(key) && /^f\d+(\.\d+)?$/.test(v))) return names.key(v);
     if ((key === 'points' || key === 'point') && sketch !== null) return pointText(v, sketch, names);

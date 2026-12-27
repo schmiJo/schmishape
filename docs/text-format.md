@@ -4,8 +4,8 @@ A Part Studio written out so that an agent can read all of it at once, change te
 with git, and say "the top edges of the lid" instead of looking for the names of faces. The text and the 3D view are the
 same model, and either can be changed.
 
-**State: phase 1.** `src/text/` reads, writes, compares and looks queries up, and `scripts/test-text.mjs` proves it with the
-engine in Node. Nothing in the app uses it yet. What's marked *planned* below isn't built.
+**State: step 1 of the full build.** Agents have `text_read` and `text_write` (`src/ai/text.ts`), on top of `src/text/`, which reads,
+writes, compares and merges. What the kernel can't look up yet is refused there, with its line. What's marked *planned* below isn't built.
 
 ## By example
 
@@ -66,7 +66,10 @@ part Lid { name: Cover, color: "#ffffff" }
 - **Always written the same way**, as `gofmt` does, so that the same model is the same text and git shows only real changes.
 - Lengths are in mm and angles in degrees. `2 cm`, `0.5 in` and `3 mm` are read, and become millimetres.
 - `suppressed` before a statement turns the feature off. `shared a = 5` lists the document's shared variables, which are changed
-  where they belong and not here: a changed one is an error that says so.
+  where they belong and not here: a changed one is an error that says so. Any of them can be used without that line, and comes in by being used.
+- **What's behind a variable is its note**, the one the app shows with it. A shared one's is shown, and changed where it belongs.
+- For agents a text of more than a thousand characters inside a feature, such as an imported file, is written as `{characters: 48211, sum: k2j9x1}`. It stays
+  as it is with its feature, and can't be written that way anywhere else.
 
 ### Sketches
 
@@ -154,29 +157,37 @@ without passing that way, and would go on with the edges found last. So the look
   digits, defaults and the app's own notes included, so a text read back unchanged changes nothing.
 - **Differences:** `changes(before, after)` gives the fewest of the kernel's steps: values set together, then features added, edited, moved,
   renamed or turned off from the top down, then deletions from the bottom up. In the app they're one step to undo. Where many features differ,
-  the result is opened whole, which keeps what's built above the first change. The one exception is a hole whose points changed. It has to go
-  through `feature_edit`, as `document_open` gives its holes new numbers, and faces would change names.
+  the result is opened whole, which keeps what's built above the first change. A hole whose points changed gets its holes' numbers from
+  `src/text/holes.ts`, by the rules of the kernel's own `feature_edit`, as `document_open` would count them anew and faces would change names.
 - **Nothing half done.** If anything in the text is wrong, nothing is changed, and all that's wrong is listed with line and column:
   `44:72 chamfer has no "distnce". Did you mean distance?` If the text is right but a feature that was built before no longer can be,
-  that's undone as well, and said with its line (*planned*; there would be a way to keep it all the same).
+  that's undone as well, before anything on the page has moved, and said with its line. `keep_failed` keeps it all the same. A *new* feature that can't be
+  built and stops nothing else stays as failed, as with `feature_add`.
 - **Comments and empty lines** belong to the statement below them, or to the one on their line. They're kept by the statement's number,
   so they stay where they are when it's changed, moved or renamed with the mouse, and go when it's deleted. In a sketch, one about a line
   that's gone moves to the end of the sketch.
 - What the app keeps and the text doesn't show, such as the places of dimensions, is left alone.
 
-## Files, and when both changed (*planned*)
+## Files, and when both changed
 
 **The `.schmishape` file stays the document, and the text is a view of it.**
 
 1. **For agents, two tools and no file:** `text_read` gives a tab's text with a stamp, and `text_write` takes a whole text or pairs of old and new passages.
    Reading 5 thousand characters and sending 600 is what saves the most.
-2. **For git and editors, a folder beside the document**, switched on for each document: `Gripper.text/` with `Base plate.shape` for each Part
+2. **For git and editors, a folder beside the document** (*planned*), a switch for each document, off by default: `Gripper.text/` with `Base plate.shape` for each Part
    Studio and `variables.shape` for the shared variables. The desktop app writes it when it saves, and follows it as it follows the document.
    Assemblies and drawings aren't in it at first.
 
-If the text and the model both changed since the last save, the text of that save is what both are compared with, statement by statement. Changes to different
-statements are both taken. If both changed the same one, nothing is overwritten: the app says which lines, and the text gets
-its state from before beside it. An agent whose stamp is old gets the same treatment.
+**The stamp** is the tab and a sum of the text, so it holds as long as the text is the same, also after a reload. The app keeps the last 30 texts it gave of
+each tab, until it's reloaded. An edit with an older stamp is brought together with what changed since, statement by statement (`src/text/merge.ts`):
+
+- A statement is a variable, a feature with all that's in its braces, or a part's look, each with its comments. Changes to different ones are both taken, and the
+  answer says what the other side did.
+- If both changed the same one, nothing is changed. The answer names the line, gives the statement as it is now, and a stamp to send the edit again with.
+- New features on both sides both stay, each with a number of its own. An order changed on one side stays.
+- If the two don't go together, as when one took out what the other uses, that's a mistake in the text like any other.
+
+The folder will do the same, compared with the text of the last save (*planned*): the text gets its state from before beside it if both changed the same statement.
 
 ## Turned down
 
@@ -226,7 +237,7 @@ its state from before beside it. An agent whose stamp is old gets the same treat
 
 | Step | What | Tested by |
 | --- | --- | --- |
-| 1 | `text_read` and `text_write` in the app, one step to undo, everything undone if a feature breaks; the guide for agents | `test-text`, and a suite in the browser: text and mouse by turns, undo, and only what changed built again |
+| 1, done | `text_read` and `text_write` in the app, one step to undo, everything undone if a feature breaks; the guide for agents | `test-text`, and `smoke-text-tools`: text and mouse by turns, undo, an edit that fails, an old stamp, and only what changed built again |
 | 2 | Queries in the kernel (wishes 1 and 2), and `lookup.ts` goes. Until then only what the kernel can look up is written | each query against what `lookup.ts` finds, in all sample documents; variables, variants and assemblies with queries |
 | 3 | The dialogs show a query as what it asks, with what it finds lit up, and a pick replaces it | a suite with fillet, chamfer, shell |
 | 4 | The folder beside the document, following it, and joining both changes | desktop test: both changed in different and in the same statements, a file cut short, a tab renamed |

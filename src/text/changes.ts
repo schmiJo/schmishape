@@ -65,7 +65,7 @@ export function told(list: Change[], from: any, to: any): string[] {
       case 'feature_rename': return [`${from.features.find((f: any) => f.id === args.id)?.name} is called ${args.name}`];
       case 'feature_suppress': return [`${name(args.id)} ${args.suppressed ? 'off' : 'on'}`];
       case 'feature_edit': {
-        const o = what(from.features.find((f: any) => f.id === args.id)), n = what(args.feature), keys = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter((k) => !same(o[k], n[k]));
+        const o = what(from.features.find((f: any) => f.id === args.id)), n = what(args.feature), keys = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter((k) => !same(o[k], n[k]) && !(o.type === 'hole' && ['numbers', 'gone'].includes(k)));
         return [`${name(args.id)}: ${keys.map((k) => ([o[k], n[k]].every((v) => v === undefined || typeof v !== 'object') ? `${k} ${o[k] ?? 'as usual'} to ${n[k] ?? 'as usual'}` : k)).join(', ')}`];
       }
       default: return [];

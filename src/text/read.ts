@@ -1,12 +1,12 @@
 // Text to a Part Studio's document. With the document it's an edit of, whatever says the same as before stays exactly as it
 // was there, digits, defaults and what the app keeps with it included, so reading a text back changes nothing.
-import { BODY, CURVE, DIRECTION, FACES, FEATURE, FIELDS, SELECTION, isDefault, TYPES, UP_TO, typeOf, typeWord } from './fields';
+import { BODY, CURVE, DIRECTION, FACES, FEATURE, FIELDS, SELECTION, isDefault, isFolded, TYPES, UP_TO, typeOf, typeWord } from './fields';
 import { evaluateAll, expression, isNumber, type Values } from './expression';
 import { Names, type CurveNames } from './names';
 import { asSelection, DIRECTIONS, queryText, readQuery } from './query';
 import { a as an, closing, meant, pieces, quoteEnd, Source, unquote, Wrong, type Piece, type Problem } from './scan';
 import { readSketch, sorted } from './sketch';
-import { keptIn, saying, usual, type Kept, type Note } from './write';
+import { keptIn, noteLine, saying, usual, type Around, type Block, type Kept, type Note } from './write';
 
 export interface Read {
   /** The document the text says, or null if anything in it is wrong. */
@@ -16,6 +16,8 @@ export interface Read {
   asks: number[];
   /** The line each feature starts in, for saying where one that can't be built is. */
   lines: Map<number, number>;
+  /** Each statement as it stands in the text, by its key. */
+  blocks: Map<string, Block>;
 }
 
 const WORD = '[\\p{L}_][\\p{L}\\p{N}_]*';
@@ -25,7 +27,7 @@ const NUMBERS = new Set(['points', 'point', 'center', 'origin', 'direction', 'no
 const WORDS = new Set(['size', 'name', 'color', 'material', 'text', 'points', 'point', 'line', 'path']);
 const OWN_CALL = /^(between|on|near|box|parallel|radius|any|both)\(/;
 
-export function readText(text: string, base: any | null = null): Read {
+export function readText(text: string, base: any | null = null, around: Around = {}): Read {
   const src = new Source(text), t = src.plain, wrong: Wrong[] = [];
   const attempt = <T>(f: () => T): T | undefined => { try { return f(); } catch (e) { if (!(e instanceof Wrong)) throw e; wrong.push(e); return undefined; } };
   const cut = (a: number, b: number, cuts: string) => { const s = pieces(src, a, b, cuts); if (s.wrong.length) throw s.wrong[0]; return s; };
@@ -98,11 +100,14 @@ export function readText(text: string, base: any | null = null): Read {
 
   // Variables. Those shared by the document are only shown here, and changed where they are.
   const baseShared: string[] = base?.app?.shared ?? [], baseParameters: any[] = base?.parameters ?? [];
-  const variables = new Map<string, unknown>([...baseParameters.filter((p) => baseShared.includes(p.name)).map((p) => [p.name, p.value] as const), ...given.map((v) => [v.name, null] as const), ...own.map((v) => [v.name, null] as const)]);
+  const sharedNow = new Map((around.shared ?? []).map((v) => [v.name, v] as const)), variableNotes: Record<string, string> = {};
+  // One of the whole document's can be used without a word, and comes in by being used.
+  const variables = new Map<string, unknown>([...[...sharedNow.values()].map((v) => [v.name, v.value] as const), ...baseParameters.filter((p) => baseShared.includes(p.name)).map((p) => [p.name, p.value] as const), ...given.map((v) => [v.name, null] as const), ...own.map((v) => [v.name, null] as const)]);
   const parameters: any[] = [], shared = [...baseShared];
   for (const v of given) attempt(() => {
     const value = expression(t.slice(v.at, v.end), v.at, variables), old = baseParameters.find((p) => p.name === v.name);
     if (base && baseShared.includes(v.name)) { if (String(old?.value) !== String(value)) throw new Wrong(`${v.name} is shared by the whole document, so it isn’t changed here. Change it with the shared variables; it’s ${old?.value} now.`, v.at); return; }
+    if (around.shared && String(sharedNow.get(v.name)?.value) !== String(value)) throw new Wrong(sharedNow.has(v.name) ? `${v.name} is shared by the whole document, and it’s ${sharedNow.get(v.name)!.value}.` : `The document has no shared variable ${v.name}. Write var for one of this Part Studio’s own.`, v.at);
     shared.push(v.name);
     variables.set(v.name, value);
     parameters.push({ name: v.name, value });
@@ -118,16 +123,16 @@ export function readText(text: string, base: any | null = null): Read {
   const all = [...baseParameters.filter((p) => baseShared.includes(p.name)), ...parameters, ...mine];
   const sameOrder = base && all.length === baseParameters.length && own.map((v) => v.name).join() === baseParameters.filter((p) => !baseShared.includes(p.name)).map((p) => p.name).join();
   const params = sameOrder ? baseParameters.map((p) => all.find((x) => x.name === p.name)) : all;
-  const values: Values = evaluateAll(params);
+  const values: Values = evaluateAll([...[...sharedNow.values()].filter((v) => !params.some((p) => p.name === v.name)), ...params]);
   const round = params.find((p) => typeof p.value === 'string' && !values.has(p.name)), roundAt = round && own.find((v) => v.name === round.name);
   if (roundAt && !wrong.length) wrong.push(new Wrong(`${round.name} doesn’t come to a number: it depends on itself, or divides by nothing.`, roundAt.at));
 
   // Features, from the top, each knowing the names above it.
-  const names = new Names([], curves), features: any[] = [], asks: number[] = [], lines = new Map<number, number>();
+  const names = Object.assign(new Names([], curves), { fold: true }), features: any[] = [], asks: number[] = [], lines = new Map<number, number>();
   for (const s of statements) names.later.add(s.name);
 
   /** Reads a value. `asked` takes a query the kernel has no selection for, with where in the feature it is. */
-  const value = (a: number, b: number, key: string, path: string, asked: ((path: string, q: string) => any) | null): any => {
+  const value = (a: number, b: number, key: string, path: string, asked: ((path: string, q: string, at: number) => any) | null): any => {
     while (a < b && /\s/.test(t[a])) a++;
     while (b > a && /\s/.test(t[b - 1])) b--;
     const s = t.slice(a, b);
@@ -139,14 +144,14 @@ export function readText(text: string, base: any | null = null): Read {
       const q = readQuery(s, a, names, variables), sel = asSelection(q);
       if (sel) return sel;
       if (!asked) throw new Wrong('This place takes only what the kernel can look up: between, on, near, box, parallel, radius, and, or.', a);
-      return asked(path, queryText(q, new Names(names.known(), {}, true)));
+      return asked(path, queryText(q, new Names(names.known(), {}, true)), a);
     }
     if (FACES.has(key) && /^faces\(/.test(s)) {
       const open = a + 5, close = closing(t, open), count = t.slice(close, b);
       const q = readQuery(t.slice(open + 1, close - 1) + count, open + 1, names, variables, true);
       if (!asked) throw new Wrong('A query can’t stand here.', a);
       const say = queryText({ query: q.query }, new Names(names.known(), {}, true));
-      return asked(path, `faces(${say})${q.count ? queryText(q, new Names([], {}, true)).slice(queryText({ query: q.query }, new Names([], {}, true)).length) : ''}`);
+      return asked(path, `faces(${say})${q.count ? queryText(q, new Names([], {}, true)).slice(queryText({ query: q.query }, new Names([], {}, true)).length) : ''}`, a);
     }
     const upTo = key === 'end' && /^(\w+)\(/.exec(s);
     if (upTo && UP_TO[upTo[1]] && closing(t, a + upTo[0].length - 1) === b) return { type: upTo[1], [UP_TO[upTo[1]]]: value(a + upTo[0].length, b - 1, UP_TO[upTo[1]], path, asked) };
@@ -237,8 +242,9 @@ export function readText(text: string, base: any | null = null): Read {
       } else {
         if (head.trim()) throw new Wrong(`“${head.trim()}” doesn’t belong before “{”.`, s.body + head.search(/\S/));
         const kinds = FIELDS[s.kind], late: [string, number, number][] = [];
-        const asked = (path: string, q: string) => {
+        const asked = (path: string, q: string, at: number) => {
           const before = was.queries?.[s.id]?.[path], got = before?.q === q ? before.got : null;
+          if (got === null && around.queries === false) throw new Wrong(q.startsWith('faces(') ? 'Faces can’t be asked for by what they are yet. Name them, as in [Plate:end]; faces_list has their names.' : 'This can’t be looked up yet. Edges can be asked for by between, on with a face’s name, near, box, parallel, radius, and, or, and without a count. edges_list has each edge’s select.', at);
           if (got === null && !asks.includes(s.id)) asks.push(s.id);
           (queries[s.id] ??= {})[path] = { q, got };
           return got;
@@ -260,7 +266,9 @@ export function readText(text: string, base: any | null = null): Read {
       }
     });
     names.add(f);
-    features.push(wrong.length > mark ? f : settled(f, old));
+    const whole = wrong.length > mark ? f : settled(f, old), torn = Object.keys(whole).find((k) => isFolded(whole[k]));
+    if (torn) wrong.push(new Wrong(`${torn} stands for a long text that isn’t shown here, and has to stay with ${old ? old.name : 'the feature it was in'} as it was.`, s.p.at));
+    features.push(whole);
   }
 
   function placement(a: number, b: number): any {
@@ -315,26 +323,47 @@ export function readText(text: string, base: any | null = null): Read {
 
   order.sort((a, b) => a.p.at - b.p.at);
   let last = '';
-  for (const o of order) { note(o.key, o.p, usual(o.kind, last)); last = o.kind; }
+  const blocks = new Map<string, Block>();
+  for (const o of order) {
+    const name = o.key.slice(2);
+    if (o.kind === 'var') {
+      // The comment behind a variable is what's written about it, which the app shows too.
+      const old = base?.app?.variable_notes?.[name];
+      if (o.p.after) variableNotes[name] = noteLine(old) === o.p.after ? old : o.p.after.replace(/^\/\/\s*/, '');
+      if (!variableNotes[name]) delete variableNotes[name];
+    } else if (o.kind === 'shared') {
+      const known = noteLine(sharedNow.get(name)?.note);
+      if (known && o.p.after && o.p.after !== known) wrong.push(new Wrong(`What’s written about ${name} belongs to the whole document, so it isn’t changed here. Change it with the shared variables.`, o.p.at));
+      if (known) o.p.after = '';
+    }
+    let end = t.indexOf('\n', o.p.end);
+    if (end < 0) end = t.length;
+    blocks.set(o.key, { line: src.place(o.p.at).line, text: text.slice(o.p.at, end).trimEnd() });
+    note(o.key, o.kind === 'var' ? { ...o.p, after: '' } : o.p, usual(o.kind, last));
+    last = o.kind;
+  }
   if (rest.length) notes.end = { before: rest };
 
   if (wrong.length) {
     const once = new Map(wrong.map((w) => [`${w.at} ${w.message}`, w]));
-    return { doc: null, problems: [...once.values()].sort((a, b) => a.at - b.at).map((w) => src.problem(w)), asks: [], lines };
+    return { doc: null, problems: [...once.values()].sort((a, b) => a.at - b.at).map((w) => src.problem(w)), asks: [], lines, blocks };
   }
-  const { text: _t, parts: _p, shared: _s, ...app } = base?.app ?? {};
+  const { text: _t, parts: _p, shared: _s, variable_notes: oldNotes = {}, ...app } = base?.app ?? {};
   const text1: Kept = { ...(Object.keys(curves).length ? { curves } : {}), ...(Object.keys(queries).length ? { queries } : {}), ...(Object.keys(notes).length ? { notes } : {}) };
   // A look of a part no feature makes isn't shown in the text, so it's not taken for deleted.
   for (const [k, v] of Object.entries(base?.app?.parts ?? {})) if (!baseById.has(Number(/^f(\d+)/.exec(k)?.[1]))) parts[k] = v;
   if (Object.keys(parts).length) app.parts = JSON.stringify(sorted(parts)) === JSON.stringify(sorted(base?.app?.parts)) ? base.app.parts : parts;
   if (shared.length) app.shared = shared;
+  // What's written about a variable that isn't there is left alone.
+  const gone = new Set([...baseParameters.map((p) => p.name), ...own.map((v) => v.name)]), noted = { ...Object.fromEntries(Object.entries(oldNotes).filter(([n]) => !gone.has(n))), ...variableNotes };
+  if (Object.keys(noted).length) app.variable_notes = JSON.stringify(sorted(noted)) === JSON.stringify(sorted(oldNotes)) ? oldNotes : noted;
   if (Object.keys(text1).length) app.text = JSON.stringify(sorted(text1)) === JSON.stringify(sorted(base?.app?.text)) ? base.app.text : text1;
   const whole = base ?? { format: 'coreshape-document', version: 1, units: 'mm' };
   // In the order the document had them, so that one that's the same is the same to the letter.
   const kept = Object.fromEntries([...Object.keys(base?.app ?? {}), ...Object.keys(app)].filter((k) => k in app).map((k) => [k, app[k]]));
   const doc: any = { ...whole, next_id: next, parameters: params, features, app: kept };
   if (!Object.keys(kept).length) delete doc.app;
-  return { doc, problems: [], asks, lines };
+  return { doc, problems: [], asks, lines, blocks };
 }
 
 const PLACED: Record<string, string[]> = { sketch: ['plane'], solid: ['at'], transform: ['from', 'to'] };

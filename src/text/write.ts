@@ -16,6 +16,15 @@ export interface Kept {
   queries?: Record<string, Record<string, { q: string; got: unknown }>>;
   notes?: Record<string, Note>;
 }
+/** What there is around a Part Studio that its text goes by. */
+export interface Around {
+  /** The variables of the whole document, as they are now, with what's written about them. */
+  shared?: { name: string; value: number; note?: string }[];
+  /** Whether what only a lookup of the app's own can find may be asked for. It may, if nothing's said. */
+  queries?: boolean;
+  /** Writes long texts, such as an imported file, as their length and a sum. They can only be read back with the document. */
+  fold?: boolean;
+}
 export const keptIn = (doc: any): Kept => doc.app?.text ?? {};
 /** The lines before a statement if nobody said otherwise: an empty one, but between variables, or between parts. */
 export const usual = (kind: string, last: string) => (!last || (kind === last && kind !== 'feature') ? [] : ['']);
@@ -65,13 +74,23 @@ export const saying = (f: any, names: Names, kept: Kept) => JSON.stringify(f.typ
   ? [headText(f, names), sketchLines(f.sketch, f.id, names, WIDE).map((l) => l.text).sort(), fieldTexts({ ...f, sketch: undefined, plane: undefined }, names, kept)]
   : [headText(f, names), fieldTexts(f, names, kept)]);
 
-export function writeText(doc: any): string {
-  const kept = keptIn(doc), notes = kept.notes ?? {}, out: string[] = [], features: any[] = doc.features ?? [], names = new Names(features, kept.curves);
+/** What's written about a variable, as the comment behind it. */
+export const noteLine = (note: unknown) => (typeof note === 'string' && note.trim() ? `// ${note.trim().replace(/\s*\n\s*/g, ' ')}` : undefined);
+
+/** A statement as it stands in the text, without what's above it, and the line it starts in. */
+export interface Block { line: number; text: string }
+
+export const writeText = (doc: any, around: Around = {}): string => writeBlocks(doc, around).text;
+
+export function writeBlocks(doc: any, around: Around = {}): { text: string; blocks: Map<string, Block> } {
+  const kept = keptIn(doc), notes = kept.notes ?? {}, out: string[] = [], features: any[] = doc.features ?? [], names = new Names(features, kept.curves), blocks = new Map<string, Block>();
+  names.fold = !!around.fold;
+  const variableNotes = doc.app?.variable_notes ?? {}, block = (key: string, from: number) => { blocks.set(key, { line: from + 1, text: out.slice(from).join('\n') }); };
   let last = '';
-  const line = (key: string, text: string, indent = '', kind = '') => {
+  const line = (key: string, text: string, indent = '', kind = '', after = notes[key]?.after) => {
     for (const b of notes[key]?.before ?? (kind ? usual(kind, last) : [])) out.push(b && indent + b);
-    out.push(`${indent}${text}${behind(notes[key]?.open, notes[key]?.after)}`);
-    if (kind) last = kind;
+    out.push(`${indent}${text}${behind(notes[key]?.open, after)}`);
+    if (kind) { last = kind; block(key, out.length - 1); }
   };
   line('head', 'schmishape text 1', '', 'head');
 
@@ -79,12 +98,14 @@ export function writeText(doc: any): string {
   let row = '', first = '';
   const flush = () => { if (row) line(`v:${first}`, row, '', 'shared'); row = ''; };
   for (const p of parameters.filter((x) => shared.includes(x.name))) {
-    const s = `${p.name} = ${p.value}`;
+    const s = `${p.name} = ${p.value}`, note = noteLine(around.shared?.find((v) => v.name === p.name)?.note);
+    // One that something's written about has a line for itself.
+    if (note) { flush(); line(`v:${p.name}`, `shared ${s}`, '', 'shared', note); continue; }
     if (row && row.length + s.length + 2 > WIDE) flush();
     if (row) row += `, ${s}`; else { row = `shared ${s}`; first = p.name; }
   }
   flush();
-  for (const p of parameters) if (!shared.includes(p.name)) line(`v:${p.name}`, `var ${p.name} = ${p.value}`, '', 'var');
+  for (const p of parameters) if (!shared.includes(p.name)) line(`v:${p.name}`, `var ${p.name} = ${p.value}`, '', 'var', noteLine(variableNotes[p.name]));
 
   for (const f of features) {
     const key = `f${f.id}`, inner = Object.keys(notes).some((k) => k.startsWith(`${key}/`)), head = headText(f, names);
@@ -96,6 +117,7 @@ export function writeText(doc: any): string {
     const { after, before, open } = notes[key] ?? {};
     for (const b of before ?? usual('feature', last)) out.push(b);
     last = 'feature';
+    const from = out.length;
     out.push(`${head} {${behind(open)}`);
     for (const b of body) line(`${key}/${b.key}`, b.text, '  ');
     // What was said about a line that's gone now is still worth having, at the end of what it was in.
@@ -103,12 +125,13 @@ export function writeText(doc: any): string {
     for (const [k, n] of Object.entries(notes)) if (k.startsWith(`${key}/`) && k !== `${key}/end` && !said.has(k)) for (const c of [...(n.before ?? []), n.open, n.after]) if (c) out.push(`  ${c}`);
     for (const b of notes[`${key}/end`]?.before ?? []) out.push(b && `  ${b}`);
     out.push(`}${after ? `  ${after}` : ''}`);
+    block(key, from);
   }
   for (const [body, look] of Object.entries<any>(doc.app?.parts ?? {})) {
     if (!names.has(Number(/^f(\d+)/.exec(body)?.[1]))) continue;
     line(`p:${body}`, `part ${names.key(body)} { ${Object.entries(look).map(([k, v]) => `${quotedKey(k)}: ${typeof v === 'string' ? quoted(v) : valueText(v, k, names)}`).join(', ')} }`, '', 'part');
   }
   for (const b of notes.end?.before ?? []) out.push(b);
-  return `${out.join('\n')}\n`;
+  return { text: `${out.join('\n')}\n`, blocks };
 }
 export { sorted };

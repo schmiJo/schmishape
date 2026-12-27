@@ -17,6 +17,8 @@ export class Names {
   readonly later = new Set<string>();
   readonly curves: CurveNames;
   private plain: boolean;
+  /** Whether long texts are written as their length and a sum. */
+  fold = false;
   /** With `plain`, everything is written by number, as a text that outlives a change of names. */
   constructor(features: Known[], curves: CurveNames = {}, plain = false) { this.curves = curves; this.plain = plain; for (const f of features) this.add(f); }
 

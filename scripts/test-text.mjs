@@ -8,17 +8,19 @@ import { join } from 'node:path';
 import { wasmKernel } from './kernel-sides.mjs';
 
 registerHooks({ resolve: (s, c, next) => next(/^\.\.?\//.test(s) && !/\.\w+$/.test(s) ? `${s}.ts` : s, c) });
-const { writeText, readText, changes, reordered, told, lookUp } = await import('../src/text/index.ts');
+const { writeText, readText, changes, reordered, told, lookUp, merged, withNumbers } = await import('../src/text/index.ts');
 const { standardText } = await import('../src/standard/document.ts');
 const { KINDS, sizesOf, lengthsOf } = await import('../src/standard/tables.ts');
 
 const args = process.argv.slice(2), option = (n, d) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : Number(args.splice(i, 2)[1]); };
 const SEED = option('seed', 1), EDITS = option('edits', 100), root = join(import.meta.dirname, '..');
+// test-all.mjs gives every suite its page and a folder for pictures, and there’s no page here.
+if (/^http/.test(args[0] ?? '')) args.splice(0, 2);
 let failed = 0, passed = 0;
 const check = (what, ok, more = '') => { if (ok) passed++; else failed++; console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${what}${ok || !more ? '' : `: ${String(more).slice(0, 900)}`}`); };
 const began = performance.now();
 // The parts have nothing to do with one another, so without --part they run side by side.
-const PARTS = 4, part = option('part', 0), doing = (n) => part === n;
+const PARTS = 5, part = option('part', 0), doing = (n) => part === n;
 if (!part) {
   const runs = await Promise.all(Array.from({ length: PARTS }, (_, i) => new Promise((done) => {
     const c = spawn(process.execPath, [import.meta.filename, '--part', `${i + 1}`, '--seed', `${SEED}`, '--edits', `${EDITS}`, ...args]);
@@ -289,6 +291,79 @@ if (doing(4)) {
     try { const x = readText(t, base); if (!x.doc && !x.problems.length) throw new Error('no document, and nothing said'); if (x.problems.some((p) => !(p.line > 0 && p.column > 0) || /undefined|NaN/.test(p.message))) throw new Error(JSON.stringify(x.problems)); } catch (e) { thrown = `${JSON.stringify(t.slice(Math.max(0, a - 40), a + 40))}: ${e.stack}`; }
   }
   check('1500 texts with something torn out or put in: each is read or explained', !thrown, thrown);
+}
+
+// ---- What the app adds: notes on variables, shared ones, holes that keep their numbers, and two edits at once
+if (doing(5)) {
+  console.log('in the app');
+  const defs = JSON.parse(readFileSync(new URL('../src/ai/tools.json', import.meta.url), 'utf8')), example = /```\n([^]*?)```/.exec(defs.kernel.text)[1], app = { queries: false, fold: true, shared: [{ name: 'clear', value: 0.2, note: 'Between two parts\nthat slide' }, { name: 'long', value: 80 }] };
+  const plate = readText(example, null, app), made = plate.doc && (await build(plate.doc));
+  check('the example in the guide for agents reads, builds, and is written the way it stands there', !!made && !made.failed && !made.error && writeText(plate.doc) === example, JSON.stringify([plate.problems, made]) + (plate.doc ? writeText(plate.doc) : ''));
+  const base = JSON.parse((await k.call('document_open', { text: JSON.stringify(plate.doc) }), await k.call('document_show'))), text = writeText(base, app);
+  const edit = (from, to, d = base, a = app) => { const t = writeText(d, a), n = t.replace(from, to); if (n === t) throw new Error(`nothing to replace: ${from}`); return readText(n, d, a); };
+
+  check('what’s behind a variable is its note in the app', base.app.variable_notes?.width === 'outside' && !base.app.text?.notes?.['v:width'] && edit('  // outside', '').doc.app.variable_notes === undefined && edit('var hole = 5', 'var hole = 5  // for M4').doc.app.variable_notes.hole === 'for M4', JSON.stringify(base.app));
+  const lines = structuredClone(base);
+  lines.app.variable_notes.hole = 'two\nlines';
+  check('a note of two lines stays as it is', writeText(lines).includes('var hole = 5  // two lines') && edit('width = 60', 'width = 61', lines).doc.app.variable_notes.hole === 'two\nlines' && JSON.stringify(readText(writeText(lines), lines).doc) === JSON.stringify(lines));
+
+  const uses = edit('var hole = 5', 'var hole = 5 + clear').doc;
+  check('a shared variable can be used without being named first', uses?.parameters.length === 2 && uses.parameters[1].value === '5 + clear');
+  const copied = { ...uses, parameters: [...uses.parameters, { name: 'clear', value: 0.2 }], app: { ...uses.app, shared: ['clear'] } }, shown = writeText(copied, app);
+  check('and is listed with its note, which isn’t changed here', shown.includes('shared clear = 0.2  // Between two parts that slide\n') && JSON.stringify(readText(shown, copied, app).doc) === JSON.stringify(copied) && /shared variables/.test(edit('that slide', 'that turn', copied).problems[0]?.message) && /isn’t changed here/.test(edit('clear = 0.2', 'clear = 0.3', copied).problems[0]?.message));
+  check('one there isn’t is said', /no shared variable cleer/.test(edit('var hole', 'shared cleer = 1\nvar hole').problems[0]?.message));
+  const asks = [edit('between(Plate:side.bottom, Plate:side.right) or parallel(+z)', 'on(topmost(plane))'), edit('parallel(+z)', 'line')], byNumber = edit(/edges: .*?, radius/, 'edges: parallel(+z) count 4, radius');
+  check('what only a later kernel can look up is refused, with its place', [...asks, byNumber].every((r) => !r.doc && /can’t be looked up yet/.test(r.problems[0].message) && r.problems[0].line === 14), JSON.stringify([...asks, byNumber].map((r) => r.problems)));
+
+  const step = `ISO-10303-21;\n${'#1 = POINT("a", 1);\n'.repeat(200)}`, imported = document([{ name: 'Bought', type: 'import_step', text: step, mode: 'new_body' }, { ...box(10), name: 'Block' }]), folded = writeText(imported, app);
+  const heavy = document([{ name: 'Bought', type: 'import_step', text: { bytes: 5, sha256: '12ab' }, mode: 'new_body' }]);
+  check('an imported file is folded, and stays when its feature is changed', folded.length < 600 && readText(folded.replace('extrude', 'extrude').replace('Bought', 'Motor'), imported, app).doc?.features[0].text === step && JSON.stringify(readText(folded, imported, app).doc) === JSON.stringify(imported) && JSON.stringify(readText(writeText(heavy, app), heavy, app).doc) === JSON.stringify(heavy), folded);
+  check('and can’t be made from its sum', /long text that isn’t shown/.test(readText(folded.replace('Bought #1', 'Motor'), document([{ ...box(10), name: 'Block' }]), app).problems[0]?.message));
+
+  // The numbers of a hole's holes, against what the kernel's own edit makes of them.
+  let state = SEED * 31 + 7, off = [], tried = 0;
+  const random = (n) => { state = (state * 1103515245 + 12345) % 2147483648; return Math.floor((state / 2147483648) * n); };
+  const dots = document([{ ...box(60), name: 'Block' }, { name: 'Dots', type: 'constrained_sketch', plane: { origin: [0, 0, 60] }, sketch: { format: 'coreshape-sketch', version: 1, constraints: [], entities: [1, 2, 3, 4, 5, 6].map((id) => ({ id, type: 'point', at: [id * 8, 10 + (id % 2) * 20] })) } },
+    { name: 'On a plane', type: 'hole', plane: 'f1:end', points: [[10, 50], [20, 50]], diameter: 3, end: 'blind', depth: 4 }, { name: 'At points', type: 'hole', sketch: 2, points: ['1', '2', '3'], diameter: 3, end: 'blind', depth: 4 }, { name: 'At all', type: 'hole', sketch: 2, diameter: 1, end: 'blind', depth: 9 }]);
+  await spare.call('document_new');
+  await spare.call('document_open', { text: JSON.stringify(dots) });
+  for (let i = 0; i < 60 && off.length < 3; i++) {
+    const was = JSON.parse(await spare.call('document_show')), f = was.features[2 + random(3)], next = structuredClone(f);
+    delete next.numbers; delete next.gone;
+    if (f.sketch) { const all = ['1', '2', '3', '4', '5', '6'].filter(() => random(3)); if (all.length && (f.id !== 5 || random(4))) next.points = all.sort(() => random(3) - 1); else delete next.points; }
+    else { next.points = (f.points ?? []).filter(() => random(4)); while (!next.points.length || !random(3)) next.points.push([5 + random(9) * 6, 45 + random(2) * 5]); if (!random(3)) next.points[0] = [33, 47]; next.points = [...new Map(next.points.map((p) => [String(p), p])).values()]; }
+    const { id, name, ...op } = next, mine = withNumbers(was, { ...was, features: was.features.map((x) => (x.id === f.id ? next : x)) }).features.find((x) => x.id === f.id);
+    try { await spare.call('feature_edit', { id, feature: op }); } catch { continue; }
+    tried++;
+    const its = JSON.parse(await spare.call('document_show')).features.find((x) => x.id === f.id), by = (x) => JSON.stringify([x.points, x.numbers ?? null, x.gone ?? null]);
+    if (by(its) !== by(mine)) off.push(`${by(f)} to\n${by(its)}, and here\n${by(mine)}`);
+  }
+  check(`holes keep their numbers by the kernel's own rules, in ${tried} edits`, !off.length && tried > 30, off.join('\n'));
+
+  // Two edits from the same text.
+  const both = (mine, theirs) => {
+    const other = theirs(structuredClone(base)), from = { ...base, next_id: Math.max(base.next_id, other.next_id) }, t = mine(writeText(base, app)), r = readText(t, from, app);
+    if (!r.doc) throw new Error(JSON.stringify(r.problems));
+    return { ...merged(base, r.doc, other), text: t };
+  };
+  const by = (id) => (d) => d.features.find((f) => f.id === id), mouse = (id, change) => (d) => { change(by(id)(d), d); return d; };
+  let m = both((t) => t.replace('length: 6', 'length: 8').replace('var hole = 5', 'var hole = 5\nvar gap = 1  // new').replace('fillet Corners', '// Said here\nfillet Corners'), mouse(4, (f, d) => { f.diameter = 7; d.parameters[0].value = 70; d.app.variable_notes.width = 'measured'; }));
+  let out = m.doc && writeText(m.doc, app);
+  check('changes to different statements are both taken', !m.clashes.length && ['length: 8', 'var width = 70  // measured', 'var gap = 1  // new', 'diameter: 7', '// Said here\nfillet Corners'].every((x) => out.includes(x)) && !(await build(m.doc)).failed, JSON.stringify(m.clashes) + out);
+  m = both((t) => t.replace('radius: 3', 'radius: 4').replace('length: 6', 'length: 8'), mouse(3, (f) => { f.radius = 2; }));
+  check('the same one changed on both sides is a clash, and only that', !m.doc && m.clashes.join() === 'f3', m.clashes.join());
+  m = both((t) => t.replace('radius: 3', 'radius: 2'), mouse(3, (f) => { f.radius = 2; }));
+  check('the same change on both sides isn’t', m.doc && by(3)(m.doc).radius === 2);
+  m = both((t) => t.replace(/\nfillet Corners.*\n/, ''), mouse(3, (f) => { f.radius = 2; }));
+  check('one taken out here and changed there is', m.clashes.join() === 'f3');
+  m = both((t) => t.replace('part Plate', 'solid Peg { shape: box, dx: 1, dy: 1, dz: 20, mode: new_body }\n\npart Plate'), (d) => { d.features.push({ ...box(3), id: d.next_id++, name: 'By mouse' }); return d; });
+  check('features added on both sides both stay, each with a number of its own', m.doc?.features.map((f) => `${f.id} ${f.name}`).join() === '1 Outline,2 Plate,3 Corners,4 Screw,5 By mouse,6 Peg', m.doc?.features.map((f) => `${f.id} ${f.name}`).join());
+  m = both((t) => t.replace(/\nfillet Corners.*\n/, '').replace('part Plate', 'fillet Late { edges: parallel(+z), radius: 1 }\n\npart Plate'), (d) => { d.features.reverse(); d.features.reverse(); const [f] = d.features.splice(3, 1); d.features.splice(2, 0, f); return d; });
+  check('an order changed there stays, with what’s new here', m.doc?.features.map((f) => f.name).join() === 'Outline,Plate,Screw,Late', m.doc?.features.map((f) => f.name).join());
+  m = both((t) => t.replace('radius: 3', 'radius: 4'), mouse(3, (f) => { f.app = { dialog: { radius: '3' } }; }));
+  check('what only the app keeps with a feature is no clash', m.doc && by(3)(m.doc).radius === 4 && m.doc.features.length === 4, m.clashes.join());
+  m = both((t) => t, (d) => mouse(2, (f) => { f.length = 9; })(d));
+  check('nothing changed here is what’s there now', JSON.stringify(m.doc) === JSON.stringify(mouse(2, (f) => { f.length = 9; })(structuredClone(base))), JSON.stringify(m.doc).slice(0, 400));
 }
 
 console.log(`  ${failed ? `${failed} FAILED, ` : ''}${passed} ok, ${Math.round((performance.now() - began) / 1000)} s`);

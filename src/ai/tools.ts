@@ -57,6 +57,7 @@ import { SOME } from '../assembly/aftermath';
 import { replacePart } from '../assembly/replace';
 import { blockedBy } from '../standard/clear';
 import { lookingAt } from '../assembly/notice';
+import { readTab, writeTab } from './text';
 import { madeFrom, matedBy, supposing, whatIf } from './whatif';
 
 /** What an AI gets back, as an MCP server gives it, and a file for the bridge to save, which isn't sent on. */
@@ -809,7 +810,7 @@ const ASIDE = ['Text'];
 const NOT_HERE = ['Projects and assemblies', 'Drawings', 'Rules a reader enforces'];
 let guide: { title: string; text: string }[] | null = null;
 async function formatGuide(section?: string) {
-  guide ??= (await serial(() => engine.call('format_guide'))).text.replace(/\[([^\]\n]+)\]\(#[^)\n]*\)/g, '$1').split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves });
+  guide ??= (await serial(() => engine.call('format_guide'))).text.replace(/\[([^\]\n]+)\]\(#[^)\n]*\)/g, '$1').split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves }, { title: 'The model as text', text: defs.kernel.text });
   // The app's own is named in the tool's description, as this is as long as it may be.
   const others = guide.filter((x) => !BASICS.includes(x.title) && x.text !== defs.kernel.curves).map((x) => x.title);
   if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text.split(/^(?=### )/m).filter((t) => !ASIDE.includes(/^### (.*)/.exec(t)?.[1].trim() ?? '')).join('').trim()).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${[...ASIDE, ...others].join(', ')}.`;
@@ -1107,6 +1108,18 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'tabs_list': {
       const busy = inTheWay();
       return say({ document: doc.title, open: activeTabId(), tabs: tabs().filter((t) => t.kind !== 'folder').map((t) => ({ id: t.id, name: t.name, kind: t.kind })), ...(busy ? { busy } : {}) });
+    }
+    case 'text_read': {
+      const t = a.tab === undefined ? activeTab()! : findTab(a.tab);
+      if (t.kind !== 'part-studio') throw new Refused(`${t.name} is ${KINDS[t.kind]}, and only a Part Studio has a text.`);
+      const { about, text } = readTab(t);
+      return { content: [{ type: 'text', text: about }, { type: 'text', text }] };
+    }
+    case 'text_write': {
+      const before = seen(), notes = modelNotes(doc.notes), { did, result } = await writeTab(a);
+      showNew(before);
+      // What the last step says of itself isn't what was asked for.
+      return result ? changed({ ...result, content: result.content.filter((c) => c.text?.trimStart().startsWith('{')) }, did.join('\n'), notes) : say(did.join('\n'));
     }
     case 'format_guide': return say(await formatGuide(a.section));
     case 'tab_open': {
@@ -1438,7 +1451,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['text_read', 'checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);
@@ -1583,7 +1596,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
     stopEngine();
     return say(`Stopped, on ${on}.`);
   }
-  if (a.max_seconds !== undefined && (defs.kernel.limited.includes(name) || name === 'shared_variables')) {
+  if (a.max_seconds !== undefined && (defs.kernel.limited.includes(name) || name === 'shared_variables' || name === 'text_write')) {
     const { max_seconds, ...rest } = a;
     // What's allowed is for the change, and stopping before that would stop a tab from opening.
     await tabsSettled();
