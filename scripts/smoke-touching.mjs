@@ -34,7 +34,7 @@ check('and it’s one part, as large as both together', s.parts.length === 1 && 
 console.log('others like it');
 const build = (features) => page.evaluate(async (features) => {
   const e = (window.apart ??= new window.schmishape.engine.constructor());
-  const a = await e.call('document_open', { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 9, parameters: [], features }) });
+  const a = await e.call('document_open', { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 9, parameters: [], features }), mass: true });
   const d = JSON.parse(a.text.slice(a.text.indexOf('{')));
   return d.failed ?? d.solid?.volume ?? null;
 }, features);

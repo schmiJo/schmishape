@@ -1,5 +1,6 @@
 // The feature dialogs: moving and resizing them, the result tabs, the selection box and extrude's options, in the real app.
 // Usage: node scripts/smoke-dialog.mjs <url> <screenshot folder>
+import { quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -30,7 +31,7 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 300) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(60); };
+const settle = async (ms = 300) => { await wait(ms); await quiet(page); await wait(60); };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const cmd = (id) => page.$eval(`[data-command="${id}"]`, (e) => e.click());
 const state = () => page.evaluate(() => {

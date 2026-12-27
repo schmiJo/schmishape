@@ -569,7 +569,14 @@ async function theKernel() {
         const p = (await windows(a)).at(-1);
         // It loads the page again to open it.
         const there = () => until(() => p.evaluate(() => window.schmishape?.tabs.tabs().length > 1).catch(() => false));
-        await there(); await wait(2000); await there();
+        // However long that takes on a busy PC: until the same page has been there for five seconds.
+        for (let stays = false; !stays;) {
+          await there();
+          await p.evaluate(() => { window.__same = true; }).catch(() => {});
+          await wait(5000);
+          stays = await p.evaluate(() => !!window.__same).catch(() => false);
+        }
+        await there();
         for (const id of await p.evaluate(() => window.schmishape.tabs.tabs().filter((t) => t.kind).map((t) => t.id))) {
           await p.evaluate((id) => window.schmishape.tabs.activateTab(id), id);
           await settled(p);

@@ -1,6 +1,7 @@
 // Versions and whole-document files, in headless Chrome: create versions, restore one (which keeps the document as it
 // was as a version first), and save the whole document to a file and open it again.
 // Usage: node scripts/smoke-versions.mjs <url> <screenshot folder>
+import { quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -31,7 +32,7 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 250) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(60); };
+const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
 const ready = async () => { await page.waitForFunction(() => window.schmishape?.engine && document.querySelector('[data-testid=file-menu]')); await settle(800); };
 const mutate = (tool, args) => page.evaluate((t, a) => window.schmishape.mutate(t, a).then((r) => r.text), tool, args);
 const features = () => page.evaluate(() => window.schmishape.doc.features.map((f) => f.name));

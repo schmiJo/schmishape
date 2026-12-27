@@ -53,7 +53,7 @@ const accept = async () => { await ok(); await settle(500); };
 const dialogOpen = () => page.$('[data-testid=dialog]').then((e) => !!e);
 const okEnabled = () => page.$eval('[data-testid=dialog-ok]', (e) => !e.disabled);
 const dialogError = () => page.$eval('[data-testid=dialog-error]', (e) => e.textContent).catch(() => null);
-const mutate = (tool, args) => page.evaluate((t, a) => window.schmishape.mutate(t, a).then((r) => r.text), tool, args);
+const mutate = (tool, args) => page.evaluate((t, a) => (window.__held = window.schmishape.mutate(t, a).then((r) => r.text)), tool, args);
 const select = async (field, value) => { await page.select(`[data-field=${field}]`, value); await settle(450); };
 const clickTab = async (name) => { await page.$$eval('.dialog-tabs button', (b, n) => b.find((x) => x.textContent === n).click(), name); await settle(400); };
 const clickSegment = async (label, name) => { await page.$$eval(`[aria-label="${label}"] button`, (b, n) => b.find((x) => x.textContent === n).click(), name); await settle(400); };
@@ -104,7 +104,7 @@ if (part(1)) {
     ],
   };
   const text = JSON.stringify(legacy);
-  const before = await page.evaluate((t) => window.schmishape.engine.call('document_open', { text: t }).then((r) => JSON.parse(r.text.slice(r.text.indexOf('{')))), text);
+  const before = await page.evaluate((t) => window.schmishape.engine.call('document_open', { text: t, mass: true }).then((r) => JSON.parse(r.text.slice(r.text.indexOf('{')))), text);
   check('the old document builds as it is', before.features.every((f) => f.state !== 'failed' && f.state !== 'blocked'), JSON.stringify(before.features.map((f) => f.state)));
   await mutate('document_open', { text });
   await settle(400);

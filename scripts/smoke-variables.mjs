@@ -335,7 +335,7 @@ const saved = await page.evaluate(() => window.__saved);
 const alone = await page.evaluate((text) => {
   const E = window.schmishape.engine.constructor;
   const e = new E();
-  return e.call('document_open', { text }).then((r) => { e.dispose(); return { ok: r.ok, text: r.text }; });
+  return e.call('document_open', { text, mass: true }).then((r) => { e.dispose(); return { ok: r.ok, text: r.text }; });
 }, saved ?? '');
 check('a saved Part Studio opens in the kernel by itself, with its values', alone.ok && JSON.parse(saved).parameters[0].value === 16 && /"volume": 2048/.test(alone.text), alone.text.slice(0, 200));
 const openFile = async (text, name) => { await page.evaluate((t, n) => window.schmishape.tabs.openInTab(t, n), text, name); await settle(700); };

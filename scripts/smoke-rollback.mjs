@@ -1,6 +1,7 @@
 // Going back to an earlier feature, as in Onshape: editing one shows the model as it stood then, with the camera left
 // alone, and the bar goes back afterwards. Driven with the mouse in the real app.
 // Usage: node scripts/smoke-rollback.mjs <url> <screenshot folder>
+import { quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -31,7 +32,7 @@ const check = (name, ok, detail = '') => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
-const settle = async (ms = 350) => { await wait(ms); await page.waitForFunction(() => !document.querySelector('.spinner')); await wait(80); };
+const settle = async (ms = 350) => { await wait(ms); await quiet(page); await wait(80); };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const cmd = (id) => page.$eval(`[data-command="${id}"]`, (e) => e.click());
 const clickAt = async (x, y) => { await page.mouse.move(x, y); await wait(16); await page.mouse.down(); await page.mouse.up(); await wait(40); };
