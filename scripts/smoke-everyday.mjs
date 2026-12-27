@@ -188,7 +188,7 @@ check('Enter in one of its boxes takes the number and accepts it', !(await page.
 console.log('\na circle held by its rim');
 await page.evaluate(() => window.schmishape.tabs.activateTab(window.schmishape.tabs.tabs().find((x) => x.kind !== 'assembly').id));
 await settle(500);
-const r2 = 10 * Math.SQRT1_2, across = { id: 1, type: 'diameter', a: '1', value: 20 };
+const r2 = 10 * Math.SQRT1_2, across = { id: 1, type: 'diameter', of: '1', value: 20 };
 for (const [name, constraints, from, to, center, radius] of [
   ['with its size free, the rim sets the size', [], [r2, r2], [2 * r2, 2 * r2], [0, 0], 20],
   ['at a quarter of the rim as well', [], [10, 0], [15, 0], [0, 0], 15],

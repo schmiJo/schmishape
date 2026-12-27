@@ -105,7 +105,7 @@ check('its two ends are areas of their own', [low, high].every((a) => list.some(
 await clickWorld(30, 8, 10);
 const lowPick = await selected();
 await page.keyboard.press('Escape');
-await clickWorld(30, 28, 10);
+await clickWorld(30, 32, 10);
 const highPick = await selected();
 check('a click on either end takes that end alone', lowPick.length === 1 && highPick.length === 1 && lowPick[0] !== highPick[0], JSON.stringify([lowPick, highPick]));
 await shot('later-shape');
@@ -125,7 +125,7 @@ check('the file says they are of the face as it is there', s.features.at(-1).reg
 await shot('later-shape-extruded');
 await t.edit(ends);
 check('opened again, both are still picked', (await rows()).length === 2, JSON.stringify(await rows()));
-await clickWorld(30, 28, 10);
+await clickWorld(30, 32, 10);
 await settle(600);
 check('and one can be taken out', (await rows()).length === 1, JSON.stringify(await rows()));
 await t.accept();
