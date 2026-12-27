@@ -151,6 +151,7 @@ export const spreadDone = () => { spreading = null; seeAll(); };
 
 // Worked out by itself
 
+const UNIT: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const turned = (q: Quat) => [0, 1, 2].some((k) => { const v = quatRotate(q, [Number(k === 0), Number(k === 1), Number(k === 2)]); return Math.max(...v.map(Math.abs)) < 1 - 1e-9; });
 /** The box round a part where it stands. */
 function boxOf(part: PartMesh, pose: Pose): Box {
@@ -160,6 +161,13 @@ function boxOf(part: PartMesh, pose: Pose): Box {
   if (turned(pose.q) && part.positions.length < 150000) for (let i = 0; i < part.positions.length; i += 3) take([part.positions[i], part.positions[i + 1], part.positions[i + 2]]);
   else for (let c = 0; c < 8; c++) take([c & 1 ? part.max[0] : part.min[0], c & 2 ? part.max[1] : part.min[1], c & 4 ? part.max[2] : part.min[2]]);
   return [min, max];
+}
+/** Its triangles where it stands. */
+function solidOf(part: PartMesh, pose: Pose): Float32Array {
+  const { positions, indices } = part, at = new Float32Array(positions.length), out = new Float32Array(indices.length * 3);
+  for (let i = 0; i < positions.length; i += 3) at.set(apply(pose, [positions[i], positions[i + 1], positions[i + 2]]), i);
+  indices.forEach((v, i) => { for (let k = 0; k < 3; k++) out[i * 3 + k] = at[v * 3 + k]; });
+  return out;
 }
 function someOf(part: PartMesh, pose: Pose): Float32Array {
   const count = part.positions.length / 3, step = Math.max(1, Math.ceil(count / 1200)), out: number[] = [];
@@ -199,7 +207,7 @@ export function workOut(ids?: string[], had: ExplodeStep[] = []): ExplodeStep[] 
   const there = (id: string, pose: Pose): Pose => { const d = gone.get(id); return d ? { ...pose, p: add(pose.p, d) } : pose; };
   const parts = visible().map((i): ExplodePart => {
     const part = partOf(i)!, pose = there(i.id, i.pose);
-    return { id: i.id, kind: `${i.tab} ${i.body}`, fixed: i.fixed, boxes: [boxOf(part, pose), ...copies().filter((c) => c.of.id === i.id).map((c) => boxOf(part, there(i.id, c.pose)))], points: someOf(part, pose) };
+    return { id: i.id, kind: `${i.tab} ${i.body}`, fixed: i.fixed, boxes: [boxOf(part, pose), ...copies().filter((c) => c.of.id === i.id).map((c) => boxOf(part, there(i.id, c.pose)))], points: someOf(part, pose), solids: [pose, ...copies().filter((c) => c.of.id === i.id).map((c) => there(i.id, c.pose))].map((at) => solidOf(part, at)), axes: turned(pose.q) ? UNIT.map((a) => quatRotate(pose.q, a)) : [] };
   });
   if (parts.length < 2) return 'There’s nothing to take it apart from: an exploded view needs two parts or more.';
   // A ball turns any way, and a width mate’s Z goes across its slot, so neither says which way a part comes out.
@@ -350,7 +358,6 @@ export function shiftWords(shift: V3): string {
 
 // The mouse
 
-const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const cam = () => view.renderer!.camera;
 let hot: number | null = null;
 /** A part or an arrow being dragged. A part's own axis is only known once it's clear which way it's pulled. */
@@ -359,13 +366,13 @@ let queued = 0;
 
 const middleOf = (ids: string[]): V3 | null => { const b = shownBox(ids); return b && scale(add(b[0], b[1]), 0.5); };
 /** An axis on screen, from a point in the model: how many pixels a mm of it goes. */
-const onScreen = (middle: V3, axis: number) => { const a = cam().project(middle), b = cam().project(add(middle, AXES[axis])); return [b[0] - a[0], b[1] - a[1]] as const; };
+const onScreen = (middle: V3, axis: number) => { const a = cam().project(middle), b = cam().project(add(middle, UNIT[axis])); return [b[0] - a[0], b[1] - a[1]] as const; };
 /** The arrows there are, each from the middle of what's selected to its tip. One that points at you can't be dragged, so it isn't there. */
 function arrows() {
   const ids = selectedToMove(), middle = exploding() && !playing() && ids.length ? middleOf(ids) : null;
   if (!middle) return null;
   const c = cam().project(middle), k = cam().worldPerPixel * ARROW * 1.15;
-  const tips = AXES.map((a) => cam().project(add(middle, scale(a, k)))).map((t) => (Math.hypot(t[0] - c[0], t[1] - c[1]) > 14 ? t : null));
+  const tips = UNIT.map((a) => cam().project(add(middle, scale(a, k)))).map((t) => (Math.hypot(t[0] - c[0], t[1] - c[1]) > 14 ? t : null));
   return { middle, c, tips };
 }
 function arrowAt(x: number, y: number): number | null {
@@ -390,7 +397,7 @@ function begin(d: NonNullable<typeof drag>) {
   if (!middle) return false;
   if (d.axis === null) {
     // The axis that's nearest to the way it's pulled on screen.
-    const pull = [d.at[0] - d.x, d.at[1] - d.y], along = AXES.map((_, k) => { const s = onScreen(middle, k), l = Math.hypot(...s) * cam().worldPerPixel; return l < 0.15 ? 0 : Math.abs(pull[0] * s[0] + pull[1] * s[1]) / Math.hypot(...s); });
+    const pull = [d.at[0] - d.x, d.at[1] - d.y], along = UNIT.map((_, k) => { const s = onScreen(middle, k), l = Math.hypot(...s) * cam().worldPerPixel; return l < 0.15 ? 0 : Math.abs(pull[0] * s[0] + pull[1] * s[1]) / Math.hypot(...s); });
     d.axis = along.indexOf(Math.max(...along));
   }
   d.middle = middle;
@@ -476,7 +483,7 @@ function leads() {
 function drawTrails(ctx: CanvasRenderingContext2D) {
   const on = shownExplode(), x = on && asm().explodes?.find((e) => e.id === on.id);
   if (!x || !on.amount) return;
-  const t = on.amount * x.steps.length;
+  const t = on.amount * x.steps.length, stepsOf = (id: string) => x.steps.flatMap((s, n) => (s.instances.includes(id) ? [n] : []));
   ctx.strokeStyle = IDLE;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -489,8 +496,12 @@ function drawTrails(ctx: CanvasRenderingContext2D) {
     const inside = new Set(ids), mate = asm().mates.find((m) => !m.suppressed && inside.has(m.a) !== inside.has(m.b)), side = mate && (inside.has(mate.a) ? 'a' : 'b');
     const joint = mate && apply(instanceById(mate[side!])!.pose, (side === 'a' ? mate.ca : mate.cb).frame.o);
     const middle = joint && joint.every((v, k) => v > lo[k] - 1e-6 && v < hi[k] + 1e-6) ? joint : scale(add(lo as V3, hi as V3), 0.5);
-    const path: V3[] = [[0, 0, 0]];
-    x.steps.forEach((s, n) => { const share = Math.min(1, t - n); if (share > 0 && s.instances.includes(first)) path.push(add(path[path.length - 1], scale(s.shift, share))); });
+    // Only its own steps, from where what it hangs on has got to: the mated part that goes along in most of its steps, but not in all.
+    const own = stepsOf(first), carried = asm().mates.flatMap((m) => (m.suppressed || inside.has(m.a) === inside.has(m.b) ? [] : [stepsOf(inside.has(m.a) ? m.b : m.a)]))
+      .filter((o) => o.length < own.length && o.every((n) => own.includes(n))).reduce((a, b) => (b.length > a.length ? b : a), []);
+    const gone = (n: number) => scale(x.steps[n].shift, Math.max(0, Math.min(1, t - n)));
+    const from = carried.reduce((v, n) => add(v, gone(n)), [0, 0, 0] as V3), path: V3[] = [[0, 0, 0]];
+    for (const n of own) if (t > n && !carried.includes(n)) path.push(add(path[path.length - 1], gone(n)));
     if (path.length < 2) continue;
     // From the side of its place that it left by to the side of it that looks back there.
     const edge = (from: V3, to: V3): V3 => { const d = sub(to, from), l = Math.hypot(...d) || 1, reach = Math.min(...d.map((v, k) => (Math.abs(v) > 1e-9 ? (Math.max(0, v > 0 ? hi[k] - middle[k] : middle[k] - lo[k]) * l) / Math.abs(v) : Infinity))); return scale(d, Math.min(1, reach / l)); };
@@ -499,9 +510,9 @@ function drawTrails(ctx: CanvasRenderingContext2D) {
     // Not all the way out of its place yet, there's nothing to see between the two.
     if (straight) continue;
     const line = [a, ...path.slice(1, last), b];
-    const own = homeBox(i, partOf(i)!), ownMiddle = sub(middle, scale(add(own[0], own[1]), 0.5));
+    const box0 = homeBox(i, partOf(i)!), ownMiddle = sub(middle, scale(add(box0[0], box0[1]), 0.5));
     const homeOf = [middle, ...copies().filter((c) => c.of.id === first).map((c) => { const p = partOf(i)!, [u, v] = keptBox(p, c.pose); return add(scale(add(u, v), 0.5), ownMiddle); })];
-    for (const o of homeOf) line.forEach((v, n) => { const p = cam().project(add(o, v)); if (n) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+    for (const o of homeOf) line.forEach((v, n) => { const p = cam().project(add(add(o, from), v)); if (n) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
   }
   ctx.stroke();
 }

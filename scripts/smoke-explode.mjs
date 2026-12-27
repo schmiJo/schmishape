@@ -1,5 +1,6 @@
 // Exploded views as someone makes one who has never seen them: by the button, by dragging parts and arrows, by typing, and
 // changing, ordering, spacing and playing the steps. Usage: node scripts/smoke-explode.mjs <url> <screenshot folder>
+import { readFileSync } from 'node:fs';
 import { box, open } from './harness.mjs';
 
 const t = await open('explode');
@@ -106,7 +107,7 @@ let made = await steps(), at = await drawnAt();
 check('it takes well under a second', took < 1000, `${Math.round(took)} ms`);
 const stepOf = (id) => made.findIndex((x) => x.instances.includes(id));
 check('the six screws go first, up and in one step', stepOf(screws[0]) >= 0 && screws.every((x) => stepOf(x) === stepOf(screws[0])) && made[stepOf(screws[0])].instances.length === 6 && made[stepOf(screws[0])].shift[2] > 0 && stepOf(screws[0]) < stepOf(lid), JSON.stringify(made));
-check('the lid goes up after them, less far', made[stepOf(lid)]?.shift[2] > 0 && made[stepOf(lid)].shift[2] < made[stepOf(screws[0])].shift[2]);
+check('the lid goes up after them and takes them along, so they end above it', made[stepOf(lid)]?.shift[2] > 0 && made[stepOf(lid)].instances[0] === lid && screws.every((x) => made[stepOf(lid)].instances.includes(x) && at[x][0][2] > at[lid][1][2]), JSON.stringify(made));
 check('the crank stays in one piece, and leaves along the shaft before it', stepOf(crank.added[0]) === stepOf(crank.added[1]) && stepOf(crank.added[0]) < stepOf(shaft) && made[stepOf(shaft)].shift[1] === 0 && made[stepOf(shaft)].shift[2] === 0 && Math.abs(made[stepOf(shaft)].shift[0]) > 0, JSON.stringify(made));
 check('the housing is fixed, so it stays', stepOf(housing) < 0);
 const units = [[housing], [lid], [shaft], crank.added, ...screws.map((x) => [x])];
@@ -138,7 +139,7 @@ await undo(); await undo();
 const lidRow = stepOf(lid);
 await press(`[data-step="${lidRow}"] .feature-name`);
 s = await state();
-check('a click on a step lights its parts', s.sel.join() === lid && /Lid/.test(await words('explode-move')) && await page.$eval('[data-testid=explode-z]', (e) => Number(e.value)) === made[lidRow].shift[2]);
+check('a click on a step lights its parts', s.sel.slice().sort().join() === made[lidRow].instances.slice().sort().join() && s.sel.includes(lid) && await page.$eval('[data-testid=explode-z]', (e) => Number(e.value)) === made[lidRow].shift[2]);
 await shot('04-step-chosen');
 let a = await arrow(2);
 await pull(a.at, a.way.map((v) => v * 60), true);
@@ -269,4 +270,28 @@ await press('[data-testid=extra-ok]');
 check('OK changes nothing in it', JSON.stringify((await state()).explodes) === JSON.stringify([old]));
 const told = await run('explode_set', { name: 'By Claude', automatic: true });
 check('Claude can have one worked out too', told.ok && told.json.steps.length === made.length && (await state()).explodes.length === 2, told.text.slice(0, 300));
+
+console.log('A real one: the robot arm among the examples');
+await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.evaluate((x) => void window.schmishape.openDocumentFile(x, 'robot-arm.schmishape'), readFileSync(new URL('../examples/robot-arm.schmishape', import.meta.url), 'utf8'))]);
+await page.waitForFunction(() => window.schmishape?.runTool && !document.querySelector('.spinner'), { timeout: 120000 });
+await settle(800);
+await does('tab_open', { tab: 'Robot arm' });
+await page.waitForFunction(() => window.schmishape.assembly.asm().instances.length === 18, { timeout: 60000 });
+await settle(800);
+const names = await page.evaluate(() => { const a = window.schmishape.assembly; return Object.fromEntries(a.asm().instances.map((i) => [i.id, a.instanceName(i)])); }), armHome = await drawnAt();
+const armTook = await page.evaluate(async () => { const from = performance.now(); await window.schmishape.runTool('explode_set', { name: 'By itself', automatic: true }); return performance.now() - from; });
+await settle(500);
+const view = (await state()).explodes.find((x) => x.name === 'By itself'), called = (id) => names[id].split(':')[0], first = (word) => view.steps.find((x) => called(x.instances[0]).startsWith(word)), length = (x) => Math.hypot(...x.shift);
+const said = JSON.stringify(view.steps.map((x) => [x.shift.join(' '), x.instances.map((i) => names[i]).join(', ')]));
+check('it takes about a second at most', armTook < 1500, `${Math.round(armTook)} ms`);
+check('the turret rises straight off the base', first('Turret')?.shift[0] === 0 && first('Turret').shift[1] === 0 && first('Turret').shift[2] > 0, said);
+check('and the arm goes up with it, joint by joint', ['Upper arm', 'Forearm', 'Wrist', 'Gripper'].every((w) => first(w) && first('Turret').instances.some((i) => called(i).startsWith(w))) && first('Upper arm').instances.length > first('Forearm').instances.length && first('Upper arm').shift[2] > 0 && first('Forearm').shift[2] > 0, said);
+check('the four bolts come out upwards in one step', view.steps.filter((x) => called(x.instances[0]).startsWith('M6')).length === 1 && first('M6').instances.length === 4 && first('M6').shift[2] > 0 && !first('M6').shift[0], said);
+check('nothing goes further than it has to', view.steps.every((x) => length(x) < 150), said);
+await page.evaluate((id) => window.schmishape.assembly.showExplode(id, 1), view.id);
+await settle(500);
+const armAt = await drawnAt(), idOf = (w) => Object.keys(names).find((i) => called(i).startsWith(w));
+check('each of its links is above the one before', [['Turret', 'Upper arm'], ['Upper arm', 'Forearm']].every(([a, b]) => armAt[idOf(b)][0][2] - armHome[idOf(b)][0][2] > armAt[idOf(a)][0][2] - armHome[idOf(a)][0][2] + 1));
+await t.fit();
+await shot('09-robot-arm');
 await t.done();
