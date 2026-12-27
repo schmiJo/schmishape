@@ -83,3 +83,6 @@ What still builds everything, and what a later change could take on:
   where its profile has 335.92 (0.4 % low). A flat face's area can be had exactly from its outline.
 - **A fillet's straight edge that ends in an already rounded corner** is refused ("a blended edge ending where 4 edges meet needs a corner blend"), though all the
   corner's edges in one fillet build. Same wish as the fillets one after the other.
+- **Areas closed by the edges of the face a sketch is on** (Onshape's imprinting). Under way on work/face-imprint: `sketch_arrangement` takes
+  `"imprint": true` and marks such regions the same way, with `"face_only"` for the bare face, and every region pick takes
+  `{"sketch": 40, "region": "r…", "imprint": true}`.

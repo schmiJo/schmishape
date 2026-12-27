@@ -23,7 +23,7 @@ import { pointAt, pointerIn, thickness, viewDrawn } from '../print/colors';
 import { ThicknessTip } from './ThicknessBar';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
-import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
+import { clickable, closesItself, sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { openAround } from '../sketch/ends';
 import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
@@ -928,12 +928,16 @@ export function Viewport() {
       const limit = takesRegions() ? pickLimit() : Infinity;
       const editing = session()?.featureId;
       const list: ShownRegion[] = [];
+      const taking = takesRegions(), chosen = selectedRegions();
+      const picked = taking ? regionPicksShown() : (chosen?.ids ?? []).map((id) => ({ sketch: chosen!.sketch, id }));
       const positions: number[] = [];
       const ids: number[] = [];
       for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
         if (f.id === editing || doc.features.findIndex((x) => x.id === f.id) >= limit) continue;
         const plane = sketchPlane(f);
-        for (const region of sketchRegions().get(f.id) ?? []) {
+        for (const region of clickable(sketchRegions().get(f.id) ?? [], picked.filter((p) => p.sketch === f.id).map((p) => p.id))) {
+          // The face around what's drawn in its middle is the face to a click, unless a dialog takes areas.
+          if (region.aroundAll && !taking) continue;
           for (const i of region.triangles) {
             positions.push(...toWorld(plane, region.points[i]));
             ids.push(list.length);
@@ -1291,7 +1295,7 @@ export function Viewport() {
   };
 
   /** A sketch with nothing closed in it, whose curves are what a surface or thin loft goes between. */
-  const openSketch = (id: number) => !sketchRegions().get(id)?.length;
+  const openSketch = (id: number) => !closesItself(sketchRegions().get(id));
   /** Says why an outline that looks closed can't be picked, where one is under the pointer: where it's open, and by how much. */
   const sayOpen = (x: number, y: number) => {
     for (const f of sketchesToPick()) {

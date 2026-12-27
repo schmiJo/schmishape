@@ -2,7 +2,7 @@ import { chainThrough, pathCurves } from '../sketch/ends';
 import type { Ent } from '../sketch/geometry';
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
-import { wholeSketch, type RegionPick } from '../sketch/regions';
+import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, opens, pushUndo, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
@@ -916,7 +916,7 @@ export function startPlaneAt(ref: unknown) {
 /** The sketch a new sweep starts with as its path: the one selected, or else the last, if it's open and another has an area to sweep. */
 function openPath(chosen: number | null): number | null {
   const id = chosen ?? lastSketchId(), profile = lastSketchId(true);
-  if (id === null || profile === null || id === profile || sketchRegions().get(id)?.length) return null;
+  if (id === null || profile === null || id === profile || closesItself(sketchRegions().get(id))) return null;
   // Only when its curves make one way to go: of several, it's for a click to say which.
   const curves = pathCurves(entitiesOf(id));
   return curves.length && chainThrough(entitiesOf(id), curves[0]).length === curves.length ? id : null;

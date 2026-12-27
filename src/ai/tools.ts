@@ -28,6 +28,7 @@ import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
 import { MATERIALS, ownMassProblem, readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
+import { regionJson } from '../sketch/regions';
 import { session } from '../sketch/controller';
 import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
 import { importRunning } from '../store/imports';
@@ -837,7 +838,7 @@ async function whatIsSelected() {
   const f = doc.features.find((x) => x.id === selectedFeature());
   const out = {
     ...(f ? { feature: { id: f.id, name: f.name } } : {}),
-    ...(selectedRegions() ? { sketch_regions: selectedRegions() } : {}),
+    ...(selectedRegions() ? { sketch_regions: { sketch: selectedRegions()!.sketch, regions: selectedRegions()!.ids.map((id) => regionJson({ sketch: selectedRegions()!.sketch, id }, selectedRegions()!.sketch)) } } : {}),
     ...(sel.faces.length ? { faces: sel.faces.map((i) => faces[i]).filter(Boolean) } : {}),
     ...(sel.edges.length ? { edges: sel.edges.map((i) => edges[i]).filter(Boolean) } : {}),
     // As a plane or anything else that takes points names them.
