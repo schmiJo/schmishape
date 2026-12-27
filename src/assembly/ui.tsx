@@ -1,7 +1,7 @@
 import { clickRow, keyInList, type PickList } from '../ui/listPick';
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
-import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, For, Match, on, Show, Switch } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
@@ -85,6 +85,8 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
     return !s ? null : subProblem(s) ?? (failed ? `${failed.name}: ${mateFailures().get(failed.id)}` : part ?? null);
   };
   const open = () => unfolded().has(props.id);
+  /** Whether a part of it is selected, such as by a click in the view. Folded up, it stands for that part. */
+  const holds = () => selectedInstances().some((i) => isUnder(i, props.id));
   const joints = () => asm().mates.filter((m) => isUnder(m.id, props.id) && limitedHere(m));
   const menu = (x: number, y: number) => {
     const s = sub();
@@ -112,7 +114,7 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
         <>
           <div
             class="asm-row"
-            classList={{ selected: selectedSub()?.id === s().id, off: hidden(), failed: !!problem() }}
+            classList={{ selected: selectedSub()?.id === s().id || (holds() && !open()), holds: holds(), off: hidden(), failed: !!problem() }}
             data-sub={s().id}
             tabIndex={0}
             data-tip={problem() ?? undefined}
@@ -457,6 +459,11 @@ function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: stri
 /** An assembly's side of the window: its instances, and the mates between them. */
 export function AssemblyPanels() {
   const [menu, setMenu] = createSignal<Menu | null>(null);
+  // What's selected in the view is brought into sight here. A row clicked in the list is in sight already.
+  createEffect(on(selectedInstances, (ids) => {
+    const id = ids.at(-1);
+    if (id) requestAnimationFrame(() => (document.querySelector(`.asm-row[data-instance="${CSS.escape(id)}"]`) ?? document.querySelector(`.asm-row[data-sub="${CSS.escape(topOf(id) ?? '')}"]`))?.scrollIntoView({ block: 'nearest' }));
+  }, { defer: true }));
   return (
     <>
       <section class="panel features" aria-label="Instances">

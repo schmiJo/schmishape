@@ -486,6 +486,10 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .palette-list button { display: flex; align-items: center; gap: 7px; width: 100%; height: 26px; padding: 0 8px; text-align: left; border-radius: 4px; }
 .palette-list button span:not(.icon) { flex: 1; }
 .palette-list button.on { background: var(--alloy-2); }
+.palette-scrim.above { z-index: 70; }
+.tab-finder .palette-list button { height: 32px; }
+.tab-finder .finder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-finder .finder-about { flex: none; max-width: 45%; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 .palette-empty { padding: 12px; color: var(--text-2); }
 
 /* The search box gives up its words, and the tools take the whole width, with the panel and the dock ending above them. */

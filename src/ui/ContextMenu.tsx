@@ -8,6 +8,8 @@ export interface MenuItem {
   command?: string;
   disabled?: boolean;
   danger?: boolean;
+  /** For one of several, or something that's on or off: whether it is. */
+  on?: boolean;
   run: () => unknown;
 }
 
@@ -38,7 +40,8 @@ export function ContextMenu(props: { x: number; y: number; items: (MenuItem | nu
             <Show when={item} fallback={<div class="menu-rule" />}>
               {(it) => (
                 <button
-                  role="menuitem"
+                  role={it().on === undefined ? 'menuitem' : 'menuitemradio'}
+                  aria-checked={it().on}
                   classList={{ danger: !!it().danger }}
                   disabled={it().disabled}
                   data-command={it().command}
@@ -50,7 +53,7 @@ export function ContextMenu(props: { x: number; y: number; items: (MenuItem | nu
                       .catch((e) => toast((e as Error).message, 'error'));
                   }}
                 >
-                  {it().label}
+                  <span class="menu-label"><Show when={props.items.some((x) => x?.on !== undefined)}><span class="menu-check">{it().on ? '✓' : ''}</span></Show>{it().label}</span>
                   <Show when={it().keys}><kbd>{it().keys}</kbd></Show>
                 </button>
               )}

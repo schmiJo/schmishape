@@ -10,6 +10,7 @@ import { setDocumentsOpen, toast } from '../store/ui';
 import type { Renderer } from '../viewport/renderer';
 import { Apart, Ended, TookTooLong, type Shown } from './frame';
 import { contentKey, empty, type Source as Looked } from './content';
+import { sort } from './views';
 import { findShown, keepShown } from './here';
 import { findPictures, keepPicture } from './kept';
 import { can, findFiles, findVersions, type Found, type Item } from './list';
@@ -59,8 +60,16 @@ const keyIn = (i: Item, inDark: boolean) => (i.kind === 'version' ? i.id : `${i.
 export const pictureKey = (i: Item) => keyIn(i, dark());
 export const matching = () => {
   const words = query().trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return (found()[source()]?.items ?? []).filter((i) => words.every((w) => i.name.toLowerCase().includes(w)));
+  return sorted((found()[source()]?.items ?? []).filter((i) => words.every((w) => i.name.toLowerCase().includes(w))));
 };
+const byName = (a: Item, b: Item) => a.name.localeCompare(b.name, undefined, { numeric: true });
+/** In the order that's chosen. The list comes newest first, with an open one that nothing is known of at the top. */
+function sorted(list: Item[]) {
+  const { by, down } = sort();
+  if (by === 'name') list.sort(byName);
+  if (by === 'size') list.sort((a, b) => (a.size ?? 0) - (b.size ?? 0) || byName(b, a));
+  return (by === 'changed' ? !down : down) ? list.reverse() : list;
+}
 
 // ----- Reading one -----
 

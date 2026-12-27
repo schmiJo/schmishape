@@ -190,7 +190,7 @@ const at = await page.$eval('[data-testid=documents-model]', (e) => { const b = 
 const camera = () => page.evaluate(() => { const c = window.schmishape.documents.stage().camera; return JSON.stringify({ rot: c.rot, target: c.target, halfH: c.halfH }); });
 const drag = async (button) => { const was = JSON.parse(await camera()); await page.mouse.move(...at); await page.mouse.down({ button }); await page.mouse.move(at[0] + 50, at[1] + 30, { steps: 4 }); await page.mouse.up({ button }); await wait(60); const now = JSON.parse(await camera()); return { turned: JSON.stringify(was.rot) !== JSON.stringify(now.rot), moved: JSON.stringify(was.target) !== JSON.stringify(now.target) }; };
 const left = await drag('left'), right = await drag('right'), middle = await drag('middle');
-check('the right button turns it, the middle one moves it and the left one does nothing', right.turned && middle.moved && !middle.turned && !left.turned && !left.moved, JSON.stringify({ left, right, middle }));
+check('the right and the left button turn it, and the middle one moves it', right.turned && left.turned && middle.moved && !middle.turned, JSON.stringify({ left, right, middle }));
 const zoomed = JSON.parse(await camera()).halfH;
 await page.mouse.wheel({ deltaY: -200 });
 await wait(60);

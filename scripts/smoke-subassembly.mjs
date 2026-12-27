@@ -71,6 +71,21 @@ check('a mate on one of its parts takes all of it along', mated.ok && near(part(
 const turned = await call('joints_set', { joints: [{ mate: `${sub}/${hinge}`, turn: 40 }] });
 now = await show();
 check('its finger still turns here', turned.ok && near(now.mates.find((m) => m.id === `${sub}/${hinge}`).now.turn, 40), turned.text);
+// Its body is under the click: a corner of it that the finger and the plate leave clear.
+await t.fit();
+const rowOf = () => page.$eval(`.asm-row[data-sub="${sub}"]`, (e) => ({ lit: getComputedStyle(e).backgroundColor, selected: e.classList.contains('selected'), holds: e.classList.contains('holds') }));
+const plain = await rowOf(), at = part(`${sub}/${body}`).position;
+await t.clickWorld(at[0] + 5, at[1] + 5, 15);
+const picked = await page.$$eval('.asm-row.selected', (l) => l.map((e) => e.dataset.sub ?? e.dataset.instance)), lit = await rowOf();
+check('a click on one of its parts in the view lights its row', lit.selected && picked.join() === sub && lit.lit !== plain.lit, JSON.stringify([picked, plain, lit]));
+await shot('sub-lit');
+await click(`.asm-row[data-sub="${sub}"] .sub-fold`);
+const unfolded = await rowOf();
+check('unfolded, the part’s own row is the selected one, and its subassembly still shows it', !unfolded.selected && unfolded.holds && await page.$eval(`.asm-row[data-instance="${sub}/${body}"]`, (e) => e.classList.contains('selected')), JSON.stringify(unfolded));
+await shot('sub-unfolded');
+await click(`.asm-row[data-sub="${sub}"] .sub-fold`);
+await page.keyboard.press('Escape');
+await settle(200);
 const second = await does('instance_add', { tab: 'Gripper' });
 check('another of the same is numbered, and a little way off', (await show()).subassemblies[1].name === 'Gripper <2>' && second.added.length === 2);
 const loop = await call('instance_add', { tab: 'Robot' });

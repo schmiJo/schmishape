@@ -39,6 +39,7 @@ import { CheckDialog, Checks } from '../checks/ui';
 import { AppearanceDialog } from './Appearance';
 import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
+import { TabFinder } from './TabFinder';
 import { Palette } from './Palette';
 import { UsesPanel } from './UsesPanel';
 import { Sections, SideEdge } from './sections';
@@ -160,6 +161,7 @@ export function App() {
         </div>
       </div>
       <Palette />
+      <TabFinder />
       <Documents />
       <Shortcuts />
       <Closing />
