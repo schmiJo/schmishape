@@ -1519,6 +1519,27 @@ const SPLIT_DEF: FeatureDef = {
   }),
 };
 
+// ----- A fillet's own choices -----
+
+const byWidth = (v: Values) => v.measure === 'width';
+const percent = (key: string, label: string): FieldDef => ({ key, label, kind: 'expr', unit: '%', scrub: 1 });
+/** The kernel's share from 0 to 1 is shown in percent, as an expression too. */
+const inPercent = (share: unknown) => (typeof share === 'number' ? String(Number((share * 100).toPrecision(12))) : /^\((.*)\) \/ 100$/.exec(String(share))?.[1] ?? `(${share}) * 100`);
+const asShare = (text: string) => { const n = num(text); return typeof n === 'number' ? Number((n / 100).toPrecision(12)) : /^\((.*)\) \* 100$/.exec(n)?.[1] ?? `(${n}) / 100`; };
+const WHOLE = { partial: false, partBy: 'gap', gapStart: '5', gapEnd: '5', partFrom: '20', partTo: '80', partKept: null };
+/** Which piece of its edges it's on. Ends given in another way than the dialog has are kept until one of its ways is chosen. */
+function partOf(v: Values) {
+  const start = v.partKept?.start ? { start: v.partKept.start } : {};
+  if (v.partBy === 'gap') return { from: { from_start: num(v.gapStart) }, to: { from_end: num(v.gapEnd) }, ...start };
+  return v.partBy === 'share' ? { from: asShare(v.partFrom), to: asShare(v.partTo), ...start } : v.partKept;
+}
+function partRead(part: any) {
+  if (!part) return WHOLE;
+  const kept = { ...WHOLE, partial: true, partKept: part }, plain = (x: unknown) => typeof x === 'number' || typeof x === 'string';
+  if (has(part.from?.from_start) && has(part.to?.from_end)) return { ...kept, gapStart: str(part.from.from_start), gapEnd: str(part.to.from_end) };
+  return plain(part.from) && plain(part.to) ? { ...kept, partBy: 'share', partFrom: inPercent(part.from), partTo: inPercent(part.to) } : { ...kept, partBy: '' };
+}
+
 export const DEFS: FeatureDef[] = ([
   solidDef('box', 'Box', [dim('dx', 'Width'), dim('dy', 'Depth'), dim('dz', 'Height')], { dx: '40', dy: '30', dz: '20' }),
   solidDef('cylinder', 'Cylinder', [dim('radius', 'Radius'), dim('height', 'Height')], { radius: '15', height: '30' }),
@@ -1731,12 +1752,22 @@ export const DEFS: FeatureDef[] = ([
     needsBody: true,
     fields: [
       { key: 'edges', label: 'Edges to fillet', kind: 'edges' },
-      { key: 'measure', label: 'Measured by', kind: 'segment', options: [{ value: 'radius', label: 'Radius' }, { value: 'width', label: 'Width' }], when: (v) => !v.variable },
-      { ...dim('radius', 'Radius'), when: (v) => !v.variable && v.measure !== 'width' },
-      { ...dim('width', 'Width'), when: (v) => !v.variable && v.measure === 'width', hint: 'Straight across, from one rim of the fillet to the other. It stays the same where the angle between the faces changes.' },
-      { ...TANGENT, when: (v) => !v.variable },
+      { key: 'measure', label: 'Measured by', kind: 'segment', options: [{ value: 'radius', label: 'Radius' }, { value: 'width', label: 'Width' }], when: (v) => !v.variable && !v.partial },
+      { ...dim('radius', 'Radius'), when: (v) => !v.variable && !byWidth(v) },
+      { ...dim('width', 'Width'), when: (v) => !v.variable && byWidth(v), hint: 'Straight across, from one rim of the fillet to the other. It stays the same where the angle between the faces changes.' },
+      { ...TANGENT, when: (v) => !v.variable && !v.partial },
       {
-        key: 'variable', label: 'Variable radius', kind: 'group', checkable: true,
+        key: 'partial', label: 'Partial fillet', kind: 'group', checkable: true, when: (v) => !v.variable && !byWidth(v),
+        fields: [
+          { key: 'partBy', label: 'Ends given by', kind: 'segment', options: [{ value: 'gap', label: 'Distance' }, { value: 'share', label: 'Percent' }], hint: 'It stops square at both ends. Edges that run on smoothly count as one.' },
+          { ...dim('gapStart', 'Gap at start'), when: (v) => v.partBy === 'gap' },
+          { ...dim('gapEnd', 'Gap at end'), when: (v) => v.partBy === 'gap' },
+          { ...percent('partFrom', 'From'), when: (v) => v.partBy === 'share' },
+          { ...percent('partTo', 'To'), when: (v) => v.partBy === 'share' },
+        ],
+      },
+      {
+        key: 'variable', label: 'Variable radius', kind: 'group', checkable: true, when: (v) => !v.partial && !byWidth(v),
         fields: [
           dim('r0', 'At start'),
           { key: 'midOn', label: 'Halfway', kind: 'check', hint: 'Round a closed chain, such as a whole rim, the end is back at the start: give them the same radius and set one halfway.' },
@@ -1745,20 +1776,23 @@ export const DEFS: FeatureDef[] = ([
         ],
       },
     ],
-    defaults: () => ({ edges: [], measure: 'radius', radius: '3', width: '4', variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
+    defaults: () => ({ edges: [], measure: 'radius', radius: '3', width: '4', ...WHOLE, variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
     missing: (v) => (v.edges.length ? null : 'Click edges in the view'),
     make(v) {
       if (!v.edges.length) return null;
-      if (!v.variable) return { type: 'fillet', edges: edgeField(v.edges), ...(v.measure === 'width' ? { width: num(v.width) } : { radius: num(v.radius) }), ...propagation(v) };
+      if (!v.variable) {
+        const size = byWidth(v) ? { width: num(v.width) } : { radius: num(v.radius) };
+        return { type: 'fillet', edges: edgeField(v.edges), ...size, ...(v.partial && !byWidth(v) ? { part: partOf(v), propagate: true } : propagation(v)) };
+      }
       const mid = v.midOn ? [{ at: 0.5, radius: num(v.rMid) }] : [];
       return { type: 'fillet_radii', sets: [{ edges: edgeField(v.edges), along: [{ at: 0, radius: num(v.r0) }, ...mid, { at: 1, radius: num(v.r1) }] }] };
     },
     read(f) {
-      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), measure: f.width === undefined ? 'radius' : 'width', radius: str(f.radius ?? 3), width: str(f.width ?? 4), variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
+      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), measure: f.width === undefined ? 'radius' : 'width', radius: str(f.radius ?? 3), width: str(f.width ?? 4), ...partRead(f.part), variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
       const set = f.sets[0];
       const along = set.along ?? [{ radius: set.radius }, { radius: set.radius }];
       const mid = along.length > 2 ? along[Math.floor(along.length / 2)] : null;
-      return { edges: edgeList(set.edges), measure: 'radius', radius: str(along[0].radius), width: '4', variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
+      return { edges: edgeList(set.edges), measure: 'radius', radius: str(along[0].radius), width: '4', ...WHOLE, variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
     },
   },
   {
