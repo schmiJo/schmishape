@@ -135,6 +135,8 @@ check('a new feature that can’t be built stays as failed, as with feature_add'
 await undo();
 r = await write(now.stamp, ['length: 6,', 'lenght: 6,'], ['parallel(+z)', 'parallel(+z) count 4'], ['diameter: hole', 'diameter: holes']);
 check('all mistakes are said at once, by line', !r.ok && /has 3 mistakes/.test(r.text) && /14:\d+ extrude has no “lenght”. Did you mean length\?/.test(r.text) && /17:\d+ This can’t be looked up yet/.test(r.text) && /19:\d+ There’s no variable “holes”/.test(r.text), r.text);
+// Not the state from before: the undone feature’s number isn’t given again.
+was = await whole();
 r = await write(now.stamp, ['origin', 'top']);
 const twice = r.text;
 r = await write(now.stamp, ['radius: 9', 'radius: 8']);
