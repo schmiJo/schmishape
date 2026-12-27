@@ -33,7 +33,8 @@ const kept = async () => {
   }
   return false;
 };
-const look = () => page.evaluate(() => { const s = window.schmishape, m = s.mesh(); return JSON.stringify([s.doc.solid, m.parts, [...m.positions], [...m.indices], [...m.segments]]); });
+/** All there is of the model. Only what finer meshes know a part by is left out, as that has the engine's own number, another after every reload. */
+const look = () => page.evaluate(() => { const s = window.schmishape, m = s.mesh(); return JSON.stringify([s.doc.solid, m.parts.map(({ shape: _, ...p }) => p), [...m.positions], [...m.indices], [...m.segments]]); });
 
 await quick();
 await mutate('feature_add', { feature: sketch([...rect(1, 0, 0, 40, 30), circle(9, 20, 15, 6)]), name: 'Base' });

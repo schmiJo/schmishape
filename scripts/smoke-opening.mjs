@@ -157,6 +157,8 @@ check('then Claude’s change is made', await S(() => window.done.ok && window.s
 await settle();
 s = await seen();
 check('the real one takes its place', !s.opens && !s.last && s.said === null && s.features === 3 && s.corners > 0, JSON.stringify(s));
+// A busy computer may not have drawn one yet.
+await until(() => S(() => window.pictures.length > 0));
 const drawn = await S(() => window.pictures);
 check('without the view moving, or a picture without the model', (await view()) === mine && new Set(drawn.map((p) => p.join())).size === 1 && drawn[0][0] > 0, `${drawn.length} pictures, ${new Set(drawn.map((p) => p.join())).size} different`);
 check('the hidden part is still hidden, and the selected one selected', s.off === 1 && (await S(() => window.schmishape.selection().faces.length === 6)));
@@ -180,17 +182,18 @@ await other.evaluateOnNewDocument(holding);
 await other.goto(t.url, { waitUntil: 'load' });
 await other.waitForFunction(() => window.schmishape?.engine && !window.schmishape.opens(), { timeout: 60000, polling: 50 });
 await tool('parameter_set', { name: 'width', value: 61 }, other);
-await other.waitForFunction(() => /61/.test(localStorage.getItem('schmishape.document.t1')), { timeout: 60000, polling: 50 });
+await other.waitForFunction(() => JSON.parse(localStorage.getItem('schmishape.document.t1')).parameters.some((p) => p.name === 'width' && p.value === 61), { timeout: 60000, polling: 50 });
 const theirs = await kept();
 await page.bringToFront();
 await start();
 await isHeld();
 await S(() => window.dispatchEvent(new Event('pagehide')));
 await tool('parameter_set', { name: 'width', value: 62 }, other);
-await other.waitForFunction(() => /62/.test(localStorage.getItem('schmishape.document.t1')), { timeout: 60000, polling: 50 });
+await other.waitForFunction(() => JSON.parse(localStorage.getItem('schmishape.document.t1')).parameters.some((p) => p.name === 'width' && p.value === 62), { timeout: 60000, polling: 50 });
 const newer = await kept();
 await start();
-check('a change made in another window stays when this one goes away in the middle', newer !== theirs && (await kept()) === newer);
+const left = await kept(), widths = [theirs, newer, left].map((d) => JSON.parse(d).parameters.find((p) => p.name === 'width').value).join();
+check('a change made in another window stays when this one goes away in the middle', newer !== theirs && left === newer, `widths ${widths}, ${left === newer ? 'nothing else' : `${newer.length} and ${left.length} characters`}`);
 
 await isHeld();
 await tool('parameter_set', { name: 'width', value: 63 }, other);
@@ -202,7 +205,7 @@ await wait(1000);
 await S(() => window.dispatchEvent(new Event('pagehide')));
 check('and so does one made while this one was opening, once it’s open and nothing was changed here', (await kept()) === newest);
 await tool('parameter_set', { name: 'width', value: 62 }, other);
-await other.waitForFunction(() => /62/.test(localStorage.getItem('schmishape.document.t1')), { timeout: 60000, polling: 50 });
+await other.waitForFunction(() => JSON.parse(localStorage.getItem('schmishape.document.t1')).parameters.some((p) => p.name === 'width' && p.value === 62), { timeout: 60000, polling: 50 });
 await page.bringToFront();
 await start();
 
@@ -212,7 +215,7 @@ await shown(8000);
 s = await seen();
 check('after a change, in another window here, the old shape isn’t shown', s.opens && !s.last && s.corners === 0, JSON.stringify(s));
 await tool('parameter_set', { name: 'width', value: 60 }, other);
-await other.waitForFunction(() => !/62/.test(localStorage.getItem('schmishape.document.t1')), { timeout: 60000, polling: 50 });
+await other.waitForFunction(() => !JSON.parse(localStorage.getItem('schmishape.document.t1')).parameters.some((p) => p.name === 'width' && p.value === 62), { timeout: 60000, polling: 50 });
 await other.close();
 await page.bringToFront();
 await middle();
