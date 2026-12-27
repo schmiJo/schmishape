@@ -436,7 +436,8 @@ function saveSoon() {
 function write() {
   if (!lastGood || !saveKey || opens() || standsIn() || lastGood === untouched) return;
   standIn = untouched = null;
-  storage.set(saveKey, lastGood);
+  // Writing the same again would count as a change, and whoever waits for quiet and looks at the document would never have any.
+  if (storage.get(saveKey) !== lastGood) storage.set(saveKey, lastGood);
 }
 
 /**
