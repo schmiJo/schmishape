@@ -570,7 +570,7 @@ export function rebake() {
     items.push({ part, pose: shifted(c.id, c.of.id, c.pose) });
     bakedIds.push(c.id);
   }
-  baked = bakeParts(items);
+  baked = bakeParts(items, baked);
   bakedItems = items;
   setMesh(baked.mesh);
   lightSelection();
