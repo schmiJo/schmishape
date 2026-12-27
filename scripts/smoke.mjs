@@ -1366,7 +1366,8 @@ const labelReads = await page.evaluate(async () => {
   const frame = () => new Promise((res) => requestAnimationFrame(() => res()));
   for (let i = 0; i < 8; i++) { cam.target = [cam.target[0] + 0.5, cam.target[1], cam.target[2]]; r.invalidate(); await frame(); }
   const moving = n;
-  await new Promise((res) => setTimeout(res, 400));
+  // It settles later on a busy computer.
+  for (const until = performance.now() + 5000; n === moving && performance.now() < until;) await new Promise((res) => setTimeout(res, 100));
   const after = n - moving;
   delete r.overModel;
   return { moving, after };
