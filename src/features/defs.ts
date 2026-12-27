@@ -1780,7 +1780,7 @@ export const DEFS: FeatureDef[] = ([
       },
       { key: 'magnitude', label: 'Magnitude', kind: 'expr', scrub: 0.01, when: (v) => plainFillet(v) && v.section === 'curved', hint: 'From 0, the flattest, to 0.999, the sharpest.' },
       { key: 'rho', label: 'Rho', kind: 'expr', scrub: 0.01, when: (v) => plainFillet(v) && v.section === 'conic', hint: 'From 0.05, nearly flat, to 0.95, nearly sharp. On a square edge 0.414 is the plain round.' },
-      { key: 'smooth', label: 'Smooth corners', kind: 'check', when: plainFillet, hint: 'Fills a corner where every edge is rounded with one smooth surface in place of a ball. The fillets stop a little earlier to make room for it.' },
+      { key: 'smooth', label: 'Smooth corners', kind: 'check', when: plainFillet, hint: 'Fills a corner where every edge is rounded with one smooth surface in place of a ball. The fillets stop a little earlier to make room for it. If it can’t be made, try it without.' },
       {
         key: 'partial', label: 'Partial fillet', kind: 'group', checkable: true, when: (v) => !v.variable && !byWidth(v) && !shaped(v),
         fields: [
