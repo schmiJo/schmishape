@@ -89,7 +89,7 @@ export function ExplodeFields() {
   const parts = () => asm().instances.filter((i) => !i.hidden).length;
   return (
     <>
-      <button class="btn explode-all" classList={{ primary: !x().steps.length }} data-testid="explode-all" data-tip={x().steps.length ? 'Works all the steps out again, in place of these' : undefined} onClick={() => explodeAll()}><Icon name="explode" />{x().steps.length ? 'Explode all parts again' : `Explode all ${parts()} parts`}</button>
+      <button class="btn explode-all" classList={{ primary: !x().steps.length }} data-testid="explode-all" data-tip={x().steps.length ? 'Works all the steps out again, in place of these' : undefined} onClick={() => explodeAll()}><Icon name="explode" />Explode all {parts()} parts</button>
       <Show when={some().length}>
         <button class="btn explode-all" data-testid="explode-some" onClick={() => explodeAll(some())}>{some().length === 1 ? 'Only the selected part' : `Only the ${some().length} selected`}</button>
       </Show>

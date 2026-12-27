@@ -8,7 +8,7 @@ import { toast } from '../store/ui';
 import { onTheme } from '../ui/theme';
 import { FONT } from '../viewport/font';
 import { view } from '../viewport/instance';
-import { add, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
+import { add, dot, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
 import { joined, workOutSteps, type Box, type ExplodeLink, type ExplodePart, type ExplodeStep } from './explode';
 import { explodeShifts } from './extras';
 import { ARROW, distToSegment, drawAxisArrow, drawHub, GRAB, IDLE } from './interaction';
@@ -135,8 +135,7 @@ export function typeShift(axis: number, v: number) {
   const shift = [...shiftNow()] as V3;
   if (!selectedToMove().length || shift[axis] === v) return;
   shift[axis] = v;
-  remember();
-  show(shifted(shift));
+  put(shifted(shift));
 }
 
 /** How far apart everything goes: all the shifts by the same factor, from what they were when the slider was taken. */
@@ -184,7 +183,9 @@ export function explodeAll(ids?: string[]) {
   if (!x) return;
   const steps = workOut(ids, x.steps);
   if (typeof steps === 'string') return toast(steps, 'info');
-  put({ steps });
+  // All new, they're as far apart as they were made. Some more go by the slider, as the others did.
+  const spread = ids && x.spread, only = new Set(ids);
+  put({ spread, steps: spread ? steps.map((s) => (s.instances.some((id) => only.has(id)) ? { ...s, shift: s.shift.map((v) => tidy(v * spread)) as V3 } : s)) : steps });
   setPicked(null);
   selectInstances([]);
   seeAll();
@@ -222,11 +223,12 @@ function shownBox(ids: string[], amount = shownExplode()?.amount ?? 0): Box | nu
   return out;
 }
 const homes = new WeakMap<Pose, { part: PartMesh; box: Box }>();
-function homeBox(i: InstanceData, part: PartMesh): Box {
-  const had = homes.get(i.pose);
+const homeBox = (i: InstanceData, part: PartMesh) => keptBox(part, i.pose);
+function keptBox(part: PartMesh, pose: Pose): Box {
+  const had = homes.get(pose);
   if (had?.part === part) return had.box;
-  const box = boxOf(part, i.pose);
-  homes.set(i.pose, { part, box });
+  const box = boxOf(part, pose);
+  homes.set(pose, { part, box });
   return box;
 }
 
@@ -234,12 +236,23 @@ type Look = { target: V3; rot: Quat; halfH: number };
 /** Where the view was before it was moved to have all of an exploded view in it, and where that put it. */
 let looked: { before: Look; after: Look } | null = null;
 const same = (a: Look, b: Look) => a.halfH === b.halfH && a.target.every((v, k) => v === b.target[k]) && a.rot.every((v, k) => v === b.rot[k]);
-/** Zooms out if some of the exploded view on show, all the way out, would be past the window's edge. */
+/** Whether a box is in sight where the view is or is going: in the window, and not behind the panels or this dialog. */
+function inSight([min, max]: Box) {
+  const c = view.renderer!.camera, { target, rot, halfH } = c.goal, right = quatRotate(rot, [1, 0, 0]), up = quatRotate(rot, [0, 1, 0]), k = c.height / (2 * halfH);
+  let [l, t, r, b] = c.margins();
+  // In a window that's hardly larger than its panels, fitting goes behind them too.
+  if (c.width - l - r < 120 || c.height - t - b < 120) l = t = r = b = 0;
+  return [0, 1, 2, 3, 4, 5, 6, 7].every((n) => {
+    const d = sub([n & 1 ? max[0] : min[0], n & 2 ? max[1] : min[1], n & 4 ? max[2] : min[2]], target), x = c.width / 2 + dot(d, right) * k, y = c.height / 2 - dot(d, up) * k;
+    return x >= l && x <= c.width - r && y >= t && y <= c.height - b;
+  });
+}
+/** Zooms out if some of the exploded view on show, all the way out, would be out of sight. */
 export function seeAll() {
   const camera = view.renderer?.camera, ids = visible().map((i) => i.id), a = shownBox(ids, 1), b = mesh();
   if (!camera || !a || !b) return;
   const box: Box = [0, 1].map((e) => a[e].map((v, k) => (e ? Math.max(v, b.max[k]) : Math.min(v, b.min[k])))) as Box;
-  if (camera.holds(...box)) return;
+  if (inSight(box)) return;
   const before = looked && same(looked.after, camera.goal) ? looked.before : camera.goal;
   camera.fitBox(...box);
   looked = { before, after: camera.goal };
@@ -487,7 +500,7 @@ function drawTrails(ctx: CanvasRenderingContext2D) {
     if (straight) continue;
     const line = [a, ...path.slice(1, last), b];
     const own = homeBox(i, partOf(i)!), ownMiddle = sub(middle, scale(add(own[0], own[1]), 0.5));
-    const homeOf = [middle, ...copies().filter((c) => c.of.id === first).map((c) => { const p = partOf(i)!, [u, v] = boxOf(p, c.pose); return add(scale(add(u, v), 0.5), ownMiddle); })];
+    const homeOf = [middle, ...copies().filter((c) => c.of.id === first).map((c) => { const p = partOf(i)!, [u, v] = keptBox(p, c.pose); return add(scale(add(u, v), 0.5), ownMiddle); })];
     for (const o of homeOf) line.forEach((v, n) => { const p = cam().project(add(o, v)); if (n) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
   }
   ctx.stroke();
