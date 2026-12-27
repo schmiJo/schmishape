@@ -3,7 +3,7 @@ import type { Ent } from '../sketch/geometry';
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, opens, pushUndo, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -156,6 +156,8 @@ export const pickLimit = () => {
   const at = id !== null ? doc.features.findIndex((f) => f.id === id) : -1;
   return at >= 0 ? at : position;
 };
+
+onDialogPlace(() => (activeDef() ? pickLimit() : null));
 
 /** Switches between the finished model and the model as it stood at this feature, with the preview in either. */
 export async function toggleFinal() {
@@ -370,6 +372,8 @@ export async function openDialog(defId: string, editId: number | null = null, pr
     toast(`${def.title} needs a part to work on.`);
     return;
   }
+  // Before its picks are read, which are of the face as it is where the feature stands.
+  await refreshRegions(position);
   resume = { feature: selectedFeature(), regions: selectedRegions() };
   heldBar = holdBar();
   before = documentText();
@@ -841,6 +845,7 @@ export async function acceptDialog() {
   if (id !== null) setSelectedFeature(id);
   // An edit goes back to where the bar was. A new feature went in at the bar, so the bar belongs just after it.
   await returnBar(editing || id === null ? held : { ...held, feature: id });
+  await refreshRegions();
 }
 
 /**
@@ -878,6 +883,7 @@ export async function cancelDialog() {
   } else {
     await setRollback(held.index);
   }
+  await refreshRegions();
   setSelectedFeature(back.feature);
   setSelectedRegions(back.regions);
 }

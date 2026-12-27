@@ -2,7 +2,7 @@ import { onMeasuring } from '../engine/measuring';
 import { desktop } from '../desktop';
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { loadRegions, putSolved, regionCopySource, type SketchRegion } from '../sketch/regions';
+import { changesSince, loadRegions, putSolved, regionCopySource, type SketchRegion } from '../sketch/regions';
 import { engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
@@ -395,7 +395,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   plainRegionErrors(parsed.features ?? [], summary);
   noteIdle(parsed.features ?? [], summary);
   const env = await engine.env();
-  const regions = await loadRegions(parsed.features ?? [], env);
+  const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)));
   // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the
   // model again, which with a large import is a second's wait on every change.
   const placed = (parsed.features ?? []).some((f: any) => f.type === 'plane' || isSketchFeature(f));
@@ -1452,6 +1452,26 @@ export async function massNow(body: string, mass: OwnMass): Promise<OwnMass> {
   const volume = (await bodyVolumes()).get(body);
   return volume ? { ...own, volume } : own;
 }
+
+/** Where in the history an open dialog's feature is or will go, or null without one. */
+let dialogPlace: () => number | null = () => null;
+export const onDialogPlace = (f: () => number | null) => { dialogPlace = f; };
+/** Where what's picked now would be used: a sketch's areas are cut by the edges its face has there. */
+const regionPlace = (features: any[], rollback: number | null) => dialogPlace() ?? (rollback === null ? features.length : rollback + 1);
+/** The place the areas on show were worked out for. */
+let regionsFrom = -1;
+/** Works the sketches' areas out again if they're to be picked from another place in the history, as when a dialog opens. */
+export const refreshRegions = (place?: number) => serial(async () => {
+  if (!lastGood || opens() || studios.outside()) return;
+  const features = JSON.parse(lastGood).features ?? [];
+  const at = place ?? regionPlace(features, doc.rollback);
+  if (at === regionsFrom) return;
+  const [from, to] = [Math.min(at, regionsFrom), Math.max(at, regionsFrom)];
+  regionsFrom = at;
+  // Most of the time nothing between the two places touches a face with a sketch on it.
+  if (!features.some((f: any, i: number) => f.type === 'constrained_sketch' && f.plane?.on_face && changesSince(features, Math.max(i, from - 1), to))) return;
+  setSketchRegions(await loadRegions(features, { ...doc.env }, at));
+});
 
 /** The model as it stood at one point in the history, to pick from. */
 export function snapshotAt(upto: number | null) {

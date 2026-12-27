@@ -420,7 +420,7 @@ function readAxis(f: any): { axis: string; customAxis?: unknown } {
 export interface Section { sketch: number; id?: string; /** Where on its outline it starts, for a profile past those the dialog has fields for. */ start?: unknown }
 /** A region that's all of its sketch is written as the sketch, as lofts always were. */
 const sectionJson = (s: Section, start: unknown = s.start) => {
-  const region = !s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? {} : regionJson({ sketch: s.sketch, id: s.id! }) as { region: string; imprint?: boolean };
+  const region = !s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? {} : regionJson({ sketch: s.sketch, id: s.id! }) as { region: string; imprint?: boolean | 'here' };
   return 'region' in region || has(start) ? { sketch: s.sketch, ...region, ...(has(start) ? { start } : {}) } : s.sketch;
 };
 const readSection = (s: any): Section => (typeof s === 'number' ? { sketch: s } : { sketch: s.sketch, ...(s.region !== undefined ? { id: regionId(s) } : {}), ...(s.start !== undefined ? { start: s.start } : {}) });

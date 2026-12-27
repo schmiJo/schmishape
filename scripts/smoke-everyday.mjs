@@ -185,4 +185,31 @@ await page.keyboard.press('Enter');
 await settle(600);
 const mate = await page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.assembly.asm().mates[0])));
 check('Enter in one of its boxes takes the number and accepts it', !(await page.$('[data-testid=mate-dialog]')) && /7/.test(JSON.stringify(mate.offset)), JSON.stringify(mate.offset));
+console.log('\na circle held by its rim');
+await page.evaluate(() => window.schmishape.tabs.activateTab(window.schmishape.tabs.tabs().find((x) => x.kind !== 'assembly').id));
+await settle(500);
+const r2 = 10 * Math.SQRT1_2, across = { id: 1, type: 'diameter', a: '1', value: 20 };
+for (const [name, constraints, from, to, center, radius] of [
+  ['with its size free, the rim sets the size', [], [r2, r2], [2 * r2, 2 * r2], [0, 0], 20],
+  ['at a quarter of the rim as well', [], [10, 0], [15, 0], [0, 0], 15],
+  ['with its diameter set, the whole circle comes along', [across], [r2, r2], [r2 + 10, r2 + 5], [10, 5], 10],
+  ['pulled along the rim first, too', [across], [10, 0], [10, 12], [0, 12], 10],
+  ['with its size and its center set, it stays', [across, { id: 2, type: 'coincident', a: '1.center', b: 'origin' }], [r2, r2], [r2 + 10, r2 + 5], [0, 0], 10],
+]) {
+  await t.fresh();
+  await t.mutate('feature_add', { feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities: [circle(1, 0, 0, 10)], constraints } }, name: 'Rim' });
+  await t.edit((await state()).features[0].id);
+  await settle(700);
+  const at = (p) => page.evaluate((p) => { const v = document.querySelector('[data-testid=viewport]').getBoundingClientRect(), q = window.schmishape.session().screen(p); return [q[0] + v.left, q[1] + v.top]; }, p);
+  const a = await at(from), b = await at(to);
+  await page.mouse.move(...a);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8);
+  await page.mouse.up();
+  const e = await page.evaluate(async () => { const [e] = (await window.schmishape.session().settled()).entities; return { center: e.center, radius: e.radius }; });
+  check(name, Math.hypot(e.center[0] - center[0], e.center[1] - center[1]) < 1e-3 && Math.abs(e.radius - radius) < 1e-3, JSON.stringify(e));
+  await page.keyboard.press('Escape');
+  await settle(200);
+}
+
 await t.done();

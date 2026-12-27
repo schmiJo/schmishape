@@ -18,16 +18,23 @@ export interface SketchRegion {
   imprint?: boolean;
   /** What surrounds it is the face's own outline, as the face around a circle drawn in the middle of it. */
   aroundAll?: boolean;
+  /** The face has changed since the sketch was made and this is how it was then: only there for what was picked of it before. */
+  before?: boolean;
 }
 
-/** Marks an area made with a face's edges among the picks, so it's one id everywhere in the app. The kernel has it apart. */
-const IMPRINT = '!';
-export const isImprint = (id: string) => id.endsWith(IMPRINT);
+/**
+ * Marks an area made with a face's edges among the picks, so it's one id everywhere in the app. The kernel has it apart.
+ * The first is with the edges the face had when the sketch was made, and the second with those it has where it's picked,
+ * after whatever was added to the part since.
+ */
+const IMPRINT = '!', HERE = '^';
+type Imprint = true | 'here';
+export const isImprint = (id: string) => id.endsWith(IMPRINT) || id.endsWith(HERE);
 /** An area as a feature names it: by its id if it's in the feature's own sketch, and otherwise with its sketch. */
 export const regionJson = (p: RegionPick, own?: number) =>
-  isImprint(p.id) ? { sketch: p.sketch, region: p.id.slice(0, -1), imprint: true } : p.sketch === own ? p.id : { sketch: p.sketch, region: p.id };
+  isImprint(p.id) ? { sketch: p.sketch, region: p.id.slice(0, -1), imprint: (p.id.endsWith(HERE) ? 'here' : true) as Imprint } : p.sketch === own ? p.id : { sketch: p.sketch, region: p.id };
 /** The id the app picks an area by, from how a feature names it. */
-export const regionId = (r: { region: string; imprint?: boolean }) => (r.imprint ? r.region + IMPRINT : r.region);
+export const regionId = (r: { region: string; imprint?: boolean | 'here' }) => r.region + (r.imprint === 'here' ? HERE : r.imprint ? IMPRINT : '');
 
 function loopPoints(segs: any[]): V2[] {
   const out: V2[] = [];
@@ -85,17 +92,39 @@ const readLines = (sketch: any): SketchLine[] =>
     .map((e: any) => ({ id: e.id, start: e.start, end: e.end, construction: !!e.construction }));
 
 /** The areas that need the edges of the face a sketch is on, but for the face itself, which is picked as a face. */
-async function imprinted(sketch: any, context: unknown): Promise<SketchRegion[]> {
+async function imprinted(sketch: any, context: unknown, mark = IMPRINT): Promise<SketchRegion[] | null> {
   const r = await engine.call('sketch_arrangement', { sketch, context, imprint: true });
-  if (!r.ok) return [];
+  if (!r.ok) return null;
   const byEdges = (x: any) => x.outer.every((s: any) => s.entity === undefined);
   // A hole of the face as it is isn't something the sketch made.
   return (JSON.parse(r.text).regions as any[]).filter((x) => x.imprint && !x.face_only && !(x.off_face && byEdges(x)))
-    .map((x) => ({ ...readRegion(x), id: x.id + IMPRINT, imprint: true, aroundAll: byEdges(x) }));
+    .map((x) => ({ ...readRegion(x), id: x.id + mark, imprint: true, aroundAll: byEdges(x) }));
 }
 
-/** Every drawn sketch's regions, at its solved position. Only a sketch that changed goes back to the kernel. */
-export async function loadRegions(features: any[], env: Record<string, number>) {
+const sameArea = (a: SketchRegion, b: SketchRegion) =>
+  a.loops.length === b.loops.length && Math.abs(a.area - b.area) <= 1e-7 * Math.max(1, a.area) &&
+  a.loops.every((l, i) => l.length === b.loops[i].length && l.every((p, k) => Math.hypot(p[0] - b.loops[i][k][0], p[1] - b.loops[i][k][1]) < 1e-6));
+
+/**
+ * The areas a sketch makes on its face as the face is at `at`, the place in the history they're picked from. One that was
+ * there when the sketch was made is picked as it was then, so nothing between the two can take it away. The others need
+ * the edges added since, and those that have gone stay on record for the features that already use them.
+ */
+async function onItsFace(sketch: any, plane: unknown, position: number, at: number, changed: boolean): Promise<SketchRegion[]> {
+  const then = (await imprinted(sketch, { plane, position })) ?? [];
+  const now = changed ? await imprinted(sketch, { plane, position, edges_at: at }, HERE) : null;
+  // The face may have gone by then, and then what it was is all there is to pick from.
+  if (!now) return then;
+  const bare = (r: SketchRegion) => r.id.slice(0, -1);
+  const kept = then.filter((t) => now.some((n) => bare(n) === bare(t) && sameArea(n, t)));
+  return [...kept, ...now.filter((n) => !kept.some((k) => bare(k) === bare(n))), ...then.filter((t) => !kept.includes(t)).map((t) => ({ ...t, before: true }))];
+}
+
+/**
+ * Every drawn sketch's regions, at its solved position, to be picked by a feature at `at`. Only a sketch that changed goes
+ * back to the kernel.
+ */
+export async function loadRegions(features: any[], env: Record<string, number>, at: number) {
   const next = new Map<string, Solved>();
   const out = new Map<number, SketchRegion[]>();
   const lines = new Map<number, SketchLine[]>();
@@ -114,7 +143,7 @@ export async function loadRegions(features: any[], env: Record<string, number>) 
       const sketch = solved.ok ? JSON.parse(solved.text).sketch : f.sketch;
       const r = await engine.call('sketch_arrangement', { sketch, ...where });
       const raw: any[] = r.ok ? JSON.parse(r.text).regions : [];
-      const cells: any[] = onFace ? await imprinted(sketch, { plane: f.plane, position }) : [];
+      const cells: any[] = onFace ? await onItsFace(sketch, f.plane, position, at, changesSince(features, position, at)) : [];
       got = { regions: [...raw.map(readRegion), ...cells], lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
     }
     next.set(key, got);
@@ -127,6 +156,10 @@ export async function loadRegions(features: any[], env: Record<string, number>) 
   known = next;
   return out;
 }
+
+/** Whether anything between a sketch and a place after it can have changed the face the sketch is on. */
+export const changesSince = (features: any[], position: number, at: number) =>
+  features.slice(position + 1, at).some((f) => f.type !== 'constrained_sketch' && f.type !== 'sketch' && f.type !== 'plane' && !f.suppressed);
 
 /** What a sketch makes when nothing is picked, which is what the kernel builds from it: a loop in a loop is a hole. */
 export const wholeSketch = (regions: SketchRegion[] | undefined) => (regions ?? []).filter((r) => !r.imprint && r.depth % 2 === 0).map((r) => r.id);
@@ -157,11 +190,13 @@ function holds(big: SketchRegion, small: SketchRegion) {
  * unless all of it is picked already, as it is when a sketch is taken whole.
  */
 export function clickable(regions: SketchRegion[], picked: string[]) {
-  const pieces = regions.filter((r) => r.imprint);
-  if (!pieces.length) return regions;
-  const kept = regions.filter((r) => !r.imprint && picked.includes(r.id));
+  const pieces = regions.filter((r) => r.imprint && !r.before);
+  // One from before the face changed is only shown to whoever has it already, and then in place of what's there now.
+  const old = regions.filter((r) => r.before && picked.includes(r.id));
+  if (!pieces.length && !old.length) return regions.filter((r) => !r.before);
+  const kept = [...regions.filter((r) => !r.imprint && picked.includes(r.id)), ...old];
   const cut = regions.filter((r) => !r.imprint && !kept.includes(r) && pieces.some((p) => holds(r, p)));
-  return regions.filter((r) => !cut.includes(r) && (!r.imprint || picked.includes(r.id) || !kept.some((k) => holds(k, r))));
+  return regions.filter((r) => (!r.before || old.includes(r)) && !cut.includes(r) && (!r.imprint || picked.includes(r.id) || !kept.some((k) => holds(k, r))));
 }
 
 export const sameRegions = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));

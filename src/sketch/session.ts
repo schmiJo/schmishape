@@ -57,7 +57,7 @@ type Draft =
   | { kind: 'arc-tangent'; start: V2; ref: string; off: Ent; tangent: V2 }
   | { kind: 'dim'; first: string; second?: string; pressed: [number, number] | null }
   | { kind: 'dimdrag'; id: number; press: [number, number]; moved: boolean; editOnClick: boolean; tapped?: () => void; pulled?: () => void }
-  | { kind: 'drag'; grab: string | { edge: number }; last: V2; press: [number, number]; moved: boolean; tapped: () => void; pulled: () => void }
+  | { kind: 'drag'; grab: string | { edge: number }; last: V2; press: [number, number]; moved: boolean; tapped: () => void; pulled: () => void; /** From the pointer to the center, for a circle held by its rim whose size is set. */ rim?: V2 }
   | { kind: 'box'; a: [number, number]; b: [number, number] }
   | { kind: 'offset'; chains: Chain[]; d: number };
 
@@ -2082,10 +2082,29 @@ export class SketchSession {
 
   private async drag(d: Dragging, to: V2): Promise<void> {
     this.dragBusy = true;
-    const grab = typeof d.grab === 'string' ? d.grab : { edge: d.grab.edge, at: d.last };
+    const ask = (grab: unknown, to: V2) => engine.call('sketch_drag', { sketch: this.data, grab, to, parameters: namedValues(), ...this.where() });
+    const byCenter = (edge: number, [x, y]: V2) => ask(`${edge}.center`, [to[0] + x, to[1] + y]);
     try {
-      const r = await engine.call('sketch_drag', { sketch: this.data, grab, to, parameters: namedValues(), ...this.where() });
-      if (r.ok) {
+      let r: Awaited<ReturnType<typeof ask>> | null;
+      if (typeof d.grab === 'string') r = await ask(d.grab, to);
+      else if (d.rim) r = await byCenter(d.grab.edge, d.rim);
+      else {
+        const edge = d.grab.edge, round = (this.data.entities.find((e) => e.id === edge) ?? {}) as { center?: V2; radius?: number };
+        r = await ask({ edge, at: d.last }, to);
+        // A rim sets the size, and where that's set already it takes the whole circle along instead.
+        if (r.ok && round.center && round.radius !== undefined) {
+          const { center, radius } = round, tiny = 1e-6 * Math.max(1, radius);
+          const got = JSON.parse(r.text).sketch.entities.find((e: any) => e.id === edge)?.radius ?? radius;
+          const wanted = Math.hypot(to[0] - center[0], to[1] - center[1]);
+          // Along the rim there's no telling yet, and nothing has moved: the place it was taken by stays the one to go from.
+          if (Math.abs(got - radius) <= tiny) {
+            const along = Math.abs(wanted - radius) <= 1e-3 * radius;
+            if (!along) d.rim = [center[0] - d.last[0], center[1] - d.last[1]];
+            r = d.rim ? await byCenter(edge, d.rim) : null;
+          }
+        }
+      }
+      if (r?.ok) {
         this.data = JSON.parse(r.text).sketch;
         d.last = to;
         this.invalidate();

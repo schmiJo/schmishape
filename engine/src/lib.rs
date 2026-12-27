@@ -466,6 +466,8 @@ pub unsafe extern "C" fn sx_call(p: *mut u8, n: usize) -> *const u8 {
                 e.fresh = match name.as_str() {
                     // Each of these rebuilds the whole history when it works.
                     "feature_add" | "feature_edit" | "feature_delete" | "feature_move" | "feature_suppress" | "parameter_set" | "document_open" => ok,
+                    // One that's refused leaves everything as it was.
+                    "document_edit" => ok || e.fresh,
                     "rebuild" => ok && args.get("upto").map_or(true, |u| matches!(u, Value::Null)),
                     // These only read, and leave the session's outcome as it was.
                     _ if reads => e.fresh,

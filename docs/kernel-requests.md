@@ -86,3 +86,9 @@ What still builds everything, and what a later change could take on:
 - **Areas closed by the edges of the face a sketch is on** (Onshape's imprinting): done in c94a7fd. `sketch_arrangement` takes
   `"imprint": true` and marks such regions the same way, with `"face_only"` for the bare face, and every region pick takes
   `{"sketch": 40, "region": "r…", "imprint": true}`.
+- **Those areas with the face as it is where they're picked:** built in d82ae08, as `"imprint": "here"` in a pick and `"edges_at"` in the context
+  of `sketch_arrangement`. A shape added after a sketch, across its triangle, left the triangle in one piece.
+- **A chamfer with two distances,** with a rule for which face has the first, a flip, and edges that go the other way round. Asked for on
+  27 December 2026.
+- **The other options of Onshape's fillet.** Asked for on 27 December 2026, in this order: two radii, full round, part of an edge, by width, conic and
+  curvature, running over neighbouring edges, smooth corners.
