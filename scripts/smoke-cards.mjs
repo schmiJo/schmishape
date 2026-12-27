@@ -196,4 +196,38 @@ await wait(100); await shot('dark-joining');
 await let_go();
 check('all three again', (await cards()).join('|') === 'claude,mass,versions', (await cards()).join('|'));
 await shot('dark');
+await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+
+console.log('at work in them');
+const tall = (await at('versions')).h;
+await page.click('[data-testid=version-name]'); await settle(150);
+check('a section grows with what’s in it', (await at('versions')).h > tall + 30 && !!(await page.$('[data-testid=version-name]:focus')), `${tall} to ${(await at('versions')).h}`);
+await page.keyboard.type('First');
+await page.keyboard.press('Enter'); await page.waitForSelector('[data-version=First]'); await settle(200);
+check('Enter in it does what it did', !!(await page.$('[data-version=First]')));
+await page.keyboard.press('Escape'); await page.evaluate(() => document.activeElement?.blur());
+s = await strip();
+await page.mouse.move(s.x, s.y); await page.mouse.down(); await go(600, 80); await let_go();
+c = await sheet();
+await page.mouse.move(c.x + 100, c.bottom - 0.5); await page.mouse.down(); await page.mouse.move(c.x + 100, c.bottom - 120, { steps: 5 }); await let_go();
+await page.$eval('[data-card=versions]', (e) => { e.scrollTop = 30; }); await wait(60);
+const scroll = await page.$eval('[data-card=versions]', (e) => e.scrollTop);
+await page.setViewport({ width: 1430, height: 890 }); await settle(200); await page.setViewport({ width: 1440, height: 900 }); await settle(200);
+check('what was scrolled stays where it was', scroll > 10 && Math.abs((await page.$eval('[data-card=versions]', (e) => e.scrollTop)) - scroll) < 2, String(scroll));
+await page.click('[data-card=mass] > header'); await settle(100);
+await page.evaluate(() => window.schmishape.runTool('tab_new', { kind: 'assembly', name: 'A' })); await settle(600);
+check('in an assembly only what’s there is in the card', !(await page.$('[data-card=mass]')) && (await at('versions')).joined, (await cards()).join('|'));
+await page.click('.toolbar [data-command="asm.parts"]').catch(() => page.evaluate(() => document.querySelector('[data-command="asm.parts"]').click())); await settle(300);
+WINDOW.report = '[data-card=report]';
+if (await page.$(WINDOW.report)) {
+  await onto('report', 'versions', true);
+  check('the assembly’s report joins it too', (await cards()).some((x) => x.endsWith('versions,report')), (await cards()).join('|'));
+  await shot('assembly');
+}
+await page.evaluate(() => document.querySelector('.tab, [data-tab]')?.click()); await settle(700);
+check('back in the Part Studio it’s as it was, and folded still', (await at('mass'))?.folded && (await cards()).some((x) => x.startsWith('claude,mass,versions')), (await cards()).join('|'));
+await close('mass'); await show('mass');
+check('one that’s closed folded is unfolded when it’s opened', !(await at('mass')).folded && (await at('mass')).joined);
+await page.click('[data-card=mass] > header', { button: 'right' }); await page.click('.menu [data-command="section.dock"]'); await settle(150);
+check('the menu puts a panel back on the right', !(await at('mass')).floating && !(await at('mass')).joined);
 await t.done();

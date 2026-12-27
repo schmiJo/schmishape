@@ -168,7 +168,7 @@ kbd { font: inherit; font-size: 11px; color: var(--text-2); }
 .sidebar > .panel.stacked { display: flex; flex-direction: column; padding: 0 0 4px; }
 .sidebar > .panel.stacked.folded { padding: 0; }
 .sidebar > .panel.stacked > h2:first-child { position: sticky; top: 0; z-index: 1; margin: 0; background: var(--panel); }
-.sidebar > .panel.joined:not(.upper), .dock > .joined:not(.upper) { border-top: 1px solid var(--alloy-2); }
+.sidebar > .panel.joined:not(.upper), .dock > .stacked.joined:not(.upper) { border-top: 1px solid var(--alloy-2); }
 .sidebar > .panel.upper:not(.joined), .dock > .upper:not(.joined) { border-radius: 7px 7px 0 0; }
 .sidebar > .panel.lower, .dock > .lower { border-bottom-left-radius: 7px; border-bottom-right-radius: 7px; }
 /* A menu opened in a window lies over the windows below it. */

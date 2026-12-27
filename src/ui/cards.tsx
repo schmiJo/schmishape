@@ -26,7 +26,7 @@ export interface Side { wins: () => Win[]; arrange: () => void; isFolded: (el: H
 export interface SideDrop { at: (m: PointerEvent) => number | null; mark: (slot: number | null) => void; put: (slot: number) => void }
 
 const KEY = 'schmishape.cards', OLD = 'schmishape.sidebar';
-const EDGE = 8, STRIP = 12, LEAST = 36, SMALL = 120, NARROWEST = 180;
+const EDGE = 8, STRIP = 12, LEAST = 36, NARROWEST = 180;
 /** How far the pointer goes before it's a drag, how far a window has to go to leave the dock, and how near to a card counts as on it. */
 const FAR = 4, LOOSE = 24, NEAR = 12;
 
@@ -230,9 +230,11 @@ export function arrange() {
     height.set(l, want);
     const rest = 2 + (joined ? STRIP : 0), tall = rest + want.reduce((t, v) => t + v, 0), least = rest + want.reduce((t, v, i) => t + (shut[i] ? v : Math.min(v, LEAST)), 0);
     if (floats) {
+      // Near the bottom it moves up only so far that something can be seen in each section.
+      const some = 100 + 90 * shut.filter((x) => !x).length;
       // What's saved stays as it was left, so a window that shrinks and grows back puts it back.
       const x = Math.round(clamp(card.x!, EDGE, innerWidth - EDGE - w)), [top, bottom] = free(x, w);
-      const y = Math.round(clamp(card.y!, top, bottom - Math.min(tall, Math.max(SMALL, least))));
+      const y = Math.round(clamp(card.y!, top, bottom - Math.min(tall, Math.max(some, least))));
       l.rect = { x, y, w, h: Math.max(least, Math.min(tall, Math.floor(bottom - y))) };
       Object.assign(sheet.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${l.rect.h}px`, minHeight: '' });
     } else {
