@@ -55,6 +55,12 @@ export class Camera {
     ]);
   }
 
+  /** What it's looking at, or will be when it gets to where it's going. */
+  get goal(): { target: V3; rot: Quat; halfH: number } {
+    const { target, rot, halfH } = this.anim?.to ?? this;
+    return { target, rot, halfH };
+  }
+
   /** World point to CSS pixels. */
   project(p: V3): [number, number] {
     const d = sub(p, this.target);

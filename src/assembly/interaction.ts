@@ -11,14 +11,16 @@ import {
   updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
 } from './store';
 import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
+import { drawExploded, explodeClick, explodeDown, explodeHint, explodeHover, explodeMove, explodeUp, exploding, onShow, removeStep } from './exploding';
 import { standardOf } from '../standard/parts';
 import { isInner } from './sub';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
 
-const ARROW = 62, ARC = 40, GRAB = 7;
+export const ARROW = 62, GRAB = 7;
+const ARC = 40;
 const LIGHT = { AXIS_COLOR: ['#D64B3A', '#2B9A4C', '#3566D6'], LIT: '#D97E00', INK: '#1C2227', PAPER: '#fff', FAILED: '#B5321A', IDLE: '#A5ACB2' };
 const DARK: typeof LIGHT = { AXIS_COLOR: ['#F0705E', '#4BBF6D', '#6F9BF7'], LIT: '#FFB61E', INK: '#E3E6E8', PAPER: '#16191B', FAILED: '#FF9A80', IDLE: '#7D868D' };
-let { AXIS_COLOR, LIT, INK, PAPER, FAILED, IDLE } = LIGHT;
+export let { AXIS_COLOR, LIT, INK, PAPER, FAILED, IDLE } = LIGHT;
 onTheme((dark) => ({ AXIS_COLOR, LIT, INK, PAPER, FAILED, IDLE } = dark ? DARK : LIGHT));
 
 const cam = () => view.renderer!.camera;
@@ -30,7 +32,7 @@ let hovered: Handle | null = null;
 /** The manipulator, on a single selected part that can move. */
 function triad() {
   const ids = selectedInstances();
-  if (ids.length !== 1 || mateDraft()) return null;
+  if (ids.length !== 1 || mateDraft() || onShow()) return null;
   const inst = instanceById(ids[0]);
   if (!inst || inst.hidden || inst.fixed) return null;
   const part = partOf(inst);
@@ -39,7 +41,7 @@ function triad() {
   return { inst, part, center: apply(inst.pose, part.center), axes };
 }
 
-function distToSegment(px: number, py: number, a: [number, number], b: [number, number]) {
+export function distToSegment(px: number, py: number, a: [number, number], b: [number, number]) {
   const dx = b[0] - a[0], dy = b[1] - a[1];
   const l = dx * dx + dy * dy;
   const t = l > 0 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l)) : 0;
@@ -110,6 +112,7 @@ function queue(goal: DragGoal) {
 /** A left press in an assembly. A manipulator's handle or a part takes it, and empty space leaves it to the selection box. */
 export function asmDown(renderer: { pick(x: number, y: number): { kind: string; id: number } | null }, x: number, y: number, shift: boolean) {
   if (mateDraft()) return false;
+  if (exploding()) return explodeDown(ownerOfHit(renderer.pick(x, y))?.instance.id ?? null, x, y, shift);
   const handle = handleAt(x, y);
   const t = triad();
   if (handle && t) {
@@ -132,13 +135,17 @@ export function asmDown(renderer: { pick(x: number, y: number): { kind: string; 
 }
 
 export function asmMove(x: number, y: number) {
+  if (exploding()) return explodeMove(x, y);
   if (!drag) return;
   if (drag.kind === 'free') {
     if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < 4) return;
     drag.moved = true;
-    if (!isDraggable(drag.id)) {
+    // Where a part is drawn isn't where it is, so this would take the real one somewhere unseen.
+    if (onShow() || !isDraggable(drag.id)) {
       const i = instanceById(drag.id);
-      if (i && !drag.warned && i.fixed) toast(`${instanceName(i)} is fixed. Right-click it to unfix it.`);
+      if (drag.warned) return;
+      if (i && !onShow() && i.fixed) toast(`${instanceName(i)} is fixed. Right-click it to unfix it.`);
+      if (onShow()) toast(`${onShow()!.name} is on show. Double-click it in the list to change it, or click it to put the parts back.`, 'info');
       drag.warned = true;
       return;
     }
@@ -170,6 +177,7 @@ export function asmMove(x: number, y: number) {
 
 /** The end of a press that an assembly took. Without any movement, it's a click. */
 export function asmUp(x: number, y: number, shift: boolean, hit: { kind: string; id: number } | null) {
+  if (exploding()) return explodeUp();
   if (!drag) return;
   const d = drag;
   drag = null;
@@ -215,6 +223,7 @@ const holeUnder = (hit: { kind: string; id: number } | null, x: number, y: numbe
 /** What the pointer's over, with no button down. With a mate open it offers connectors. Shift keeps it on the same face or edge. */
 export function asmHover(hit: { kind: string; id: number } | null, x: number, y: number) {
   const owner = ownerOfHit(hit);
+  if (exploding()) return setHoverText(explodeHover(x, y) ?? (owner ? instanceName(owner.instance) : ''));
   if (extraDraft()?.kind === 'standard') {
     const next = extraDraft()!.picking ? holeUnder(hit, x, y) : null;
     if (JSON.stringify(next) !== JSON.stringify(hole)) { hole = next; invalidate(); }
@@ -281,7 +290,8 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     if (at && at.d < 10) pickRelationMate(at.id);
     return;
   }
-  if (extra && extra.kind !== 'explode') {
+  if (extra?.kind === 'explode') return explodeClick(owner?.instance.id ?? null, shift);
+  if (extra) {
     if (owner) toggleExtraInstance(owner.instance.id);
     return;
   }
@@ -376,6 +386,11 @@ export function asmKey(key: string) {
     updateDraft(key === 'a' ? { flip: !draft.flip } : { quarter: (draft.quarter + 1) % 4 });
     return true;
   }
+  if ((key === 'delete' || key === 'backspace') && exploding()) {
+    // What's selected here is what a step moves, so it's the step that goes and never the parts.
+    removeStep();
+    return true;
+  }
   if ((key === 'delete' || key === 'backspace') && selectedInstances().length) {
     deleteInstances(selectedInstances());
     return true;
@@ -395,7 +410,7 @@ export function asmHint() {
   if (extra?.kind === 'standard') return extra.item.of ? 'Pick another size. What it’s mated to stays as it is.' : extra.item.place ? 'Press Enter to insert it, or click another hole.' : 'Click a hole, or the face around one. Its size is picked to fit.';
   if (extra?.picking) return extra.kind === 'pattern' ? 'Click a face or edge for the axis: the pattern runs along its connector’s Z.' : 'Click the face the copies go at, on the part they go on, such as the hole a screw is in.';
   if (extra?.kind === 'relation') return extra.item.type === 'screw' ? 'Click a cylindrical mate, in the list or its mark in the view.' : 'Click the two mates to couple, in the list or their marks in the view.';
-  if (extra?.kind === 'explode') return 'Select parts in the view, then add a step that moves them. The slider shows it part of the way.';
+  if (extra?.kind === 'explode') return explodeHint();
   if (extra?.kind === 'position') return 'Type where the joints are in this position, then press Enter.';
   if (extra) return 'Click parts to add them to the copies or take them out.';
   const draft = mateDraft();
@@ -410,6 +425,7 @@ export function asmHint() {
     if (!draft.second) return 'Click a connector on the part it goes to. Hold Shift to stay on one face or edge.';
     return 'Flip or turn it if it’s the wrong way round, then press Enter.';
   }
+  if (onShow()) return `${onShow()!.name} is on show. Click it in the list to put the parts back together.`;
   if (!asm().instances.length) return 'Press I to insert a part from a Part Studio.';
   return 'Click a part to select it, drag to move it. Right drag rotates, middle drag pans. M starts a mate.';
 }
@@ -512,28 +528,32 @@ function drawTriad(ctx: CanvasRenderingContext2D) {
     arcPoints(t, axis).forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
     ctx.stroke();
   }
-  for (let axis = 0; axis < 3; axis++) {
-    const tip = cam().project(add(t.center, scale(t.axes[axis], k)));
-    const on = isOn('move', axis);
-    const color = on ? LIT : AXIS_COLOR[axis];
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = on ? 2.25 : 1.5;
+  for (let axis = 0; axis < 3; axis++) drawAxisArrow(ctx, c, cam().project(add(t.center, scale(t.axes[axis], k))), axis, isOn('move', axis));
+  drawHub(ctx, c);
+}
+
+/** An arrow to drag along X, Y or Z, and the point where the three meet. */
+export function drawAxisArrow(ctx: CanvasRenderingContext2D, c: [number, number], tip: [number, number], axis: number, on: boolean, head = 1) {
+  const color = on ? LIT : AXIS_COLOR[axis];
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = (on ? 2.25 : 1.5) * head;
+  ctx.beginPath();
+  ctx.moveTo(c[0], c[1]);
+  ctx.lineTo(tip[0], tip[1]);
+  ctx.stroke();
+  const dx = tip[0] - c[0], dy = tip[1] - c[1], l = Math.hypot(dx, dy);
+  if (l > 8) {
+    const ux = dx / l, uy = dy / l, w = 3.5 * head;
     ctx.beginPath();
-    ctx.moveTo(c[0], c[1]);
-    ctx.lineTo(tip[0], tip[1]);
-    ctx.stroke();
-    const dx = tip[0] - c[0], dy = tip[1] - c[1], l = Math.hypot(dx, dy);
-    if (l > 8) {
-      const ux = dx / l, uy = dy / l;
-      ctx.beginPath();
-      ctx.moveTo(tip[0] + ux * 7, tip[1] + uy * 7);
-      ctx.lineTo(tip[0] - uy * 3.5, tip[1] + ux * 3.5);
-      ctx.lineTo(tip[0] + uy * 3.5, tip[1] - ux * 3.5);
-      ctx.closePath();
-      ctx.fill();
-    }
+    ctx.moveTo(tip[0] + ux * 2 * w, tip[1] + uy * 2 * w);
+    ctx.lineTo(tip[0] - uy * w, tip[1] + ux * w);
+    ctx.lineTo(tip[0] + uy * w, tip[1] - ux * w);
+    ctx.closePath();
+    ctx.fill();
   }
+}
+export function drawHub(ctx: CanvasRenderingContext2D, c: [number, number]) {
   ctx.fillStyle = PAPER;
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1;
@@ -546,6 +566,8 @@ function drawTriad(ctx: CanvasRenderingContext2D) {
 export function drawAssemblyOverlay(ctx: CanvasRenderingContext2D) {
   // A preview of other values has its parts elsewhere.
   if (view.renderer?.previewing) return;
+  // The mates' marks are where the parts belong, so in an exploded view they'd float among them.
+  if (exploding() || onShow()) return drawExploded(ctx);
   drawMates(ctx);
   drawTriad(ctx);
   drawConnectors(ctx);

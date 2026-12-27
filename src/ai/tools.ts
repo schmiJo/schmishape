@@ -2,6 +2,7 @@ import { acrossOf, betweenFrame, connectorAt, faceSpots, pointedAt, type Spot } 
 import { assemblyOf } from '../assembly/source';
 import { isInner, partsUnder, topOf } from '../assembly/sub';
 import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assembly/store';
+import { workOut } from '../assembly/exploding';
 import type { ConnectorRef, JointValue, LoadsData, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
@@ -1359,7 +1360,13 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'explode_set': {
       needs('assembly');
       const was = a.id === undefined ? null : findExplode(a.id);
-      if (!Array.isArray(a.steps) || (!was && !a.steps.length)) throw new Refused('An exploded view needs steps, a list like [{"instances": ["i2"], "shift": [0, 0, 30]}].');
+      if (a.automatic) {
+        if (a.steps !== undefined) throw new Refused('Give either steps or automatic, not both.');
+        const made = workOut();
+        if (typeof made === 'string') throw new Refused(made);
+        return say({ exploded_view: setExplode({ id: was?.id, name: a.name, steps: made }), steps: made });
+      }
+      if (!Array.isArray(a.steps) || (!was && !a.steps.length)) throw new Refused('An exploded view needs steps, a list like [{"instances": ["i2"], "shift": [0, 0, 30]}], or automatic to have them worked out.');
       const steps = a.steps.map((s: any) => {
         if (!Array.isArray(s?.instances) || !s.instances.length || !Array.isArray(s.shift) || s.shift.length !== 3 || !s.shift.every(Number.isFinite)) throw new Refused('Each step needs instances, a list of ids, and shift, [x, y, z] in mm.');
         return { instances: s.instances.map((i: unknown) => findInstance(i).id), shift: s.shift };

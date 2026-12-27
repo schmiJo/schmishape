@@ -1,7 +1,7 @@
 import { clickRow, keyInList, type PickList } from '../ui/listPick';
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
-import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
@@ -11,12 +11,14 @@ import { RELATION_ENDS, RELATION_NAMES, RELATION_TYPES, relationRests, relationW
 import { replaceWith, samePart } from './replace';
 import { isInner, isUnder, topOf } from './sub';
 import { sourceOf } from './source';
+import { ExplodeFields, PlayButton, PlaySlider } from './ExplodeDialog';
+import { toggleShown } from './exploding';
 import {
   editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
   acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, limitedHere, theirLimits, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
-  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
+  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
 } from './store';
 import { activateTab, activeTab, tabById } from '../store/tabs';
@@ -424,7 +426,7 @@ type ExtraKind = 'pattern' | 'replicate' | 'explode' | 'position';
 const EXTRA_WORDS: Record<ExtraKind, string> = { pattern: 'pattern', replicate: 'replicate', explode: 'exploded view', position: 'position' };
 
 /** A pattern, replicate, exploded view or named position in the list. */
-function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: string; tip: string; problem?: string | null; suppressed?: boolean; on?: boolean; click?: () => void; openMenu: (m: Menu) => void }) {
+function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: string; tip: string; problem?: string | null; suppressed?: boolean; on?: boolean; click?: () => void; extra?: JSX.Element; openMenu: (m: Menu) => void }) {
   const menu = (x: number, y: number) => {
     const items: (MenuItem | null)[] = [];
     items.push({ label: 'Edit', disabled: props.kind === 'position' && simulating(), run: () => editExtra(props.kind, props.id) });
@@ -449,6 +451,7 @@ function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: stri
         <RenameInput value={props.name} label="Name" commit={(name) => renameExtra(props.kind, props.id, name)} done={() => setRenamingMate(null)} />
       </Show>
       <Show when={props.problem}><span class="extra-note" aria-label="No longer fits" data-testid="position-note"><Icon name="note" size={14} /></span></Show>
+      {props.extra}
       <button class="row-more" aria-label={`Delete ${EXTRA_WORDS[props.kind]}`} data-tip="Delete" onClick={(e) => { e.stopPropagation(); deleteExtra(props.kind, props.id); }}><Icon name="minus" size={13} /></button>
     </div>
   );
@@ -487,9 +490,9 @@ export function AssemblyPanels() {
               <For each={asm().explodes ?? []}>
                 {(x) => (
                   <>
-                    <ExtraRow kind="explode" id={x.id} name={x.name} icon="explode" tip={`${x.steps.length} ${x.steps.length === 1 ? 'step' : 'steps'}. Click to show it.`} openMenu={setMenu} on={shownExplode()?.id === x.id} click={() => showExplode(shownExplode()?.id === x.id ? null : x.id)} />
+                    <ExtraRow kind="explode" id={x.id} name={x.name} icon="explode" tip={`${x.steps.length} ${x.steps.length === 1 ? 'step' : 'steps'}. ${shownExplode()?.id === x.id ? 'Click to put the parts back together.' : 'Click to show it.'}`} openMenu={setMenu} on={shownExplode()?.id === x.id} click={() => { if (!extraDraft()) toggleShown(x.id); }} extra={<Show when={!extraDraft() && x.steps.length}><PlayButton id={x.id} testid="explode-row-play" /></Show>} />
                     <Show when={shownExplode()?.id === x.id && !extraDraft()}>
-                      <div class="asm-slider"><input type="range" min="0" max="1" step="0.01" value={shownExplode()!.amount} aria-label={`How far ${x.name} is exploded`} data-testid="explode-amount" onInput={(e) => showExplode(x.id, Number(e.currentTarget.value))} /></div>
+                      <div class="asm-slider"><PlaySlider id={x.id} name={x.name} testid="explode-amount" /></div>
                     </Show>
                   </>
                 )}
@@ -889,30 +892,7 @@ function ExtraDialog() {
           )}
         </Match>
         <Match when={d().kind === 'relation' && (d().item as RelationDraft)}>{(r) => <RelationFields item={r()} />}</Match>
-        <Match when={d().kind === 'explode' && (d().item as import('./model').ExplodeData)}>
-          {(x) => {
-            const setStep = (i: number, change: object) => updateExtra({ steps: x().steps.map((s, k) => (k === i ? { ...s, ...change } : s)) });
-            return (
-              <>
-                <For each={x().steps}>
-                  {(s, i) => (
-                    <div class="explode-step" data-step={i()}>
-                      <div class="pick-head"><span class="pick-label">Step {i() + 1}: {s.instances.map((id) => (instanceById(id) ? instanceName(instanceById(id)!) : id)).join(', ')}</span><button class="link" aria-label={`Remove step ${i() + 1}`} onClick={() => updateExtra({ steps: x().steps.filter((_, k) => k !== i()) })}>Remove</button></div>
-                      <div class="explode-shift">
-                        <For each={[0, 1, 2]}>{(k) => <NumberField label={'XYZ'[k]} unit="mm" value={s.shift[k]} testid={`explode-${i()}-${'xyz'[k]}`} set={(v) => { const shift = [...s.shift] as [number, number, number]; shift[k] = v; setStep(i(), { shift }); }} />}</For>
-                      </div>
-                    </div>
-                  )}
-                </For>
-                <button class="btn" data-testid="explode-add" disabled={!selectedInstances().length} onClick={() => updateExtra({ steps: [...x().steps, { instances: [...selectedInstances()], shift: [0, 0, 30] }] })}>Add a step for the {selectedInstances().length || ''} selected</button>
-                <Show when={shownExplode()}>
-                  <label class="field"><span class="field-label">Show</span><input type="range" min="0" max="1" step="0.01" value={shownExplode()!.amount} data-testid="explode-preview" onInput={(e) => showExplode(x().id, Number(e.currentTarget.value))} /></label>
-                </Show>
-                <p class="field-hint">Each step moves its parts after the one before. Only the view moves: the parts stay where their mates put them.</p>
-              </>
-            );
-          }}
-        </Match>
+        <Match when={d().kind === 'explode'}><ExplodeFields /></Match>
       </Switch>
     </DialogFrame>
   );
