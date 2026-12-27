@@ -2,9 +2,9 @@
 // to them. folders.ts has how they're made up. Which are folded is the person's view, kept apart from the document.
 import { createSignal } from 'solid-js';
 import { changeShared, commit, doc, keepOwnFolders, keepOwnNotes, ownNotes, ownParameters, setParameters, storage, useSharedFor } from './doc';
-import { folderAdded, folderById, folderRenamed, foldersAround, foldersIn, moved, namesUnder, newId, pathTo, readItems, shownItems, unpacked, worthKeeping, type Folder, type Item, type Place } from './folders';
+import { folderAdded, folderById, folderRenamed, foldersAround, foldersIn, linesOf, moved, namesUnder, newId, pathTo, readItems, shownItems, unpacked, worthKeeping, type Folder, type Item, type Place } from './folders';
 import { activeTabId } from './tabs';
-import { batching, endBatch, shared, sharedByName, sharedFolders, sharedNotes, startBatch, type Notes, type Value } from './variables';
+import { batching, endBatch, namesIn, shared, sharedByName, sharedFolders, sharedNotes, startBatch, type Notes, type Value } from './variables';
 
 export type Scope = 'own' | 'shared';
 export const namesOf = (scope: Scope) => (scope === 'own' ? ownParameters() : shared()).map((v) => v.name);
@@ -46,6 +46,22 @@ export async function renameFolder(scope: Scope, id: string, name: string) {
 /** Takes a folder away. What was in it stays, where the folder was. */
 export const deleteFolder = (scope: Scope, id: string) => setItems(scope, unpacked(itemsOf(scope), id));
 export const moveItem = (scope: Scope, key: string, to: Place) => setItems(scope, moved(itemsOf(scope), key, to));
+/** Those of some variables that are there, in the order the list has them. */
+export const inOrder = (scope: Scope, names: string[]) => linesOf(itemsOf(scope)).flatMap((l) => (l.name && names.includes(l.name) ? [l.name] : []));
+/** Several to one place, where they come in the order they had. */
+export function moveItems(scope: Scope, keys: string[], to: Place): Promise<void> {
+  if (keys.length < 2) return keys.length ? moveItem(scope, keys[0], to) : Promise.resolve();
+  const names = inOrder(scope, keys);
+  // Each lands right beside the place, so the last one goes first where they come after it.
+  if (to.where === 'first' || (to.where === 'after' && to.on !== null)) names.reverse();
+  return setItems(scope, names.reduce((items, n) => moved(items, n, to), itemsOf(scope)));
+}
+/** A new folder where the first of them was, with all of them in it. Gives its id. */
+export async function folderAround(scope: Scope, keys: string[]): Promise<string> {
+  const id = newId(), items = itemsOf(scope), [first, ...rest] = inOrder(scope, keys);
+  await setItems(scope, rest.reduce((all, n) => moved(all, n, { on: `:${id}`, where: 'into' }), folderAdded(items, { id, name: firstFree(items), items: [] }, { around: first })));
+  return id;
+}
 /** Out of the folder it's in, to just after it. */
 export function moveOut(scope: Scope, key: string) {
   const around = foldersAround(itemsOf(scope), key).at(-1);
@@ -74,6 +90,53 @@ export const removeVariable = (scope: Scope, name: string) => (scope === 'shared
 }));
 /** Shares one of the open Part Studio's own, or has it use the one that's shared already. */
 export const shareVariable = (name: string) => (sharedByName(name) ? useSharedFor(name) : changeShared({ share: [name] }));
+
+/** Takes several out as one step to undo. Those something else uses stay, and are given. */
+export async function removeVariables(scope: Scope, names: string[]): Promise<{ gone: string[]; stayed: string[] }> {
+  const stayed: string[] = [];
+  let left = inOrder(scope, names);
+  if (scope === 'shared') {
+    while (left.length) {
+      try {
+        // The last one first, as undo puts them back the other way round.
+        await changeShared({ remove: [...left].reverse() });
+        break;
+      } catch (e) {
+        // It names the first that's in use. The others may go without it.
+        const used = /^(\S+) can’t be removed while /.exec((e as Error).message)?.[1];
+        if (!used || !left.includes(used)) throw e;
+        stayed.push(used);
+        left = left.filter((n) => n !== used);
+      }
+    }
+    return { gone: left, stayed: inOrder(scope, stayed) };
+  }
+  // One that uses another goes before it.
+  const order: string[] = [], uses = new Map(ownParameters().map((p) => [p.name, namesIn(p.value)]));
+  const put = (n: string) => { if (order.includes(n)) return; for (const by of left) if (by !== n && uses.get(by)?.includes(n)) put(by); if (!order.includes(n)) order.push(n); };
+  left.forEach(put);
+  const gone: string[] = [];
+  await asOneStep(async () => {
+    for (const name of order) {
+      try {
+        await commit('parameter_remove', { name });
+        gone.push(name);
+      } catch (e) {
+        if (!(e as Error).message.includes(` uses "${name}"`)) throw e;
+        stayed.push(name);
+      }
+    }
+    const told = gone.filter((n) => ownNotes()[n]);
+    if (told.length) await keepOwnNotes(Object.fromEntries(told.map((n) => [n, ''])));
+  });
+  return { gone, stayed: inOrder(scope, stayed) };
+}
+/** Shares several of the open Part Studio's own, or has it use those that are shared already, as one step to undo. */
+export const shareVariables = (names: string[]) => asOneStep(async () => {
+  const there = names.filter((n) => sharedByName(n)), fresh = names.filter((n) => !sharedByName(n));
+  if (fresh.length) await changeShared({ share: fresh });
+  for (const n of there) await useSharedFor(n);
+});
 
 /** Several variables at once, new ones and those there already, as one step to undo. It's all or nothing. */
 export async function putVariables(scope: Scope, values: Record<string, Value>, notes: Notes = {}, folder: string | null = null) {

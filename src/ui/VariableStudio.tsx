@@ -21,7 +21,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu';
 import { Icon } from './icons';
 import { configurationTools, midway, renameShared, shortNumber, variableItems } from './Sidebar';
 import { busyWith, goTo, UsesLists } from './UsesPanel';
-import { addingIn, dragged, drop, FolderRow, landing, newFolder, renaming, setAddingIn, setRenaming, startDrag, wasDragged } from './VariableTree';
+import { addingIn, deleteSeveral, dragged, drop, FolderRow, isDragged, landing, newFolder, renaming, setAddingIn, setRenaming, severalItems, startDrag, wasDragged } from './VariableTree';
 import './variable-studio.css';
 
 const COLUMNS = ['name', 'value', 'note', 'uses'] as const;
@@ -156,12 +156,59 @@ function Studio(props: { scope: Scope }) {
   const [live, setLive] = createSignal('');
   const domId = (key: string, col: Column) => `studio-${isFolderKey(key) ? key : `${key}-${col}`}`;
   const show = () => requestAnimationFrame(() => document.getElementById(domId(cursor().key, cursor().col))?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
-  const go = (key: string, col: Column = cursor().col) => { setCursor({ key, col }); show(); };
+  const go = (key: string, col: Column = cursor().col) => { setRowsPicked([]); placed = true; setCursor({ key, col }); show(); };
+
+  // ---- Whole rows ----
+
+  /**
+   * Rows selected as a whole, the cursor's among them, with Shift or Ctrl. It's always two or more: one alone is only the
+   * cursor's cell, so that Delete and copying do to it what they always have.
+   */
+  const [rowsPicked, setRowsPicked] = createSignal<string[]>([]);
+  const whole = createMemo(() => { const now = rowsPicked().filter((n) => byKey().has(n)); return now.length > 1 ? now : []; });
+  const isWhole = createMemo(() => new Set(whole()));
+  /** Where a range starts. */
+  let anchor = '';
+  /** Whether the cursor is where it is by a click or a key. Otherwise its row isn't one that was chosen. */
+  let placed = false;
+  const variableKeys = () => lines().filter((l) => !l.folder).map((l) => l.key);
+  function pickRows(names: string[], key: string) {
+    setRowsPicked(names.length > 1 ? names : []);
+    placed = true;
+    setCursor((c) => ({ key, col: c.col }));
+    show();
+  }
+  /** From where it started to a row, over the folders between. */
+  function pickTo(key: string, more: string[] = []) {
+    if (!whole().length) anchor = placed ? cursor().key : key;
+    const all = lines().map((l) => l.key), to = all.indexOf(key);
+    if (!all.includes(anchor)) anchor = key;
+    const from = all.indexOf(anchor), taken = all.slice(Math.min(from, to), Math.max(from, to) + 1).filter((k) => !isFolderKey(k));
+    pickRows([...new Set([...more, ...taken])], key);
+  }
+  function pickWith(e: MouseEvent, key: string) {
+    const now = whole().length ? whole() : placed && variableKeys().includes(cursor().key) ? [cursor().key] : [];
+    if (e.shiftKey) return pickTo(key, e.ctrlKey || e.metaKey ? now : []);
+    const left = now.includes(key) ? now.filter((n) => n !== key) : [...now, key];
+    if (!left.length) return;
+    pickRows(left, left.at(-1)!);
+    anchor = left.includes(key) ? key : left.at(-1)!;
+  }
+  /** With Shift and the arrows. */
+  function extend(by: number) {
+    const all = variableKeys(), c = cursor().key, at = all.indexOf(c);
+    if (at >= 0) return pickTo(all[Math.max(0, Math.min(all.length - 1, at + by))]);
+    // From a folder, to the first one below or above it.
+    const every = lines().map((l) => l.key), i = every.indexOf(c), next = i < 0 ? undefined : by > 0 ? every.slice(i).find((k) => !isFolderKey(k)) : every.slice(0, i).reverse().find((k) => !isFolderKey(k));
+    if (next) pickTo(next); else step(by);
+  }
+  /** A change of the rows selected, after those under way. What was typed in one that's gone goes with it. */
+  const withRows = (run: () => Promise<unknown>) => { const names = whole(); return change(scope, 'The list', run).then(() => { for (const n of names) if (!table().has(n)) forget(n); }); };
   const back = () => grid.focus({ preventScroll: true });
   // A row that goes leaves the cursor where it was. One that comes above the last line doesn't push that out of sight.
   createEffect(on(rows, (now, was) => {
     const c = cursor();
-    if (!now.includes(c.key)) setCursor({ ...c, key: now[Math.min(Math.max(0, was?.indexOf(c.key) ?? 0), now.length - 1)] });
+    if (!now.includes(c.key)) placed = false, setCursor({ ...c, key: now[Math.min(Math.max(0, was?.indexOf(c.key) ?? 0), now.length - 1)] });
     else if (isAdd(c.key) && was && now.length > was.length) show();
   }));
   createEffect(on(studioAt, (name) => {
@@ -206,6 +253,8 @@ function Studio(props: { scope: Scope }) {
     if (isFolderKey(key) || col === 'uses') return;
     if (col === 'name' && scope === 'own' && !isAdd(key)) return void toast('A Part Studio’s own variable keeps its name. A shared one can be renamed.');
     const text = start ?? textOf(key, col);
+    setRowsPicked([]);
+    placed = true;
     setCursor({ key, col });
     setLive(text);
     setEditing({ key, col, start: text, all });
@@ -235,7 +284,7 @@ function Studio(props: { scope: Scope }) {
       if (!to || to === name) return note(id, null);
       if (!validName(to)) return refuse(`“${to}” can’t be a variable’s name. Use letters, digits and _, and no digit first.`);
       if (table().has(to)) return refuse(`There’s a variable ${to} already.`);
-      return make(() => renameShared(name, to), () => { if (cursor().key === name || !rows().includes(cursor().key)) go(to); });
+      return make(() => renameShared(name, to), () => { setRowsPicked((l) => l.map((n) => (n === name ? to : n))); if (cursor().key === name || !rows().includes(cursor().key)) { setCursor((c) => ({ key: to, col: c.col })); show(); } });
     }
     const value = numberOr(text);
     if (value === '' || value === table().get(name)?.value) return note(id, null);
@@ -308,6 +357,7 @@ function Studio(props: { scope: Scope }) {
   }
   function copied(): string {
     const { key, col } = cursor(), row = (n: string) => [n, String(table().get(n)?.value ?? ''), notes()[n] ?? ''].join('\t').trimEnd();
+    if (whole().length) return variableKeys().filter((k) => isWhole().has(k)).map(row).join('\n');
     if (isAdd(key)) return '';
     const folder = byKey().get(key)?.folder;
     if (folder) return linesOf(folder.items).flatMap((l) => (l.name ? [row(l.name)] : [])).join('\n');
@@ -340,7 +390,12 @@ function Studio(props: { scope: Scope }) {
     const altGr = e.getModifierState('AltGraph');
     if (ctrl && !altGr) {
       if (typedKey === 'f') { mine(); return search.select(); }
-      if (typedKey === 'a') return mine();
+      if (typedKey === 'a') {
+        mine();
+        const all = variableKeys(), c = cursor().key;
+        if (all.length) { anchor = all[0]; pickRows(all, all.includes(c) ? c : all[0]); }
+        return;
+      }
       // The page's own copying and pasting, and none of an assembly's parts.
       if (typedKey === 'c' || typedKey === 'v' || typedKey === 'x') return e.stopPropagation();
       if ((typedKey === 'z' || typedKey === 'y') && waiting()) {
@@ -348,8 +403,8 @@ function Studio(props: { scope: Scope }) {
         const what = command(typedKey === 'y' || e.shiftKey ? 'redo' : 'undo');
         return void tail.then(() => { if (what.enabled?.() ?? true) void what.run(); });
       }
-      if (e.key === 'Home' || e.key === 'ArrowUp') { mine(); return go(rows()[0]); }
-      if (e.key === 'End' || e.key === 'ArrowDown') { mine(); return go(ADD); }
+      if (e.key === 'Home' || e.key === 'ArrowUp') { mine(); return e.shiftKey ? extend(-Infinity) : go(rows()[0]); }
+      if (e.key === 'End' || e.key === 'ArrowDown') { mine(); return e.shiftKey ? extend(Infinity) : go(ADD); }
       return;
     }
     if (e.altKey && !altGr) return;
@@ -361,7 +416,7 @@ function Studio(props: { scope: Scope }) {
       return;
     }
     const by = { ArrowDown: 1, ArrowUp: -1, PageDown: Math.max(1, Math.floor(scroll.clientHeight / 28) - 2), PageUp: -Math.max(1, Math.floor(scroll.clientHeight / 28) - 2) }[e.key];
-    if (by) { mine(); return step(by); }
+    if (by) { mine(); return e.shiftKey ? extend(by) : step(by); }
     switch (e.key) {
       case 'ArrowLeft': mine(); return folder ? fold(scope, folder.id, true) : c.col === 'name' ? undefined : sideways(-1);
       case 'ArrowRight': mine(); return folder ? fold(scope, folder.id, false) : c.col === 'uses' ? undefined : sideways(1);
@@ -376,12 +431,14 @@ function Studio(props: { scope: Scope }) {
       case 'Delete': case 'Backspace':
         mine();
         if (e.repeat) return;
+        if (whole().length) { const names = whole(); return e.key === 'Delete' ? void withRows(() => deleteSeveral(scope, names)).catch(fail) : undefined; }
         if (folder) return e.key === 'Delete' ? void change(scope, folder.name, () => deleteFolder(scope, folder.id)).catch(fail) : undefined;
         if (isAdd(c.key) || c.col === 'value') return edit(c.key, c.col, '');
         if (c.col === 'note') return put(c.key, 'note', '');
         return c.col === 'name' && e.key === 'Delete' ? remove(c.key) : undefined;
       case 'Escape':
         mine();
+        if (whole().length) return setRowsPicked([]);
         if (COLUMNS.some((col) => typed().get(cellId(scope, c.key, col))?.why)) return forget(c.key);
         if (asked().length) return void setQuery('');
         return closeStudio();
@@ -424,12 +481,18 @@ function Studio(props: { scope: Scope }) {
 
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: (MenuItem | null)[] } | null>(null);
   const locked = () => midway() || !!asked().length;
-  const clicked = (key: string, col: Column) => {
-    if (wasDragged()) return;
-    const same = cursor().key === key && cursor().col === col;
+  const withKeys = (e: MouseEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
+  const clicked = (key: string, col: Column, e: MouseEvent) => {
+    // With Shift or Ctrl it's for the row.
+    if (wasDragged() || (withKeys(e) && !isAdd(key))) return;
+    const same = !whole().length && cursor().key === key && cursor().col === col;
+    setRowsPicked([]);
+    placed = true;
     setCursor({ key, col });
     if (col === 'uses') { if (!isAdd(key)) toggleUses(key); } else if (same || isAdd(key)) edit(key, col, undefined, col !== 'note');
   };
+
+  const onFolder = (key: string) => { setRowsPicked([]); placed = true; setCursor((c) => ({ key, col: c.col })); };
 
   /** Says all of a cell there isn't room for. */
   const tip = (el: HTMLElement, text: string) => { const t = el.querySelector<HTMLElement>('.studio-text'); if (t && t.scrollWidth > t.clientWidth) el.dataset.tip = text; else delete el.dataset.tip; };
@@ -440,7 +503,7 @@ function Studio(props: { scope: Scope }) {
       <div
         id={domId(p.k, p.col)} role="gridcell" class={`studio-cell ${p.col}`} data-col={p.col}
         classList={{ cursor: at(`${p.k} ${p.col}`), pending: !!state() && !state()!.why, wrong: !!state()?.why, typing: edits(`${p.k} ${p.col}`) }}
-        onClick={() => clicked(p.k, p.col)} onPointerEnter={(e) => tip(e.currentTarget, text())}
+        onClick={(e) => clicked(p.k, p.col, e)} onPointerEnter={(e) => tip(e.currentTarget, text())}
       >
         {p.lead}
         <Show when={edits(`${p.k} ${p.col}`)} fallback={<span class="studio-text" classList={{ hint: !text() && !!p.hint }}>{text() || p.hint}</span>}>
@@ -467,17 +530,23 @@ function Studio(props: { scope: Scope }) {
     const own = () => scope === 'own' && sharedByName(p.name);
     const more = (e: MouseEvent) => {
       e.preventDefault();
+      if (isWhole().has(p.name)) return void setMenu({ x: e.clientX, y: e.clientY, items: severalItems(scope, whole(), locked(), PLACE, withRows) });
+      setRowsPicked([]);
+      placed = true;
       setCursor((c) => ({ key: p.name, col: c.col }));
       setMenu({ x: e.clientX, y: e.clientY, items: variableItems(scope, p.name, { rename: () => edit(p.name, 'name'), uses: () => { go(p.name, 'uses'); if (!open()) toggleUses(p.name); }, place: PLACE }) });
     };
     return (
       <>
-        <div class="studio-row" role="row" data-studio={p.name} onContextMenu={more}>
+        <div
+          class="studio-row" classList={{ picked: isWhole().has(p.name) }} role="row" aria-selected={isWhole().has(p.name)} data-studio={p.name} onContextMenu={more}
+          onClick={(e) => { if (wasDragged() || (e.target as Element).closest('button')) return; if (withKeys(e)) pickWith(e, p.name); else setRowsPicked([]); }}
+        >
           <TextCell k={p.name} col="name" label={`Name of ${p.name}`} lead={<Show when={own()}>{(v) => <span class="variable-own" data-tip={`This Part Studio’s own ${p.name}, used here in place of the shared one, which is ${shortNumber(v().now)}`}><Icon name="note" size={14} /></span>}</Show>} />
           <TextCell k={p.name} col="value" label={`Value of ${p.name}`} />
           <Worth k={p.name} name={p.name} />
           <TextCell k={p.name} col="note" label={`Note on ${p.name}`} />
-          <div id={domId(p.name, 'uses')} role="gridcell" class="studio-cell uses" data-col="uses" classList={{ cursor: at(`${p.name} uses`), none: !told() }} aria-expanded={told() ? open() : undefined} onPointerEnter={(e) => tip(e.currentTarget, told())} onClick={() => clicked(p.name, 'uses')}>
+          <div id={domId(p.name, 'uses')} role="gridcell" class="studio-cell uses" data-col="uses" classList={{ cursor: at(`${p.name} uses`), none: !told() }} aria-expanded={told() ? open() : undefined} onPointerEnter={(e) => tip(e.currentTarget, told())} onClick={(e) => clicked(p.name, 'uses', e)}>
             <Show when={told()} fallback={<span class="studio-text">Not used</span>}><span class="tab-caret" classList={{ closed: !open() }}><Icon name="caret" size={13} /></span><span class="studio-text">{told()}</span></Show>
           </div>
           <div class="studio-tools" role="gridcell">
@@ -572,7 +641,7 @@ function Studio(props: { scope: Scope }) {
       </header>
       <div class="studio-scroll" ref={scroll}>
         <div
-          class="studio-grid" role="grid" aria-label={scope === 'shared' ? 'Shared variables' : 'Variables of this Part Studio'} tabIndex={0} ref={grid}
+          class="studio-grid" role="grid" aria-label={scope === 'shared' ? 'Shared variables' : 'Variables of this Part Studio'} aria-multiselectable="true" tabIndex={0} ref={grid}
           aria-activedescendant={domId(cursor().key, cursor().col)}
           onKeyDown={(e) => { if (e.target === grid) keys(e); }}
           onCopy={(e) => { if (e.target !== grid) return; const t = copied(); if (t) { e.preventDefault(); e.clipboardData?.setData('text/plain', t); } }}
@@ -594,11 +663,11 @@ function Studio(props: { scope: Scope }) {
               return (
                 <>
                   <div
-                    class={`studio-line variable-line ${landing(scope, key)}`} classList={{ dragged: dragged() === `${scope}/${key}` }} style={{ '--in': Math.min(line().depth, 8) }}
-                    data-line={key} data-scope={scope} onPointerDown={(e) => { if (!locked()) startDrag(e, scope, key); }}
+                    class={`studio-line variable-line ${landing(scope, key)}`} classList={{ dragged: isDragged(scope, key) }} style={{ '--in': Math.min(line().depth, 8) }}
+                    data-line={key} data-scope={scope} onPointerDown={(e) => { if (!locked() && !withKeys(e)) startDrag(e, scope, key, whole()); }}
                   >
                     <Show when={line().folder} fallback={<VariableLine name={key} />}>
-                      {(f) => <div id={domId(key, 'name')} class="studio-folder" role="row" classList={{ cursor: at(`${key} `) }} onClick={() => setCursor((c) => ({ key, col: c.col }))} onContextMenu={() => setCursor((c) => ({ key, col: c.col }))}><FolderRow scope={scope} folder={f()} locked={locked} place={PLACE} /></div>}
+                      {(f) => <div id={domId(key, 'name')} class="studio-folder" role="row" classList={{ cursor: at(`${key} `) }} onClick={() => onFolder(key)} onContextMenu={() => onFolder(key)}><FolderRow scope={scope} folder={f()} locked={locked} place={PLACE} /></div>}
                     </Show>
                   </div>
                   <Show when={line().folder && folderAdding() === line().folder!.id}><AddLine k={ADD + line().folder!.id} depth={Math.min(line().depth + 1, 8)} /></Show>
