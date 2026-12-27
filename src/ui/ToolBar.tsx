@@ -140,7 +140,7 @@ interface ToolGroup { label: string; ids: string[] }
 const PART_GROUPS: ToolGroup[] = [
   { label: 'Sketch and planes', ids: ['sketch', 'plane'] },
   { label: 'Make solids', ids: ['extrude', 'revolve', 'sweep', 'loft', 'helix', 'gear'] },
-  { label: 'Edges and faces', ids: ['fillet', 'chamfer', 'draft', 'rib', 'shell', 'hole'] },
+  { label: 'Edges and faces', ids: ['fillet', 'full-round', 'chamfer', 'draft', 'rib', 'shell', 'hole'] },
   { label: 'Faces', ids: ['offset', 'thicken', 'delete-face', 'copy-faces'] },
   { label: 'Copy and move', ids: ['mirror', 'pattern-linear', 'pattern-circular', 'transform'] },
   { label: 'Parts', ids: ['boolean', 'split', 'delete-bodies'] },

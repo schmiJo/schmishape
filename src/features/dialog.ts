@@ -86,7 +86,7 @@ function followPickFields() {
   const def = activeDef();
   if (!def) return;
   const now = pickFields(def).filter(shown);
-  const fresh = now.find((f) => !lastShown.has(f.key) && isEmpty(values[f.key]));
+  const fresh = now.find((f) => !f.waits && !lastShown.has(f.key) && isEmpty(values[f.key]));
   lastShown = new Set(now.map((f) => f.key));
   if (fresh) setActivePick(fresh.key);
   else if (!activeField()) setActivePick(now[0]?.key ?? null);

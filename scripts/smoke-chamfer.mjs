@@ -24,6 +24,7 @@ check('it starts as one distance, as before', !s.failed && near(s.volume, 48000 
 await seg('Two distances');
 await settle(500);
 check('Two distances asks for both', (await fields()).includes('distance1') && (await fields()).includes('distance2') && !(await fields()).includes('distance'), String(await fields()));
+check('clicks still go to the edges to chamfer', (await page.$eval('[aria-current=true][data-pick]', (e) => e.dataset.pick).catch(() => null)) === 'edges');
 await t.type('distance1', '3');
 await t.type('distance2', '8');
 await settle(500);

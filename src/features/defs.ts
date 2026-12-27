@@ -53,6 +53,8 @@ export interface FieldDef {
   takesPlanes?: boolean;
   /** For a plane: a click on one goes in here even while the box for parts or features takes the clicks, which has no use for a plane. */
   aside?: boolean;
+  /** Seldom needed, so it doesn't take the clicks when it comes into view: only once it's clicked itself. */
+  waits?: boolean;
   /** For a list of points or planes: how many it takes. */
   max?: number;
   /** For a face: only its surface matters, a plane or an axis, so a name covering several pieces of it will do. */
@@ -1522,6 +1524,14 @@ const SPLIT_DEF: FeatureDef = {
 // ----- A fillet's own choices -----
 
 const byWidth = (v: Values) => v.measure === 'width';
+/** Two radii or a conic section, which go with neither a width, a piece of the edges nor a changing radius. */
+const shaped = (v: Values) => !!(v.uneven || v.conic);
+const plainFillet = (v: Values) => !v.variable && !v.partial && !byWidth(v);
+const EVEN = { uneven: false, radius1: '3', radius2: '6', flip: false, flipped: [], conic: false, rho: '0.5' };
+const evenRead = (f: any) => ({
+  uneven: f.radius2 !== undefined, radius1: str(f.radius ?? 3), radius2: str(f.radius2 ?? 6), flip: !!f.flip, flipped: edgeList(f.flipped),
+  conic: f.rho !== undefined, rho: str(f.rho ?? 0.5),
+});
 const percent = (key: string, label: string): FieldDef => ({ key, label, kind: 'expr', unit: '%', scrub: 1 });
 /** The kernel's share from 0 to 1 is shown in percent, as an expression too. */
 const inPercent = (share: unknown) => (typeof share === 'number' ? String(Number((share * 100).toPrecision(12))) : /^\((.*)\) \/ 100$/.exec(String(share))?.[1] ?? `(${share}) * 100`);
@@ -1752,12 +1762,18 @@ export const DEFS: FeatureDef[] = ([
     needsBody: true,
     fields: [
       { key: 'edges', label: 'Edges to fillet', kind: 'edges' },
-      { key: 'measure', label: 'Measured by', kind: 'segment', options: [{ value: 'radius', label: 'Radius' }, { value: 'width', label: 'Width' }], when: (v) => !v.variable && !v.partial },
-      { ...dim('radius', 'Radius'), when: (v) => !v.variable && !byWidth(v) },
+      { key: 'measure', label: 'Measured by', kind: 'segment', options: [{ value: 'radius', label: 'Radius' }, { value: 'width', label: 'Width' }], when: (v) => !v.variable && !v.partial && !shaped(v) },
+      { ...dim('radius', 'Radius'), when: (v) => !v.variable && !byWidth(v) && !v.uneven },
+      { ...dim('radius1', 'Radius 1'), when: (v) => !v.variable && !byWidth(v) && v.uneven, flip: { key: 'flip', label: 'Swap the two sides' } },
+      { ...dim('radius2', 'Radius 2'), when: (v) => !v.variable && !byWidth(v) && v.uneven },
       { ...dim('width', 'Width'), when: (v) => !v.variable && byWidth(v), hint: 'Straight across, from one rim of the fillet to the other. It stays the same where the angle between the faces changes.' },
-      { ...TANGENT, when: (v) => !v.variable && !v.partial },
+      { key: 'flipped', label: 'The other way round', kind: 'edges', waits: true, when: (v) => !v.variable && !byWidth(v) && v.uneven, hint: 'Edges of this fillet that have the two radii swapped. Edges that run on smoothly go along.' },
+      { ...TANGENT, when: (v) => !v.variable && !v.partial && !shaped(v) },
+      { key: 'uneven', label: 'Asymmetric', kind: 'check', when: plainFillet, hint: 'Reaches further along one of the two faces than along the other.' },
+      { key: 'conic', label: 'Conic', kind: 'check', when: plainFillet, hint: 'Flatter or sharper than a round.' },
+      { key: 'rho', label: 'Rho', kind: 'expr', scrub: 0.01, when: (v) => plainFillet(v) && v.conic, hint: 'From 0.05, nearly flat, to 0.95, nearly sharp. On a square edge 0.414 is the plain round.' },
       {
-        key: 'partial', label: 'Partial fillet', kind: 'group', checkable: true, when: (v) => !v.variable && !byWidth(v),
+        key: 'partial', label: 'Partial fillet', kind: 'group', checkable: true, when: (v) => !v.variable && !byWidth(v) && !shaped(v),
         fields: [
           { key: 'partBy', label: 'Given by', kind: 'segment', options: [{ value: 'gap', label: 'Distance' }, { value: 'share', label: 'Percent' }], hint: 'It stops square at both ends. Edges that run on smoothly count as one.' },
           { ...dim('gapStart', 'Gap at start'), when: (v) => v.partBy === 'gap' },
@@ -1767,7 +1783,7 @@ export const DEFS: FeatureDef[] = ([
         ],
       },
       {
-        key: 'variable', label: 'Variable radius', kind: 'group', checkable: true, when: (v) => !v.partial && !byWidth(v),
+        key: 'variable', label: 'Variable radius', kind: 'group', checkable: true, when: (v) => !v.partial && !byWidth(v) && !shaped(v),
         fields: [
           dim('r0', 'At start'),
           { key: 'midOn', label: 'Halfway', kind: 'check', hint: 'Round a closed chain, such as a whole rim, the end is back at the start: give them the same radius and set one halfway.' },
@@ -1776,10 +1792,14 @@ export const DEFS: FeatureDef[] = ([
         ],
       },
     ],
-    defaults: () => ({ edges: [], measure: 'radius', radius: '3', width: '4', ...WHOLE, variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
+    defaults: () => ({ edges: [], measure: 'radius', radius: '3', width: '4', ...EVEN, ...WHOLE, variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
     missing: (v) => (v.edges.length ? null : 'Click edges in the view'),
     make(v) {
       if (!v.edges.length) return null;
+      if (plainFillet(v) && shaped(v)) {
+        const sides = v.uneven ? { radius: num(v.radius1), radius2: num(v.radius2), ...(v.flip ? { flip: true } : {}), ...(v.flipped?.length ? { flipped: edgeField(v.flipped) } : {}) } : { radius: num(v.radius) };
+        return { type: 'fillet', edges: edgeField(v.edges), ...sides, ...(v.conic ? { rho: num(v.rho) } : {}), propagate: true };
+      }
       if (!v.variable) {
         const size = byWidth(v) ? { width: num(v.width) } : { radius: num(v.radius) };
         return { type: 'fillet', edges: edgeField(v.edges), ...size, ...(v.partial && !byWidth(v) ? { part: partOf(v), propagate: true } : propagation(v)) };
@@ -1788,12 +1808,28 @@ export const DEFS: FeatureDef[] = ([
       return { type: 'fillet_radii', sets: [{ edges: edgeField(v.edges), along: [{ at: 0, radius: num(v.r0) }, ...mid, { at: 1, radius: num(v.r1) }] }] };
     },
     read(f) {
-      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), measure: f.width === undefined ? 'radius' : 'width', radius: str(f.radius ?? 3), width: str(f.width ?? 4), ...partRead(f.part), variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
+      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), measure: f.width === undefined ? 'radius' : 'width', radius: str(f.radius ?? 3), width: str(f.width ?? 4), ...evenRead(f), ...partRead(f.part), variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
       const set = f.sets[0];
       const along = set.along ?? [{ radius: set.radius }, { radius: set.radius }];
       const mid = along.length > 2 ? along[Math.floor(along.length / 2)] : null;
-      return { edges: edgeList(set.edges), measure: 'radius', radius: str(along[0].radius), width: '4', ...WHOLE, variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
+      return { edges: edgeList(set.edges), measure: 'radius', radius: str(along[0].radius), width: '4', ...EVEN, ...WHOLE, variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
     },
+  },
+  {
+    id: 'full-round',
+    title: 'Full round',
+    icon: 'full-round',
+    namePrefix: 'Full round',
+    needsBody: true,
+    fields: [
+      { key: 'side1', label: 'Side 1', kind: 'faces', hint: 'One face is enough: faces that run on smoothly go along.' },
+      { key: 'middle', label: 'Middle', kind: 'faces', hint: 'The face that gives way to the round, such as the top of a rib or the bottom of a slot. The radius follows from how far the sides are apart.' },
+      { key: 'side2', label: 'Side 2', kind: 'faces' },
+    ],
+    defaults: () => ({ side1: [], middle: [], side2: [] }),
+    missing: (v) => (!v.side1.length ? 'Click the face on one side' : !v.middle.length ? 'Click the Middle box, then the face to round over' : !v.side2.length ? 'Click the Side 2 box, then the face on the other side' : null),
+    make(v) { return this.missing!(v) ? null : { type: 'full_round', side1: v.side1, middle: v.middle, side2: v.side2 }; },
+    read: (f) => ({ side1: f.side1 ?? [], middle: f.middle ?? [], side2: f.side2 ?? [] }),
   },
   {
     id: 'chamfer',
@@ -1807,7 +1843,7 @@ export const DEFS: FeatureDef[] = ([
       { ...dim('distance', 'Distance'), when: (v) => v.sizes !== 'two' },
       { ...dim('distance1', 'Distance 1'), when: (v) => v.sizes === 'two', flip: { key: 'flip', label: 'Swap the two sides' } },
       { ...dim('distance2', 'Distance 2'), when: (v) => v.sizes === 'two' },
-      { key: 'flipped', label: 'The other way round', kind: 'edges', when: (v) => v.sizes === 'two', hint: 'Edges of this chamfer that have the two distances swapped. Edges that run on smoothly go along.' },
+      { key: 'flipped', label: 'The other way round', kind: 'edges', waits: true, when: (v) => v.sizes === 'two', hint: 'Edges of this chamfer that have the two distances swapped. Edges that run on smoothly go along.' },
       TANGENT,
     ],
     defaults: () => ({ edges: [], sizes: 'one', distance: '2', distance1: '2', distance2: '4', flip: false, flipped: [], propagate: true }),
@@ -2196,6 +2232,7 @@ export function defForFeature(f: any): FeatureDef | undefined {
   if (f.type === 'solid') return defById(f.shape);
   if (f.type === 'pattern') return defById(f.direction ? 'pattern-linear' : 'pattern-circular');
   if (f.type === 'delete_face') return defById('delete-face');
+  if (f.type === 'full_round') return defById('full-round');
   if (f.type === 'delete_bodies') return defById('delete-bodies');
   if (f.type === 'copy_faces') return defById('copy-faces');
   if (f.type === 'sheet_metal') return defById('sheet-metal');

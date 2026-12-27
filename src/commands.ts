@@ -154,6 +154,7 @@ export const COMMANDS: Command[] = [
   { id: 'extrude', title: 'Extrude', icon: 'extrude', keys: 'Shift E', group: 'Model', enabled: () => inPart() && (hasSketch() || hasSolid()), run: () => startFeature('extrude') },
   { id: 'revolve', title: 'Revolve', icon: 'revolve', keys: 'Shift W', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('revolve') },
   { id: 'fillet', title: 'Fillet', icon: 'fillet', keys: 'Shift F', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('fillet') },
+  { id: 'full-round', title: 'Full round', icon: 'full-round', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('full-round') },
   { id: 'chamfer', title: 'Chamfer', icon: 'chamfer', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('chamfer') },
   { id: 'shell', title: 'Shell', icon: 'shell', group: 'Model', enabled: () => inPart() && hasSolid(), run: () => startFeature('shell') },
   { id: 'sweep', title: 'Sweep', icon: 'sweep', group: 'Model', enabled: () => inPart() && hasSketch(), run: () => startFeature('sweep') },
