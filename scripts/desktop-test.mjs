@@ -347,7 +347,14 @@ async function theRest() {
     rmSync(join(library, 'swapped.schmishape'));
     symlinkSync(join(outside, 'secret.schmishape'), join(library, 'swapped.schmishape'));
     check('nor read or opened once a link out of the folder is in its place', !(await can('read', idOf('swapped.schmishape'))) && !(await can('opened', idOf('swapped.schmishape'))) && !(await can('setDocument', idOf('swapped.schmishape'))));
-    await a.page.waitForFunction(() => [...document.querySelectorAll('.document')].every((x) => x.querySelector('img, .document-why')), { timeout: 120000 });
+    // Only cards in sight get theirs, and in a small window the last row isn't.
+    const pictured = (all) => a.page.waitForFunction((all) => {
+      const box = document.querySelector('[data-testid=documents-cards]').getBoundingClientRect();
+      return [...document.querySelectorAll('.document')].filter((x) => all || (x.getBoundingClientRect().top < box.bottom - 2 && x.getBoundingClientRect().bottom > box.top + 2)).every((x) => x.querySelector('img, .document-why'));
+    }, { timeout: 120000 }, all);
+    await pictured(false);
+    await a.page.$eval('[data-testid=documents-cards]', (e) => { e.scrollTop = e.scrollHeight; });
+    await pictured(true);
     // Several are read at once, so its picture may have been made while it was still a file of the folder's own.
     const said = await a.page.$eval('[data-document="swapped.schmishape"]', (e) => (e.querySelector('img') ? 'pictured before' : e.querySelector('.document-why').textContent));
     check('which its card says, in words, unless it had its picture before', said === 'pictured before' || said === 'It can’t be read. That file isn’t in the list of documents any more.', said);
