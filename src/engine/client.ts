@@ -7,7 +7,7 @@ import { fasterVolumes } from './measuring';
 import wasmUrl from './engine.wasm?url';
 import { NativeKernel, type Kernel } from './native';
 import { ENGINE_BUILD, giveUpNative, nativePort, type Reply } from './place';
-import { dropSteps, findList, keepList, keepStep, knownSteps, neverStep, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
+import { dropSteps, findList, keepList, keepStep, knownSteps, neverStep, onStepRoom, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
 
 /** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. The frame of src/documents/apart.ts is given the page's. */
 let compiled: Promise<WebAssembly.Module> | null = (globalThis as any).schmishapeKernel ?? null;
@@ -351,6 +351,12 @@ export class Engine {
     }, ms);
   }
 
+  /** There's another amount of room for them, so more or fewer may fit. */
+  keepStepsAgain() {
+    this.keptSteps = '';
+    this.stepsSoon();
+  }
+
   /** One step at a time, the slowest first. It ends as soon as anything else is wanted, and goes on when it's quiet again. */
   private async keepSteps() {
     const { turn } = this, over = () => this.turn !== turn || this.gone || personBusy(), build = buildName(this.native);
@@ -547,6 +553,7 @@ const BIG_OPEN = 20e6;
 export let engine = new Engine();
 // It counts for all native kernels, so telling one is enough. Each hears it with the next thing it's asked, too.
 onCores(() => engine.tellCores());
+onStepRoom(() => engine.keepStepsAgain());
 let engineKey: string | null = null;
 /** Engines by tab, the one used longest ago first, with what each one's document was as it was left. */
 const pool = new Map<string, { engine: Engine; text: string | null }>();

@@ -7,8 +7,8 @@ import type { MenuItem } from '../ui/ContextMenu';
 import { edgeSpots, faceSpots, pointedAt, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
-  acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMate, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
-  updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
+  acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMates, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
+  updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectedMates, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
 } from './store';
 import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
 import { standardOf } from '../standard/parts';
@@ -380,9 +380,8 @@ export function asmKey(key: string) {
     deleteInstances(selectedInstances());
     return true;
   }
-  const mate = selectedMate();
-  if ((key === 'delete' || key === 'backspace') && mate) {
-    deleteMate(mate);
+  if ((key === 'delete' || key === 'backspace') && selectedMates().length) {
+    deleteMates(selectedMates());
     return true;
   }
   return false;
@@ -476,7 +475,7 @@ function drawMates(ctx: CanvasRenderingContext2D) {
   const failures = mateFailures();
   // A relation lights the mates it couples.
   const draft = extraDraft(), relation = draft?.kind === 'relation' ? draft.item : asm().relations?.find((r) => r.id === selectedMate());
-  const chosen = relation ? [relation.first, relation.second] : [selectedMate()];
+  const chosen = relation ? [relation.first, relation.second] : selectedMates();
   const editing = mateDraft()?.id;
   for (const m of asm().mates) {
     if (m.id === editing) continue;

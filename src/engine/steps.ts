@@ -6,16 +6,39 @@
 // Which steps to hand in for a document is said by a list for it. A list goes by what the document says, not by its name
 // or tab, as the same document can come from a file, a version or the autosave.
 
+import { createSignal } from 'solid-js';
+
 const DB = 'schmishape-steps';
 const LISTS = 'lists', ABOUT = 'about', BYTES = 'bytes';
+
+/** How many megabytes one document's steps may take, and those of all documents together. */
+export interface StepRoom { document: number; all: number }
+export const USUAL_ROOM: StepRoom = { document: 200, all: 600 };
+/** More than a gigabyte or two for one document would have to go through the kernel's memory as it opens. */
+export const MOST_ROOM: StepRoom = { document: 2000, all: 50_000 };
+const ROOM_KEY = 'schmishape.step-room';
+/** What can be kept of what's asked for: whole megabytes, and never less for all than for one. */
+function fitting(r: Partial<StepRoom>): StepRoom {
+  const of = (k: keyof StepRoom) => (Number.isFinite(r[k]) ? Math.min(MOST_ROOM[k], Math.max(0, Math.round(r[k]!))) : USUAL_ROOM[k]);
+  return { document: of('document'), all: Math.max(of('all'), of('document')) };
+}
+function loadRoom(): StepRoom {
+  try {
+    return fitting(JSON.parse(localStorage.getItem(ROOM_KEY) ?? '{}') ?? {});
+  } catch {
+    return USUAL_ROOM;
+  }
+}
+const [stepRoom, setRoomSignal] = createSignal<StepRoom>(loadRoom());
+export { stepRoom };
 
 /** What tests change. `least` is the ms a step took from which on it's kept, and `after` how long it has to be quiet before. */
 export const stepSettings = {
   least: 100,
   after: 4000,
   /** What one document's steps may take, and those of all documents together, in bytes. */
-  room: 200e6,
-  allRoom: 600e6,
+  room: stepRoom().document * 1e6,
+  allRoom: stepRoom().all * 1e6,
   /** Another document is taken for this one, changed, if at least this part of its features is the same. */
   alike: 0.5,
 };
@@ -211,3 +234,36 @@ export async function forgetSteps(text: string, others: string[], atOnce: boolea
   await change([LISTS], 'readwrite', (s) => { for (const l of go) if (atOnce) s(LISTS).delete(l.id); else s(LISTS).put({ ...l, gone: Date.now() }); });
   if (atOnce) await tidySteps([...new Set(all.map((l) => l.build))]);
 }
+
+const roomListeners: (() => void)[] = [];
+/** Calls back when the room is changed, here or in another window. */
+export const onStepRoom = (f: () => void) => { roomListeners.push(f); };
+function takeRoom(r: StepRoom) {
+  setRoomSignal(r);
+  stepSettings.room = r.document * 1e6;
+  stepSettings.allRoom = r.all * 1e6;
+  roomListeners.forEach((f) => f());
+}
+/** Changes the room. With less than before, what's too much goes at once, the quickest steps of a document first. */
+export async function setStepRoom(given: Partial<StepRoom>): Promise<StepRoom> {
+  // Whichever is said counts, and the other makes way.
+  const all = given.all ?? stepRoom().all, r = fitting({ all, document: given.document ?? Math.min(stepRoom().document, all) });
+  try {
+    if (r.document === USUAL_ROOM.document && r.all === USUAL_ROOM.all) localStorage.removeItem(ROOM_KEY);
+    else localStorage.setItem(ROOM_KEY, JSON.stringify(r));
+  } catch { /* It only costs remembering this for next time. */ }
+  takeRoom(r);
+  const { lists, about } = await listSteps(), size = new Map(about.map((a) => [a.key, a.size]));
+  const less = lists.flatMap((l) => {
+    let sum = 0;
+    const keys = l.keys.filter((k) => { const n = size.get(k.key) ?? 0; if (sum + n > stepSettings.room) return false; sum += n; return true; });
+    return keys.length < l.keys.length ? [{ ...l, keys }] : [];
+  });
+  if (less.length) await change([LISTS], 'readwrite', (s) => { for (const l of less) s(LISTS).put(l); });
+  await tidySteps([...new Set(lists.map((l) => l.build))]);
+  return r;
+}
+/** How many megabytes are taken now. */
+export const stepsUsed = async () => (await listSteps()).about.reduce((n, a) => n + a.size, 0) / 1e6;
+// Changed in another window, which lets go of what's too much.
+window.addEventListener('storage', (e) => { if (e.key === ROOM_KEY || e.key === null) takeRoom(loadRoom()); });

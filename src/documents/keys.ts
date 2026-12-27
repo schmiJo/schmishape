@@ -5,7 +5,7 @@ import { goDown, goUp } from './level';
 export type Way = 'up' | 'down' | 'left' | 'right';
 
 /** The keys of the window, at either level. They're taken before anything of the app hears of them, as nothing there may. */
-export function windowKeys(o: { box: () => HTMLElement; search: () => HTMLInputElement; enter: () => void; move: (way: Way) => void; more?: (e: KeyboardEvent) => boolean }) {
+export function windowKeys(o: { box: () => HTMLElement; search: () => HTMLInputElement; enter: () => void; move: (way: Way, along: boolean) => void; more?: (e: KeyboardEvent) => boolean; /** Ctrl A, unless there's text to select. */ all?: () => void }) {
   const key = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement, search = o.search(), typing = el === search, ctrl = e.ctrlKey || e.metaKey;
     // An open menu and a name being typed have keys of their own.
@@ -16,20 +16,21 @@ export function windowKeys(o: { box: () => HTMLElement; search: () => HTMLInputE
       e.preventDefault();
       return e.key === 'ArrowLeft' ? goUp() : goDown();
     }
+    if (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && o.all && !(typing && search.value)) { e.preventDefault(); return o.all(); }
     if (ctrl || e.altKey) {
       // The browser's own of these would act on the page behind.
       if (ctrl && (!typing || ['s', 'o', 'k', 'p', 'f'].includes(e.key.toLowerCase())) && !['r', 'c', 'w', 't'].includes(e.key.toLowerCase())) e.preventDefault();
       return;
     }
-    if (e.key === 'Escape') { e.preventDefault(); return void setDocumentsOpen(false); }
     if (o.more?.(e)) return e.preventDefault();
+    if (e.key === 'Escape') { e.preventDefault(); return void setDocumentsOpen(false); }
     if (e.key === 'Enter') {
       if (el.tagName === 'BUTTON' && !el.classList.contains('document')) return;
       e.preventDefault();
       return o.enter();
     }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return o.move(e.key === 'ArrowDown' ? 'down' : 'up'); }
-    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(typing && search.value)) { e.preventDefault(); return o.move(e.key === 'ArrowRight' ? 'right' : 'left'); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return o.move(e.key === 'ArrowDown' ? 'down' : 'up', e.shiftKey); }
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(typing && search.value)) { e.preventDefault(); return o.move(e.key === 'ArrowRight' ? 'right' : 'left', e.shiftKey); }
     if (e.key === 'Tab') {
       const all = [...o.box().querySelectorAll<HTMLElement>('button, input')].filter((x) => x.tabIndex >= 0 && !(x as HTMLButtonElement).disabled && x.offsetParent), at = all.indexOf(document.activeElement as HTMLElement);
       e.preventDefault();

@@ -16,6 +16,7 @@ import { wrongBalloon, wrongDimension, wrongList, wrongSheet, wrongView } from '
 import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, numberParts, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, Engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
+import { listSteps, setStepRoom, stepRoom, stepSettings } from '../engine/steps';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { askLoads, downWords, findLoads, LEFT_OUT, loadsAsked, motorIn, NONE, payloadName } from '../assembly/holding';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
@@ -32,7 +33,7 @@ import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, tabsSettled, type Tab } from '../store/tabs';
-import { glProblem, hiddenParts, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
+import { glProblem, hiddenParts, selectedFeature, selectedRegions, selection, stopped, toast } from '../store/ui';
 import { foldersIn, pathOf, pathTo } from '../store/folders';
 import { usesOf, worth } from '../store/uses';
 import { asOneStep, itemsOf, putInFolders, type Scope } from '../store/varfolders';
@@ -1136,6 +1137,21 @@ async function runApp(name: string, a: any): Promise<Answer> {
       if (!t) throw new Refused('No tab has been deleted since the app was opened.');
       await restoreTab();
       return say(`${t.name} is back, and open.`);
+    }
+    case 'saved_steps': {
+      const was = stepRoom();
+      if (a.document_mb !== undefined || a.all_mb !== undefined) {
+        const now = await setStepRoom({ document: a.document_mb, all: a.all_mb });
+        if (now.document !== was.document || now.all !== was.all) toast(`Claude set the room for saved steps to ${now.document} MB for each document and ${now.all} MB for all. It’s in the settings.`, 'info');
+      }
+      const { about } = await listSteps(), kept = new Set(about.filter((x) => !x.bad && x.size).map((x) => x.key)), mb = (n: number) => Math.round(n / 1e5) / 10;
+      const slow = activeTab()?.kind === 'part-studio' ? (await engine.stepSources()).filter((s) => s.key && (s.ms ?? 0) >= stepSettings.least) : null;
+      const step = (s: { feature: number; ms?: number; bytes?: number }) => ({ feature: s.feature, seconds: Math.round((s.ms ?? 0) / 100) / 10, ...(s.bytes ? { mb: mb(s.bytes) } : {}) });
+      return say({
+        document_mb: stepRoom().document, all_mb: stepRoom().all, used_mb: mb(about.reduce((n, x) => n + x.size, 0)),
+        ...(slow ? { open: { name: activeTab()!.name, kept: slow.filter((s) => kept.has(s.key!)).map(step), not_kept: slow.filter((s) => !kept.has(s.key!)).map(step) } } : {}),
+        note: 'Steps are kept once the document has been quiet for a few seconds, so one just built may still be on its way.',
+      });
     }
     case 'undo': {
       let done = 0;

@@ -48,7 +48,7 @@
 .tab-group.drop-into { background: light-dark(#fdf6e6, #2b2619); }
 .tab-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(206px, 1fr)); gap: 10px; }
 .few .tab-cards { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
-.tab-card { cursor: pointer; }
+.tab-card { cursor: pointer; user-select: none; }
 .tab-card.old img { opacity: .5; }
 .tab-card.drop-before { box-shadow: -3px 0 0 -1px var(--marker); }
 .tab-card.drop-after { box-shadow: 3px 0 0 -1px var(--marker); }

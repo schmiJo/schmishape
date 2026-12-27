@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { activateTab, activeTabId, childrenOf, createTab, deleteTab, duplicateTab, folderPath, iconForTab, isInside, moveTab, moveToFolder, openFolder, renameTab, renamingTab, setOpenFolder, setRenamingTab, tabById, tabs, unpackFolder, type Tab } from '../store/tabs';
+import { activateTab, activeTabId, childrenOf, createTab, deleteTab, deleteTabs, duplicateTab, duplicateTabs, folderPath, iconForTab, isInside, moveTab, moveToFolder, openFolder, renameTab, renamingTab, setOpenFolder, setRenamingTab, tabById, tabs, unpackFolder, type Tab } from '../store/tabs';
 import { showTabs } from '../documents/level';
 import { documentsOpen } from '../store/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
@@ -11,7 +11,14 @@ export const menuAt = (x: number, y: number, items: (MenuItem | null)[]) => setM
 /** The right-click menu of a tab and the one of +, for the bar and the window with all tabs. */
 export const TabMenu = () => <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>;
 
-export function tabMenu(t: Tab, x: number, y: number) {
+/** `several` are the tabs selected with it, which the menu is for then. */
+export function tabMenu(t: Tab, x: number, y: number, several: Tab[] = []) {
+  if (several.length > 1) {
+    const ids = several.map((s) => s.id), into = (folder: string | null) => () => { for (const id of ids) moveToFolder(id, folder); };
+    const to: MenuItem[] = tabs().filter((f) => f.kind === 'folder' && several.some((s) => s.parent !== f.id)).map((f) => ({ label: `Move to ${f.name}`, run: into(f.id) }));
+    if (several.some((s) => s.parent)) to.push({ label: 'Move out of all folders', run: into(null) });
+    return void setMenu({ x, y, items: [{ label: `Duplicate ${ids.length} tabs`, run: () => duplicateTabs(ids) }, ...to, null, { label: `Delete ${ids.length} tabs`, keys: 'Delete', danger: true, run: () => deleteTabs(ids) }] });
+  }
   const rename = { label: 'Rename', run: () => setRenamingTab(t.id) };
   const folders = tabs().filter((f) => f.kind === 'folder' && f.id !== t.parent && f.id !== t.id && !(t.kind === 'folder' && isInside(f.id, t.id)));
   const moves: MenuItem[] = folders.map((f) => ({ label: `Move to ${f.name}`, run: () => moveToFolder(t.id, f.id) }));
@@ -61,7 +68,8 @@ export const dropClass = (id: string) => {
 let justDragged = false;
 export const wasDragged = () => justDragged;
 
-export function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y') {
+/** `along` are those that go with it, itself among them, in their order. */
+export function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y', along: () => string[] = () => [t.id]) {
   if (e.button !== 0 || renamingTab() === t.id) return;
   const x0 = e.clientX, y0 = e.clientY;
   let dragging = false;
@@ -71,7 +79,7 @@ export function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y') {
     const under = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('[data-tab],[data-tab-level]');
     if (under?.dataset.tabLevel !== undefined) return setDrop({ level: under.dataset.tabLevel || null });
     const target = under ? tabById(under.dataset.tab!) : undefined;
-    if (!target || target.id === t.id) return setDrop(null);
+    if (!target || target.id === t.id || along().includes(target.id)) return setDrop(null);
     const b = under!.getBoundingClientRect();
     const at = (under!.dataset.axis ?? axis) === 'x' ? (ev.clientX - b.left) / b.width : (ev.clientY - b.top) / b.height;
     if (target.kind === 'folder' && at > 0.25 && at < 0.75 && !(t.kind === 'folder' && isInside(target.id, t.id))) setDrop({ on: target.id, where: 'into' });
@@ -86,8 +94,9 @@ export function startDrag(e: PointerEvent, t: Tab, axis: 'x' | 'y') {
     justDragged = true;
     setTimeout(() => { justDragged = false; }, 0);
     if (!d) return;
-    if ('level' in d) moveToFolder(t.id, d.level);
-    else moveTab(t.id, d.on, d.where);
+    const ids = along();
+    if ('level' in d) for (const id of ids) moveToFolder(id, d.level);
+    else for (const id of d.where === 'after' ? ids.reverse() : ids) moveTab(id, d.on, d.where);
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);

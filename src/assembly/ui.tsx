@@ -14,7 +14,7 @@ import { sourceOf } from './source';
 import {
   editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
   acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, limitedHere, theirLimits, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
-  openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
+  openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectedMates, selectMates, setMatesSuppressed, deleteMates, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
@@ -162,6 +162,24 @@ const picks: PickList = {
   select: selectInstances,
 };
 
+/** The mates, relations and groups, which can be selected together. */
+const matePicks: PickList = {
+  rows: '.asm-mates .asm-row:is([data-mate], [data-relation], [data-group])',
+  of: (row) => [(row.dataset.mate ?? row.dataset.relation ?? row.dataset.group)!],
+  selected: selectedMates,
+  select: selectMates,
+};
+/** The menu for several of them, when the one it's opened on is among them. */
+function severalMates(id: string, off: boolean): (MenuItem | null)[] | null {
+  const ids = selectedMates();
+  if (ids.length < 2 || !ids.includes(id)) return null;
+  return [
+    { label: `${off ? 'Unsuppress' : 'Suppress'} ${ids.length}`, run: () => setMatesSuppressed(ids, !off) },
+    null,
+    { label: `Delete ${ids.length}`, keys: 'Delete', danger: true, run: () => deleteMates(ids) },
+  ];
+}
+
 function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
   const inst = () => instanceById(props.id);
   const problem = () => { const i = inst(); return i ? instanceProblem(i) : null; };
@@ -285,10 +303,12 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
   };
   /** The relation in the dialog, which takes the mates clicked. */
   const coupling = () => { const d = extraDraft(); return d?.kind === 'relation' ? d.item : null; };
-  const lit = () => { const r = coupling() ?? asm().relations?.find((x) => x.id === selectedMate()); return r ? r.first === props.mate.id || r.second === props.mate.id : selectedMate() === props.mate.id; };
+  const lit = () => { if (selectedMates().length > 1) return selectedMates().includes(props.mate.id); const r = coupling() ?? asm().relations?.find((x) => x.id === selectedMate()); return r ? r.first === props.mate.id || r.second === props.mate.id : selectedMate() === props.mate.id; };
   const menu = (x: number, y: number) => {
     if (coupling()) return;
-    setSelectedMate(props.mate.id);
+    const several = severalMates(props.mate.id, props.mate.suppressed);
+    if (several) return props.openMenu({ x, y, items: several });
+    selectMates([props.mate.id]);
     props.openMenu({
       x,
       y,
@@ -308,10 +328,11 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
       data-mate={props.mate.id}
       tabIndex={0}
       data-tip={failure() ?? who()}
-      onClick={() => { if (coupling()) return pickRelationMate(props.mate.id); selectInstances([]); setSelectedMate(props.mate.id); }}
+      onClick={(e) => { if (coupling()) pickRelationMate(props.mate.id); else clickRow(matePicks, e); }}
       onDblClick={() => { if (!coupling()) editMate(props.mate.id); }}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
+        if (!coupling() && keyInList(matePicks, e)) return;
         if (e.key === 'Enter') { e.stopPropagation(); if (coupling()) pickRelationMate(props.mate.id); else if (!mateDraft() && !extraDraft()) editMate(props.mate.id); }
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
@@ -333,6 +354,8 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
 function GroupRow(props: { group: GroupData; openMenu: (m: Menu) => void }) {
   const failure = () => mateFailures().get(props.group.id);
   const menu = (x: number, y: number) => {
+    const several = severalMates(props.group.id, props.group.suppressed);
+    if (several) return props.openMenu({ x, y, items: several });
     selectGroup(props.group.id);
     props.openMenu({
       x,
@@ -349,13 +372,14 @@ function GroupRow(props: { group: GroupData; openMenu: (m: Menu) => void }) {
   return (
     <div
       class="asm-row"
-      classList={{ selected: selectedMate() === props.group.id, off: props.group.suppressed, failed: !!failure() }}
+      classList={{ selected: selectedMates().includes(props.group.id), off: props.group.suppressed, failed: !!failure() }}
       data-group={props.group.id}
       tabIndex={0}
       data-tip={failure() ?? Object.keys(props.group.poses).map((id) => instanceById(id)).map((i) => i && instanceName(i)).join(', ')}
-      onClick={() => selectGroup(props.group.id)}
+      onClick={(e) => clickRow(matePicks, e)}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
+        if (keyInList(matePicks, e)) return;
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
           const b = e.currentTarget.getBoundingClientRect();
@@ -380,8 +404,9 @@ function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => voi
   const edit = () => { if (!extraDraft()) editExtra('relation', r().id); };
   const menu = (x: number, y: number) => {
     if (extraDraft()) return;
-    selectInstances([]);
-    setSelectedMate(r().id);
+    const several = severalMates(r().id, r().suppressed);
+    if (several) return props.openMenu({ x, y, items: several });
+    selectMates([r().id]);
     props.openMenu({
       x,
       y,
@@ -397,14 +422,15 @@ function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => voi
   return (
     <div
       class="asm-row"
-      classList={{ selected: selectedMate() === r().id, off: r().suppressed || !!rests(), failed: !!failure() }}
+      classList={{ selected: selectedMates().includes(r().id), off: r().suppressed || !!rests(), failed: !!failure() }}
       data-relation={r().id}
       tabIndex={0}
       data-tip={failure() ?? rests() ?? relationWords(r(), asm().mates)}
-      onClick={() => { if (extraDraft()) return; selectInstances([]); setSelectedMate(r().id); }}
+      onClick={(e) => { if (!extraDraft()) clickRow(matePicks, e); }}
       onDblClick={edit}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
+        if (!extraDraft() && keyInList(matePicks, e)) return;
         if (e.key === 'Enter' && !extraDraft()) { e.stopPropagation(); edit(); }
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();

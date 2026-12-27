@@ -474,6 +474,8 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .setting-value .segment button { flex-basis: 0; }
 .setting-value .link { height: 24px; margin: 0; }
 .setting-note { color: var(--text-2); }
+.setting-room { display: flex; align-items: center; gap: 8px; height: 26px; }
+.setting-room .input { width: 64px; height: 22px; padding: 0 6px; text-align: right; }
 .setting-explained { padding: 2px 0 4px; color: var(--text-2); line-height: 1.45; }
 .setting-explained p + p { margin-top: 6px; }
 

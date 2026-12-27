@@ -28,7 +28,10 @@ const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
 
 export const [asm, setAsm] = createSignal<AssemblyData>(emptyAssembly());
 export const [selectedInstances, setSelectedInstances] = createSignal<string[]>([]);
-export const [selectedMate, setSelectedMate] = createSignal<string | null>(null);
+/** The mates, groups and relations selected in the list, the last one clicked last. */
+export const [selectedMates, setSelectedMates] = createSignal<string[]>([]);
+export const selectedMate = () => selectedMates().at(-1) ?? null;
+export const setSelectedMate = (id: string | null) => setSelectedMates(id ? [id] : []);
 export const [renamingInstance, setRenamingInstance] = createSignal<string | null>(null);
 export const [renamingMate, setRenamingMate] = createSignal<string | null>(null);
 /** How much the parts can still move, or null before anything's placed. */
@@ -1530,25 +1533,27 @@ export function cancelMate() {
   rebake();
 }
 
-export const setMateSuppressed = (id: string, suppressed: boolean) => !notHere(id) && change((data) => {
-  const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
-  if (m) m.suppressed = suppressed;
+export const setMateSuppressed = (id: string, suppressed: boolean) => setMatesSuppressed([id], suppressed);
+export const setMatesSuppressed = (ids: string[], suppressed: boolean) => !ids.some(notHere) && change((data) => {
+  for (const m of [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])]) if (ids.includes(m.id)) m.suppressed = suppressed;
 });
 export const renameMate = (id: string, name: string) => !notHere(id) && change((data) => {
   const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
   if (m && name.trim()) m.name = name.trim();
 });
 /** Deletes a mate, with the relations it was in, or a group or a relation. */
-export function deleteMate(id: string) {
-  if (notHere(id)) return;
-  const gone = (asm().relations ?? []).filter((r) => r.id !== id && (r.first === id || r.second === id));
+export const deleteMate = (id: string) => deleteMates([id]);
+export function deleteMates(ids: string[]) {
+  if (!ids.length || ids.some(notHere)) return;
+  const has = (id: string) => ids.includes(id);
+  const gone = (asm().relations ?? []).filter((r) => !has(r.id) && (has(r.first) || has(r.second)));
   change((data) => {
-    data.mates = data.mates.filter((m) => m.id !== id);
-    data.groups = data.groups?.filter((g) => g.id !== id);
-    data.relations = data.relations?.filter((r) => r.id !== id && r.first !== id && r.second !== id);
+    data.mates = data.mates.filter((m) => !has(m.id));
+    data.groups = data.groups?.filter((g) => !has(g.id));
+    data.relations = data.relations?.filter((r) => !has(r.id) && !has(r.first) && !has(r.second));
   });
-  if (gone.length) toast(`${gone.map((r) => r.name).join(' and ')} went with it. Ctrl Z brings ${gone.length === 1 ? 'both' : 'them all'} back.`);
-  if (selectedMate() === id) setSelectedMate(null);
+  if (gone.length) toast(`${gone.map((r) => r.name).join(' and ')} went with it. Ctrl Z brings ${gone.length + ids.length === 2 ? 'both' : 'them all'} back.`);
+  if (selectedMates().some(has)) setSelectedMates(selectedMates().filter((id) => !has(id)));
 }
 
 /** Keeps parts where they are from each other, so they move as one. Returns the group's id. */
@@ -1564,9 +1569,11 @@ export function groupInstances(ids: string[], name?: string, select = true) {
 }
 
 /** Selects a group in the list, and lights its parts in the view. */
-export function selectGroup(id: string) {
+export const selectGroup = (id: string) => selectMates([id]);
+/** Selects mates, groups and relations, and lets go of the parts. */
+export function selectMates(ids: string[]) {
   selectInstances([]);
-  setSelectedMate(id);
+  setSelectedMates(ids);
   lightSelection();
 }
 

@@ -18,7 +18,7 @@ const keyOf = (l: PickList, row: HTMLElement) => l.of(row).join();
 const rowsOf = (l: PickList) => [...document.querySelectorAll<HTMLElement>(l.rows)];
 
 /** A list with its rows in the order they're shown, ending on the row that was picked, and `more` kept. */
-function range(l: PickList, row: HTMLElement, more: string[] = []) {
+export function range(l: PickList, row: HTMLElement, more: string[] = []) {
   const all = rowsOf(l), to = all.indexOf(row);
   let from = all.findIndex((r) => keyOf(l, r) === anchors.get(l.rows));
   // Without a row clicked before, or with it gone, from the first one selected.
