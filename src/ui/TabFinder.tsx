@@ -6,6 +6,8 @@ import { documentsOpen, paletteOpen, setDocumentsOpen, setTabFinderOpen, setting
 import { Icon } from './icons';
 import { score } from './Palette';
 import { dark } from './theme';
+import { typing } from '../commands';
+import { isPressed, notTyped } from '../shortcuts';
 
 const KIND: Record<string, string> = { 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing' };
 const where = (t: Tab) => folderPath(t.parent).map((f) => f.name).join(' / ');
@@ -25,7 +27,7 @@ function matches(query: string): Tab[] {
   return all.map((t) => ({ t, p: points(t) })).filter((x) => x.p > 0).sort((a, b) => b.p - a.p || age(a.t) - age(b.t)).map((x) => x.t);
 }
 
-/** A search over the open document's tabs that goes to one, on Ctrl Space. */
+/** A search over the open document's tabs that goes to one, on Ctrl Space unless that was changed. */
 export function TabFinder() {
   const [query, setQuery] = createSignal('');
   const [index, setIndex] = createSignal(0);
@@ -48,7 +50,9 @@ export function TabFinder() {
   };
   // It's watched before anything else, as fields keep their keys to themselves. Some desktops take Alt Space for the window's menu, so it's only the other way.
   const key = (e: KeyboardEvent) => {
-    if (e.code !== 'Space' || e.shiftKey || e.metaKey || e.ctrlKey === e.altKey) return;
+    if (!isPressed(e, 'tab.find')) return;
+    // A letter is for typing: in a field, and in the documents window, where it goes to the search.
+    if (!notTyped(e) && (documentsOpen() || tabFinderOpen() || typing(e.target))) return;
     if (paletteOpen() || shortcutsOpen() || settingsOpen() || document.querySelector('.menu-scrim')) return;
     e.preventDefault();
     e.stopPropagation();

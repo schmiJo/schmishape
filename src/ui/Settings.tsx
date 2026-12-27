@@ -1,12 +1,14 @@
 import { createResource, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
 import { bridgeState, setClaudeOpen, turnBridge } from '../ai/bridge';
-import { command } from '../commands';
+import { command, typing } from '../commands';
 import { CORES, cores, setCores } from '../engine/cores';
 import { fasterVolumes, setFasterVolumes } from '../engine/measuring';
 import { mayBeNative, notNative } from '../engine/place';
 import { MOST_ROOM, setStepRoom, stepRoom, stepsUsed, USUAL_ROOM, type StepRoom } from '../engine/steps';
 import { displayMode, geometryHidden, setDefaultPlanesHidden, setDisplayMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, settingsOpen, snapsOn, toggleGeometry, toggleSnaps, type DisplayMode } from '../store/ui';
+import { isPressed, notTyped, setSettingsPage, settingsPage } from '../shortcuts';
 import { Icon } from './icons';
+import { ShortcutSettings, takeKey } from './ShortcutSettings';
 import { goesToUses, setGoesToUses } from './showuse';
 import { setTheme, theme, type Theme } from './theme';
 
@@ -22,6 +24,7 @@ let before: HTMLElement | null = null;
 function show(open: boolean) {
   if (open === settingsOpen()) return;
   if (open) {
+    setSettingsPage('general');
     setPaletteOpen(false);
     setShortcutsOpen(false);
   }
@@ -30,7 +33,9 @@ function show(open: boolean) {
 
 function onKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey, open = settingsOpen();
-  if (ctrl && !e.altKey && !e.shiftKey && e.key === ',') {
+  // While a shortcut is being set, every key is for that.
+  if (open && takeKey(e)) return e.stopImmediatePropagation();
+  if (isPressed(e, 'settings') && (notTyped(e) || !typing(e.target))) {
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!e.repeat) show(!open);
@@ -43,13 +48,13 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     show(false);
   } else if (e.key === 'Tab') {
-    const all = [...(sheet?.querySelectorAll<HTMLElement>('button, select, input') ?? [])], at = all.indexOf(document.activeElement as HTMLElement);
+    const all = [...(sheet?.querySelectorAll<HTMLElement>('button, select, input') ?? [])].filter((x) => x.tabIndex >= 0 && !(x as HTMLButtonElement).disabled), at = all.indexOf(document.activeElement as HTMLElement);
     e.preventDefault();
     all[(at < 0 ? (e.shiftKey ? all.length - 1 : 0) : at + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
   } else if (ctrl && TAKEN.has(e.key.toLowerCase())) e.preventDefault();
 }
 
-/** Watches for Ctrl , ahead of everything else, as fields and dialogs keep keys to themselves. Called before any of them. */
+/** Watches for the settings' own key, Ctrl , by default, ahead of everything else, as fields and dialogs keep keys to themselves. Called before any of them. */
 export function watchSettingsKeys() {
   window.addEventListener('keydown', onKey, true);
   onCleanup(() => window.removeEventListener('keydown', onKey, true));
@@ -95,8 +100,13 @@ function Sheet() {
   const goTo = (open: (v: boolean) => void) => { before = null; show(false); open(true); };
   return (
     <div class="palette-scrim" onPointerDown={() => show(false)}>
-      <div class="settings" role="dialog" aria-modal="true" aria-label="Settings" data-testid="settings" tabIndex={-1} ref={(e) => { sheet = e; queueMicrotask(() => e.focus()); }} onPointerDown={(e) => e.stopPropagation()}>
-        <header class="settings-head"><h2>Settings</h2><button class="mini" aria-label="Close settings" data-tip="Close" data-keys="Esc" onClick={() => show(false)}><Icon name="close" /></button></header>
+      <div class="settings" classList={{ keys: settingsPage() === 'shortcuts' }} role="dialog" aria-modal="true" aria-label="Settings" data-testid="settings" tabIndex={-1} ref={(e) => { sheet = e; queueMicrotask(() => e.focus()); }} onPointerDown={(e) => e.stopPropagation()}>
+        <header class="settings-head"><h2>Settings</h2>
+          <div class="segment" role="tablist" aria-label="Pages">
+            <For each={[['general', 'General'], ['shortcuts', 'Shortcuts']] as const}>{([p, name]) => <button role="tab" aria-selected={settingsPage() === p} classList={{ on: settingsPage() === p }} data-settings-page={p} onClick={() => setSettingsPage(p)}>{name}</button>}</For>
+          </div>
+          <button class="mini" aria-label="Close settings" data-tip="Close" data-keys="Esc" onClick={() => show(false)}><Icon name="close" /></button></header>
+        <Show when={settingsPage() === 'general'} fallback={<ShortcutSettings />}>
         <div class="settings-body">
           <Line label="Appearance">
             <div class="segment" role="radiogroup" aria-label="Appearance">
@@ -141,8 +151,12 @@ function Sheet() {
             <label class="check"><input type="checkbox" data-testid="setting-claude" checked={bridgeState() !== 'off'} onChange={(e) => turnBridge(e.currentTarget.checked)} /><span>Let it work in this app<Show when={bridgeState() !== 'off'}><span class="setting-note">{bridgeState() === 'connected' ? ', connected' : ', waiting for it'}</span></Show></span></label>
             <button class="link" data-testid="setting-claude-more" onClick={() => goTo(setClaudeOpen)}>How to connect it</button>
           </Line>
-          <Line label="Keyboard"><button class="link" data-testid="setting-shortcuts" onClick={() => goTo(setShortcutsOpen)}>All shortcuts</button></Line>
+          <Line label="Keyboard">
+            <button class="link" data-testid="setting-keys" onClick={() => setSettingsPage('shortcuts')}>Change shortcuts</button>
+            <button class="link" data-testid="setting-shortcuts" onClick={() => goTo(setShortcutsOpen)}>All shortcuts</button>
+          </Line>
         </div>
+        </Show>
       </div>
     </div>
   );

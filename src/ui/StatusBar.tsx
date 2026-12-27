@@ -11,6 +11,7 @@ import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } fro
 import { previewOpen } from '../preview/store';
 import { ChecksWord } from '../checks/ui';
 import { Icon } from './icons';
+import { keysOf } from '../shortcuts';
 
 /** What would round to nothing is told by its first digits. */
 const n = (v: number, digits = 2) => (v !== 0 && Math.abs(v) < 0.5 * 10 ** -digits ? v.toLocaleString('en', { maximumSignificantDigits: 2 }) : v.toLocaleString('en', { maximumFractionDigits: digits }));
@@ -65,7 +66,7 @@ function hint() {
   if (pickKind()) return 'Click to pick, click again to drop it, or drag a box.';
   if (activeDef()) return 'The preview updates as you type. Dimensions can be expressions, like width / 2.';
   // Said until there's a model: by then the mouse is known, and ? lists it all.
-  return doc.solid ? '' : 'Right drag rotates, middle drag pans, scroll zooms. ? for keys.';
+  return doc.solid ? '' : `Right drag rotates, middle drag pans, scroll zooms.${keysOf('shortcuts') ? ` ${keysOf('shortcuts')} for keys.` : ''}`;
 }
 
 /** In the corner of the view: what a click would do, how big the part is, and, on a card so it stands out, what failed or is running. */

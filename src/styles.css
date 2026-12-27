@@ -447,6 +447,10 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 
 /* Keyboard shortcuts */
 .shortcuts { width: min(760px, 92vw); max-height: 76vh; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 24px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--raised-shadow); }
+.shortcuts-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+.shortcuts-head h2 { flex: 1; font-size: 13px; font-weight: 600; }
+.shortcuts-head .link { margin: 0; color: var(--text-2); }
+.shortcuts-head .link:hover { color: var(--text); }
 .shortcuts h3 { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
 .shortcut { display: grid; grid-template-columns: 84px 1fr; gap: 8px; padding: 2px 0; }
 .shortcut kbd { font-size: 12px; font-weight: 500; color: var(--text); }
@@ -478,6 +482,40 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .setting-room .input { width: 64px; height: 22px; padding: 0 6px; text-align: right; }
 .setting-explained { padding: 2px 0 4px; color: var(--text-2); line-height: 1.45; }
 .setting-explained p + p { margin-top: 6px; }
+
+/* The settings' page of shortcuts. Its height stays the same while the search leaves fewer of them. */
+.settings-head .segment { margin-right: 8px; }
+.settings-head .segment button { padding: 0 10px; }
+.settings.keys { display: flex; flex-direction: column; height: min(76vh, 640px); overflow: hidden; }
+.settings.keys .settings-head { flex: none; }
+.keys-page { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.keys-head { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border-bottom: 1px solid var(--alloy-2); }
+.keys-head .link { margin: 0; color: var(--text-2); }
+.keys-head .link:hover:not(:disabled) { color: var(--text); }
+.keys-head .link:disabled { opacity: .45; text-decoration: none; }
+.keys-search { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.keys-search input { flex: 1; min-width: 0; height: 24px; padding: 0; color: var(--text); background: none; border: 0; outline: none; }
+.keys-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
+.keys-list h3 { position: sticky; top: 0; z-index: 1; padding: 10px 16px 4px; font-size: 12px; font-weight: 600; background: var(--panel); }
+.key-row { display: grid; grid-template-columns: minmax(0, 1fr) 190px 20px; align-items: center; column-gap: 8px; min-height: 26px; padding: 1px 12px 1px 16px; }
+.key-row:hover, .key-row.open { background: var(--alloy-1); }
+.key-name { color: var(--text-2); }
+.key-row:hover .key-name, .key-row.open .key-name { color: var(--text); }
+.key-set { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
+.key-one { display: flex; align-items: center; }
+.key-keys { height: 20px; padding: 0 6px; border: 1px solid var(--alloy-3); border-radius: 4px; background: var(--panel); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.key-keys:hover { border-color: var(--line-strong); }
+.key-less, .key-more, .key-wait button { display: grid; place-items: center; width: 15px; height: 20px; color: var(--text-2); border-radius: 4px; }
+.key-more { width: 20px; }
+.key-less:hover, .key-more:hover, .key-wait button:hover { color: var(--text); }
+.key-less, .key-more { opacity: 0; }
+.key-more.bare { opacity: .55; }
+.key-row:hover .key-less, .key-row:hover .key-more, .key-more:focus-visible { opacity: 1; }
+.key-wait { display: flex; align-items: center; height: 20px; padding: 0 2px 0 6px; font-size: 11px; font-weight: 500; white-space: nowrap; background: var(--panel); border: 1px solid var(--marker); border-radius: 4px; box-shadow: 0 0 0 1px var(--marker); }
+.key-wait > span { min-width: 74px; }
+.key-back { grid-column: 3; }
+.key-says { grid-column: 1 / -1; padding: 2px 0 5px; color: var(--marker-ink); text-wrap: pretty; }
+.key-says .link { margin-left: 6px; color: var(--text); }
 
 /* Command palette */
 .palette-scrim { position: fixed; inset: 0; z-index: 50; background: light-dark(rgba(28, 34, 39, .12), rgba(0, 0, 0, .3)); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }

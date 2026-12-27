@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
-import { COMMANDS } from '../commands';
+import { COMMANDS, placeNow } from '../commands';
 import { paletteOpen, setPaletteOpen } from '../store/ui';
 import { Icon } from './icons';
+import { worksIn } from '../shortcuts';
 
 export function score(title: string, q: string) {
   if (!q) return 1;
@@ -68,7 +69,7 @@ export function Palette() {
                 <button role="option" aria-selected={i() === index()} classList={{ on: i() === index() }} onPointerEnter={() => setIndex(i())} onClick={() => run(i())}>
                   <Icon name={c.icon} size={15} />
                   <span>{c.title}</span>
-                  <Show when={c.keys}><kbd>{c.keys}</kbd></Show>
+                  <Show when={c.keys && worksIn(c.id, placeNow())}><kbd>{c.keys}</kbd></Show>
                 </button>
               )}
             </For>

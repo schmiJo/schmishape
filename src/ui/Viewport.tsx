@@ -42,6 +42,7 @@ import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/mat
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { dark, onTheme } from './theme';
 import { ViewCube } from './ViewCube';
+import { keysOf } from '../shortcuts';
 
 /** What's written and drawn over the view: marks, lines, the names of planes, sizes at an arrow, and what sets them off from what's behind. */
 let MARK: string, INK: string, PLANE_INK: string, SIZE_INK: string, HALO: string;
@@ -1601,9 +1602,9 @@ export function Viewport() {
       { label: 'Edit appearance…', run: () => { clearSelection(); setAppearanceFor(part.name); } },
       ...(part.sheet ? [] : [{ label: 'Material and mass…', run: () => { setSelection({ faces: [...part.faces], edges: [] }); setMassOpen(true); } }]),
       { label: 'Move or copy part', run: () => { setSelection({ faces: [...part.faces], edges: [] }); void startFeature('transform'); } },
-      { label: 'Hide part', keys: 'Y', run: () => setHiddenParts(new Set([...hiddenParts(), i])) },
-      { label: 'Hide other parts', keys: 'Shift I', disabled: m.parts.length < 2, run: () => setHiddenParts(new Set(m.parts.map((_, k) => k).filter((k) => k !== i))) },
-      ...(hiddenParts().size ? [{ label: 'Show all parts', keys: 'Shift Y', run: () => showAllParts() }] : []),
+      { label: 'Hide part', keys: keysOf('hide'), run: () => setHiddenParts(new Set([...hiddenParts(), i])) },
+      { label: 'Hide other parts', keys: keysOf('hide.others'), disabled: m.parts.length < 2, run: () => setHiddenParts(new Set(m.parts.map((_, k) => k).filter((k) => k !== i))) },
+      ...(hiddenParts().size ? [{ label: 'Show all parts', keys: keysOf('hide.none'), run: () => showAllParts() }] : []),
       { label: 'Delete part', danger: true, run: () => { clearSelection(); return deleteParts([part.name]); } },
       null,
     ];
@@ -1611,39 +1612,39 @@ export function Viewport() {
 
   const openContext = async (x: number, y: number, cx: number, cy: number) => {
     const m = mesh();
-    const fit = { label: 'Fit to window', keys: 'F', run: fitView };
-    const iso = { label: 'Isometric view', keys: 'Shift 7', run: () => setView('iso') };
+    const fit = { label: 'Fit to window', keys: keysOf('fit'), run: fitView };
+    const iso = { label: 'Isometric view', keys: keysOf('view.iso'), run: () => setView('iso') };
     const s = session();
     if (s) {
       s.selectAt(x, y);
       const chosen = s.selection[0](), drawnOnes = chosen.some((k) => /^\d+$/.test(k));
-      const tool = (label: string, name: Parameters<typeof s.setTool>[0], keys: string) => ({ label, keys, run: () => s.setTool(name) });
+      const tool = (label: string, name: Parameters<typeof s.setTool>[0]) => ({ label, keys: name === 'select' ? 'Esc' : keysOf(`tool.${name}`), run: () => s.setTool(name) });
       setContext({
         x: cx,
         y: cy,
         items: [
           ...(chosen.length ? [
             // Only the constraints that what's selected can take.
-            ...CONSTRAINTS.filter((c) => s.constraintsFor(c.type)).map((c) => ({ label: c.label, keys: c.key, run: () => s.useConstraint(c.type) })),
-            tool('Dimension', 'dimension', 'D'),
+            ...CONSTRAINTS.filter((c) => s.constraintsFor(c.type)).map((c) => ({ label: c.label, keys: keysOf(`constraint.${c.type}`), run: () => s.useConstraint(c.type) })),
+            tool('Dimension', 'dimension'),
             null,
-            ...(drawnOnes ? [{ label: 'Construction', keys: 'Q', run: () => s.toggleConstruction() }] : []),
-            ...(s.canUse() ? [{ label: 'Use in this sketch', keys: 'U', run: () => s.useSelection() }] : []),
+            ...(drawnOnes ? [{ label: 'Construction', keys: keysOf('sketch.construction'), run: () => s.toggleConstruction() }] : []),
+            ...(s.canUse() ? [{ label: 'Use in this sketch', keys: keysOf('sketch.use'), run: () => s.useSelection() }] : []),
             ...(drawnOnes ? [{ label: 'Copy', keys: 'Ctrl C', run: () => { s.copySelection(); } }] : []),
             { label: 'Delete', keys: 'Delete', danger: true, run: () => s.deleteSelection() },
           ] : [
-            ...(s.tool[0]() !== 'select' ? [tool('Select', 'select', 'V')] : []),
-            tool('Line', 'line', 'L'),
-            tool('Rectangle', 'rect', 'R'),
-            tool('Circle', 'circle', 'C'),
-            tool('Trim', 'trim', 'T'),
-            tool('Dimension', 'dimension', 'D'),
+            ...(s.tool[0]() !== 'select' ? [tool('Select', 'select')] : []),
+            tool('Line', 'line'),
+            tool('Rectangle', 'rect'),
+            tool('Circle', 'circle'),
+            tool('Trim', 'trim'),
+            tool('Dimension', 'dimension'),
           ]),
           null,
-          { label: 'Normal to sketch plane', keys: 'N', command: 'view.normal', run: looksAtSketch },
+          { label: 'Normal to sketch plane', keys: keysOf('view.normal'), command: 'view.normal', run: looksAtSketch },
           fit,
           null,
-          { label: 'Finish sketch', keys: 'Ctrl Enter', run: finishSketch },
+          { label: 'Finish sketch', keys: keysOf('sketch.finish'), run: finishSketch },
           { label: 'Discard sketch', run: cancelSketch },
         ],
       });
@@ -1662,12 +1663,12 @@ export function Viewport() {
         x: cx,
         y: cy,
         items: [
-          { label: 'Extrude', keys: 'Shift E', command: 'menu.extrude', run: () => startFeature('extrude') },
+          { label: 'Extrude', keys: keysOf('extrude'), command: 'menu.extrude', run: () => startFeature('extrude') },
           { label: 'Revolve', run: () => startFeature('revolve') },
           { label: 'Edit sketch', run: () => editSketch(r.sketch) },
           null,
-          { label: 'New sketch', keys: 'Shift S', command: 'menu.sketch', run: () => startSketch(r.plane) },
-          { label: 'Normal to sketch plane', keys: 'N', run: () => normalTo(r.plane) },
+          { label: 'New sketch', keys: keysOf('sketch'), command: 'menu.sketch', run: () => startSketch(r.plane) },
+          { label: 'Normal to sketch plane', keys: keysOf('view.normal'), run: () => normalTo(r.plane) },
           fit,
         ],
       });
@@ -1680,8 +1681,8 @@ export function Viewport() {
         x: cx,
         y: cy,
         items: [
-          { label: 'New sketch', keys: 'Shift S', command: 'menu.sketch', disabled: !frame, run: () => sketchOnQuad(hit.id) },
-          { label: 'Normal to plane', keys: 'N', disabled: !frame, run: () => normalTo(frame!) },
+          { label: 'New sketch', keys: keysOf('sketch'), command: 'menu.sketch', disabled: !frame, run: () => sketchOnQuad(hit.id) },
+          { label: 'Normal to plane', keys: keysOf('view.normal'), disabled: !frame, run: () => normalTo(frame!) },
           { label: 'Edit plane', run: () => editFeature(id) },
           null,
           { label: 'Hide plane', run: () => setPlanesHidden([id], true) },
@@ -1709,8 +1710,8 @@ export function Viewport() {
         x: cx,
         y: cy,
         items: [
-          { label: 'New sketch', keys: 'Shift S', command: 'menu.sketch', run: () => startSketch(p.plane) },
-          { label: 'Normal to plane', keys: 'N', run: () => normalTo(p.plane) },
+          { label: 'New sketch', keys: keysOf('sketch'), command: 'menu.sketch', run: () => startSketch(p.plane) },
+          { label: 'Normal to plane', keys: keysOf('view.normal'), run: () => normalTo(p.plane) },
           { label: 'Plane from this', run: () => startFeature('plane') },
           null,
           { label: 'Hide plane', run: () => toggleGeometry(p.id) },
@@ -1729,14 +1730,14 @@ export function Viewport() {
         y: cy,
         items: [
           ...madeByItems(face?.name),
-          { label: flat ? 'New sketch' : 'New sketch, touching here', keys: flat ? 'Shift S' : undefined, command: 'menu.sketch', disabled: !on, run: () => startSketch(on!.plane, on!.placement) },
+          { label: flat ? 'New sketch' : 'New sketch, touching here', keys: flat ? keysOf('sketch') : undefined, command: 'menu.sketch', disabled: !on, run: () => startSketch(on!.plane, on!.placement) },
           { label: flat ? 'Normal to face' : 'Normal to surface here', keys: flat ? 'N' : undefined, disabled: !on, run: () => normalTo(on!.plane) },
           ...(flat && face ? [
             { label: 'Plane from this face', run: () => startFeature('plane') },
             { label: 'Section view here', run: () => setSection({ by: 'face', point: face.center, normal: normalize(face.normal), offset: 0, flip: false, faceName: face.name }) },
           ] : []),
           null,
-          { label: 'Extrude', keys: 'Shift E', disabled: !flat, run: () => startFeature('extrude') },
+          { label: 'Extrude', keys: keysOf('extrude'), disabled: !flat, run: () => startFeature('extrude') },
           { label: 'Hole', run: () => startFeature('hole') },
           { label: 'Shell', run: () => startFeature('shell') },
           { label: 'Offset face', run: () => startFeature('offset') },
@@ -1757,7 +1758,7 @@ export function Viewport() {
         items: [
           ...madeByItems(edge?.name.split('|')[0]),
           ...(sheet ? [{ label: 'Flange', run: () => startFeature('flange') }] : []),
-          { label: 'Fillet', keys: 'Shift F', run: () => startFeature('fillet') },
+          { label: 'Fillet', keys: keysOf('fillet'), run: () => startFeature('fillet') },
           { label: 'Chamfer', run: () => startFeature('chamfer') },
           ...partItems(part),
           fit,
@@ -1768,19 +1769,19 @@ export function Viewport() {
         x: cx,
         y: cy,
         items: [
-          { label: 'New sketch', keys: 'Shift S', run: beginSketch },
+          { label: 'New sketch', keys: keysOf('sketch'), run: beginSketch },
           { label: 'Plane', run: () => { clearSelection(); return startFeature('plane'); } },
           { label: 'Import STEP', run: importStep },
           null,
           fit,
           iso,
-          { label: 'Top view', keys: 'Shift 5', run: () => setView('top') },
-          { label: 'Front view', keys: 'Shift 1', run: () => setView('front') },
-          { label: 'Right view', keys: 'Shift 4', run: () => setView('right') },
+          { label: 'Top view', keys: keysOf('view.top'), run: () => setView('top') },
+          { label: 'Front view', keys: keysOf('view.front'), run: () => setView('front') },
+          { label: 'Right view', keys: keysOf('view.right'), run: () => setView('right') },
           null,
-          ...(hiddenParts().size ? [{ label: 'Show all parts', keys: 'Shift Y', run: () => showAllParts() }] : []),
-          { label: 'Show or hide planes', keys: 'P', run: togglePlanes },
-          { label: 'Show or hide sketches', keys: 'Shift H', run: () => setSketchesHidden(!sketchesHidden()) },
+          ...(hiddenParts().size ? [{ label: 'Show all parts', keys: keysOf('hide.none'), run: () => showAllParts() }] : []),
+          { label: 'Show or hide planes', keys: keysOf('view.planes'), run: togglePlanes },
+          { label: 'Show or hide sketches', keys: keysOf('view.sketches'), run: () => setSketchesHidden(!sketchesHidden()) },
         ],
       });
     }

@@ -19,6 +19,7 @@ import { printOpen } from '../print/check';
 import { snapsOn, toggleSnaps } from '../store/ui';
 import { closeOnEscape } from './ContextMenu';
 import { Icon } from './icons';
+import { keysOf } from '../shortcuts';
 
 /** A finished sketch nothing has used yet: the obvious next step is to extrude it. */
 function sketchWaiting() {
@@ -36,44 +37,44 @@ function ToolButton(props: { id: string; held?: () => boolean }) {
   );
 }
 
-type SketchTool = { tool: Tool; icon: string; label: string; key: string };
+type SketchTool = { tool: Tool; icon: string; label: string };
 const DRAW_TOOLS: SketchTool[] = [
-  { tool: 'line', icon: 'line', label: 'Line', key: 'L' },
-  { tool: 'rect', icon: 'rect', label: 'Corner rectangle', key: 'G' },
-  { tool: 'rect-center', icon: 'rect-center', label: 'Center rectangle', key: 'R' },
-  { tool: 'circle', icon: 'circle', label: 'Center circle', key: 'C' },
-  { tool: 'circle-3pt', icon: 'circle-3pt', label: '3-point circle', key: 'Shift C' },
-  { tool: 'arc', icon: 'arc', label: '3-point arc', key: 'A' },
-  { tool: 'arc-center', icon: 'arc-center', label: 'Center arc', key: '' },
-  { tool: 'arc-tangent', icon: 'arc-tangent', label: 'Tangent arc', key: 'Shift A' },
-  { tool: 'slot', icon: 'slot', label: 'Straight slot', key: '' },
-  { tool: 'polygon', icon: 'polygon', label: 'Inscribed polygon', key: 'Shift P' },
-  { tool: 'spline', icon: 'spline', label: 'Spline', key: 'S' },
-  { tool: 'point', icon: 'point', label: 'Point', key: 'Shift S' },
-  { tool: 'text', icon: 'text', label: 'Text', key: '' },
+  { tool: 'line', icon: 'line', label: 'Line' },
+  { tool: 'rect', icon: 'rect', label: 'Corner rectangle' },
+  { tool: 'rect-center', icon: 'rect-center', label: 'Center rectangle' },
+  { tool: 'circle', icon: 'circle', label: 'Center circle' },
+  { tool: 'circle-3pt', icon: 'circle-3pt', label: '3-point circle' },
+  { tool: 'arc', icon: 'arc', label: '3-point arc' },
+  { tool: 'arc-center', icon: 'arc-center', label: 'Center arc' },
+  { tool: 'arc-tangent', icon: 'arc-tangent', label: 'Tangent arc' },
+  { tool: 'slot', icon: 'slot', label: 'Straight slot' },
+  { tool: 'polygon', icon: 'polygon', label: 'Inscribed polygon' },
+  { tool: 'spline', icon: 'spline', label: 'Spline' },
+  { tool: 'point', icon: 'point', label: 'Point' },
+  { tool: 'text', icon: 'text', label: 'Text' },
 ];
 const EDIT_TOOLS: SketchTool[] = [
-  { tool: 'trim', icon: 'trim', label: 'Trim', key: 'M' },
-  { tool: 'extend', icon: 'extend', label: 'Extend', key: 'X' },
-  { tool: 'sketch-fillet', icon: 'sketch-fillet', label: 'Round a corner', key: 'Shift F' },
-  { tool: 'offset', icon: 'sketch-offset', label: 'Offset', key: 'O' },
-  { tool: 'mirror', icon: 'mirror', label: 'Mirror', key: '' },
-  { tool: 'sketch-linear', icon: 'sketch-linear', label: 'Linear pattern', key: '' },
-  { tool: 'sketch-circular', icon: 'sketch-circular', label: 'Circular pattern', key: '' },
+  { tool: 'trim', icon: 'trim', label: 'Trim' },
+  { tool: 'extend', icon: 'extend', label: 'Extend' },
+  { tool: 'sketch-fillet', icon: 'sketch-fillet', label: 'Round a corner' },
+  { tool: 'offset', icon: 'sketch-offset', label: 'Offset' },
+  { tool: 'mirror', icon: 'mirror', label: 'Mirror' },
+  { tool: 'sketch-linear', icon: 'sketch-linear', label: 'Linear pattern' },
+  { tool: 'sketch-circular', icon: 'sketch-circular', label: 'Circular pattern' },
 ];
 
-export const CONSTRAINTS: { type: string; icon: string; label: string; key?: string }[] = [
-  { type: 'coincident', icon: 'coincident', label: 'Coincident', key: 'I' },
-  { type: 'horizontal', icon: 'horizontal', label: 'Horizontal', key: 'H' },
-  { type: 'vertical', icon: 'vertical', label: 'Vertical', key: 'V' },
-  { type: 'parallel', icon: 'parallel', label: 'Parallel', key: 'B' },
-  { type: 'perpendicular', icon: 'perpendicular', label: 'Perpendicular', key: 'Shift L' },
-  { type: 'equal', icon: 'equal', label: 'Equal', key: 'E' },
-  { type: 'tangent', icon: 'tangent', label: 'Tangent', key: 'T' },
-  { type: 'concentric', icon: 'concentric', label: 'Concentric', key: 'Shift O' },
-  { type: 'midpoint', icon: 'midpoint', label: 'Midpoint', key: 'Shift M' },
-  { type: 'symmetric', icon: 'symmetric', label: 'Symmetric', key: 'Shift Q' },
-  { type: 'fix', icon: 'fix', label: 'Fix in place', key: 'Shift J' },
+export const CONSTRAINTS: { type: string; icon: string; label: string }[] = [
+  { type: 'coincident', icon: 'coincident', label: 'Coincident' },
+  { type: 'horizontal', icon: 'horizontal', label: 'Horizontal' },
+  { type: 'vertical', icon: 'vertical', label: 'Vertical' },
+  { type: 'parallel', icon: 'parallel', label: 'Parallel' },
+  { type: 'perpendicular', icon: 'perpendicular', label: 'Perpendicular' },
+  { type: 'equal', icon: 'equal', label: 'Equal' },
+  { type: 'tangent', icon: 'tangent', label: 'Tangent' },
+  { type: 'concentric', icon: 'concentric', label: 'Concentric' },
+  { type: 'midpoint', icon: 'midpoint', label: 'Midpoint' },
+  { type: 'symmetric', icon: 'symmetric', label: 'Symmetric' },
+  { type: 'fix', icon: 'fix', label: 'Fix in place' },
 ];
 
 function SketchStatus(props: { session: SketchSession }) {
@@ -90,45 +91,45 @@ function SketchStatus(props: { session: SketchSession }) {
 function SketchTools(props: { session: SketchSession }) {
   const s = () => props.session;
   const toolButton = (t: SketchTool) => (
-    <button class="tool" classList={{ on: s().tool[0]() === t.tool && !s().constraintTool[0]() }} aria-label={t.label} data-tip={t.label} data-keys={t.key} aria-pressed={s().tool[0]() === t.tool && !s().constraintTool[0]()} onClick={() => s().setTool(t.tool)} data-tool={t.tool}>
+    <button class="tool" classList={{ on: s().tool[0]() === t.tool && !s().constraintTool[0]() }} aria-label={t.label} data-tip={t.label} data-keys={t.tool === 'select' ? 'Esc' : keysOf(`tool.${t.tool}`)} aria-pressed={s().tool[0]() === t.tool && !s().constraintTool[0]()} onClick={() => s().setTool(t.tool)} data-tool={t.tool}>
       <Icon name={t.icon} />
     </button>
   );
   return (
     <>
       <div class="tool-row">
-        <div class="tool-group" role="toolbar" aria-label="Select">{toolButton({ tool: 'select', icon: 'select', label: 'Select', key: 'Esc' })}</div>
+        <div class="tool-group" role="toolbar" aria-label="Select">{toolButton({ tool: 'select', icon: 'select', label: 'Select' })}</div>
         <div class="tool-group" role="toolbar" aria-label="Drawing tools"><For each={DRAW_TOOLS}>{toolButton}</For></div>
         <div class="tool-group" role="toolbar" aria-label="Editing tools">
           <For each={EDIT_TOOLS}>{toolButton}</For>
-          <button class="tool" classList={{ held: s().constructing[0]() }} aria-label="Construction geometry" aria-pressed={s().constructing[0]()} data-tip={s().picks().edges.length ? 'Make the selection construction geometry' : 'Draw construction geometry'} data-keys="Q" onClick={() => s().toggleConstruction()} data-tool="construction">
+          <button class="tool" classList={{ held: s().constructing[0]() }} aria-label="Construction geometry" aria-pressed={s().constructing[0]()} data-tip={s().picks().edges.length ? 'Make the selection construction geometry' : 'Draw construction geometry'} data-keys={keysOf('sketch.construction')} onClick={() => s().toggleConstruction()} data-tool="construction">
             <Icon name="construction" />
           </button>
-          <button class="tool" aria-label="Use" data-tip="Use: bring the selected part edges into the sketch, still following the part" data-keys="U" classList={{ off: !s().canUse() }} onClick={() => s().useSelection()} data-tool="use">
+          <button class="tool" aria-label="Use" data-tip="Use: bring the selected part edges into the sketch, still following the part" data-keys={keysOf('sketch.use')} classList={{ off: !s().canUse() }} onClick={() => s().useSelection()} data-tool="use">
             <Icon name="use" />
           </button>
-          {toolButton({ tool: 'dimension', icon: 'dimension', label: 'Dimension', key: 'D' })}
+          {toolButton({ tool: 'dimension', icon: 'dimension', label: 'Dimension' })}
         </div>
       </div>
       <div class="tool-row">
         <div class="tool-group" role="toolbar" aria-label="Constraints">
           <For each={CONSTRAINTS}>
             {(c) => (
-              <button class="tool" classList={{ on: s().constraintTool[0]() === c.type }} aria-label={c.label} aria-pressed={s().constraintTool[0]() === c.type} data-tip={c.label} data-keys={c.key} onClick={() => s().useConstraint(c.type)} data-constraint={c.type}>
+              <button class="tool" classList={{ on: s().constraintTool[0]() === c.type }} aria-label={c.label} aria-pressed={s().constraintTool[0]() === c.type} data-tip={c.label} data-keys={keysOf(`constraint.${c.type}`)} onClick={() => s().useConstraint(c.type)} data-constraint={c.type}>
                 <Icon name={c.icon} />
               </button>
             )}
           </For>
         </div>
         <div class="tool-group" role="toolbar" aria-label="Snapping">
-          <button class="tool" classList={{ held: snapsOn() }} aria-label="Snapping" aria-pressed={snapsOn()} data-tip={snapsOn() ? 'Snapping is on. Click to draw freely, or hold Shift for a moment' : 'Snapping is off. Click to turn it on'} data-keys="M" onClick={toggleSnaps} data-testid="snap-toggle">
+          <button class="tool" classList={{ held: snapsOn() }} aria-label="Snapping" aria-pressed={snapsOn()} data-tip={snapsOn() ? 'Snapping is on. Click to draw freely, or hold Shift for a moment' : 'Snapping is off. Click to turn it on'} data-keys={keysOf('sketch.snaps')} onClick={toggleSnaps} data-testid="snap-toggle">
             <Icon name="snap" />
           </button>
         </div>
         <div class="tool-end">
           <SketchStatus session={s()} />
           <button class="btn" onClick={cancelSketch} data-testid="sketch-cancel">Discard</button>
-          <button class="btn primary" onClick={() => void finishSketch()} data-tip="Finish sketch" data-keys="Ctrl Enter" data-testid="sketch-done">Finish sketch</button>
+          <button class="btn primary" onClick={() => void finishSketch()} data-tip="Finish sketch" data-keys={keysOf('sketch.finish')} data-testid="sketch-done">Finish sketch</button>
         </div>
       </div>
     </>

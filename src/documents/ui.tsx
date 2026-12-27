@@ -19,6 +19,7 @@ import { chain, shutFolder, toggleFolder, tree, type FolderNode } from './tree';
 import { menuAt, TabMenu } from '../ui/TabBar';
 import type { MenuItem } from '../ui/ContextMenu';
 import { cards, choose, closeList, dropPreview, found, listError, load, matching, openChosen, openList, pictureKey, preview, query, setQuery, showTab, source, switchTo, want } from './store';
+import { keysOf } from '../shortcuts';
 
 const DAY = 86_400_000;
 /** When it was changed: the time for today and yesterday, and otherwise the day. */
@@ -44,7 +45,7 @@ const sortItems = (): (MenuItem | null)[] => (Object.keys(SORTS) as SortBy[]).fi
 function emptyMenu(e: MouseEvent) {
   e.preventDefault();
   const files: (MenuItem | null)[] = [
-    ...(desktop?.newWindow ? [{ label: 'New window', keys: 'Ctrl Shift N', run: () => desktop!.newWindow!() }] : []),
+    ...(desktop?.newWindow ? [{ label: 'New window', keys: keysOf('window.new'), run: () => desktop!.newWindow!() }] : []),
     { label: 'Open a file…', run: () => { setDocumentsOpen(false); return openWholeDocument(); } },
     ...(can() === 'folders' ? [{ label: 'Add a folder…', run: add }] : []),
     null,
