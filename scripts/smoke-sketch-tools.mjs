@@ -1,6 +1,7 @@
 // The sketch's editing tools, in headless Chrome: offset, extend, and the linear and circular patterns, with the one
 // dimension each shows driving the rest, kept when the sketch is closed and opened again.
 // Usage: node scripts/smoke-sketch-tools.mjs <url> <screenshot folder>
+import { quiet } from './harness.mjs';
 import puppeteer from 'puppeteer-core';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -71,7 +72,8 @@ await settle(400);
 await cmd('sketch');
 await wait(100);
 await page.$eval('[data-plane="1"]', (e) => e.click());
-await wait(700);
+await wait(100);
+await quiet(page);
 await press('n');
 await wait(500);
 
@@ -285,7 +287,8 @@ console.log('text');
 await cmd('sketch');
 await wait(100);
 await page.$eval('[data-plane="1"]', (e) => e.click());
-await wait(700);
+await wait(100);
+await quiet(page);
 await press('n');
 await wait(500);
 const texts = () => page.evaluate(async () => { const s = window.schmishape.session(); const d = await s.settled(); return { texts: d.texts ?? [], outlines: [...s.textOutlines.entries()].map(([id, l]) => [id, l.length]), regions: s.regions.length, entities: d.entities.length, constraints: d.constraints }; });
@@ -367,7 +370,8 @@ console.log('a quick drag');
 await cmd('sketch');
 await wait(100);
 await page.$eval('[data-plane="1"]', (e) => e.click());
-await wait(700);
+await wait(100);
+await quiet(page);
 await press('n');
 await wait(500);
 await page.evaluate(() => window.schmishape.session().setTool('line'));
