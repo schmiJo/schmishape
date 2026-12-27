@@ -169,7 +169,7 @@ export function VersionsPanel() {
     const naming = () => asking()!.what === 'branch' || asking()!.what === 'rename';
     const wrong = () => (naming() && typed().trim() ? wrongName(typed(), asking()!.what === 'rename' ? p.row.branch.id : undefined) : null);
     return (
-      <form class="version-confirm" role="alert" onSubmit={(e) => { e.preventDefault(); answer(p.row); }}>
+      <form class="version-confirm" role="alert" ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: 'nearest' }))} onSubmit={(e) => { e.preventDefault(); answer(p.row); }}>
         <Show when={naming()} fallback={<p>{question(p.row)}</p>}>
           <input class="input" value={typed()} placeholder={asking()!.what === 'branch' ? 'Name of the new branch' : 'Name'} aria-label="Branch name" data-testid="branch-name" ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
             onInput={(e) => setTyped(e.currentTarget.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') setAsking(null); }} />

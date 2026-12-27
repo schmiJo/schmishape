@@ -298,6 +298,15 @@ const took = await S(async () => {
 });
 check('200 versions open at once', (await names()).length === 200 && took < 600, `${took.toFixed(0)} ms, ${(await names()).length} rows`);
 console.log(`       ${took.toFixed(0)} ms`);
+await page.setViewport({ width: 1024, height: 700 });
+// The last one that's whole in the list, unfolded, has what can be done below the edge.
+const low = await page.$$eval('[data-version]', (l) => { const b = document.querySelector('[data-testid=versions-panel]').getBoundingClientRect().bottom; return l.filter((x) => x.getBoundingClientRect().bottom < b).at(-1).dataset.version; });
+await page.click(`${version(low)} .version-row`);
+await act(version(low), 'delete');
+await wait(200);
+check('what’s asked is all in sight in a small window', await page.$eval(`${version(low)} [data-action=confirm]`, (e) => { const r = e.getBoundingClientRect(), b = document.querySelector('[data-testid=versions-panel]').getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; }));
+await page.$eval(`${version(low)} .version-confirm button[type=button]`, (e) => e.click());
+await page.$eval('[data-testid=versions-panel]', (e) => { e.scrollTop = 0; });
 check('those in view are told first', ...(await says(version('H199'), 'Leaf: height 201 → 202 mm')));
 check('and those out of view not at all', (await page.$eval(`${version('H20')} .version-summary`, (e) => e.textContent.trim())) === '');
 
