@@ -4,7 +4,7 @@ import { beginSketch, fitView, setView } from '../commands';
 import { importStep } from '../files';
 import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
-import { curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
+import { planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
@@ -725,9 +725,9 @@ export function Viewport() {
       // And so does trying out regions, which would otherwise resize them with every click.
       if (doc.rollback === null && !takesRegions()) planeSize = m && m.indices.length ? Math.max(m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]) * 0.8 : 50;
       const size = planeSize;
-      const key = pickKey();
+      const key = planeKey();
       const picked = new Set<number>();
-      if (key && pickTakesPlanes()) for (const r of [values[key]].flat()) { const q = quadOfRef(r); if (q !== null) picked.add(q); }
+      if (key) for (const r of [values[key]].flat()) { const q = quadOfRef(r); if (q !== null) picked.add(q); }
       const quads: { id: number; name: string; plane: Plane; half: number; pickable: boolean; lit: boolean }[] = [];
       if (!inAssembly()) {
         for (const p of PLANES) if (picking || over === p.id || !hidden.has(p.id)) quads.push({ id: p.id, name: p.name, plane: p.plane, half: size, pickable: true, lit: over === p.id || chosen === p.id || picked.has(p.id) });

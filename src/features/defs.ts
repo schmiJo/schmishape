@@ -51,6 +51,8 @@ export interface FieldDef {
   takesOpen?: boolean;
   /** For a face: a plane can stand in for one, as Up to face takes them. */
   takesPlanes?: boolean;
+  /** For a plane: a click on one goes in here even while the box for parts or features takes the clicks, which has no use for a plane. */
+  aside?: boolean;
   /** For a list of points or planes: how many it takes. */
   max?: number;
   /** For a face: only its surface matters, a plane or an axis, so a name covering several pieces of it will do. */
@@ -1903,9 +1905,9 @@ export const DEFS: FeatureDef[] = ([
     title: 'Mirror',
     icon: 'mirror',
     namePrefix: 'Mirror',
-    fields: [...copyOf('Mirror', 'mirror'), planeField('plane', 'Mirror plane')],
-    defaults: () => ({ ...COPY_DEFAULTS, plane: 'right' }),
-    missing: (v) => copyMissing('mirror')(v) ?? (has(v.plane) ? null : 'Click the plane or flat face to mirror across'),
+    fields: [...copyOf('Mirror', 'mirror'), planeField('plane', 'Mirror plane', { aside: true })],
+    defaults: () => ({ ...COPY_DEFAULTS, plane: null }),
+    missing: (v) => copyMissing('mirror')(v) ?? (has(v.plane) ? null : 'Click a plane to mirror across. For a flat face, click the Mirror plane box first.'),
     make(v) {
       if (this.missing!(v)) return null;
       return { type: 'mirror', ...copyJson(v), plane: v.plane };

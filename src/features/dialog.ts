@@ -65,10 +65,18 @@ export const pickKey = () => activeField()?.key ?? null;
 /** The field taking clicks, whole, for what it allows beyond its kind. */
 export const pickField = () => activeField();
 /** Whether the box taking clicks takes planes: one that takes a plane, or a face that a plane can stand in for. */
-export const pickTakesPlanes = () => {
-  const f = activeField();
-  return !!f && (f.kind === 'plane' || f.kind === 'planes' || (f.kind === 'face' && !!f.takesPlanes));
+export const pickTakesPlanes = () => !!planeBox();
+/** The plane box that a click on a plane goes in while parts or features are being picked. */
+const planeAside = () => {
+  const kind = activeField()?.kind;
+  return kind === 'parts' || kind === 'features' ? activeDef()!.fields.find((f) => f.aside && shown(f)) ?? null : null;
 };
+const planeBox = () => {
+  const f = activeField();
+  return f && (f.kind === 'plane' || f.kind === 'planes' || (f.kind === 'face' && f.takesPlanes)) ? f : planeAside();
+};
+/** The box a plane clicked now goes in. */
+export const planeKey = () => planeBox()?.key ?? null;
 
 const isEmpty = (v: unknown) => v === null || v === undefined || (Array.isArray(v) && v.length === 0);
 
@@ -442,7 +450,7 @@ export function quadPickable(quad: number) {
 
 /** Whether a reference is in the box taking clicks. */
 export function refPicked(ref: unknown) {
-  const key = pickKey();
+  const key = planeAside()?.key ?? pickKey();
   if (!key) return false;
   const v = values[key];
   const c = canonical(ref);
@@ -466,7 +474,7 @@ export function pickSketchPoints(sketch: number) {
 }
 
 export function pickRef(ref: unknown): boolean {
-  const field = activeField();
+  const field = planeAside() ?? activeField();
   if (!field || ref === null || ref === undefined) return false;
   const key = field.key;
   if (field.kind === 'path') return pickPath(key, ref);
@@ -730,7 +738,7 @@ export function togglePick(hit: { kind: string; id: number }, end: 'start' | 'en
   } else if (hit.kind === 'face' && kind === 'face') {
     const ref = activeField()?.surface ? surfaceRef(base, hit.id) : faceRef(base, hit.id);
     if (ref) setValue(key, values[key] === ref ? null : ref);
-  } else if (hit.kind === 'plane' && kind === 'face' && pickTakesPlanes()) {
+  } else if (hit.kind === 'plane' && pickTakesPlanes()) {
     pickRef(refOfPlaneQuad(hit.id));
   } else if (hit.kind === 'face' && kind === 'features') {
     const id = featureOfFace(base, hit.id);
@@ -948,12 +956,13 @@ export async function startFeature(defId: string) {
     }
   }
   // A plane or flat face selected first is what a plane is made from, as in Onshape.
-  if (field.kind === 'plane' || field.kind === 'planes') {
+  const aside = planeAside();
+  if (field.kind === 'plane' || field.kind === 'planes' || aside) {
     const g = selectedGeometry();
     const chosen = doc.features.find((f) => f.id === selectedFeature());
     const refs: unknown[] = typeof g === 'number' ? [refOfQuad(g)]
       : chosen && isPlaneFeature(chosen) && quadPickable(FEATURE_QUAD + chosen.id) ? [chosen.id]
-      : base ? sel.faces.filter((i) => flatFace(base, i)).map((i) => surfaceRef(base, i)) : [];
+      : base && !aside ? sel.faces.filter((i) => flatFace(base, i)).map((i) => surfaceRef(base, i)) : [];
     for (const ref of refs.slice(0, field.max ?? 1)) pickRef(ref);
   }
   if (!base) return;
@@ -965,4 +974,6 @@ export async function startFeature(defId: string) {
   if (field.kind === 'edges' && sel.edges.length) setValue(field.key, sel.edges.map((i) => base.edges[i]?.select).filter(Boolean));
   if (field.kind === 'faces' && sel.faces.length) setValue(field.key, [...new Set(sel.faces.map((i) => facePick(base, i)).filter(Boolean))]);
   if (field.kind === 'parts' && sel.faces.length) setValue(field.key, [...new Set(sel.faces.map((i) => partOfFace(base, i)).filter(Boolean))]);
+  // With the parts settled, by a selection or as there's only one, the plane is what's left to click.
+  if (aside && isEmpty(values[aside.key]) && (!isEmpty(values[field.key]) || base.mesh.parts.length === 1)) activatePick(aside.key);
 }

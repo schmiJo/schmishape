@@ -953,7 +953,11 @@ if (part(17)) {
   const block = 4000 - Math.PI * 90, peg = Math.PI * 250, hole = Math.PI * 90;
   await cmd('mirror');
   check('Mirror starts as a part mirror, taking clicks on parts', (await page.$eval('[data-field=copyType]', (e) => e.value)) === 'part' && (await activeBox()) === 'bodies', `${await activeBox()}`);
+  check('and it waits for a plane, with nothing made yet', JSON.stringify(await rows('plane')) === '[]' && !(await okEnabled()));
+  await page.click('[data-plane="3"]');
+  await settle(500);
   let s = await state();
+  check('a click on a plane goes in its box, though the parts’ box has the clicks', JSON.stringify(await rows('plane')) === '["Right plane"]' && (await activeBox()) === 'bodies', `${await rows('plane')} ${await activeBox()}`);
   check('with none picked it mirrors every part, as before', near(s.volume, 2 * (block + peg), 1e-3) && last(s).bodies === undefined, `${s.volume}`);
   await clickWorld(40, -4.9, 5);
   s = await state();
@@ -1192,7 +1196,7 @@ if (part(18)) {
 
   // Other features take planes.
   await cmd('mirror');
-  check('Mirror’s plane is a box, starting with Right', JSON.stringify(await rows('plane')) === '["Right plane"]');
+  check('Mirror’s plane is a box, starting empty', JSON.stringify(await rows('plane')) === '[]');
   await page.$eval('[data-pick=plane]', (e) => e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
   await settle(200);
   await page.$eval(`[data-feature="${offset}"]`, (e) => e.click());

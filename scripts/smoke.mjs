@@ -1291,7 +1291,7 @@ const tryTool = async (name, id, setup, expected) => {
 const pickFaceAt = async (p) => { const [a, b] = await screenOf(p); await clickAt(a, b); await wait(40); };
 await tryTool('a linear pattern copies along a direction', 'pattern-linear', null, 24000);
 await tryTool('a circular pattern copies around an axis', 'pattern-circular', null, 32000);
-await tryTool('mirror copies across a plane', 'mirror', null, 16000);
+await tryTool('mirror copies across a plane', 'mirror', () => page.click('[data-plane="3"]'), 16000);
 await tryTool('offset moves every face out', 'offset', null, 22 ** 3);
 await tryTool('thicken adds onto a picked face', 'thicken', async () => { await pickFaceAt([10, 10, 20]); await typeInto('thickness', '5'); }, 10000);
 await tryTool('draft tapers a picked face', 'draft', async () => { await pickFaceAt([20, 10, 10]); }, (v) => v > 7000 && v < 8000);

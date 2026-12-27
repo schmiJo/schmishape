@@ -78,6 +78,7 @@ await section('enter', async () => {
   await press('.toolbar [data-command="mirror"]');
   await page.select('[data-field=copyType]', 'feature');
   await press('[data-feature="1"]');
+  await press('[data-plane="3"]');
   const count = (await state()).features.length;
   await key('Enter');
   check('a feature picked in the list for a mirror doesn’t open at Enter: the mirror is accepted', (await dialog()) === null && (await state()).features.length === count && last(await state()).type === 'mirror', `${await dialog()} ${last(await state()).type}`);

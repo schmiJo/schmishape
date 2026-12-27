@@ -347,7 +347,7 @@ export function Features() {
                     if (takesRegions() && isSketchFeature(item.f) && item.index < pickLimit()) return pickWholeSketch(item.f.id);
                     if (takesSketchPoints() && isSketchFeature(item.f) && item.index < pickLimit()) return pickSketchPoints(item.f.id);
                     // A mirror or pattern waiting for features takes them from the list, as in Onshape.
-                    if (pickKind() === 'features') return pickFeature(item.f.id);
+                    if (pickKind() === 'features' && !(pickTakesPlanes() && isPlaneFeature(item.f))) return pickFeature(item.f.id);
                     // So does a box waiting for a plane, from the planes before the feature.
                     if (pickTakesPlanes() && isPlaneFeature(item.f)) {
                       if (quadPickable(FEATURE_QUAD + item.f.id)) pickRef(item.f.id);

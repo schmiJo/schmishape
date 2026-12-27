@@ -46,6 +46,8 @@ await page.select('[data-field=copyType]', 'feature');
 await settle(400);
 await page.$eval('[data-feature="4"]', (e) => e.click());
 await settle(500);
+await page.click('[data-plane="3"]');
+await settle(500);
 await t.accept();
 let s = await state();
 check('and with the dialog', last(s).type === 'mirror' && last(s).bodies?.join() === 'f2', JSON.stringify(last(s)));

@@ -55,8 +55,8 @@ type Draft =
   | { kind: 'circle-3pt'; pts: V2[]; snaps: Snap[] }
   | { kind: 'arc-tangent'; start: V2; ref: string; off: Ent; tangent: V2 }
   | { kind: 'dim'; first: string; second?: string; pressed: [number, number] | null }
-  | { kind: 'dimdrag'; id: number; press: [number, number]; moved: boolean; editOnClick: boolean }
-  | { kind: 'drag'; grab: string | { edge: number }; last: V2; moved: boolean }
+  | { kind: 'dimdrag'; id: number; press: [number, number]; moved: boolean; editOnClick: boolean; tapped?: () => void; pulled?: () => void }
+  | { kind: 'drag'; grab: string | { edge: number }; last: V2; press: [number, number]; moved: boolean; tapped: () => void; pulled: () => void }
   | { kind: 'box'; a: [number, number]; b: [number, number] }
   | { kind: 'offset'; chains: Chain[]; d: number };
 
@@ -1808,7 +1808,7 @@ export class SketchSession {
     if (this.constraintTool[0]()) {
       const h = this.hit(sx, sy);
       if (h && !isConstraintKey(h)) {
-        this.toggleSelect(h, true);
+        this.toggleSelect(h);
         this.tryConstraint();
       }
       return;
@@ -1823,13 +1823,21 @@ export class SketchSession {
           this.draft = { kind: 'box', a: [sx, sy], b: [sx, sy] };
           break;
         }
-        this.toggleSelect(h, shift);
+        // Each click adds to what's selected, and one on something selected takes it out, once it's let go without a
+        // drag. A drag leaves the selection as it was.
+        const had = this.selection[0]().includes(h);
+        const out = () => { this.selection[1](this.selection[0]().filter((k) => k !== h)); };
+        const tapped = had ? out : () => {}, pulled = had ? () => {} : out;
+        if (!had) this.toggleSelect(h);
         if (isConstraintKey(h) && this.data.constraints.find((c) => c.id === conIdOf(h))?.value !== undefined) {
           // Twice quickly edits it, by when the clicks were made: a busy computer can be late to get to them. Otherwise it can be dragged somewhere better.
           const twice = this.lastLabelClick.key === h && at - this.lastLabelClick.at < 400;
           this.lastLabelClick = { key: h, at };
-          if (twice) this.openEditor(conIdOf(h));
-          else this.draft = { kind: 'dimdrag', id: conIdOf(h), press: [sx, sy], moved: false, editOnClick: false };
+          if (twice) {
+            // Its size is being typed, so it isn't left selected for Delete to take along later.
+            out();
+            this.openEditor(conIdOf(h));
+          } else this.draft = { kind: 'dimdrag', id: conIdOf(h), press: [sx, sy], moved: false, editOnClick: false, tapped, pulled };
           break;
         }
         // A text: twice quickly types new words, and a drag moves it by its start, its other point following.
@@ -1837,15 +1845,17 @@ export class SketchSession {
         if (text) {
           const twice = this.lastLabelClick.key === h && at - this.lastLabelClick.at < 400;
           this.lastLabelClick = { key: h, at };
-          if (twice) this.openTextEditor(text.id);
-          else this.draft = { kind: 'drag', grab: `${text.at}`, last: this.local(sx, sy), moved: false };
+          if (twice) {
+            out();
+            this.openTextEditor(text.id);
+          } else this.draft = { kind: 'drag', grab: `${text.at}`, last: this.local(sx, sy), press: [sx, sy], moved: false, tapped, pulled };
           break;
         }
         // A part's corners and edges, and what's projected from them, stay where the part puts them.
         if (!isConstraintKey(h) && !isPartRef(h) && !isProjected(this.entity(Number(h.split('.')[0]))) && h !== 'origin' && h !== 'x_axis' && h !== 'y_axis') {
           const grab = isPointRef(h) || this.entity(Number(h))?.type === 'point' ? h : { edge: Number(h) };
-          this.draft = { kind: 'drag', grab, last: this.local(sx, sy), moved: false };
-        }
+          this.draft = { kind: 'drag', grab, last: this.local(sx, sy), press: [sx, sy], moved: false, tapped, pulled };
+        } else tapped();
         break;
       }
       case 'line': {
@@ -1988,6 +1998,8 @@ export class SketchSession {
     const d = this.draft;
     const tool = this.tool[0]();
     if (d?.kind === 'drag') {
+      // A hand that shakes a little on a click doesn't move what it clicks.
+      if (!d.moved && Math.hypot(sx - d.press[0], sy - d.press[1]) <= 3) return;
       if (!d.moved) this.remember(this.snapshot());
       d.moved = true;
       this.dragTo(this.cursor);
@@ -2029,8 +2041,10 @@ export class SketchSession {
     if (d.kind === 'drag') {
       this.endDrag();
       this.draft = null;
+      (d.moved ? d.pulled : d.tapped)();
     } else if (d.kind === 'dimdrag') {
       this.draft = null;
+      (d.moved ? d.pulled : d.tapped)?.();
       if (!d.moved && d.editOnClick) this.openEditor(d.id);
     } else if (d.kind === 'dim') {
       // Press, pull and release places it in one go.
@@ -2085,10 +2099,9 @@ export class SketchSession {
     });
   }
 
-  private toggleSelect(key: string, add: boolean) {
+  private toggleSelect(key: string) {
     const [get, set] = this.selection;
-    if (add) set(get().includes(key) ? get().filter((k) => k !== key) : [...get(), key]);
-    else if (!get().includes(key)) set([key]);
+    set(get().includes(key) ? get().filter((k) => k !== key) : [...get(), key]);
   }
 
   private boxSelect(a: [number, number], b: [number, number]) {

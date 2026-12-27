@@ -145,4 +145,28 @@ await press('Escape');
 await page.click('[data-feature="1"]'); await press('F2');
 await page.keyboard.type('Base'); await press('Enter', 400);
 check('F2 renames what’s selected in the list', (await t.state()).features[0].name === 'Base', (await t.state()).features[0].name);
+
+console.log('clicks in a sketch add up');
+await t.fresh();
+await add('Plate', sketch(rect(1, 0, 0, 60, 90)));
+await openIt(1);
+const chosen = () => page.evaluate(() => [...window.schmishape.session().selection[0]()].sort().join());
+const low = () => at([20, 0]), left = () => at([0, 30]);
+const ends = () => now().then((x) => says(x.data.entities));
+await clickAt(...await low()); const one = await chosen();
+await clickAt(...await left()); const two = await chosen();
+check('a second line joins the first, without Shift', one.split(',').length === 1 && two.split(',').length === 2 && two.includes(one), `${one} | ${two}`);
+await clickAt(...await low());
+check('a click on one again takes it out', (await chosen()) !== one && (await chosen()).split(',').length === 1, await chosen());
+const held = await chosen(), still = await ends();
+{ const [x, y] = await low(); await page.mouse.move(x, y); await settle(60); await page.mouse.down(); await page.mouse.move(x + 2, y + 1); await page.mouse.up(); await settle(400); }
+check('a hand that shakes on the click selects, and moves nothing', (await chosen()) === two && (await ends()) === still, await chosen());
+await clickAt(...await low());
+{ const [x, y] = await low(); await page.mouse.move(x, y); await settle(60); await page.mouse.down(); await page.mouse.move(x + 10, y + 30, { steps: 6 }); await settle(200); await page.mouse.up(); await settle(500); }
+check('a drag moves it and leaves the selection as it was', (await chosen()) === held && (await ends()) !== still, await chosen());
+const [nx, ny] = await at([8, 15]);
+const under = await page.evaluate((x, y) => { const e = document.elementFromPoint(x, y); return `${e?.tagName}.${e?.className} ${window.schmishape.session().draft?.kind}`; }, nx, ny);
+await clickAt(nx, ny);
+check('a click on nothing clears it', (await chosen()) === '', `${await chosen()} at ${nx},${ny} on ${under}`);
+await finish();
 await t.done();
