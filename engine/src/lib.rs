@@ -16,7 +16,7 @@ use coreshape_mcp::{ImportSource, Server, Session};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
@@ -50,6 +50,12 @@ struct Engine {
     meshes: HashMap<usize, Meshed>,
     draft_meshes: HashMap<usize, Meshed>,
     boxes: HashMap<usize, (Arc<Body>, Aabb)>,
+    /// A number for each body in each place it has been shown in, which the page asks for a finer mesh of it by. It stays
+    /// the body's own for as long as anything holds it, so what the page has of it can be used again after an edit elsewhere.
+    placed: HashMap<(usize, [u64; 12]), Numbered>,
+    next_placed: u32,
+    /// The last finer mesh, as the copies of one part are asked for one after another.
+    finer: Option<Meshed>,
     /// Whether the session's own outcome is the whole history as it stands, because the last call that changed anything
     /// rebuilt all of it. Then a mesh takes that, rather than building it all over again, which with a large import is
     /// most of a second each time.
@@ -75,6 +81,9 @@ impl Engine {
             meshes: HashMap::new(),
             draft_meshes: HashMap::new(),
             boxes: HashMap::new(),
+            placed: HashMap::new(),
+            next_placed: 1,
+            finer: None,
             fresh: false,
             filled: None,
         }
@@ -92,12 +101,14 @@ impl Engine {
     /// Lets go of the meshes and boxes of bodies nothing else holds any more, as after opening another document or
     /// deleting a feature. Kept, they would hold that memory until the next mesh of the same kind.
     fn prune(&mut self) {
+        self.finer = None;
         // Each body's references here, beside all it has.
         let mut held: HashMap<usize, (usize, usize)> = HashMap::new();
         let mut count = |b: &Arc<Body>| held.entry(Arc::as_ptr(b) as usize).or_insert((0, Arc::strong_count(b))).0 += 1;
         self.meshes.values().chain(self.draft_meshes.values()).for_each(|m| count(&m.body));
         self.boxes.values().for_each(|(b, _)| count(b));
         let gone: HashSet<usize> = held.into_iter().filter(|(_, (ours, all))| ours == all).map(|(k, _)| k).collect();
+        self.placed.retain(|(k, _), p| !gone.contains(k) && p.body.strong_count() > 0);
         if gone.is_empty() {
             return;
         }
@@ -134,7 +145,15 @@ impl Engine {
                 })
                 .collect()
         };
-        let listed = parts_json(&outcome, &body);
+        let numbers: Vec<u32> = outcome
+            .bodies
+            .iter()
+            .map(|b| match &b.copy_of {
+                Some(c) => self.number_of(&c.body, Some(c.at)),
+                None => self.number_of(&b.body, None),
+            })
+            .collect();
+        let listed = parts_json(&outcome, &body, &numbers);
         if let Some((d, w, p)) = &self.filled {
             if *d == draft && *w == what && *p == listed {
                 return Ok(Filled::Same);
@@ -186,6 +205,14 @@ impl Engine {
         let way = self.session.measuring();
         let cache = if draft { &mut self.draft_meshes } else { &mut self.meshes };
         let mut kept: HashMap<usize, Meshed> = HashMap::new();
+        let mut put = Buffers {
+            positions: &mut self.positions,
+            normals: &mut self.normals,
+            faces: &mut self.faces,
+            indices: &mut self.indices,
+            segments: &mut self.segments,
+            segment_ids: &mut self.segment_ids,
+        };
         for (source, at, first_face, first_edge) in parts {
             let key = Arc::as_ptr(&source) as usize;
             let meshed = match kept.get(&key).or_else(|| cache.get(&key).filter(|m| m.chord == params.chord && Arc::ptr_eq(&m.body, &source))) {
@@ -196,42 +223,54 @@ impl Engine {
                 }
             };
             kept.insert(key, meshed.clone());
-            let mesh = &meshed.mesh;
-            let point = |p: Vec3| at.map_or(p, |f| f.to_world(p));
-            let dir = |d: Vec3| at.map_or(d, |f| f.dir_to_world(d));
-            let base = (self.positions.len() / 3) as u32;
-            for &p in &mesh.positions {
-                let p = point(p);
-                self.positions.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
-            }
-            for &n in &mesh.normals {
-                let n = dir(n);
-                self.normals.extend_from_slice(&[n.x as f32, n.y as f32, n.z as f32]);
-            }
-            // Vertices aren't shared between faces, so each vertex has exactly one.
-            let start = self.faces.len();
-            self.faces.resize(start + mesh.positions.len(), 0);
-            for (t, &f) in mesh.triangles.iter().zip(&mesh.face_of_triangle) {
-                for &v in t {
-                    self.faces[start + v as usize] = f + first_face as u32;
-                    self.indices.push(base + v);
-                }
-            }
-            for (e, line) in mesh.edge_lines.iter().enumerate() {
-                if meshed.seam[e] {
-                    continue;
-                }
-                for w in line.windows(2) {
-                    let (a, b) = (point(w[0]), point(w[1]));
-                    self.segments.extend_from_slice(&[a.x as f32, a.y as f32, a.z as f32, b.x as f32, b.y as f32, b.z as f32]);
-                    self.segment_ids.push((e + first_edge) as u32);
-                }
-            }
+            put.push(&meshed, at, first_face, first_edge);
         }
         *cache = kept;
         // The bodies are held by the session or the mesh cache, so their places in memory stay theirs while this is kept.
         self.filled = Some((draft, what, listed.clone()));
         Ok(Filled::New(body.faces.len(), body.edges.len(), listed))
+    }
+
+    /// The number a body goes by where it stands: the one it has, or the next.
+    fn number_of(&mut self, body: &Arc<Body>, at: Option<Frame>) -> u32 {
+        let key = (Arc::as_ptr(body) as usize, at.as_ref().map_or([0; 12], frame_bits));
+        // While this holds on to where the body was, no other can be there.
+        let next = self.next_placed;
+        let p = self.placed.entry(key).or_insert_with(|| Numbered { body: Arc::downgrade(body), at, number: next });
+        if p.number == next {
+            self.next_placed += 1;
+        }
+        p.number
+    }
+
+    /// Fills the buffers with one body, by its number, much finer than it's drawn at first, for a view that's close to it. Its
+    /// faces and edges are numbered from zero. A body that's gone meanwhile is an error. What the buffers held before the
+    /// page has, so `filled` still says what needn't be sent again.
+    fn fill_finer(&mut self, number: u32, level: u32) -> Result<(), String> {
+        let found = self.placed.values().find(|p| p.number == number).and_then(|p| Some((p.body.upgrade()?, p.at)));
+        let Some((body, at)) = found else { return Err("gone".to_string()) };
+        // Each level is four times as fine as the one before, in millimetres, whatever the model's size. It turns no further
+        // from piece to piece than the mesh it takes the place of, so nothing in it is ever coarser.
+        let params = TessParams { chord: 0.25f64.powi(level.min(12) as i32), angle: 11f64.to_radians() };
+        let meshed = match self.finer.take().filter(|m| m.chord == params.chord && Arc::ptr_eq(&m.body, &body)) {
+            Some(m) => m,
+            None => {
+                let mesh = measured(self.session.measuring(), || tessellate(&body, &params)).map_err(|e| e.to_string())?;
+                Meshed::new(body, params.chord, Arc::new(mesh))
+            }
+        };
+        self.clear_buffers();
+        let mut put = Buffers {
+            positions: &mut self.positions,
+            normals: &mut self.normals,
+            faces: &mut self.faces,
+            indices: &mut self.indices,
+            segments: &mut self.segments,
+            segment_ids: &mut self.segment_ids,
+        };
+        put.push(&meshed, at, 0, 0);
+        self.finer = Some(meshed);
+        Ok(())
     }
 
     fn clear_buffers(&mut self) {
@@ -241,6 +280,59 @@ impl Engine {
         self.indices.clear();
         self.segments.clear();
         self.segment_ids.clear();
+    }
+}
+
+/// Where a body has been shown, and what it goes by there.
+struct Numbered {
+    body: Weak<Body>,
+    at: Option<Frame>,
+    number: u32,
+}
+
+/// The engine's buffers, to put bodies in one after another.
+struct Buffers<'a> {
+    positions: &'a mut Vec<f32>,
+    normals: &'a mut Vec<f32>,
+    faces: &'a mut Vec<u32>,
+    indices: &'a mut Vec<u32>,
+    segments: &'a mut Vec<f32>,
+    segment_ids: &'a mut Vec<u32>,
+}
+
+impl Buffers<'_> {
+    fn push(&mut self, meshed: &Meshed, at: Option<Frame>, first_face: usize, first_edge: usize) {
+        let mesh = &meshed.mesh;
+        let point = |p: Vec3| at.map_or(p, |f| f.to_world(p));
+        let dir = |d: Vec3| at.map_or(d, |f| f.dir_to_world(d));
+        let base = (self.positions.len() / 3) as u32;
+        for &p in &mesh.positions {
+            let p = point(p);
+            self.positions.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
+        }
+        for &n in &mesh.normals {
+            let n = dir(n);
+            self.normals.extend_from_slice(&[n.x as f32, n.y as f32, n.z as f32]);
+        }
+        // Vertices aren't shared between faces, so each vertex has exactly one.
+        let start = self.faces.len();
+        self.faces.resize(start + mesh.positions.len(), 0);
+        for (t, &f) in mesh.triangles.iter().zip(&mesh.face_of_triangle) {
+            for &v in t {
+                self.faces[start + v as usize] = f + first_face as u32;
+                self.indices.push(base + v);
+            }
+        }
+        for (e, line) in mesh.edge_lines.iter().enumerate() {
+            if meshed.seam[e] {
+                continue;
+            }
+            for w in line.windows(2) {
+                let (a, b) = (point(w[0]), point(w[1]));
+                self.segments.extend_from_slice(&[a.x as f32, a.y as f32, a.z as f32, b.x as f32, b.y as f32, b.z as f32]);
+                self.segment_ids.push((e + first_edge) as u32);
+            }
+        }
     }
 }
 
@@ -287,8 +379,8 @@ impl Meshed {
 }
 
 /// Each body, as `[{"name": "f3", "label": "Wheel hub", "sheet": false, "faces": [...], "edges": [...]}]`, oldest first. The kernel puts them
-/// side by side in one body, so a part's faces and edges are a run of the whole's.
-fn parts_json(outcome: &Outcome, whole: &Body) -> String {
+/// side by side in one body, so a part's faces and edges are a run of the whole's. `shape` is what it's asked for by, for a finer mesh.
+fn parts_json(outcome: &Outcome, whole: &Body, numbers: &[u32]) -> String {
     let runs = |starts: Vec<usize>, total: usize| -> Vec<(usize, usize)> {
         (0..starts.len()).map(|i| (starts[i], starts.get(i + 1).copied().unwrap_or(total))).collect()
     };
@@ -302,7 +394,7 @@ fn parts_json(outcome: &Outcome, whole: &Body) -> String {
         .map(|(i, b)| {
             // A STEP part's own name, such as "Wheel hub", for the parts list to show.
             let label = b.name.as_ref().map_or(String::new(), |n| format!(",\"label\":{}", Value::str(n.clone()).to_text()));
-            format!("{{\"name\":\"{}\"{label},\"sheet\":{},\"faces\":[{}],\"edges\":[{}]}}", b.id.text(), b.body.sheet, list(faces[i]), list(edges[i]))
+            format!("{{\"name\":\"{}\"{label},\"shape\":{},\"sheet\":{},\"faces\":[{}],\"edges\":[{}]}}", b.id.text(), numbers[i], b.body.sheet, list(faces[i]), list(edges[i]))
         })
         .collect();
     format!("[{}]", items.join(","))
@@ -622,6 +714,8 @@ pub extern "C" fn sx_measuring(quick: u32) {
         WAY.with(|w| w.set(way));
         e.meshes.retain(|_, m| !depends_on_measuring(&m.body));
         e.draft_meshes.retain(|_, m| !depends_on_measuring(&m.body));
+        e.placed.retain(|_, p| p.body.upgrade().is_some_and(|b| !depends_on_measuring(&b)));
+        e.finer = None;
         e.filled = None;
     })
 }
@@ -664,8 +758,31 @@ pub extern "C" fn sx_env() -> *const u8 {
     })
 }
 
-/// Fills the buffers, and says in `info` how that went. `upto` below zero means the whole history.
-fn make_mesh(e: &mut Engine, upto: i32, draft: bool) {
+/// Milliseconds from some start.
+fn now() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    return unsafe { sx_now() };
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::time::UNIX_EPOCH.elapsed().map_or(0.0, |t| t.as_secs_f64() * 1e3);
+}
+
+/// Fills the buffers, and says in `info` how that went. `upto` below zero means the whole history. `kind` is 0 for the mesh
+/// as it's shown, 1 for a draft, and from 2 on a level of fineness, two more than it, for the one body whose number `upto` is
+/// then. That it goes in here is so that it gets through a desktop/kernels.mjs from before there was any.
+fn make_mesh(e: &mut Engine, upto: i32, kind: i32) {
+    if kind >= 2 {
+        let at = now();
+        e.info = match e.fill_finer(upto.max(0) as u32, kind as u32 - 2) {
+            // How long it took says how much finer the page can ask for.
+            Ok(()) => format!("{{\"ok\":true,\"ms\":{:.1}}}", now() - at),
+            Err(why) => {
+                e.clear_buffers();
+                Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str(why))]).to_text()
+            }
+        };
+        return;
+    }
+    let draft = kind == 1;
     let upto = (upto >= 0).then_some(upto as usize);
     e.info = match e.fill_mesh(upto, draft) {
         Ok(Filled::New(faces, edges, parts)) => format!("{{\"ok\":true,\"faces\":{faces},\"edges\":{edges},\"parts\":{parts}}}"),
@@ -680,11 +797,11 @@ fn make_mesh(e: &mut Engine, upto: i32, draft: bool) {
 /// an edge per segment, and a JSON info string. Indices match `faces_list` and `edges_list`.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
-pub extern "C" fn sx_mesh(upto: i32, draft: i32) -> *const u32 {
+pub extern "C" fn sx_mesh(upto: i32, kind: i32) -> *const u32 {
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let e = &mut *e;
-        make_mesh(e, upto, draft != 0);
+        make_mesh(e, upto, kind);
         e.table = [
             e.positions.as_ptr() as u32,
             e.positions.len() as u32,
@@ -707,14 +824,14 @@ pub extern "C" fn sx_mesh(upto: i32, draft: i32) -> *const u32 {
 
 /// The same for the native kernel, whose addresses don't fit that table: `then` gets the seven as bytes, in that order.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn with_mesh<R>(upto: i32, draft: bool, then: impl FnOnce([&[u8]; 7]) -> R) -> R {
+pub fn with_mesh<R>(upto: i32, kind: i32, then: impl FnOnce([&[u8]; 7]) -> R) -> R {
     // Numbers of four bytes each, which may be read as bytes.
     fn bytes<T: Copy>(v: &[T]) -> &[u8] {
         unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
     }
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
-        make_mesh(&mut e, upto, draft);
+        make_mesh(&mut e, upto, kind);
         let info = e.info.as_bytes();
         // A mesh the page has is only said to be the same.
         if info.starts_with(b"{\"ok\":true,\"same\"") {

@@ -54,7 +54,7 @@ export class NativeKernel implements Kernel {
     const { id, op, message, upto, draft, feature, bytes, cores } = m;
     if (op === 'cores') return this.port?.postMessage({ cores });
     this.asked.set(id, op);
-    this.port?.postMessage({ id, ...(AS[op]?.(feature) ?? { op, a: op === 'mesh' ? upto : feature, b: draft ? 1 : 0 }), message, bytes, cores });
+    this.port?.postMessage({ id, ...(AS[op]?.(feature) ?? { op, a: op === 'mesh' ? upto : feature, b: Number(draft ?? 0) }), message, bytes, cores });
   }
 
   terminate() {

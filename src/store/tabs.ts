@@ -364,56 +364,81 @@ export function duplicateTab(id: string) {
   });
 }
 
+/** Copies several, each beside its own, and stays where it is. */
+export function duplicateTabs(ids: string[]) {
+  return inTurn(async () => {
+    for (const id of ids) {
+      const t = tabById(id);
+      if (!t || t.kind === 'folder') continue;
+      const text = tabDocumentText(id), copy: Tab = { ...t, id: `t${nextId++}`, name: `Copy of ${t.name}` };
+      if (t.kind === 'part-studio' && text) storage.set(docKey(copy.id), text);
+      copyPlaces(id, copy.id);
+      hooksFor(t.kind)?.copy(id, copy.id);
+      setTabs(tabs().flatMap((x) => (x.id === id ? [x, copy] : [x])));
+    }
+    save();
+  });
+}
+
 /** Tabs deleted since the page opened, the last one last, each with what puts it back. */
-const deleted: { tab: Tab; back: () => Promise<void> }[] = [];
+const deleted: { tab: Tab; back: (open: boolean) => Promise<void> }[] = [];
 export const lastDeleted = () => deleted[deleted.length - 1]?.tab;
 
-/** Puts a deleted tab back where it was, with all in it, and opens it. The last one deleted, if it isn't said. */
-export async function restoreTab(id = lastDeleted()?.id) {
+/** Puts a deleted tab back where it was, with all in it, and opens it unless told not to. The last one deleted, if it isn't said. */
+export async function restoreTab(id = lastDeleted()?.id, open = true) {
   const at = deleted.findIndex((d) => d.tab.id === id);
-  if (at >= 0) await deleted.splice(at, 1)[0].back();
+  if (at >= 0) await deleted.splice(at, 1)[0].back(open);
 }
 
 /** Deletes a tab, with a moment to change your mind unless it's `forGood`. A document always keeps at least one. */
-export function deleteTab(id: string, forGood = false) {
+export const deleteTab = (id: string, forGood = false) => deleteTabs([id], forGood);
+/** Deletes several at once, which come back at once too. */
+export function deleteTabs(ids: string[], forGood = false) {
   return inTurn(async () => {
-    const t = tabById(id);
-    if (!t || t.kind === 'folder') return;
-    const others = tabs().filter((x) => x.kind !== 'folder' && x.id !== id);
+    const gone = tabs().filter((x) => x.kind !== 'folder' && ids.includes(x.id));
+    if (!gone.length) return;
+    const others = tabs().filter((x) => x.kind !== 'folder' && !ids.includes(x.id));
     if (!others.length) return toast('A document needs at least one tab.');
-    if (id === activeTabId()) {
-      const sameFolder = childrenOf(t.parent).filter((x) => x.kind !== 'folder');
-      const next = sameFolder[sameFolder.indexOf(t) + 1] ?? sameFolder[sameFolder.indexOf(t) - 1] ?? others[0];
+    const open = gone.find((x) => x.id === activeTabId());
+    if (open) {
+      const beside = childrenOf(open.parent).filter((x) => x.kind !== 'folder'), at = beside.indexOf(open), stays = (x: Tab) => !ids.includes(x.id);
+      const next = beside.slice(at).find(stays) ?? beside.slice(0, at).reverse().find(stays) ?? others[0];
       if (!(await switchTo(next.id))) return;
     }
-    const at = tabs().indexOf(t);
-    const kept = memory.get(id) ?? { doc: docOf(id) };
-    const places = readPlaces(id);
-    const hooked = hooksFor(t.kind)?.take(id) ?? null;
-    memory.delete(id);
-    dropEngine(id);
-    if (kept.doc.text) void forgetSteps(kept.doc.text, tabs().filter((x) => x.kind === 'part-studio' && x.id !== id).flatMap((x) => tabDocumentText(x.id) ?? []), forGood);
-    storage.remove(docKey(id));
-    dropPlaces(id);
-    setTabs(tabs().filter((x) => x.id !== id));
-    save();
+    for (const t of gone) remove(t, forGood);
     if (forGood) return;
-    deleted.push({
-      tab: t,
-      back: () => inTurn(async () => {
-        const list = tabs().slice();
-        list.splice(Math.min(at, list.length), 0, { ...t, parent: tabById(t.parent) ? t.parent : null });
-        setTabs(list);
-        // Shared variables may have changed while it was gone.
-        if (kept.doc.text) kept.doc.text = upToDate(kept.doc.text);
-        memory.set(id, kept);
-        if (t.kind === 'part-studio' && kept.doc.text) storage.set(docKey(id), kept.doc.text);
-        restorePlaces(id, places);
-        hooksFor(t.kind)?.put(id, hooked);
-        await switchTo(id);
-      }),
-    });
-    toast(`Deleted ${t.name}.`, 'info', { label: 'Undo', run: () => restoreTab(id) });
+    // The last one deleted goes back first, so that each finds its place.
+    const back = async () => { for (const t of [...gone].reverse()) await restoreTab(t.id, false); if (open ?? gone.length === 1) await activateTab((open ?? gone[0]).id); };
+    toast(`Deleted ${gone.length === 1 ? gone[0].name : `${gone.length} tabs`}.`, 'info', { label: 'Undo', run: back });
+  });
+}
+function remove(t: Tab, forGood: boolean) {
+  const id = t.id, at = tabs().indexOf(t);
+  const kept = memory.get(id) ?? { doc: docOf(id) };
+  const places = readPlaces(id);
+  const hooked = hooksFor(t.kind)?.take(id) ?? null;
+  memory.delete(id);
+  dropEngine(id);
+  if (kept.doc.text) void forgetSteps(kept.doc.text, tabs().filter((x) => x.kind === 'part-studio' && x.id !== id).flatMap((x) => tabDocumentText(x.id) ?? []), forGood);
+  storage.remove(docKey(id));
+  dropPlaces(id);
+  setTabs(tabs().filter((x) => x.id !== id));
+  save();
+  if (forGood) return;
+  deleted.push({
+    tab: t,
+    back: (open) => inTurn(async () => {
+      const list = tabs().slice();
+      list.splice(Math.min(at, list.length), 0, { ...t, parent: tabById(t.parent) ? t.parent : null });
+      setTabs(list);
+      // Shared variables may have changed while it was gone.
+      if (kept.doc.text) kept.doc.text = upToDate(kept.doc.text);
+      memory.set(id, kept);
+      if (t.kind === 'part-studio' && kept.doc.text) storage.set(docKey(id), kept.doc.text);
+      restorePlaces(id, places);
+      hooksFor(t.kind)?.put(id, hooked);
+      if (open) await switchTo(id);
+    }),
   });
 }
 

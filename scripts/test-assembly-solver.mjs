@@ -484,5 +484,48 @@ console.log('a planetary gearbox: sun 12, planets 18, ring 48');
   check('dragged by the carrier, the sun goes five times as far', !!p && near(turned.get('Carrier'), 90, 1e-3) && near(turned.get('Sun'), 450, 1e-2), `${[...turned]}`);
 }
 
+console.log('exploded views worked out');
+{
+  const { workOutSteps } = await import('../src/assembly/explode.ts');
+  const at = (x, y, z, dx, dy, dz) => [[x - dx / 2, y - dy / 2, z], [x + dx / 2, y + dy / 2, z + dz]];
+  const corners = ([a, b]) => [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]]);
+  const part = (id, box, extra = {}) => ({ id, kind: id, fixed: false, boxes: [box], points: new Float32Array(corners(box)), ...extra });
+  const screw = (id, x, y) => part(id, at(x, y, 33, 8, 8, 16), { kind: 'screw', points: new Float32Array([...corners(at(x, y, 33, 4, 4, 12)), ...corners(at(x, y, 45, 8, 8, 4))]) });
+  const screws = [[-40, -25], [0, -25], [40, -25], [-40, 25], [0, 25], [40, 25]].map(([x, y], i) => screw(`s${i}`, x, y));
+  const housing = part('housing', at(0, 0, 0, 100, 60, 40), { fixed: true }), lid = part('lid', at(0, 0, 40, 100, 60, 5)), shaft = part('shaft', [[-70, -5, 15], [60, 5, 25]]);
+  const X = [1, 0, 0], up = [0, 0, 1], parts = [housing, lid, ...screws, shaft];
+  const links = [...screws.map((s) => ({ a: s.id, b: 'lid', axis: up })), { a: 'lid', b: 'housing', axis: up }, { a: 'shaft', b: 'housing', axis: X }];
+  /** Whether boxes that were apart ever go through each other, step by step as they're shown. */
+  const collides = (list, steps) => {
+    const by = new Map(list.map((p) => [p.id, [0, 0, 0]])), found = [];
+    const meet = (a, b) => [0, 1, 2].every((k) => a.boxes[0][0][k] + by.get(a.id)[k] < b.boxes[0][1][k] + by.get(b.id)[k] - 1e-6 && b.boxes[0][0][k] + by.get(b.id)[k] < a.boxes[0][1][k] + by.get(a.id)[k] - 1e-6);
+    let was = new Set(list.flatMap((a, i) => list.slice(i + 1).filter((b) => meet(a, b)).map((b) => `${a.id} ${b.id}`)));
+    for (const s of steps) for (let n = 0; n < 40; n++) {
+      for (const id of s.instances) by.set(id, by.get(id).map((v, k) => v + s.shift[k] / 40));
+      const now = new Set(list.flatMap((a, i) => list.slice(i + 1).filter((b) => meet(a, b)).map((b) => `${a.id} ${b.id}`)));
+      for (const pair of now) if (!was.has(pair)) found.push(pair);
+      was = now;
+    }
+    return { found, left: [...was] };
+  };
+  for (const [name, by] of [['with mates', links], ['without mates', []]]) {
+    const steps = workOutSteps(parts, by, []), of = (id) => steps.findIndex((s) => s.instances.includes(id));
+    check(`${name}: six screws in one step, before the lid, both up`, of('s0') >= 0 && steps[of('s0')].instances.length === 6 && of('s0') < of('lid') && steps[of('s0')].shift[2] > steps[of('lid')].shift[2] && steps[of('lid')].shift[2] > 0, JSON.stringify(steps));
+    check(`${name}: the shaft goes out along itself, and what's fixed stays`, steps[of('shaft')].shift[0] !== 0 && steps[of('shaft')].shift[1] === 0 && steps[of('shaft')].shift[2] === 0 && of('housing') < 0);
+    const { found, left } = collides(parts, steps);
+    check(`${name}: nothing runs into anything on the way, and all are apart after`, !found.length && !left.length, [...found, ...left].join());
+    check(`${name}: the same again, whatever order the mates are in`, JSON.stringify(workOutSteps(parts, [...by].reverse(), [])) === JSON.stringify(steps));
+  }
+  const held = workOutSteps(parts, links, [['lid', ...screws.map((s) => s.id)]]);
+  check('grouped with its screws, the lid takes them along', held.find((s) => s.instances.includes('lid')).instances.length === 7, JSON.stringify(held));
+  const one = workOutSteps(parts, links, [], new Set(['lid']));
+  check('asked for one part, only that one moves', one.length === 1 && one[0].instances.join() === 'lid', JSON.stringify(one));
+  const stack = [1, 2, 3, 4].map((i) => part(`p${i}`, at(0, 0, i * 10, 50, 50, 10))), piled = workOutSteps(stack, [], []);
+  check('a stack without anything fixed comes apart in a line', piled.length === 3 && piled.every((s) => !s.shift[0] && !s.shift[1]) && !collides(stack, piled).left.length, JSON.stringify(piled));
+  const many = Array.from({ length: 100 }, (_, i) => part(`m${i}`, at((i % 10) * 20, (Math.floor(i / 10) % 5) * 20, Math.floor(i / 50) * 20, 20, 20, 20), { kind: `k${i % 7}` }));
+  const t0 = performance.now(), lots = workOutSteps(many, [], []), took = performance.now() - t0;
+  check('a hundred parts take well under a second', lots.length > 0 && took < 800, `${Math.round(took)} ms`);
+}
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

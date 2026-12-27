@@ -2,6 +2,7 @@ import { acrossOf, betweenFrame, connectorAt, faceSpots, pointedAt, type Spot } 
 import { assemblyOf } from '../assembly/source';
 import { isInner, partsUnder, topOf } from '../assembly/sub';
 import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assembly/store';
+import { workOut } from '../assembly/exploding';
 import type { ConnectorRef, JointValue, LoadsData, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
@@ -16,6 +17,7 @@ import { wrongBalloon, wrongDimension, wrongList, wrongSheet, wrongView } from '
 import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingError, drawingFile, drawingUndo, numberParts, rendered, tieDimensions, tieViews, viewLeftOff, type DrawingFormat, type KernelDrawing } from '../drawing/store';
 import { engine, Engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
+import { listSteps, setStepRoom, stepRoom, stepSettings } from '../engine/steps';
 import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { askLoads, downWords, findLoads, LEFT_OUT, loadsAsked, motorIn, NONE, payloadName } from '../assembly/holding';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
@@ -26,13 +28,14 @@ import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
 import { MATERIALS, ownMassProblem, readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
+import { regionJson } from '../sketch/regions';
 import { session } from '../sketch/controller';
 import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
 import { activateTab, activeTab, activeTabId, createDrawing, createTab, deleteTab, lastDeleted, renameTab, restoreTab, tabById, tabDocumentText, tabs, tabsSettled, type Tab } from '../store/tabs';
-import { glProblem, hiddenParts, selectedFeature, selectedRegions, selection, stopped } from '../store/ui';
+import { glProblem, hiddenParts, selectedFeature, selectedRegions, selection, stopped, toast } from '../store/ui';
 import { foldersIn, pathOf, pathTo } from '../store/folders';
 import { usesOf, worth } from '../store/uses';
 import { asOneStep, itemsOf, putInFolders, type Scope } from '../store/varfolders';
@@ -835,7 +838,7 @@ async function whatIsSelected() {
   const f = doc.features.find((x) => x.id === selectedFeature());
   const out = {
     ...(f ? { feature: { id: f.id, name: f.name } } : {}),
-    ...(selectedRegions() ? { sketch_regions: selectedRegions() } : {}),
+    ...(selectedRegions() ? { sketch_regions: { sketch: selectedRegions()!.sketch, regions: selectedRegions()!.ids.map((id) => regionJson({ sketch: selectedRegions()!.sketch, id }, selectedRegions()!.sketch)) } } : {}),
     ...(sel.faces.length ? { faces: sel.faces.map((i) => faces[i]).filter(Boolean) } : {}),
     ...(sel.edges.length ? { edges: sel.edges.map((i) => edges[i]).filter(Boolean) } : {}),
     // As a plane or anything else that takes points names them.
@@ -1137,6 +1140,21 @@ async function runApp(name: string, a: any): Promise<Answer> {
       await restoreTab();
       return say(`${t.name} is back, and open.`);
     }
+    case 'saved_steps': {
+      const was = stepRoom();
+      if (a.document_mb !== undefined || a.all_mb !== undefined) {
+        const now = await setStepRoom({ document: a.document_mb, all: a.all_mb });
+        if (now.document !== was.document || now.all !== was.all) toast(`Claude set the room for saved steps to ${now.document} MB for each document and ${now.all} MB for all. It’s in the settings.`, 'info');
+      }
+      const { about } = await listSteps(), kept = new Set(about.filter((x) => !x.bad && x.size).map((x) => x.key)), mb = (n: number) => Math.round(n / 1e5) / 10;
+      const slow = activeTab()?.kind === 'part-studio' ? (await engine.stepSources()).filter((s) => s.key && (s.ms ?? 0) >= stepSettings.least) : null;
+      const step = (s: { feature: number; ms?: number; bytes?: number }) => ({ feature: s.feature, seconds: Math.round((s.ms ?? 0) / 100) / 10, ...(s.bytes ? { mb: mb(s.bytes) } : {}) });
+      return say({
+        document_mb: stepRoom().document, all_mb: stepRoom().all, used_mb: mb(about.reduce((n, x) => n + x.size, 0)),
+        ...(slow ? { open: { name: activeTab()!.name, kept: slow.filter((s) => kept.has(s.key!)).map(step), not_kept: slow.filter((s) => !kept.has(s.key!)).map(step) } } : {}),
+        note: 'Steps are kept once the document has been quiet for a few seconds, so one just built may still be on its way.',
+      });
+    }
     case 'undo': {
       let done = 0;
       for (let n = Math.min(20, Math.max(1, a.steps ?? 1)); n > 0 && await undoOne(); n--) done++;
@@ -1359,7 +1377,13 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'explode_set': {
       needs('assembly');
       const was = a.id === undefined ? null : findExplode(a.id);
-      if (!Array.isArray(a.steps) || (!was && !a.steps.length)) throw new Refused('An exploded view needs steps, a list like [{"instances": ["i2"], "shift": [0, 0, 30]}].');
+      if (a.automatic) {
+        if (a.steps !== undefined) throw new Refused('Give either steps or automatic, not both.');
+        const made = workOut();
+        if (typeof made === 'string') throw new Refused(made);
+        return say({ exploded_view: setExplode({ id: was?.id, name: a.name, steps: made }), steps: made });
+      }
+      if (!Array.isArray(a.steps) || (!was && !a.steps.length)) throw new Refused('An exploded view needs steps, a list like [{"instances": ["i2"], "shift": [0, 0, 30]}], or automatic to have them worked out.');
       const steps = a.steps.map((s: any) => {
         if (!Array.isArray(s?.instances) || !s.instances.length || !Array.isArray(s.shift) || s.shift.length !== 3 || !s.shift.every(Number.isFinite)) throw new Refused('Each step needs instances, a list of ids, and shift, [x, y, z] in mm.');
         return { instances: s.instances.map((i: unknown) => findInstance(i).id), shift: s.shift };

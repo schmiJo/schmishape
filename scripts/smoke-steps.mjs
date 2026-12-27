@@ -129,8 +129,16 @@ await wait(1500);
 const few = await list();
 check('a document only keeps what it has room for', few.about.length >= 1 && few.about.length < 3 && few.about.reduce((n, a) => n + a.size, 0) <= sizes[0][1] + 10, JSON.stringify([sizes, few.about.map((a) => a.size)]));
 
-console.log('deleted');
 await quick({ room: 200e6 });
+await page.evaluate(() => window.schmishape.steps.setStepRoom({ document: 201 }));
+check('with more room the rest is kept too', await kept());
+await page.evaluate(() => window.schmishape.steps.setStepRoom({ document: 0, all: 0 }));
+await wait(700);
+check('and with none they all go', !(await list()).about.length, JSON.stringify((await list()).about.map((a) => a.size)));
+await page.evaluate(() => window.schmishape.steps.setStepRoom({ document: 200, all: 600 }));
+check('until there’s room again', await kept());
+
+console.log('deleted');
 await mutate('feature_edit', { id: 3, feature: { type: 'fillet', edges: edge, radius: 2 } });
 await kept();
 const id = await page.evaluate(() => window.schmishape.tabs.activeTabId());

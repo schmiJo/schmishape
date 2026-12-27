@@ -28,7 +28,10 @@ const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
 
 export const [asm, setAsm] = createSignal<AssemblyData>(emptyAssembly());
 export const [selectedInstances, setSelectedInstances] = createSignal<string[]>([]);
-export const [selectedMate, setSelectedMate] = createSignal<string | null>(null);
+/** The mates, groups and relations selected in the list, the last one clicked last. */
+export const [selectedMates, setSelectedMates] = createSignal<string[]>([]);
+export const selectedMate = () => selectedMates().at(-1) ?? null;
+export const setSelectedMate = (id: string | null) => setSelectedMates(id ? [id] : []);
 export const [renamingInstance, setRenamingInstance] = createSignal<string | null>(null);
 export const [renamingMate, setRenamingMate] = createSignal<string | null>(null);
 /** How much the parts can still move, or null before anything's placed. */
@@ -701,8 +704,10 @@ async function takeStep(from: UndoStep[], to: UndoStep[]) {
   }
   showSaved(step.text);
 }
-export const asmUndo = () => takeStep(stack().undo, stack().redo);
-export const asmRedo = () => takeStep(stack().redo, stack().undo);
+/** An exploded view's dialog has steps back and forward of its own, which src/assembly/exploding.ts fills in. */
+export const explodeHooks = { opened: () => {}, undo: () => {}, redo: () => {} };
+export const asmUndo = () => (extraDraft()?.kind === 'explode' ? explodeHooks.undo() : takeStep(stack().undo, stack().redo));
+export const asmRedo = () => (extraDraft()?.kind === 'explode' ? explodeHooks.redo() : takeStep(stack().redo, stack().undo));
 
 let giveUp: (() => void) | null = null;
 
@@ -1530,25 +1535,27 @@ export function cancelMate() {
   rebake();
 }
 
-export const setMateSuppressed = (id: string, suppressed: boolean) => !notHere(id) && change((data) => {
-  const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
-  if (m) m.suppressed = suppressed;
+export const setMateSuppressed = (id: string, suppressed: boolean) => setMatesSuppressed([id], suppressed);
+export const setMatesSuppressed = (ids: string[], suppressed: boolean) => !ids.some(notHere) && change((data) => {
+  for (const m of [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])]) if (ids.includes(m.id)) m.suppressed = suppressed;
 });
 export const renameMate = (id: string, name: string) => !notHere(id) && change((data) => {
   const m = [...data.mates, ...(data.groups ?? []), ...(data.relations ?? [])].find((x) => x.id === id);
   if (m && name.trim()) m.name = name.trim();
 });
 /** Deletes a mate, with the relations it was in, or a group or a relation. */
-export function deleteMate(id: string) {
-  if (notHere(id)) return;
-  const gone = (asm().relations ?? []).filter((r) => r.id !== id && (r.first === id || r.second === id));
+export const deleteMate = (id: string) => deleteMates([id]);
+export function deleteMates(ids: string[]) {
+  if (!ids.length || ids.some(notHere)) return;
+  const has = (id: string) => ids.includes(id);
+  const gone = (asm().relations ?? []).filter((r) => !has(r.id) && (has(r.first) || has(r.second)));
   change((data) => {
-    data.mates = data.mates.filter((m) => m.id !== id);
-    data.groups = data.groups?.filter((g) => g.id !== id);
-    data.relations = data.relations?.filter((r) => r.id !== id && r.first !== id && r.second !== id);
+    data.mates = data.mates.filter((m) => !has(m.id));
+    data.groups = data.groups?.filter((g) => !has(g.id));
+    data.relations = data.relations?.filter((r) => !has(r.id) && !has(r.first) && !has(r.second));
   });
-  if (gone.length) toast(`${gone.map((r) => r.name).join(' and ')} went with it. Ctrl Z brings ${gone.length === 1 ? 'both' : 'them all'} back.`);
-  if (selectedMate() === id) setSelectedMate(null);
+  if (gone.length) toast(`${gone.map((r) => r.name).join(' and ')} went with it. Ctrl Z brings ${gone.length + ids.length === 2 ? 'both' : 'them all'} back.`);
+  if (selectedMates().some(has)) setSelectedMates(selectedMates().filter((id) => !has(id)));
 }
 
 /** Keeps parts where they are from each other, so they move as one. Returns the group's id. */
@@ -1564,9 +1571,11 @@ export function groupInstances(ids: string[], name?: string, select = true) {
 }
 
 /** Selects a group in the list, and lights its parts in the view. */
-export function selectGroup(id: string) {
+export const selectGroup = (id: string) => selectMates([id]);
+/** Selects mates, groups and relations, and lets go of the parts. */
+export function selectMates(ids: string[]) {
   selectInstances([]);
-  setSelectedMate(id);
+  setSelectedMates(ids);
   lightSelection();
 }
 
@@ -1603,7 +1612,7 @@ function previewExtra() {
   const data = parseAssembly(d.before);
   if (d.kind === 'pattern') data.patterns = [...(data.patterns ?? []).filter((p) => p.id !== d.item.id), d.item];
   if (d.kind === 'replicate' && d.item.connector) data.replicates = [...(data.replicates ?? []).filter((p) => p.id !== d.item.id), d.item as ReplicateData];
-  if (d.kind === 'explode') data.explodes = [...(data.explodes ?? []).filter((p) => p.id !== d.item.id), d.item];
+  if (d.kind === 'explode') data.explodes = d.editing ? data.explodes?.map((p) => (p.id === d.item.id ? d.item : p)) : [...(data.explodes ?? []), d.item];
   if (d.kind === 'standard') standardHooks.place(data, d.item);
   if (d.kind === 'position') {
     data.positions = (data.positions ?? []).map((p) => (p.id === d.item.id ? d.item : p));
@@ -1654,9 +1663,10 @@ export function startReplicate() {
 
 export function startExplode() {
   const data = asm();
-  const sel = selectedInstances();
-  openExtra({ kind: 'explode', editing: false, before: snapshot(), picking: false, item: { id: `x${data.next}`, name: nextName(data.explodes ?? [], 'Exploded view'), steps: sel.length ? [{ instances: sel, shift: [0, 0, 30] }] : [] } });
+  openExtra({ kind: 'explode', editing: false, before: snapshot(), picking: false, item: { id: `x${data.next}`, name: nextName(data.explodes ?? [], 'Exploded view'), steps: [] } });
+  if (extraDraft()?.kind !== 'explode') return;
   setShownExplode({ id: `x${data.next}`, amount: 1 });
+  explodeHooks.opened();
   rebake();
 }
 
@@ -1723,11 +1733,12 @@ export function editExtra(kind: 'pattern' | 'replicate' | 'explode' | 'relation'
   openExtra({ kind, editing: true, before: snapshot(), picking: false, item: JSON.parse(JSON.stringify(item)) } as ExtraDraft);
   if (kind === 'explode') {
     setShownExplode({ id, amount: 1 });
+    explodeHooks.opened();
     rebake();
   }
 }
 
-/** A part clicked while a pattern, replicate or exploded view is open goes in or out of it. */
+/** A part clicked while a pattern or replicate is open goes in or out of it. */
 export function toggleExtraInstance(id: string) {
   const d = extraDraft();
   if (!d || d.picking) return;
@@ -1759,7 +1770,7 @@ export function extraMissing(): string | null {
   if (!d) return null;
   if (d.kind === 'position') return null;
   if (d.kind === 'standard') return standardHooks.missing(d.item);
-  if (d.kind === 'explode') return d.item.steps.length ? null : 'Select parts and add a step';
+  if (d.kind === 'explode') return d.item.steps.length ? null : 'Explode all parts, or drag one, first';
   if (d.kind === 'relation') {
     if (!d.item.first || (!d.item.second && d.item.type !== 'screw')) return d.item.type === 'screw' ? 'Click a cylindrical mate in the list' : 'Click two mates in the list';
     return mateFailures().get(d.item.id) ?? null;
@@ -1778,7 +1789,8 @@ export function acceptExtra() {
   else if (!d.editing) data.next = Math.max(data.next, Number(d.item.id.slice(1)) + 1);
   publish(data);
   commit(d.before);
-  if (d.kind === 'explode') setShownExplode(null);
+  // One just made stays on show, or it would seem to be gone. Its row in the list puts the parts back.
+  if (d.kind === 'explode') { setShownExplode({ id: d.item.id, amount: 1 }); selectInstances([]); }
   if (d.kind === 'relation') setSelectedMate(d.item.id);
   rebake();
   // Put in every hole at once, some can be where nobody looks.
@@ -1793,7 +1805,11 @@ export function cancelExtra() {
   const d = extraDraft();
   if (!d) return;
   setExtraDraft(null);
-  if (d.kind === 'explode') setShownExplode(null);
+  if (d.kind === 'explode') {
+    setShownExplode(null);
+    setAsmCanUndo(stack().undo.length > 0);
+    setAsmCanRedo(stack().redo.length > 0);
+  }
   const data = parseAssembly(d.before);
   resolve(data);
   publish(data);
@@ -2102,7 +2118,7 @@ export function setExplode(to: { id?: string; name?: string; steps: ExplodeData[
   change((data) => {
     const list = (data.explodes ??= []);
     const was = list.find((x) => x.id === id);
-    if (was) Object.assign(was, { steps: to.steps, ...(to.name ? { name: to.name } : {}) });
+    if (was) Object.assign(was, { steps: to.steps, spread: undefined, ...(to.name ? { name: to.name } : {}) });
     else {
       list.push({ id, name: to.name || nextName(list, 'Exploded view'), steps: to.steps });
       data.next++;

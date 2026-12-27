@@ -23,7 +23,7 @@ import { pointAt, pointerIn, thickness, viewDrawn } from '../print/colors';
 import { ThicknessTip } from './ThicknessBar';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
-import { sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
+import { clickable, closesItself, sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { openAround } from '../sketch/ends';
 import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
@@ -36,6 +36,7 @@ import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
 import { setFrame, view } from '../viewport/instance';
+import { Refiner } from '../viewport/refine';
 import { DARK, LIGHT, Renderer, type PickHit } from '../viewport/renderer';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
 import { ContextMenu, type MenuItem } from './ContextMenu';
@@ -553,6 +554,7 @@ export function Viewport() {
     // What Claude has asked for is finished and answered first, for as long as anyone would wait.
     glCanvas.addEventListener('webglcontextrestored', () => void Promise.race([answered(), new Promise((r) => setTimeout(r, 20_000))]).then(() => location.reload()));
     view.renderer = renderer;
+    const refiner = (view.refiner = new Refiner(renderer));
     renderer.camera.margins = covered;
     view.redraw = () => {
       renderer.dirty = true;
@@ -565,6 +567,7 @@ export function Viewport() {
     renderer.afterRender = () => {
       setFrame((n) => n + 1);
       viewDrawn();
+      refiner.drawn();
       const s = session();
       const origin = !geometryHidden().has('origin');
       if (wasSketching && !s) overlay.width = Math.round(renderer.camera.width * renderer.dpr);
@@ -616,6 +619,7 @@ export function Viewport() {
     onCleanup(() => {
       ro.disconnect();
       host.removeEventListener('wheel', wheel);
+      refiner.dispose();
       renderer.dispose();
     });
 
@@ -874,6 +878,15 @@ export function Viewport() {
       renderer.invalidate();
     });
 
+    // Finer meshes for what's close by, once the model or what's open over it has changed.
+    createEffect(() => {
+      mesh();
+      activeDef();
+      previewOpen();
+      hiddenParts();
+      refiner.look();
+    });
+
     // While picking regions, an added feature's preview is glass over the model before it, so the sketch stays in sight.
     // A cut stays solid, because the hole is what you need to see, and Final shows the finished model as it is.
     createEffect(() => {
@@ -928,12 +941,16 @@ export function Viewport() {
       const limit = takesRegions() ? pickLimit() : Infinity;
       const editing = session()?.featureId;
       const list: ShownRegion[] = [];
+      const taking = takesRegions(), chosen = selectedRegions();
+      const picked = taking ? regionPicksShown() : (chosen?.ids ?? []).map((id) => ({ sketch: chosen!.sketch, id }));
       const positions: number[] = [];
       const ids: number[] = [];
       for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
         if (f.id === editing || doc.features.findIndex((x) => x.id === f.id) >= limit) continue;
         const plane = sketchPlane(f);
-        for (const region of sketchRegions().get(f.id) ?? []) {
+        for (const region of clickable(sketchRegions().get(f.id) ?? [], picked.filter((p) => p.sketch === f.id).map((p) => p.id))) {
+          // The face around what's drawn in its middle is the face to a click, unless a dialog takes areas.
+          if (region.aroundAll && !taking) continue;
           for (const i of region.triangles) {
             positions.push(...toWorld(plane, region.points[i]));
             ids.push(list.length);
@@ -1291,7 +1308,7 @@ export function Viewport() {
   };
 
   /** A sketch with nothing closed in it, whose curves are what a surface or thin loft goes between. */
-  const openSketch = (id: number) => !sketchRegions().get(id)?.length;
+  const openSketch = (id: number) => !closesItself(sketchRegions().get(id));
   /** Says why an outline that looks closed can't be picked, where one is under the pointer: where it's open, and by how much. */
   const sayOpen = (x: number, y: number) => {
     for (const f of sketchesToPick()) {

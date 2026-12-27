@@ -12,7 +12,7 @@ import { urdfFiles, zip, type UrdfOptions } from './urdf';
 // Parts moving on their own: from one named position to another, and in the simulator. Either way they're only shown
 // there until it's over, and then it's one change, or none.
 
-const smooth = (t: number) => t * t * t * (t * (6 * t - 15) + 10);
+export const smooth = (t: number) => t * t * t * (t * (6 * t - 15) + 10);
 const TURN = 2 * Math.PI;
 
 /** The value a joint should take to be where `to` says, the way round that's shortest and within its limits. */
@@ -88,7 +88,7 @@ function fly(to: Map<string, Pose>): Promise<void> {
   });
 }
 
-const still = () => document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const still = () => document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Takes the parts to a named position, moving there. In the simulator, the motors do. */
 export async function goTo(id: string) {
