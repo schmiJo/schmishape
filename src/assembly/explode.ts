@@ -1,10 +1,12 @@
 import { add, dot, scale, sub, type V3 } from '../viewport/math';
+import { boxSolid, WaysOut, type Solid } from './wayout';
 
 /**
  * Works out an exploded view from where the parts are. Parts are taken off one after another, the way an assembly comes
- * apart: small ones before what they hold, each along its mate's axis or the way that's shortest out of what it's in. How
- * far each goes is then found the other way round, from the last one taken off to the first, so that every part ends clear
- * of those further in and of their way out. It's all by bounding boxes. Plain data, no meshes and nothing left to chance.
+ * apart: small ones before what they hold, each along its mate's axis if that way is free, or else another that is. Where
+ * nothing is free, it's the way with the least in it. How far each goes is then found the other way round, from the last one
+ * taken off to the first, so that every part ends clear of those further in and of their way out. Both go by the parts' real
+ * shapes, or by their boxes once that would take too long. Nothing is left to chance.
  */
 
 export type Box = [V3, V3];
@@ -17,16 +19,20 @@ export interface ExplodePart {
   boxes: Box[];
   /** Some of its points, to tell which of its ends is the wider one, such as a screw's head. */
   points: Float32Array;
+  /** Its triangles in each of its places. Without them, its boxes are taken for its shape. */
+  solids?: Solid[];
+  /** The way its own X, Y and Z point, if that's not along the assembly's. */
+  axes?: V3[];
 }
 /** Two parts that a mate joins, and the way they come apart by it, if it has one. */
 export interface ExplodeLink { a: string; b: string; axis: V3 | null }
 export interface ExplodeStep { instances: string[]; shift: V3 }
 
-interface Unit { at: number; ids: string[]; kind: string; fixed: boolean; boxes: Box[]; points: Float32Array[]; min: V3; max: V3; middle: V3; size: V3; volume: number }
-/** What's in the way along a direction: from `lo` to `hi` mm on, a unit would be in the same place as `other`. */
-interface InWay { other: number; lo: number; hi: number }
+interface Unit { at: number; ids: string[]; kind: string; fixed: boolean; boxes: Box[]; solids: Solid[]; axes: V3[]; points: Float32Array[]; min: V3; max: V3; middle: V3; size: V3; volume: number }
 
 const AXES: V3[] = [[1, 0, 0], [0, -1, 0], [0, 0, 1], [-1, 0, 0], [0, 1, 0], [0, 0, -1]];
+/** The one of an axis's two ways that's taken first where nothing speaks for either: up, right or to the front. */
+const facing = (d: V3) => d[0] - d[1] + d[2] > 0;
 const hull = (boxes: Box[]): Box => [0, 1].map((e) => [0, 1, 2].map((k) => (e ? Math.max : Math.min)(...boxes.map((b) => b[e][k])))) as Box;
 
 /** Lists of ids joined wherever they share one. */
@@ -46,7 +52,7 @@ function unitOf(parts: ExplodePart[], at: number): Unit {
   const [min, max] = hull(parts.map((p) => p.boxes[0]));
   const size = sub(max, min);
   return {
-    at, ids: parts.map((p) => p.id), kind: parts.map((p) => p.kind).sort().join('+'), fixed: parts.some((p) => p.fixed), boxes: parts.flatMap((p) => p.boxes), points: parts.map((p) => p.points), min, max,
+    at, ids: parts.map((p) => p.id), kind: parts.map((p) => p.kind).sort().join('+'), fixed: parts.some((p) => p.fixed), boxes: parts.flatMap((p) => p.boxes), solids: parts.flatMap((p) => p.solids ?? p.boxes.map(boxSolid)), axes: parts[0].axes ?? [], points: parts.map((p) => p.points), min, max,
     middle: scale(add(min, max), 0.5), size, volume: parts.reduce((t, p) => { const s = sub(p.boxes[0][1], p.boxes[0][0]); return t + s[0] * s[1] * s[2]; }, 0),
   };
 }
@@ -104,7 +110,8 @@ function rounded(v: number, whole: number) {
 
 /**
  * The steps that take the parts apart. With `only`, just those move and the rest are in their way where they are. `together`
- * has the parts that go as one. What's fixed stays, and where nothing is, or everything, the largest does.
+ * has the parts that go as one. What's fixed stays, and where nothing is, or everything, the largest does. What hangs on a
+ * part by its mates goes along with it, so that a chain comes apart joint by joint and can still be read as one.
  */
 export function workOutSteps(parts: ExplodePart[], links: ExplodeLink[], together: string[][], only?: ReadonlySet<string>): ExplodeStep[] {
   const byId = new Map(parts.map((p) => [p.id, p]));
@@ -115,24 +122,43 @@ export function workOutSteps(parts: ExplodePart[], links: ExplodeLink[], togethe
   const units = lists.map((ids, i) => unitOf(ids.map((id) => byId.get(id)!), i));
   if (!units.length) return [];
   let stay = new Set(units.filter((u) => u.fixed).map((u) => u.at));
-  if (!only && (!stay.size || stay.size === units.length)) stay = new Set([units.reduce((a, b) => (b.volume > a.volume * (1 + 1e-6) ? b : a)).at]);
+  const larger = (a: Unit, b: Unit) => (b.volume > a.volume * (1 + 1e-6) ? b : a);
+  if (!only && (!stay.size || stay.size === units.length)) stay = new Set([units.reduce(larger).at]);
   const movers = units.filter((u) => !stay.has(u.at));
   if (!movers.length) return [];
-  for (const p of rest) units.push(unitOf([p], units.length));
+  for (const p of rest) { units.push(unitOf([p], units.length)); stay.add(units.length - 1); }
 
   const [min, max] = hull(units.flatMap((u) => u.boxes)), whole = Math.hypot(...sub(max, min)), slack = Math.min(0.05, whole * 0.002);
   const middle = scale(add(min, max), 0.5);
   const unitWith = new Map(units.flatMap((u) => u.ids.map((id) => [id, u.at] as const)));
-  const axesOf: V3[][] = units.map(() => []), linked = new Set<string>();
+  /** The ways each two come apart by their mates. */
+  const joints: Map<number, V3[]>[] = units.map(() => new Map());
   for (const l of links) {
     const a = unitWith.get(l.a), b = unitWith.get(l.b);
     if (a === undefined || b === undefined || a === b) continue;
-    linked.add(`${a} ${b}`).add(`${b} ${a}`);
-    if (!l.axis) continue;
-    // One that's an axis of the assembly but for rounding is that axis.
-    const z = AXES.find((x) => dot(x, l.axis!) > 0.99999) ?? l.axis;
-    for (const u of [a, b]) if (!axesOf[u].some((x) => Math.abs(dot(x, z)) > 0.9999)) axesOf[u].push(z);
+    const axes = joints[a].get(b) ?? [];
+    joints[a].set(b, axes);
+    joints[b].set(a, axes);
+    // One that's an axis of the assembly but for rounding is that axis, and both ways along one are the same one.
+    const near = l.axis && AXES.find((x) => dot(x, l.axis!) > 0.99999), z = near ?? l.axis;
+    if (z && !axes.some((x) => Math.abs(dot(x, z)) > 0.9999)) axes.push(facing(z) ? z : scale(z, -1));
   }
+  for (const m of joints) for (const axes of m.values()) axes.sort((a, b) => b[2] - a[2] || b[0] - a[0] || b[1] - a[1]);
+
+  // What each hangs on: the one it's mated to that's nearer to what stays.
+  const parent: (number | null)[] = units.map(() => null), children: number[][] = units.map(() => []), met = new Set(stay);
+  for (let ring = [...stay]; met.size < units.length;) {
+    const next = units.filter((u) => !met.has(u.at) && ring.some((r) => joints[u.at].has(r)));
+    // Not mated to any of those, it's by itself, with whatever is mated to it.
+    if (!next.length) next.push(units.filter((u) => !met.has(u.at)).reduce(larger));
+    for (const u of next) {
+      const on = ring.filter((r) => joints[u.at].has(r)).map((r) => units[r]);
+      if (on.length) { const p = on.sort((a, b) => a.at - b.at).reduce(larger).at; parent[u.at] = p; children[p].push(u.at); }
+      met.add(u.at);
+    }
+    ring = next.map((u) => u.at);
+  }
+  const family = (at: number): number[] => [at, ...children[at].flatMap(family)];
 
   const meet = (u: Unit, o: Unit, d: V3): [number, number][] => u.boxes.flatMap((a) => o.boxes.flatMap((b) => { const m = meets(a, b, d, slackOf(a, b, slack)); return m ? [m] : []; }));
   /** How deep two are in each other, by the way they're least so: below zero they're apart. */
@@ -140,69 +166,138 @@ export function workOutSteps(parts: ExplodePart[], links: ExplodeLink[], togethe
   const overlap = (a: Unit, b: Unit) => a.boxes.some((x) => b.boxes.some((y) => { const s = slackOf(x, y, slack); return [0, 1, 2].every((k) => x[1][k] - y[0][k] > s && y[1][k] - x[0][k] > s); }));
   const inside = (a: Unit, b: Unit) => [0, 1, 2].every((k) => a.min[k] >= b.min[k] - slack && a.max[k] <= b.max[k] + slack);
 
-  // Which have to be gone before which: what's in or through something larger, or else a cover before what's under it.
-  const before: Set<number>[] = units.map(() => new Set());
-  for (const v of movers) for (const u of movers) {
-    if (v === u || !(v.volume < u.volume || (v.volume === u.volume && v.at < u.at)) || !overlap(v, u)) continue;
-    const covered = inside(v, u) && !linked.has(`${v.at} ${u.at}`) && units.some((o) => o !== v && o !== u && (linked.has(`${v.at} ${o.at}`) || depth(v, o).least > -slack));
-    if (covered) before[v.at].add(u.at);
-    else before[u.at].add(v.at);
-  }
-
-  /** The ways a unit could go, with what each has against it, in mm, and what's in the way at the start. */
-  const ways = new Map(movers.map((u) => {
-    const long = Math.max(...u.size), sorted = [0, 1, 2].sort((a, b) => u.size[a] - u.size[b]);
+  /** The ways a unit could go, the best first, with what each has against it: as many times its own length. */
+  interface Way { d: V3; against: number; far: number; mated: boolean; /** Everything before this one is out of the way, and it isn't. */ at: number }
+  const waysOf = (u: Unit): Way[] => {
+    const long = Math.max(...u.size), sorted = [0, 1, 2].sort((a, b) => u.size[a] - u.size[b]), on = parent[u.at];
     // The largest thing it sits in or on.
     const host = units.filter((o) => o !== u && depth(u, o).least > -2 * slack - 1e-6).sort((a, b) => b.volume - a.volume || a.at - b.at)[0];
-    const within = !!host && overlap(u, host);
+    const within = !!host && overlap(u, host), mated = on === null ? [] : joints[u.at].get(on)!;
     // What's long leaves along its length and what's flat across it, as a screw or a washer does.
     const [thin, mid, most] = sorted.map((k) => Math.max(1e-6, u.size[k])), rod = most / mid, plate = mid / thin;
     const own = Math.max(rod, plate) < 1.8 ? -1 : rod >= plate ? sorted[2] : sorted[0];
-    const off = sub(u.middle, host && !within ? host.middle : middle), far = Math.hypot(...off);
-    const against = (d: V3, mated: boolean) => {
-      const away = far > 1e-6 * whole ? 1 - dot(off, d) / far : 0;
-      let cost = 0.1 * long * away + (widerEnd(u, d) < 0 ? 1.5 * long : 0);
-      if (mated) return cost;
-      if (within) cost += own >= 0 && Math.abs(d[own]) < 0.99 ? 1.5 * long : 0;
-      else if (host) { const k = depth(u, host).axis; cost += Math.abs(d[k]) > 0.99 && d[k] * off[k] > 0 ? 0 : 0.5 * long; }
-      else cost += 0.5 * long * away;
-      return cost + (axesOf[u.at].length ? 2 * long : 0);
+    const off = sub(u.middle, on !== null ? units[on].middle : host && !within ? host.middle : middle), far = Math.hypot(...off);
+    const against = (d: V3) => {
+      const away = far > 1e-6 * whole ? 1 - dot(off, d) / far : 0, back = widerEnd(u, d) < 0 ? 0.15 : 0;
+      if (mated.some((z) => Math.abs(dot(z, d)) > 0.9999)) return 0.2 * away + back;
+      const askew = AXES.some((x) => dot(x, d) > 0.9999) ? 0 : 0.2;
+      if (mated.length) return 2 + 0.5 * away + askew;
+      const cost = 0.1 * away + back + askew;
+      if (within) return cost + (own >= 0 && Math.abs(d[own]) < 0.99 ? 1.5 : 0);
+      if (host) { const k = depth(u, host).axis; return cost + (Math.abs(d[k]) > 0.99 && d[k] * off[k] > 0 ? 0 : 0.5); }
+      return cost + 0.5 * away;
     };
-    const facing = (d: V3) => d[0] - d[1] + d[2] > 0;
-    const mated = axesOf[u.at].flatMap((z) => (facing(z) ? [z, scale(z, -1)] : [scale(z, -1), z]) as V3[]);
-    const list = [...mated.map((d) => ({ d, mated: true })), ...AXES.filter((d) => !mated.some((x) => dot(x, d) > 0.9999)).map((d) => ({ d, mated: false }))];
-    return [u.at, list.map((w) => ({ ...w, against: against(w.d, w.mated), way: units.flatMap((o): InWay[] => (o === u ? [] : meet(u, o, w.d).filter(([, hi]) => hi > 0).map(([lo, hi]) => ({ other: o.at, lo, hi })))) }))] as const;
-  }));
+    const all: V3[] = [];
+    for (const z of [...mated, ...AXES, ...u.axes, ...(on === null ? [] : units[on].axes)]) for (const d of facing(z) ? [z, scale(z, -1)] : [scale(z, -1), z]) if (!all.some((x) => dot(x, d) > 0.9999)) all.push(d);
+    return all.map((d, i) => ({ d, i, at: 0, far: -1, mated: mated.some((z) => Math.abs(dot(z, d)) > 0.9999), against: against(d) + (long > 0 ? 0 : 1) })).sort((a, b) => (Math.abs(a.against - b.against) > 1e-6 ? a.against - b.against : a.i - b.i));
+  };
+  const ways = new Map(movers.map((u) => [u.at, waysOf(u)]));
+  const out = new WaysOut(units.map((u) => u.solids), Math.min(0.1, whole * 0.001));
+
+  /** Which units are still in each other's way: those with the same number. What's taken off has none. */
+  const place: (number | null)[] = units.map(() => 0);
   const gapOf = (u: Unit, d: V3) => Math.min(0.12 * whole, Math.max(0.05 * whole, 0.5 * Math.abs(dot(u.size, d.map(Math.abs) as V3))));
+  const holders = new Map(movers.map((u) => [u.at, units.filter((o) => o.at === parent[u.at] || (parent[u.at] === null && o !== u && overlap(u, o))).map((o) => o.at)]));
+  /** How far a unit has to go at least to be seen apart from what holds it. What's further on than that isn't in its way. */
+  const reach = (u: Unit, d: V3) => Math.max(0, ...holders.get(u.at)!.map((o) => out.span(u.at, o, d)?.[1] ?? 0)) + gapOf(u, d);
+  const open = (a: number, b: number, d: V3, far: number) => { const room = out.room(a, b, d); return room === null ? !meet(units[a], units[b], d).some(([lo]) => lo >= -1e-6 && lo < far) : room >= far; };
+  /** The best way that's really free for one with nothing on it. The others only ever get fewer, so none is looked at twice. */
+  const way = (u: Unit) => ways.get(u.at)!.find((w) => {
+    if (w.far < 0) w.far = reach(u, w.d);
+    for (; w.at < units.length; w.at++) if (w.at !== u.at && place[w.at] === place[u.at] && !open(u.at, w.at, w.d, w.far)) return false;
+    return true;
+  });
+  /** The same for one with all that hangs on it. */
+  const wayWith = (u: Unit) => {
+    const go = family(u.at).filter((at) => place[at] === place[u.at]), others = units.map((o) => o.at).filter((at) => place[at] === place[u.at] && !go.includes(at));
+    // With nothing left around them, they're off already.
+    return others.length ? ways.get(u.at)!.find((w) => { if (w.far < 0) w.far = reach(u, w.d); return go.every((a) => others.every((b) => open(a, b, w.d, w.far))); }) : undefined;
+  };
 
-  // Taken off one after another.
-  const left = new Set(movers.map((u) => u.at)), order: { units: Unit[]; d: V3 }[] = [];
-  /** The best way for a unit now. Its rank is 0 for one that's as it should be, 1 for a makeshift and 2 for one through something it isn't in. */
-  const best = (u: Unit) => ways.get(u.at)!.map((w) => {
-    const way = w.way.filter((x) => !movers.includes(units[x.other]) || left.has(x.other));
-    const t = clear(way, gapOf(u, w.d), 0);
-    const blocked = way.some((x) => x.lo >= -1e-6 && x.lo < t);
-    return { d: w.d, t, rank: blocked ? 2 : w.against > 0.35 * Math.max(...u.size) ? 1 : 0, cost: t + w.against + (blocked ? 100 * whole : 0) };
-  }).reduce((a, b) => (b.cost < a.cost - 1e-6 * whole ? b : a));
+  // Where no way is free, by the boxes: which have to be gone first is what's in or through something larger, or else a cover.
+  const before = (v: Unit, u: Unit) => {
+    if (v === u || !(v.volume < u.volume || (v.volume === u.volume && v.at < u.at)) || !overlap(v, u)) return 0;
+    return inside(v, u) && !joints[v.at].has(u.at) && units.some((o) => o !== v && o !== u && (joints[v.at].has(o.at) || depth(v, o).least > -slack)) ? -1 : 1;
+  };
+  const makeshift = (u: Unit) => ways.get(u.at)!.map((w) => {
+    const inWay = units.filter((o) => o !== u && place[o.at] === place[u.at]).flatMap((o) => meet(u, o, w.d)).filter(([, hi]) => hi > 0).map(([lo, hi]) => ({ lo, hi }));
+    const t = clear(inWay, gapOf(u, w.d), 0), through = inWay.some((x) => x.lo >= -1e-6 && x.lo < t);
+    return { d: w.d, cost: t + w.against * Math.max(...u.size) + (through ? 100 * whole : 0) };
+  }).reduce((a, b) => (b.cost < a.cost - 1e-6 * whole ? b : a)).d;
+
+  // Taken off one after another: the smallest first of those that go as they should, or else as they can.
+  interface Move { units: number[]; all: Set<number>; d: V3; t: number }
+  const left = new Set(movers.map((u) => u.at)), moves: Move[] = [];
+  const smaller = <T extends { u: Unit }>(a: T, b: T) => (b.u.volume < a.u.volume * (1 - 1e-6) ? b : a);
+  const take = (go: Unit[], d: V3) => {
+    moves.push({ units: go.map((u) => u.at), all: new Set(go.flatMap((u) => family(u.at))), d, t: 0 });
+    for (const u of go) left.delete(u.at);
+  };
   while (left.size) {
-    const all = [...left].map((at) => units[at]), ready = all.filter((u) => ![...before[u.at]].some((v) => left.has(v)));
-    const could = (ready.length ? ready : all).map((u) => ({ u, ...best(u) }));
-    const next = could.reduce((a, b) => (a.rank !== b.rank ? (b.rank > a.rank ? a : b) : b.u.volume < a.u.volume * (1 - 1e-6) ? b : a));
-    // Equal ones that go the same way about as far leave in the same step.
-    const same = could.filter((x) => x === next || (x.u.kind === next.u.kind && x.rank === next.rank && dot(x.d, next.d) > 0.9999 && Math.max(x.t, next.t) <= 2 * Math.min(x.t, next.t) + 0.05 * whole));
-    order.push({ units: same.map((x) => x.u), d: next.d });
-    for (const x of same) left.delete(x.u.at);
+    const bare = [...left].filter((at) => !children[at].some((c) => left.has(c))).map((at) => units[at]);
+    const could = bare.flatMap((u) => { const w = way(u); return w ? [{ u, d: w.d, well: w.mated || w.against <= 0.4 }] : []; });
+    if (could.length) {
+      const pool = could.some((x) => x.well) ? could.filter((x) => x.well) : could, next = pool.reduce(smaller);
+      // Equal ones that go the same way leave in the same step.
+      const same = pool.filter((x) => x === next || (x.u.kind === next.u.kind && dot(x.d, next.d) > 0.9999)).map((x) => x.u);
+      take(same, next.d);
+      for (const u of same) place[u.at] = null;
+      continue;
+    }
+    // None can, so it's one with what hangs on it, which comes off it afterwards.
+    const laden = [...left].map((at) => units[at]).filter((u) => !bare.includes(u)).flatMap((u) => { const w = wayWith(u); return w ? [{ u, d: w.d }] : []; });
+    if (laden.length) {
+      const { u, d } = laden.reduce(smaller), was = place[u.at];
+      take([u], d);
+      for (const at of family(u.at)) if (place[at] === was) place[at] = moves.length;
+      continue;
+    }
+    const ready = bare.filter((u) => ![...left].some((v) => before(units[v], u) > 0 || before(u, units[v]) < 0)), u = (ready.length ? ready : bare).map((x) => ({ u: x })).reduce(smaller).u;
+    take([u], makeshift(u));
+    place[u.at] = null;
   }
 
-  // How far, from the last to the first. What's placed already counts with all of its way out.
-  const placed: { boxes: Box[] }[] = units.filter((u) => !movers.includes(u)).map((u) => ({ boxes: u.boxes }));
-  const steps: ExplodeStep[] = [];
-  for (const { units: go, d } of order.reverse()) {
-    const way = go.flatMap((u) => placed.flatMap((o) => u.boxes.flatMap((a) => o.boxes.flatMap((b) => { const m = meets(a, b, d, slackOf(a, b, slack)); return m && m[1] > 0 ? [{ lo: m[0], hi: m[1] }] : []; }))));
-    const gap = Math.max(...go.map((u) => gapOf(u, d))), t = rounded(clear(way, gap, gap), whole);
-    const shift = d.map((v) => Number((v * t).toFixed(2)) + 0) as V3;
-    for (const u of go) placed.push({ boxes: u.boxes.map((b) => hull([b, [add(b[0], shift), add(b[1], shift)]])) });
-    steps.unshift({ instances: go.flatMap((u) => u.ids), shift });
+  // How far, from the last to the first, and nothing before what it hangs on. All of what's placed counts with its way out.
+  const placed: number[] = [...stay], done = new Set<Move>();
+  const far = (list: Move[]) => list.reduce((p, m) => add(p, scale(m.d, m.t)), [0, 0, 0] as V3);
+  const settle = (m: Move) => {
+    if (done.has(m)) return;
+    done.add(m);
+    for (const o of moves) if (o !== m && m.units.some((at) => o.all.has(at))) settle(o);
+    const inWay = m.units.flatMap((at) => {
+      const own = moves.filter((o) => o !== m && o.all.has(at)), from = far(own);
+      return placed.flatMap((y) => {
+        // What moves both leaves them as they are to each other.
+        const theirs = moves.filter((o) => o.all.has(y)), one = theirs.filter((o) => !own.includes(o));
+        let p = sub(far(theirs.filter((o) => own.includes(o))), from);
+        const legs: [V3, V3][] = one.length ? one.map((o) => { const q = add(p, scale(o.d, o.t)), leg: [V3, V3] = [p, q]; p = q; return leg; }) : [[p, p]];
+        return legs.flatMap(([a, b]) => {
+          const boxes = units[at].boxes.flatMap((x) => units[y].boxes.flatMap(([lo, hi]) => { const o = hull([[add(lo, a), add(hi, a)], [add(lo, b), add(hi, b)]]), w = meets(x, o, m.d, slackOf(x, o, slack)); return w && w[1] > 0 ? [{ lo: w[0], hi: w[1] }] : []; }));
+          if (!boxes.length) return [];
+          // By their real shapes, here and there along its way.
+          const by = sub(b, a), on = Math.hypot(...by), along = Math.abs(dot(by, m.d)) > on * 0.9999, found = { lo: Infinity, hi: -Infinity };
+          for (const share of !on || along ? [0] : [0, 0.25, 0.5, 0.75, 1]) {
+            const beside = out.span(at, y, m.d, add(a, scale(by, share)));
+            if (!beside) return boxes;
+            found.lo = Math.min(found.lo, beside[0]);
+            found.hi = Math.max(found.hi, beside[1]);
+          }
+          // Straight along the way, it's only the same further on.
+          if (along) { const far = dot(by, m.d); if (far > 0) found.hi += far; else found.lo += far; }
+          return found.hi > slack ? [found] : [];
+        });
+      });
+    });
+    const gap = Math.max(...m.units.map((at) => gapOf(units[at], m.d)));
+    m.t = rounded(clear(inWay, gap, gap), whole);
+    placed.push(...m.units);
+  };
+  for (const m of [...moves].reverse()) settle(m);
+  // Two after one another that go just the same way, such as a left and a right one, go together. That's no other way out for either.
+  for (let i = moves.length - 1; i > 0; i--) {
+    const [a, b] = [moves[i - 1], moves[i]];
+    if (a.t !== b.t || dot(a.d, b.d) < 0.99999 || [...a.all].some((at) => b.all.has(at))) continue;
+    moves.splice(i - 1, 2, { units: [...a.units, ...b.units], all: new Set([...a.all, ...b.all]), d: a.d, t: a.t });
   }
-  return steps;
+  return moves.map((m) => ({ instances: [...m.units, ...[...m.all].filter((at) => !m.units.includes(at))].flatMap((at) => units[at].ids), shift: m.d.map((v) => Number((v * m.t).toFixed(2)) + 0) as V3 }));
 }

@@ -522,6 +522,90 @@ console.log('exploded views worked out');
   check('asked for one part, only that one moves', one.length === 1 && one[0].instances.join() === 'lid', JSON.stringify(one));
   const stack = [1, 2, 3, 4].map((i) => part(`p${i}`, at(0, 0, i * 10, 50, 50, 10))), piled = workOutSteps(stack, [], []);
   check('a stack without anything fixed comes apart in a line', piled.length === 3 && piled.every((s) => !s.shift[0] && !s.shift[1]) && !collides(stack, piled).left.length, JSON.stringify(piled));
+
+  // A gripper's drive by its real shapes: a plate with a pocket open at the top, two gears in it on their shafts, and a lid.
+  const { across, boxSolid, WaysOut } = await import('../src/assembly/wayout.ts');
+  /** A block over a grid, as high in each of its cells as `top` says, or not there at all. */
+  const block = (xs, ys, z0, top) => {
+    const out = [], quad = (a, b, c, d) => out.push(...a, ...b, ...c, ...a, ...c, ...d), high = (i, j) => (i < 0 || j < 0 || i > xs.length - 2 || j > ys.length - 2 ? z0 : top(i, j));
+    for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+      const [x0, x1, y0, y1, h] = [xs[i], xs[i + 1], ys[j], ys[j + 1], high(i, j)];
+      if (h <= z0) continue;
+      quad([x0, y0, h], [x1, y0, h], [x1, y1, h], [x0, y1, h]);
+      quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]);
+      for (const [n, a, b] of [[high(i, j - 1), [x0, y0], [x1, y0]], [high(i + 1, j), [x1, y0], [x1, y1]], [high(i, j + 1), [x1, y1], [x0, y1]], [high(i - 1, j), [x0, y1], [x0, y0]]]) if (n < h) quad([...a, n], [...b, n], [...b, h], [...a, h]);
+    }
+    const cell = (list, v) => list.findIndex((x, i) => v > x && v < list[i + 1]);
+    return { mesh: out, within: ([x, y, z]) => { const i = cell(xs, x), j = cell(ys, y); return i >= 0 && j >= 0 && z > z0 && z < high(i, j); } };
+  };
+  /** Turned about Z at a place, from rings [inner, outer, from, to] one on the other. With teeth, the outside goes in and out. */
+  const turnedPart = (x, y, rings, teeth = 0) => {
+    const out = [], n = teeth ? teeth * 4 : 32, r = (v, k) => (teeth && k % 4 > 1 ? v - 2 : v), at = (v, k, z) => [x + v * Math.cos((k * 2 * Math.PI) / n), y + v * Math.sin((k * 2 * Math.PI) / n), z];
+    const quad = (a, b, c, d) => out.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (const [inner, outer, z0, z1] of rings) for (let k = 0; k < n; k++) {
+      const [o0, o1] = [r(outer, k), r(outer, k + 1)];
+      quad(at(o0, k, z0), at(o1, k + 1, z0), at(o1, k + 1, z1), at(o0, k, z1));
+      quad(at(inner, k, z1), at(o0, k, z1), at(o1, k + 1, z1), at(inner, k + 1, z1));
+      quad(at(inner, k, z0), at(inner, k + 1, z0), at(o1, k + 1, z0), at(o0, k, z0));
+      if (inner) quad(at(inner, k, z0), at(inner, k, z1), at(inner, k + 1, z1), at(inner, k + 1, z0));
+    }
+    // Its outside only as far as it's round all the way, so that what's found in it really is.
+    const least = Math.cos(Math.PI / n);
+    return { mesh: out, within: ([px, py, z]) => rings.some(([inner, outer, z0, z1]) => { const d = Math.hypot(px - x, py - y); return d > inner && d < (outer - (teeth ? 2 : 0)) * least && z > z0 && z < z1; }) };
+  };
+  const shaped = (id, { mesh, within }, extra = {}) => { const by = (f, start, k) => mesh.reduce((m, v, i) => (i % 3 === k ? f(m, v) : m), start); return part(id, [[0, 1, 2].map((k) => by(Math.min, Infinity, k)), [0, 1, 2].map((k) => by(Math.max, -Infinity, k))], { points: new Float32Array(mesh), solids: [new Float32Array(mesh)], within, ...extra }); };
+  /** What gets into what as the steps are played, by points on the one and the other's exact shape. */
+  const runsInto = (list, steps) => {
+    const by = new Map(list.map((p) => [p.id, [0, 0, 0]])), found = new Set();
+    for (const s of steps) for (let n = 0; n < 25; n++) {
+      for (const id of s.instances) by.set(id, by.get(id).map((v, k) => v + s.shift[k] / 25));
+      for (const a of list) for (const b of list) {
+        if (a === b || s.instances.includes(a.id) === s.instances.includes(b.id)) continue;
+        const off = by.get(a.id).map((v, k) => v - by.get(b.id)[k]), t = a.solids[0];
+        for (let i = 0; i < t.length; i += 9) if (b.within([0, 1, 2].map((k) => (t[i + k] + t[i + 3 + k] + t[i + 6 + k]) / 3 + off[k]))) { found.add(`${a.id} in ${b.id}`); break; }
+      }
+    }
+    return [...found].join();
+  };
+  const volume = (t) => { let v = 0; for (let i = 0; i < t.length; i += 9) v += (t[i] * (t[i + 4] * t[i + 8] - t[i + 5] * t[i + 7]) - t[i + 1] * (t[i + 3] * t[i + 8] - t[i + 5] * t[i + 6]) + t[i + 2] * (t[i + 3] * t[i + 7] - t[i + 4] * t[i + 6])) / 6; return v; };
+  check('a box as triangles has its outside outside', near(volume(boxSolid([[1, 2, 3], [4, 6, 8]])), 60, 1e-4));
+  check('looking along a direction is right-handed, whichever it is', [[0, 0, 1], [0, -1, 0], [1, 0, 0], [0.6, 0, -0.8]].every((d) => { const [u, v] = across(d); return near(u[1] * v[2] - u[2] * v[1], d[0], 1e-9) && near(u[2] * v[0] - u[0] * v[2], d[1], 1e-9) && near(u[0] * v[1] - u[1] * v[0], d[2], 1e-9); }));
+
+  const xs = [-40, -36, -34, -30, -14, -8, 8, 14, 30, 34, 36, 40], ys = [-25, -23, -19, -17, -3, 3, 17, 19, 23, 25];
+  const hole = (i, j) => (i === 4 || i === 6) && j === 4, corner = (i, j) => (i === 1 || i === 9) && (j === 1 || j === 7);
+  // The floor is 4 thick with a blind hole for each shaft, and the walls round the pocket are 14 high.
+  const plate = shaped('plate', block(xs, ys, 0, (i, j) => (hole(i, j) ? 2 : i > 2 && i < 8 && j > 2 && j < 6 ? 4 : corner(i, j) ? 3 : 14)), { fixed: true });
+  const cover = shaped('cover', block(xs, ys, 14, (i, j) => (corner(i, j) ? 14 : 18)));
+  const pins = [-11, 11].map((x, i) => shaped(`pin${i}`, turnedPart(x, 0, [[0, 2.9, 2, 13.5]]), { kind: 'pin' })), gears = [-11, 11].map((x, i) => shaped(`gear${i}`, turnedPart(x, 0, [[3, 11, 4.2, 12]], 12), { kind: 'gear' }));
+  const bolts = [[-35, -21], [35, -21], [-35, 21], [35, 21]].map(([x, y], i) => shaped(`bolt${i}`, turnedPart(x, y, [[0, 0.95, 5, 18], [0, 1.9, 18, 20]]), { kind: 'bolt' }));
+  const drive = [plate, cover, ...pins, ...gears, ...bolts], driven = [...bolts.map((b) => ({ a: b.id, b: 'cover', axis: up })), { a: 'cover', b: 'plate', axis: up }, ...[0, 1].flatMap((i) => [{ a: `pin${i}`, b: 'plate', axis: up }, { a: `gear${i}`, b: `pin${i}`, axis: up }])];
+  check('the shapes are as they should be', drive.every((p) => volume(p.solids[0]) > 0));
+  const probe = new WaysOut([[pins[0].solids[0]], [plate.solids[0]], [cover.solids[0]]], 0.05);
+  check('a shaft in a blind hole can’t go down, and goes up to the lid; past the rim of its hole it’s out', probe.room(0, 1, [0, 0, -1]) < 0.1 && near(probe.room(0, 2, up), 0.5, 0.01) && probe.room(0, 1, up) === Infinity && near(probe.span(0, 1, up)[1], 2, 0.01), [probe.room(0, 1, [0, 0, -1]), probe.room(0, 2, up), probe.room(0, 1, up), probe.span(0, 1, up)].join(' '));
+  const thread = new Float32Array(turnedPart(-11, 0, [[0, 3.4, 2, 13.5]]).mesh), bored = new Float32Array(turnedPart(-11, 0, [[3, 20, 0, 14]]).mesh), tight = new WaysOut([[thread], [bored]], 0.05);
+  check('a thread that’s a little in its hole’s wall can’t go sideways through it, but along it', [X, [-1, 0, 0], [0, 1, 0]].every((d) => tight.room(0, 1, d) < 0.1) && tight.room(0, 1, up) === Infinity, [X, [-1, 0, 0], [0, 1, 0], up].map((d) => tight.room(0, 1, d)).join(' '));
+  for (const [name, by] of [['with mates', driven], ['without mates', []]]) {
+    const steps = workOutSteps(drive, by, []), of = (id) => steps.findIndex((s) => s.instances.includes(id)), end = (id) => steps.reduce((v, s) => v + (s.instances.includes(id) ? s.shift[2] : 0), 0);
+    check(`${name}: gears in a pocket go up out of it, and end below the lid`, gears.every((g) => end(g.id) > 0 && g.boxes[0][0][2] + end(g.id) > 14 && g.boxes[0][1][2] + end(g.id) < cover.boxes[0][0][2] + end('cover')) && of('cover') < of('gear0'), JSON.stringify(steps));
+    check(`${name}: both gears in one step, and all of it only up`, of('gear0') === of('gear1') && steps.every((s) => !s.shift[0] && !s.shift[1] && s.shift[2] > 0));
+    check(`${name}: none runs into another by its real shape`, runsInto(drive, steps) === '', runsInto(drive, steps));
+  }
+  check('that would be seen: straight down, the gears run into the floor', /gear0 in plate/.test(runsInto(drive, [{ instances: ['gear0'], shift: [0, 0, -30] }])));
+
+  // An arm that turns on its base, joint on joint, with a plate held under it by bolts that only have room to come out upwards a little.
+  const link = (id, x, z, dx, dz) => part(id, [[x, -8, z], [x + dx, 8, z + dz]]);
+  const arm = [part('base', at(0, 0, 0, 80, 80, 20), { fixed: true }), part('turret', at(0, 0, 20, 50, 50, 20)), link('upper', -10, 40, 20, 80), link('fore', -10, 120, 120, 20), link('hand', 110, 115, 30, 30), ...[[-34, -34], [34, -34], [-34, 34], [34, 34]].map(([x, y], i) => part(`b${i}`, at(x, y, 10, 8, 8, 18), { kind: 'b' }))];
+  const jointed = [['turret', 'base', up], ['upper', 'turret', [0, 1, 0]], ['fore', 'upper', [0, 1, 0]], ['hand', 'fore', X], ...[0, 1, 2, 3].map((i) => [`b${i}`, 'base', up])].map(([a, b, axis]) => ({ a, b, axis }));
+  const chain = workOutSteps(arm, jointed, []), stepOf = (id) => chain.find((s) => s.instances.includes(id)), last = chain.at(-1);
+  check('a turret rises off its base with the whole arm on it, last of all', last.instances[0] === 'turret' && last.instances.slice().sort().join() === 'fore,hand,turret,upper' && !last.shift[0] && !last.shift[1] && last.shift[2] > 0, JSON.stringify(chain));
+  check('each joint takes along what comes after it', chain.find((s) => s.instances[0] === 'upper').instances.slice().sort().join() === 'fore,hand,upper' && chain.find((s) => s.instances[0] === 'fore').instances.slice().sort().join() === 'fore,hand');
+  check('its bolts come out together, up and not over the arm', stepOf('b0').instances.length === 4 && stepOf('b0').shift[2] > 0 && stepOf('b0').shift[2] < 60, JSON.stringify(stepOf('b0')));
+  check('and all are apart', !collides(arm, chain).left.length && !collides(arm, chain).found.length, JSON.stringify(collides(arm, chain)));
+
+  const twelve = Array.from({ length: 12 }, (_, n) => [(n % 4) * 100, Math.floor(n / 4) * 70, 0]), moved = (list, o) => list.map((v, i) => v + o[i % 3]);
+  const fleet = twelve.flatMap((o, n) => drive.map((p) => ({ ...p, id: `${p.id}/${n}`, boxes: p.boxes.map((b) => b.map((v) => moved(v, o))), points: moved(p.points, o), solids: p.solids.map((t) => moved(t, o)) }))), fleetLinks = twelve.flatMap((_, n) => driven.map((l) => ({ ...l, a: `${l.a}/${n}`, b: `${l.b}/${n}` })));
+  const t1 = performance.now(), flown = workOutSteps(fleet, fleetLinks, []), real = performance.now() - t1;
+  check('120 parts by their real shapes take about a second at most', flown.length > 0 && real < 1200, `${Math.round(real)} ms`);
   const many = Array.from({ length: 100 }, (_, i) => part(`m${i}`, at((i % 10) * 20, (Math.floor(i / 10) % 5) * 20, Math.floor(i / 50) * 20, 20, 20, 20), { kind: `k${i % 7}` }));
   const t0 = performance.now(), lots = workOutSteps(many, [], []), took = performance.now() - t0;
   check('a hundred parts take well under a second', lots.length > 0 && took < 800, `${Math.round(took)} ms`);
