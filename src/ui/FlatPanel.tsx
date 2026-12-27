@@ -199,7 +199,7 @@ export function FlatPanel() {
   /** The open bend's number in the table, from 1, if this part has it. */
   const opened = (flat: FlatPattern) => flat.bends.findIndex((b) => b.bend === openBend()) + 1;
   return (
-    <section class="flat-panel" aria-label="Flat pattern" data-testid="flat-panel">
+    <section class="flat-panel" aria-label="Flat pattern" data-testid="flat-panel" data-card="flat">
       <header class="flat-head">
         <h2>Flat pattern</h2>
         <button class="mini" aria-label="Export as DXF" data-tip="Export as DXF" disabled={!sheet()?.flat} onClick={() => void command('export.dxf').run()} data-testid="flat-dxf">

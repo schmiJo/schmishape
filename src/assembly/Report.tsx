@@ -235,7 +235,7 @@ function TravelCheck() {
 export function ReportPanel() {
   const title = () => (report() === 'parts' ? 'Parts list' : 'Interference');
   return (
-    <section class="mass-panel" aria-label={title()} data-testid="report-panel">
+    <section class="mass-panel" aria-label={title()} data-testid="report-panel" data-card="report">
       <header class="flat-head">
         <h2>{title()}</h2>
         <button class="mini" aria-label={`Close ${title().toLowerCase()}`} data-tip="Close" onClick={() => setReport(null)}><Icon name="close" /></button>

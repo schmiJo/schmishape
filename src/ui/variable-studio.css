@@ -1,14 +1,14 @@
 /* The variables over the whole view: a card where the view is, beside the panel on the left. The dock keeps its column
    while there's something in it. */
 .studio { grid-area: 2 / 2 / 4 / 4; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); pointer-events: auto; container-type: inline-size; }
-.ui.studied:has(.dock > *) > .studio { grid-column-end: 3; }
+.ui.studied:has(.dock > :not(.floating)) > .studio { grid-column-end: 3; }
 .ui.studied .dock { margin-top: 0; }
 .ui.studied > .left { grid-row-end: 4; }
 .ui.studied > .right { grid-row-end: 4; }
 .ui.studied > :is(.toolbar-place, .over-top), .ui.studied :is(.over-tools > :not(.toasts), .measure, .status-left, .status-right) { display: none; }
 .ui.studied > .over-tools { z-index: 2; margin-bottom: 8px; }
 /* What failed or is running lies over the end of the list, which scrolls clear of it. */
-.ui.studied > .right { z-index: 1; }
+.ui.studied > .right > :not(.dock) { z-index: 1; }
 .ui.studied .readout { padding: 0 8px 4px; }
 .ui.studied:has(.status-failed, .status-busy) .studio-scroll { padding-bottom: 88px; }
 

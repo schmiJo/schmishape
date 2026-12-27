@@ -49,7 +49,7 @@ export function LoadsPanel() {
   const tip = (j: JointLoad, v: number, more = '') => [other(j, v), limit(j) !== undefined ? `${fmtNum(Math.round((Math.abs(v) / limit(j)!) * 100))} % of its motor` : '', j.copies ? `The most of ${j.copies + 1}, each with a motor of its own` : '', more].filter(Boolean).join('. ');
   const keys = (e: KeyboardEvent & { currentTarget: HTMLInputElement }) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); };
   return (
-    <section class="mass-panel" aria-label="Joint loads" aria-busy={looking()} data-testid="loads-panel">
+    <section class="mass-panel" aria-label="Joint loads" aria-busy={looking()} data-testid="loads-panel" data-card="loads">
       <header class="flat-head">
         <h2>Joint loads</h2>
         <button class="mini" aria-label="Close joint loads" data-tip="Close" onClick={() => setLoadsOpen(false)}><Icon name="close" /></button>
