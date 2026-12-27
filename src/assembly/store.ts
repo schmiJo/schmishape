@@ -19,6 +19,7 @@ import { nextSize, sizeTrouble } from '../standard/sized';
 import { shortName } from '../standard/tables';
 import type { StandardItem } from '../standard/store';
 import { heavyText } from '../engine/client';
+import { enginesAtMost } from '../engine/cores';
 import { sourceOf, tabName, wouldLoop } from './source';
 import type { Side } from './aftermath';
 import { anchors, bringUp, isInner, isUnder, partsUnder, topOf, withLimits } from './sub';
@@ -717,13 +718,27 @@ async function loadAll(data: AssemblyData, opening: boolean): Promise<boolean> {
   const wanted = [...new Set(data.instances.map((i) => i.tab))].filter((t) => tabById(t));
   let left = false;
   const leaving = opening ? new Promise<void>((done) => { giveUp = () => { left = true; done(); }; }) : null;
-  for (const [n, tab] of wanted.entries()) {
-    setReading({ what: tabById(tab)?.name ?? '', done: n, of: wanted.length, opening });
-    const read = loadStudio(tab, tabDocumentText(tab));
-    await (leaving ? Promise.race([read, leaving]) : read);
-    if (left) return false;
-  }
-  return true;
+  // Several are read side by side. The first one still being read is the one that's named.
+  const missing = new Set(wanted);
+  let next = 0;
+  const say = () => { const [tab] = missing; if (tab && !left) setReading({ what: tabById(tab)?.name ?? '', done: wanted.length - missing.size, of: wanted.length, opening }); };
+  const lane = async () => {
+    try {
+      while (next < wanted.length && !left) {
+        const tab = wanted[next++], read = loadStudio(tab, tabDocumentText(tab));
+        await (leaving ? Promise.race([read, leaving]) : read);
+        missing.delete(tab);
+        say();
+      }
+    } catch (e) {
+      // The others stop too, and say nothing more once it's been told.
+      left = true;
+      throw e;
+    }
+  };
+  say();
+  await Promise.all(Array.from({ length: enginesAtMost() }, lane));
+  return !left;
 }
 
 /** Runs something that reads parts, with the assembly not to be changed until it's over. */
