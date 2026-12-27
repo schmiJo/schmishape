@@ -72,7 +72,7 @@ const another = async (a, make) => {
 };
 /** Closes a window as its cross does. Cut off from outside it's there again at the next start, as after a crash. */
 const closeIt = async (page) => { await page.evaluate(() => console.log('close this window')); await wait(2500); };
-const state = (page) => page.evaluate(() => ({ n: window.schmishape.doc.features.length, volume: window.schmishape.doc.solid?.volume ?? 0, tabs: window.schmishape.tabs.tabs().map((t) => t.name), toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent) }));
+const state = (page) => page.evaluate(() => (window.__held = window.schmishape.volumeNow().then(() => ({ n: window.schmishape.doc.features.length, volume: window.schmishape.doc.solid?.volume ?? 0, tabs: window.schmishape.tabs.tabs().map((t) => t.name), toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent) }))));
 const box = (page, size) => page.evaluate((s) => window.schmishape.mutate('feature_add', { name: 'Box', feature: { type: 'solid', shape: 'box', dx: s, dy: s, dz: s, at: { origin: [0, 0, 0] }, mode: 'new_body' } }), size);
 const keys = async (page, k, shift) => { await page.keyboard.down('Control'); if (shift) await page.keyboard.down('Shift'); await page.keyboard.press(k); if (shift) await page.keyboard.up('Shift'); await page.keyboard.up('Control'); await wait(1200); };
 const pass = async (...files) => { const c = spawn(bin, [...args, ...flags, ...files], { env, stdio: 'ignore' }); await new Promise((r) => c.once('exit', r)); await wait(3000); };

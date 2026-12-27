@@ -16,6 +16,9 @@ export async function quiet(page) {
     else window.__quietSince ||= now;
     return !!window.__quietSince && now - window.__quietSince >= 100;
   }, { timeout: 180000, polling: 25 });
+  // A volume that takes a while comes after everything else, and a suite that looks for it shouldn't depend on how busy the PC is.
+  // Held on the window, as Chrome otherwise may lose a promise that's done already and says it was collected.
+  await page.evaluate(() => (window.__held = (async () => { await window.schmishape?.volumeNow?.(); })()));
 }
 /** Waits until the page has dealt with what was just done to it and drawn it. */
 export const drawn = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))));
@@ -43,7 +46,7 @@ export async function open(suite) {
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
-  const mutate = (tool, args) => page.evaluate((t, a) => window.schmishape.mutate(t, a).then(async (r) => { await window.schmishape.volumeNow(); return r.text; }), tool, args);
+  const mutate = (tool, args) => page.evaluate((t, a) => (window.__held = (async () => { const r = await window.schmishape.mutate(t, a); await window.schmishape.volumeNow(); return r.text; })()), tool, args);
   const toScreen = (x, y, z = 0) => page.evaluate((p) => {
     const b = document.querySelector('[data-testid=viewport]').getBoundingClientRect();
     const q = window.schmishape.view.renderer.camera.project(p);
@@ -73,7 +76,7 @@ export async function open(suite) {
     async type(field, text) { await page.$eval(`[data-field=${field}]`, (e) => { e.focus(); e.select(); }); await page.keyboard.type(text); await settle(400); },
     async accept() { await page.$eval('[data-testid=dialog-ok]', (e) => e.click()); await settle(500); },
     async edit(id) { await page.$eval(`[data-feature="${id}"]`, (e) => e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))); await settle(700); },
-    state: () => page.evaluate(async () => {
+    state: () => page.evaluate(() => (window.__held = (async () => {
       // A part that takes a while to measure has its volume afterwards.
       await window.schmishape.volumeNow();
       const d = window.schmishape.doc;
@@ -84,7 +87,7 @@ export async function open(suite) {
         failed: d.failed,
         parts: (window.schmishape.mesh()?.parts ?? []).map((p) => ({ name: p.name, sheet: p.sheet })),
       };
-    }),
+    })())),
     async done() {
       for (const p of problems) console.log(`  problem: ${p}`);
       console.log(`\n${passed} passed, ${failures.length} failed`);

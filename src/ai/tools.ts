@@ -805,7 +805,7 @@ async function editDrawing(a: any) {
 /** What most parts need of the kernel's format guide, which is too long to read whole, and what the app has its own way of doing. */
 const BASICS = ['The CoreShape document format', 'Dimensions', 'Names', 'Features', 'Edge selections', 'Constrained sketches'];
 /** Parts of those that few need, given when they're asked for. */
-const ASIDE = ['Text', 'Projected geometry'];
+const ASIDE = ['Text', 'Projected geometry', 'Fillets with two radii, and conic ones', 'Chamfers with two distances'];
 const NOT_HERE = ['Projects and assemblies', 'Drawings', 'Rules a reader enforces'];
 let guide: { title: string; text: string }[] | null = null;
 async function formatGuide(section?: string) {

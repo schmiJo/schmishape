@@ -1,9 +1,9 @@
 import { createEffect, createRoot, untrack } from 'solid-js';
-import { Engine, engine, heavyText } from '../engine/client';
+import { Engine, heavyText } from '../engine/client';
 import { onMeasuring } from '../engine/measuring';
 import { activeDef } from '../features/dialog';
 import { session } from '../sketch/controller';
-import { busy, giveVolume, serial, volumeOf, volumeWanted, waiting } from './doc';
+import { busy, giveVolume, measureHere, serial, volumeOf, volumeWanted, waiting } from './doc';
 
 /**
  * The volume of a part that takes a while to measure, by a kernel beside the page's own, so that nobody waits for it. It's
@@ -32,9 +32,9 @@ async function measure() {
   try {
     const upto = job.upto !== null ? { upto: job.upto } : {};
     // A large import would take minutes and gigabytes to build once more, so it's measured where it is.
-    if (heavyText(job.text)) await serial(async () => { if (volumeWanted() === job) giveVolume(job, await volumeOf(engine)); });
+    if (heavyText(job.text)) await serial(async () => { if (volumeWanted() === job) await measureHere(job); });
     else {
-      beside ??= new Engine();
+      beside ??= Object.assign(new Engine(), { measures: true });
       const opened = await beside.call('document_open', { text: job.text });
       if (opened.ok && job.upto !== null) await beside.call('rebuild', upto);
       giveVolume(job, opened.ok ? await volumeOf(beside) : null);

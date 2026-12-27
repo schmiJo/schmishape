@@ -229,6 +229,8 @@ export class Engine {
   /** Whether the kernel is a program of the desktop app. */
   native = false;
   private gone = false;
+  /** It only measures volumes, beside the one in use. */
+  measures = false;
 
   /** `aside` is for what it does of its own accord. */
   private send<T>(op: string, extra: object = {}, transfer: Transferable[] = [], aside = false): Promise<T> {
@@ -236,6 +238,8 @@ export class Engine {
     return this.ready.then(
       () =>
         new Promise<T>((resolve, reject) => {
+          // Its worker is gone, and would never answer.
+          if (this.gone) return reject(new EngineCrash('Stopped'));
           this.tellMeasuring();
           const id = this.next++;
           if (aside) this.aside.add(id);

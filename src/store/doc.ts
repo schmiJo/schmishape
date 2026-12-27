@@ -136,7 +136,7 @@ export const volumeError = (): number | null => {
 };
 
 /** A part on screen whose volume isn't known yet, by its document and where the bar is. */
-export interface VolumeJob { text: string; upto: number | null }
+export interface VolumeJob { text: string; upto: number | null; by: Engine }
 export const [volumeWanted, setVolumeWanted] = createSignal<VolumeJob | null>(null);
 interface Measured { volume: number; area: number; notes?: string[] }
 /** The volume of what an engine built last. */
@@ -154,10 +154,17 @@ export function giveVolume(job: VolumeJob, m: Measured | null) {
     if (m.notes?.length) setDoc('notes', [...doc.notes, ...m.notes.filter((n) => !doc.notes.includes(n))]);
   });
 }
+/** Measures it with the page's own kernel, inside `serial`, unless another tab's is in use by now. */
+export async function measureHere(job: VolumeJob) {
+  if (job.by !== engine) return;
+  // What was built last may be the whole history, for something else that was asked.
+  if (job.upto !== null) await engine.call('rebuild', { upto: job.upto });
+  giveVolume(job, await volumeOf(engine));
+}
 /** The volume right away, by the page's own kernel, for whoever can't go on without it. */
 export const volumeNow = async () => (volumeWanted() ? serial(async () => {
   const job = volumeWanted();
-  if (job) giveVolume(job, await volumeOf(engine));
+  if (job) await measureHere(job);
   return doc.solid?.volume;
 }) : doc.solid?.volume);
 /** How long the open document's volume took last, in ms. */
@@ -456,7 +463,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   looking++;
   batch(() => {
     show(parsed, { steps: summary?.features ?? [], failed: failedWords(summary?.failed), notes: summary?.notes ?? [], solid: summary?.solid ?? null, env, planes, regions, holes: holeMap, sheets, mesh: m });
-    setVolumeWanted(solid && solid.volume === undefined ? { text: lastGood, upto: rollback } : null);
+    setVolumeWanted(solid && solid.volume === undefined ? { text: lastGood, upto: rollback, by: engine } : null);
     setDoc('ms', Math.round(performance.now() - t0));
     setLastTime(false);
     setEdition((n) => n + 1);
@@ -597,6 +604,9 @@ const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/entity \d+ is projected from .*, and that picks 0 edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to isn’t there any more. Delete the dashed curve that followed it, and tie to another'],
   [/entity \d+ is projected from .*, and that picks \d+ edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to is in several pieces now, so it can’t tell which to follow. Delete the dashed curve that followed it, and tie to the piece you mean'],
   [/(?:on body [\w.]+: )?(?:invalid input: )?the wall where this edge ends, at \([^)]*\), crosses the blend's way before the edge gets there/i, 'it runs on along a smooth edge to a slight kink, and can’t end there. Usually a sketch line nearly touches a circle: select both and make them tangent (T), or turn off Tangent propagation'],
+  [/(?:invalid input: )?a fillet of radius ([\d.]+) (?:runs into an edge that's to stay as it is|can't keep an edge beside it that's to stay as it is).*/is, 'with a radius of $1 mm it can’t leave the edges beside it as they are. Set “Where it’s tight” to Automatic or Keep round, or try a smaller radius'],
+  [/(?:invalid input: )?a fillet of radius ([\d.]+) runs into an edge that's to give way, and that can't be done here.*/is, 'with a radius of $1 mm it can’t stay round, as an edge beside it can’t give way. Set “Where it’s tight” to Automatic or Keep edges, or try a smaller radius'],
+  [/(?:unsupported: )?(?:a face that ends part of the way along a fillet can only give way .*|the ball never touches this face, so its edges can't give way.*)/is, 'an edge beside it can’t give way. Set “Where it’s tight” to Automatic or Keep edges, or try a smaller radius'],
   [/(?:invalid input: )?a fillet of radius ([\d.]+) doesn't fit on this edge at \([^)]*\)(?:, on the edge between [\w.:{}#]+ and [\w.:{}#]*[\w{}#])?/i, 'a radius of $1 doesn’t fit here. Try a smaller one. Where it meets an earlier fillet, pick both edges in one Fillet instead: edit that one and click this edge too'],
   [/(?:(?:invalid input|unsupported): )?part of an edge from [-\d.]+ to [-\d.]+ along it, which goes past its ends: it's ([\d.]+) long(?:,? at \([^)]*\))?(?:, on the edge between [\w.:{}#]+ and [\w.:{}#]*[\w{}#])?/i, 'the part to fillet goes past the end of the edge, which is $1 mm long. Give smaller gaps'],
   [/(?:(?:invalid input|unsupported): )?part of an edge from [-\d.]+ to [-\d.]+ along it, where there's nothing between the two(?:,? at \([^)]*\))?(?:, on the edge between [\w.:{}#]+ and [\w.:{}#]*[\w{}#])?/i, 'the two ends leave nothing to fillet between them. Give smaller gaps, or an end that comes after the start'],

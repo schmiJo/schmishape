@@ -15,7 +15,8 @@ const watch = () => page.evaluate(() => {
   window.__calls = 0;
   proto.call = function (name, args) {
     window.__calls++;
-    if (name === 'document_open') window.__opens++;
+    // The one that only measures volumes opens what's there already.
+    if (name === 'document_open' && !this.measures) window.__opens++;
     return call.call(this, name, args);
   };
 });

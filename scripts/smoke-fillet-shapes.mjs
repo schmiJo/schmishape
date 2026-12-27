@@ -120,6 +120,19 @@ console.log('\nwhere it’s tight');
   check('Automatic is what it was', !s.failed && s.volume === plain && last(s).overflow === undefined, `${s.failed} ${JSON.stringify(last(s))}`);
 }
 
+{
+  // A pocket's corners, which the round can't roll along.
+  await t.fresh();
+  await mutate('feature_add', { feature: box(40, 30, 20), name: 'Block' });
+  await mutate('feature_add', { feature: box(10, 30, 10, [15, 3, 15], 'remove'), name: 'Pocket' });
+  const pocket = await state();
+  await mutate('feature_add', { feature: { type: 'fillet', edges: { between: ['f1:end', 'f1:side.0'] }, radius: 4, overflow: 'keep' }, name: 'Tight 1' });
+  const row = await page.evaluate(() => /Tight 1: [^\n]*/.exec(document.body.innerText)?.[0]);
+  check('edges it can’t keep are said in plain words', !pocket.failed && /Where it’s tight/.test(row ?? '') && !/f1:|invalid input|roll along|\(\d/i.test(row), `${pocket.failed} ${row}`);
+  await mutate('feature_edit', { id: last(await state()).id, feature: { type: 'fillet', edges: { between: ['f1:end', 'f1:side.0'] }, radius: 4, overflow: 'move' } });
+  check('and Keep round works there', !(await state()).failed, `${(await state()).failed}`);
+}
+
 console.log('\nwhat can’t be, in plain words');
 for (const [what, dims, feature] of [
   ['three asymmetric edges at a corner', [60, 40, 20], { type: 'fillet', edges: { any: [{ between: ['f1:end', 'f1:side.0'] }, { between: ['f1:end', 'f1:side.1'] }, { between: ['f1:side.0', 'f1:side.1'] }] }, radius: 3, radius2: 5, propagate: true }],

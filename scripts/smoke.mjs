@@ -32,8 +32,7 @@ const check = (name, ok, detail = '') => {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
 const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
-const docState = () => page.evaluate(async () => {
-  await window.schmishape.volumeNow();
+const docState = () => page.evaluate(() => {
   const d = window.schmishape.doc;
   return { features: d.features.map((f) => ({ id: f.id, name: f.name, type: f.type })), steps: d.steps.map((s) => ({ id: s.id, state: s.state, error: s.error })), solid: d.solid && { volume: d.solid.volume, valid: d.solid.valid, faces: d.solid.faces }, failed: d.failed, ms: d.ms };
 });
