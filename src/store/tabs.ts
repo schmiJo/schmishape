@@ -7,7 +7,7 @@ import { forgetSteps } from '../engine/steps';
 import { isTrial, standardText, trialSpec } from '../standard/document';
 import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
-import { boot, doc, flushAutosave, mesh, NOT_OPENED, openText, rememberDoc, serial, setAutosaveKey, showDoc, standsIn, storage, whyNot, type DocMemory } from './doc';
+import { boot, doc, flushAutosave, Left, leaveOpening, mesh, NOT_OPENED, opens, openText, rememberDoc, serial, setAutosaveKey, showDoc, standsIn, storage, whyNot, type DocMemory } from './doc';
 import { closeStudio } from './studio';
 import { clearSelection, mode, setMode, showAllParts, toast } from './ui';
 import { adopted, sharedByName, studios, undoStacks, upToDate, type SharedOp } from './variables';
@@ -168,7 +168,7 @@ export async function stepShown(by: -1 | 1) {
 async function switchTo(id: string, opened?: string, stepping = false) {
   const t = tabById(id);
   if (!t || t.kind === 'folder') return false;
-  if (id === activeTabId() && opened === undefined) {
+  if (id === activeTabId() && opened === undefined && id !== unopened) {
     setOpenFolder(t.parent);
     return true;
   }
@@ -188,6 +188,8 @@ async function switchTo(id: string, opened?: string, stepping = false) {
   const cam = view.renderer?.camera;
   // One that couldn't be opened is tried again from where it's kept, and not from the empty one in its place.
   if (standsIn() && tabById(left)?.kind === 'part-studio') memory.delete(left);
+  // One that was left as it was opened was never here, so what's remembered of it stays.
+  else if (left === unopened && tabById(left)?.kind === 'part-studio') { /* Nothing to remember. */ }
   else if (tabById(left)) memory.set(left, { doc: rememberDoc(), camera: left === unopened ? memory.get(left)?.camera : cam && { target: [...cam.target], rot: [...cam.rot] as Quat, halfH: cam.halfH } });
   setActiveTabId(id);
   if (!stepping) rememberShown(left, id);
@@ -215,37 +217,57 @@ async function switchTo(id: string, opened?: string, stepping = false) {
     // Kept from the start, in case the page goes away before it's open.
     storage.set(docKey(id), opened);
     await showDoc({ text: opened, rollback: null, undo: [], redo: [] }, key, { seen });
-  } else await openKept(t, key, seen);
+  } else if (!(await openKept(t, key, seen))) {
+    unopened = id;
+    return false;
+  }
   await enterTab(t);
   if (!placed) place();
   return true;
 }
 
-/** Opens a tab's document from where it's kept, or has an empty one stand in for it if that can't be. */
-async function openKept(t: Tab, key: string, seen?: () => void) {
+/** Opens a tab's document from where it's kept, or has an empty one stand in for it if that can't be. False if it was left before that. */
+async function openKept(t: Tab, key: string, seen?: () => void): Promise<boolean> {
   const mem = docOf(t.id);
   try {
-    await showDoc(mem, key, { seen });
+    await showDoc(mem, key, { seen, leavable: true });
   } catch (e) {
+    if (e instanceof Left) return false;
     await showDoc({ text: null, rollback: null, undo: [], redo: [] }, key, { instead: mem.text });
     if (mem.text) toast(`${t.name} couldn't be opened. ${whyNot(e)} ${NOT_OPENED}`, 'error', { label: 'Try again', run: () => openAgain(t.id) }, true);
   }
+  return true;
 }
 /** Tries once more to open the tab that's open, unless something else has been made in it since. */
 const openAgain = (id: string) => inTurn(async () => {
   const t = tabById(id);
   if (!t || id !== activeTabId()) return;
   if (!standsIn()) return void toast(`Something has been made in ${t.name} since. Versions has it as it was.`, 'info');
-  await openKept(t, engineKeyOf(t));
+  if (!(await openKept(t, engineKeyOf(t)))) unopened = t.id;
 });
 
 /** The tab asked for last, while it's on its way. */
 let asked: { id: string; done: Promise<boolean> } | null = null;
-/** An assembly that was left before its parts were read, so it was never open. */
+/** The same for the page, from when it's asked for until it's there. */
+export const [going, setGoing] = createSignal<string | null>(null);
+/** A Part Studio that was left before the kernel had it, or an assembly before its parts were read, so it was never open. */
 let unopened = '';
+/** Ends the wait for a drawing's first sheet. It's drawn on by itself, and dropped if another tab is open by then. */
+let leaveSheet = () => {};
+/** Whatever tab is on its way to being open isn't waited for any more. What it needs is built on in the background. */
+function giveWay() {
+  assemblyHooks.giveUp();
+  leaveOpening();
+  leaveSheet();
+}
 async function enterTab(t: Tab) {
   unopened = '';
-  if (t.kind === 'drawing') await drawingHooks.enter(t.id);
+  if (t.kind === 'drawing') {
+    const left = new Promise<void>((done) => { leaveSheet = done; }), drawn = drawingHooks.enter(t.id);
+    drawn.catch(() => {});
+    await Promise.race([drawn, left]);
+    leaveSheet = () => {};
+  }
   // With another tab asked for already, there's no point in reading its parts.
   else if (t.kind === 'assembly' && ((asked && asked.id !== t.id) || !(await assemblyHooks.enter(t.id)))) unopened = t.id;
 }
@@ -273,28 +295,34 @@ export function activateTab(id: string, stepping = false): Promise<boolean> {
   // The variables over the whole view give way to any tab that's gone to, the one under them too.
   closeStudio();
   if (asked?.id === id) return asked.done;
-  const elsewhere = asked ? asked.id !== id : activeTabId() !== id;
+  const elsewhere = asked ? asked.id !== id : activeTabId() !== id, to = tabById(id);
   const mine: NonNullable<typeof asked> = { id, done: inTurn(async () => {
     try {
+      // Another was asked for before this one's turn came, so it isn't opened on the way there.
+      if (asked !== mine) return false;
       const ok = await switchTo(id, undefined, stepping), here = activeTab();
       // It couldn't go there, and what it was to leave was given up for it.
       if (here && here.id === unopened && here.id !== id && asked === mine) {
         asked = null;
-        await enterTab(here);
+        if (here.kind !== 'part-studio' || (await openKept(here, engineKeyOf(here)))) await enterTab(here);
       }
       return ok;
     } finally {
-      if (asked === mine) asked = null;
+      if (asked === mine) {
+        asked = null;
+        setGoing(null);
+      }
     }
   }) };
   asked = mine;
-  // An assembly that's still reading its parts isn't waited for.
-  if (elsewhere) assemblyHooks.giveUp();
+  setGoing(id);
+  if (elsewhere && to && to.kind !== 'folder') giveWay();
   return mine.done;
 }
 
 /** Makes a tab, in the folder on show if none is given. A folder waits for its name, and anything else opens. */
 export function createTab(kind: TabKind, folder = openFolder()) {
+  if (kind !== 'folder') giveWay();
   return inTurn(async () => {
     const t = addTab(kind, undefined, activeTab(), folder);
     if (kind === 'folder') setRenamingTab(t.id);
@@ -304,6 +332,7 @@ export function createTab(kind: TabKind, folder = openFolder()) {
 
 /** A new Drawing of a Part Studio, or of one of its parts, opened beside the tab it's made from. */
 export function createDrawing(source: { tab: string; body?: string | null }, name?: string) {
+  giveWay();
   return inTurn(async () => {
     const t = addTab('drawing', name);
     drawingHooks.create(t.id, source);
@@ -311,7 +340,8 @@ export function createDrawing(source: { tab: string; body?: string | null }, nam
   });
 }
 
-const activeIsEmpty = () => activeTab()?.kind === 'part-studio' && doc.features.length === 0;
+/** One that was left before it was open shows nothing either, and isn't empty. */
+const activeIsEmpty = () => !opens() && activeTab()?.kind === 'part-studio' && doc.features.length === 0;
 
 /** Somewhere to build something new: this Part Studio if it's still empty, or a new one. */
 export function openBlankStudio(name: string) {
@@ -527,6 +557,12 @@ export const bootTabs = () => inTurn(async () => {
   useEngine(engineKeyOf(t), null);
   setAutosaveKey(t.kind === 'part-studio' ? docKey(t.id) : null);
   setPlacesScope(t.id);
-  await boot(() => openAgain(t.id));
+  try {
+    await boot(() => openAgain(t.id));
+  } catch (e) {
+    if (!(e instanceof Left)) throw e;
+    unopened = t.id;
+    return;
+  }
   await enterTab(t);
 });

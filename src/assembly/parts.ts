@@ -2,7 +2,7 @@ import { onMeasuring } from '../engine/measuring';
 import { Bench } from '../engine/bench';
 import { engine, engineTab, heavyText, type Engine, type MeshData } from '../engine/client';
 import { enginesAtMost } from '../engine/cores';
-import { doc, documentText, engineUpToDate } from '../store/doc';
+import { doc, documentText, engineUpToDate, sayAside } from '../store/doc';
 import { readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
 import { findParts, keepParts } from './kept';
@@ -151,7 +151,8 @@ async function withReader<T>(tab: string, heavy: boolean, job: (e: Engine) => Pr
     readers ??= { usual: new Bench(enginesAtMost()), heavy: new Bench(1) };
     return await readers[heavy ? 'heavy' : 'usual'].use(tab, ({ engine: e }) => {
       e.keepsSteps = true;
-      return job(e);
+      e.onProgress = (p) => sayAside(tab, p);
+      return job(e).finally(() => { e.onProgress = null; sayAside(tab, null); });
     });
   } finally {
     if (!--readersOut) readersTimer = window.setTimeout(() => { readers?.usual.dispose(); readers?.heavy.dispose(); readers = null; }, READERS_STAY);

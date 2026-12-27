@@ -30,7 +30,8 @@ export async function open(suite) {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
     headless: 'new',
-    args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+    // REAL_GPU=1 draws on the graphics card, for timing what waits for it.
+    args: ['--no-sandbox', '--ignore-gpu-blocklist', ...(process.env.REAL_GPU ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])],
     defaultViewport: { width: 1440, height: 900 },
     // Not into the person's own downloads.
     downloadBehavior: { policy: 'allow', downloadPath: resolve(out, 'downloads') },

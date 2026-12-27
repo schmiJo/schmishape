@@ -306,6 +306,63 @@ function change<T>(fn: () => Promise<T>): Promise<T> {
   });
 }
 
+/** Another tab was asked for while this one was still being opened. It goes on being built in its own engine. */
+export class Left extends Error {}
+/** The opening that's under way, if it can be left. `call` is the kernel's part of it. */
+let onItsWay: { left: Promise<never>; leave: () => void; by?: Engine; call?: Promise<ToolResult> } | null = null;
+/** Waits for something of the opening, or until it's left. */
+const unlessLeft = <T>(p: Promise<T>): Promise<T> => {
+  if (!onItsWay) return p;
+  // Once it's left nobody hears how this ends.
+  p.catch(() => {});
+  return Promise.race([p, onItsWay.left]);
+};
+/** Stops waiting for the document that's being opened, for another tab. */
+export const leaveOpening = () => onItsWay?.leave();
+/** Tabs left while they were opened, until their engines have them built. */
+const [arrivals, setArrivals] = createSignal<ReadonlyMap<string, Promise<void>>>(new Map());
+export const arrivingTab = (tab: string) => arrivals().has(tab);
+/** How far the engines that aren't in use have got, by tab. */
+export const [asideWork, setAsideWork] = createSignal<ReadonlyMap<string, Progress>>(new Map());
+export const sayAside = (tab: string, p: Progress | null) => setAsideWork((m) => { const n = new Map(m); if (p) n.set(tab, p); else n.delete(tab); return n; });
+/** What opening does to a document of an older version isn't done to one that was left. */
+const OLDER = /"name"\s*:\s*"~|"axis"\s*:\s*"line:/;
+/** Lets an engine that was left finish, with its meshes, and says what it holds then. */
+function arrive(tab: string, by: Engine, call: Promise<ToolResult>) {
+  const run = (async () => {
+    const r = await call;
+    if (!r.ok) return;
+    const held = () => { const h = heldEngine(tab); return h?.engine === by ? h : null; };
+    if (held()?.text === null && !by.busy) {
+      const { text } = await by.call('document_show', { omit_texts_over: BIG_TEXT }), h = held();
+      // Opened again meanwhile, it may be on its way to another text.
+      if (h && h.text === null && !by.busy && !OLDER.test(text)) h.text = text;
+    }
+    // They're wanted next, whoever comes for it, and it's kept for the next visit once it has them.
+    if (held() && !by.busy) await by.mesh(null);
+  })().catch(() => {}).finally(() => {
+    if (arrivals().get(tab) !== run) return;
+    setArrivals((m) => { const n = new Map(m); n.delete(tab); return n; });
+    sayAside(tab, null);
+  });
+  setArrivals((m) => new Map(m).set(tab, run));
+}
+/** Runs the opening of a tab's document such that it can be left. It throws `Left` then. */
+async function leavably<T>(tab: string, run: () => Promise<T>): Promise<T> {
+  let leave = () => {};
+  const left = new Promise<never>((_, no) => { leave = () => no(new Left('Another tab was opened.')); }), mine: NonNullable<typeof onItsWay> = { left, leave };
+  left.catch(() => {});
+  onItsWay = mine;
+  try {
+    return await run();
+  } catch (e) {
+    if (e instanceof Left && mine.by && mine.call) arrive(tab, mine.by, mine.call);
+    throw e;
+  } finally {
+    if (onItsWay === mine) onItsWay = null;
+  }
+}
+
 function readSummary(text: string) {
   const i = text.indexOf('{');
   if (i < 0) return null;
@@ -422,7 +479,7 @@ export const onSynced = (f: (ms: number) => void) => { synced.push(f); };
 async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): Promise<void> {
   // An imported file's text stays in the kernel and in the blob store: the page keeps a document without it, so an
   // edit after importing a 114 MB file doesn't copy it back, nor into each step of undo.
-  const shown = known ?? (await engine.call('document_show', { omit_texts_over: BIG_TEXT }));
+  const shown = known ?? (await unlessLeft(engine.call('document_show', { omit_texts_over: BIG_TEXT })));
   await learnBlobs(shown.text, async () => (await engine.call('document_show')).text);
   lastGood = shown.text;
   const parsed = JSON.parse(shown.text);
@@ -430,7 +487,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   if (rollback !== null && rollback >= parsed.features.length - 1) rollback = null;
   if (rollback !== doc.rollback) setDoc('rollback', rollback);
   let summary = r && rollback === null ? readSummary(r.text) : null;
-  if (!summary) summary = readSummary((await engine.call('rebuild', rollbackArgs())).text);
+  if (!summary) summary = readSummary((await unlessLeft(engine.call('rebuild', rollbackArgs()))).text);
   const solid = summary?.solid;
   // Not measured yet, a part that was built quickly is measured quickly too.
   if (solid && solid.volume === undefined && !heavyText(shown.text) && (volumeTook === null ? performance.now() - t0 < 150 : volumeTook < AT_ONCE)) {
@@ -447,7 +504,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the
   // model again, which with a large import is a second's wait on every change.
   const placed = (parsed.features ?? []).some((f: any) => f.type === 'plane' || isSketchFeature(f));
-  const listed = !placed && basePlanes ? { ok: true, text: JSON.stringify(basePlanes) } : await engine.call('planes_list', rollbackArgs());
+  const listed = !placed && basePlanes ? { ok: true, text: JSON.stringify(basePlanes) } : await unlessLeft(engine.call('planes_list', rollbackArgs()));
   const holeMap = new Map<number, HoleInfo[]>();
   if ((parsed.features ?? []).some((f: any) => f.type === 'hole' && !f.suppressed)) {
     const h = await engine.call('holes_list', rollbackArgs());
@@ -456,7 +513,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [];
   if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
   const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
-  const m = await engine.mesh(rollback);
+  const m = await unlessLeft(engine.mesh(rollback));
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
   edgesCache = null;
@@ -589,7 +646,7 @@ const onCrash = (message: string) => {
   // An import says what happened in its own card.
   if (message !== 'Stopped' && !importRunning()) toast(`The kernel crashed, so the model went back to its last good state. ${message}`, 'error');
 };
-listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash });
+listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash, aside: (tab, p) => { if (arrivals().has(tab)) sayAside(tab, p); } });
 
 /** The kernel's words, without the category it files them under. */
 export function tidyError(text: string) {
@@ -872,7 +929,9 @@ let catching: Promise<unknown> = Promise.resolve();
  * The engine kept for a Part Studio that isn't open, holding `text`. If a shared variable changed since it was left, its
  * document takes that change here, so only what uses the variable is built. Null if it has none, or it can't be done so.
  */
-export function engineUpToDate(tab: string, text: string): Promise<Engine | null> {
+export async function engineUpToDate(tab: string, text: string): Promise<Engine | null> {
+  // One that was left as it was opened has it soon, where another engine would build it all from the start.
+  await arrivals().get(tab);
   const run = catching.then(async () => {
     const held = heldEngine(tab);
     if (!held || held.text === null || held.engine.busy) return null;
@@ -1173,7 +1232,9 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
       let followed = false;
       try {
         try {
-          r = await engine.call(tool, args);
+          const call = engine.call(tool, args);
+          if (onItsWay && tool === 'document_open') Object.assign(onItsWay, { by: engine, call });
+          r = await unlessLeft(call);
         } finally {
           opening = null;
           clearTimeout(slow);
@@ -1426,7 +1487,10 @@ const STAYS = 700;
  * Replaces the open document with a tab's. If it can't be read this throws, and the kernel keeps what it had. `seen` is
  * called when its shape of last time is on show. `instead` is the document this one stands in for.
  */
-export async function showDoc(m: DocMemory, tab?: string, { seen, instead }: { seen?: () => void; instead?: string | null } = {}) {
+export function showDoc(m: DocMemory, tab?: string, how: { seen?: () => void; instead?: string | null; /** It throws `Left` if another tab is asked for before it's there. */ leavable?: boolean } = {}) {
+  return how.leavable && tab !== undefined && m.text ? leavably(tab, () => showDocNow(m, tab, how)) : showDocNow(m, tab, how);
+}
+async function showDocNow(m: DocMemory, tab: string | undefined, { seen, instead }: { seen?: () => void; instead?: string | null }) {
   const here = tab === undefined || engineTab() === tab, was = { good: '', rollback: doc.rollback }, built = !here && !!m.text && heldEngine(tab!)?.text === m.text;
   setDoc('rollback', m.rollback);
   const late = here || !m.text ? 0 : window.setTimeout(() => { if (opens() && !lastTime()) clearShown(); }, STAYS);
@@ -1443,7 +1507,7 @@ export async function showDoc(m: DocMemory, tab?: string, { seen, instead }: { s
       } else await mutateNow(m.text ? 'document_open' : 'document_new', m.text ? { text: m.text } : {});
     });
   } catch (e) {
-    if (here && !crashed(e)) {
+    if (here && !crashed(e) && !(e instanceof Left)) {
       // The kernel still has what was open here.
       lastGood = was.good;
       untouched = null;
@@ -1612,12 +1676,17 @@ export async function boot(again: () => void) {
   const saved = saveKey ? storage.get(saveKey) : null;
   let ready = false;
   try {
-    await bringUp(saved, { rollback: null }, async () => {
+    const run = () => bringUp(saved, { rollback: null }, async () => {
       await engine.ready;
       ready = true;
       await mutateNow(saved ? 'document_open' : 'document_new', saved ? { text: saved } : {});
     });
+    await (saved ? leavably(engineTab() ?? '', run) : run());
   } catch (e) {
+    if (e instanceof Left) {
+      setBooted(true);
+      throw e;
+    }
     // The kernel itself couldn't be started. What's kept stays as it is.
     if (!ready) throw e;
     await bringUp(null, null, () => mutateNow('document_new'));

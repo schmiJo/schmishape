@@ -592,13 +592,16 @@ let engineKey: string | null = null;
 const pool = new Map<string, { engine: Engine; text: string | null }>();
 const KEPT = 3;
 
-type Events = { busy?: (b: boolean) => void; crash?: (message: string) => void; progress?: (p: Progress) => void };
+type Events = { /** How far one set aside has got, whose tab was left as it was opened. */ aside?: (tab: string, p: Progress) => void; busy?: (b: boolean) => void; crash?: (message: string) => void; progress?: (p: Progress) => void };
 let events: Events = {};
 
-/** Only the engine in use speaks to the page. One set aside doesn't run anything, but if it crashes, it's dropped. */
+/** Only the engine in use speaks to the page. One set aside may still be opening what it was left with, and if it crashes, it's dropped. */
 function hook(e: Engine) {
   e.onBusyChange = (b) => { if (e === engine) events.busy?.(b); };
-  e.onProgress = (p) => { if (e === engine) events.progress?.(p); };
+  e.onProgress = (p) => {
+    if (e === engine) return events.progress?.(p);
+    for (const [k, v] of pool) if (v.engine === e) events.aside?.(k, p);
+  };
   e.onCrash = (m) => {
     if (e === engine) return events.crash?.(m);
     for (const [k, v] of pool) if (v.engine === e) pool.delete(k);

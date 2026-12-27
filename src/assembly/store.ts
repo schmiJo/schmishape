@@ -72,7 +72,7 @@ export interface MateDraft {
 export const [mateDraft, setMateDraft] = createSignal<MateDraft | null>(null);
 
 /** What's being read before the open assembly can be shown or changed again: `opening` until it's there at all. */
-export const [reading, setReading] = createSignal<{ what: string; done: number; of: number; opening: boolean } | null>(null);
+export const [reading, setReading] = createSignal<{ what: string; /** The Part Studio's tab. */ tab?: string; done: number; of: number; opening: boolean } | null>(null);
 /** Why the assembly in the open tab couldn't be opened. It's kept as it was. */
 export const [unreadable, setUnreadable] = createSignal<string | null>(null);
 
@@ -721,7 +721,7 @@ async function loadAll(data: AssemblyData, opening: boolean): Promise<boolean> {
   // Several are read side by side. The first one still being read is the one that's named.
   const missing = new Set(wanted);
   let next = 0;
-  const say = () => { const [tab] = missing; if (tab && !left) setReading({ what: tabById(tab)?.name ?? '', done: wanted.length - missing.size, of: wanted.length, opening }); };
+  const say = () => { const [tab] = missing; if (tab && !left) setReading({ what: tabById(tab)?.name ?? '', tab, done: wanted.length - missing.size, of: wanted.length, opening }); };
   const lane = async () => {
     try {
       while (next < wanted.length && !left) {

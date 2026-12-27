@@ -13,7 +13,9 @@ const count = () => page.evaluate(() => {
   const call = proto.call;
   window.__opens = 0;
   proto.call = function (name, args) {
-    if (name !== 'document_open') return call.call(this, name, args);
+    // The kernel that only measures volumes, once a slow computer needs it, opens a copy of its own.
+    if (name === 'document_open' && this.measures) window.__measured = (window.__measured ?? 0) + 1;
+    if (name !== 'document_open' || this.measures) return call.call(this, name, args);
     window.__opens++;
     return call.call(this, name, args).then((r) => { window.__opened = r.text; return r; });
   };
@@ -294,4 +296,5 @@ await count();
   }
 }
 
+console.log(`  (the measuring kernel opened ${await page.evaluate(() => window.__measured ?? 0)})`);
 await t.done();

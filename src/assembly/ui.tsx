@@ -21,6 +21,8 @@ import {
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
 } from './store';
+import { asideWork } from '../store/doc';
+import { progressWords } from '../store/imports';
 import { activateTab, activeTab, tabById } from '../store/tabs';
 import { replicateFrom } from './extras';
 import { StandardDialog } from '../standard/Dialog';
@@ -950,7 +952,9 @@ export function AssemblyEmpty() {
       fallback={
         <div class="empty" data-testid="assembly-opening" role="status">
           <p>{unreadable() ?? `Opening ${activeTab()?.name ?? 'the assembly'}…`}</p>
-          <Show when={reading()?.of}><p>Reading {reading()!.what}, {reading()!.done + 1} of {reading()!.of}</p></Show>
+          <Show when={reading()?.of}><p>Reading {reading()!.what}, {reading()!.done + 1} of {reading()!.of}</p>
+            <Show when={progressWords(asideWork().get(reading()!.tab ?? ''))}>{(w) => <p data-testid="assembly-opening-work">{w()}</p>}</Show>
+          </Show>
         </div>
       }
     >

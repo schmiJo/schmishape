@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { activateTab, activeTabId, childrenOf, createTab, deleteTab, deleteTabs, duplicateTab, duplicateTabs, folderPath, iconForTab, isInside, moveTab, moveToFolder, openFolder, renameTab, renamingTab, setOpenFolder, setRenamingTab, tabById, tabs, unpackFolder, type Tab } from '../store/tabs';
+import { arrivingTab, opens } from '../store/doc';
+import { activateTab, activeTabId, childrenOf, createTab, deleteTab, deleteTabs, duplicateTab, duplicateTabs, folderPath, going, iconForTab, isInside, moveTab, moveToFolder, openFolder, renameTab, renamingTab, setOpenFolder, setRenamingTab, tabById, tabs, unpackFolder, type Tab } from '../store/tabs';
 import { showTabs } from '../documents/level';
 import { documentsOpen } from '../store/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
@@ -31,6 +32,11 @@ export function tabMenu(t: Tab, x: number, y: number, several: Tab[] = []) {
   setMenu({ x, y, items });
 }
 
+/** What a tab is waited for, for its tip, or nothing. */
+const busyTab = (id: string) => {
+  if (going() === id && !(id === activeTabId() && !opens())) return 'Opening';
+  return arrivingTab(id) && id !== activeTabId() ? 'Still being built, in the background' : undefined;
+};
 const openTab = (t: Tab) => (t.kind === 'folder' ? setOpenFolder(t.id) : void activateTab(t.id));
 
 /** A tab's name, or a field for it while it's renamed: in the window with all tabs if that's open, or else in the bar. */
@@ -149,6 +155,8 @@ function BarTab(props: { tab: Tab }) {
       aria-selected={activeTabId() === props.tab.id}
       data-tab={props.tab.id}
       data-kind={props.tab.kind}
+      aria-busy={busyTab(props.tab.id) ? 'true' : undefined}
+      data-tip={busyTab(props.tab.id)}
       onPointerDown={(e) => startDrag(e, props.tab, 'x')}
       onClick={(e) => {
         // Keys are for the app after a click, so the tab shouldn't keep a focus ring.
@@ -163,7 +171,8 @@ function BarTab(props: { tab: Tab }) {
         keyMenu(e, props.tab);
       }}
     >
-      <Icon name={iconForTab(props.tab)} />
+      {/* It's on its way, or it was left as it was opened and goes on in the background. */}
+      <Show when={busyTab(props.tab.id)} fallback={<Icon name={iconForTab(props.tab)} />}><span class="tab-busy"><span class="spinner" /></span></Show>
       <TabName tab={props.tab} />
     </div>
   );

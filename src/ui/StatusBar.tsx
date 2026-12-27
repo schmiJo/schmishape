@@ -5,7 +5,7 @@ import { glProblem, hoverText, mode } from '../store/ui';
 import { session } from '../sketch/controller';
 import { CONSTRAINT_NEEDS } from '../sketch/session';
 import { asmHint } from '../assembly/interaction';
-import { inAssembly, inDrawing } from '../store/tabs';
+import { activeTabId, going, inAssembly, inDrawing, tabById } from '../store/tabs';
 import { activeDef, pickKind, regionsTakeFaces } from '../features/dialog';
 import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
 import { previewOpen } from '../preview/store';
@@ -72,6 +72,8 @@ function hint() {
 /** In the corner of the view: what a click would do, how big the part is, and, on a card so it stands out, what failed or is running. */
 export function Readout() {
   const [slow, setSlow] = createSignal(false);
+  /** A tab that was clicked waits its turn among them, and is told by itself. */
+  const changesWaiting = () => waiting() - (going() && going() !== activeTabId() ? 1 : 0);
   createEffect(() => {
     if (!busy()) return setSlow(false);
     const t = setTimeout(() => setSlow(true), 700);
@@ -99,8 +101,12 @@ export function Readout() {
           </span>
         </Show>
         {/* Clicks made meanwhile aren't lost: they wait their turn, and this says so. */}
-        <Show when={slow() && waiting() > 0}>
-          <span class="status-waiting" data-testid="status-waiting">{waiting() === 1 ? '1 change waiting' : `${waiting()} changes waiting`}</span>
+        <Show when={slow() && changesWaiting() > 0}>
+          <span class="status-waiting" data-testid="status-waiting">{changesWaiting() === 1 ? '1 change waiting' : `${changesWaiting()} changes waiting`}</span>
+        </Show>
+        {/* A change is finished before its tab is left, so the tab that was clicked waits for it. */}
+        <Show when={slow() && !opens() && going() && going() !== activeTabId()}>
+          <span class="status-waiting" data-testid="status-going">Then {tabById(going()!)?.name} opens</span>
         </Show>
           <button class="btn stop" disabled={!busy()} onClick={() => stopEngine()}><Icon name="stop" size={11} />Stop rebuild</button>
         </div>
