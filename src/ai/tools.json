@@ -483,12 +483,13 @@
     },
     {
       "name": "explode_set",
-      "description": "Adds an exploded view to the open assembly, or changes one if given its id. Its steps go one after another, each moving its instances by a shift in mm from where they've got to. It's only for showing: no part moves for good. An empty list of steps deletes it.",
+      "description": "Adds an exploded view to the open assembly, or changes one if given its id. Its steps go one after another, each moving its instances by a shift in mm from where they've got to. With automatic instead of steps they're worked out from where the parts are and what holds them, and given back, so they can be changed after. It's only for showing: no part moves for good. An empty list of steps deletes it.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "id": { "type": "string", "description": "An exploded view to change, like x9, or its name." },
           "name": { "type": "string" },
+          "automatic": { "type": "boolean" },
           "steps": {
             "type": "array",
             "items": {
@@ -500,8 +501,7 @@
               "required": ["instances", "shift"]
             }
           }
-        },
-        "required": ["steps"]
+        }
       }
     },
     {
