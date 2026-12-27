@@ -505,7 +505,8 @@ export class Engine {
 
   async env(): Promise<Record<string, number>> {
     const v = JSON.parse(await this.send<string>('env'));
-    return v.error ? {} : v;
+    // The kernel gives them in any order, and what's kept by them has to be found again.
+    return v.error ? {} : Object.fromEntries(Object.entries<number>(v).sort(([x], [y]) => (x < y ? -1 : 1)));
   }
 
   async tools(): Promise<unknown[]> {

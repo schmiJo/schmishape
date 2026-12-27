@@ -1,7 +1,7 @@
 // A fillet's own choices, as Onshape's: measured by its radius or by its width, and kept when it's opened again.
 // With the mouse and the dialog.
 // Usage: node scripts/smoke-fillet.mjs <url> <screenshot folder>
-import { box, last, open } from './harness.mjs';
+import { box, last, open, sketch } from './harness.mjs';
 
 const t = await open('fillet');
 const { page, check, near, settle, mutate, state, shot, clickWorld } = t;
@@ -90,5 +90,43 @@ await settle(500);
 await t.accept();
 s = await state();
 check('and unticked it’s on the whole edge again', !s.failed && !('part' in last(s)) && near(s.volume, piece(4, 60), 1e-6), `${s.failed} ${s.volume}`);
+
+console.log('\nall the way round');
+/** What rounding takes off a rim of radius 10 all round, by the path of the middle of what's cut away, and off a straight edge. */
+const cut = (r) => (1 - Math.PI / 4) * r * r, rim = (r) => 2 * Math.PI * (10 - (r * (10 - 3 * Math.PI)) / (3 * (4 - Math.PI))) * cut(r);
+const round = { type: 'solid', shape: 'cylinder', radius: 10, height: 20, at: { origin: [0, 0, 0] }, mode: 'new_body' };
+const slot = sketch([
+  { id: 1, type: 'line', start: [0, 0], end: [30, 0] }, { id: 2, type: 'arc', center: [30, 10], start: [30, 0], end: [30, 20], radius: 10 },
+  { id: 3, type: 'line', start: [30, 20], end: [0, 20] }, { id: 4, type: 'arc', center: [0, 10], start: [0, 20], end: [0, 0], radius: 10 },
+]);
+for (const [what, straight, at] of [['a round rim', 0, [10 * Math.cos(-0.8), 10 * Math.sin(-0.8), 20]], ['a rim of lines and arcs', 60, [15, 0, 20]]]) {
+  await t.fresh();
+  if (!straight) await mutate('feature_add', { feature: round, name: 'Pin' });
+  else {
+    await mutate('feature_add', { feature: slot, name: 'Slot' });
+    await mutate('feature_add', { feature: { type: 'extrude', sketch: last(await state()).id, length: 20, mode: 'add' }, name: 'Block' });
+  }
+  const whole = (await state()).volume, off = (r) => rim(r) + straight * cut(r);
+  await t.fit();
+  await t.command('fillet');
+  await settle(400);
+  await clickWorld(...at);
+  await settle(500);
+  await seg('Width');
+  await t.type('width', '4');
+  await settle(500);
+  s = await state();
+  check(`${what} by its width`, !s.failed && near(whole - s.volume, off(4 / Math.SQRT2), 1e-4), `${s.failed} ${whole - s.volume} ${off(4 / Math.SQRT2)}`);
+  await seg('Radius');
+  await t.type('radius', '3');
+  await tick('partial');
+  await settle(600);
+  s = await state();
+  // It starts on an arc, so that's where the two gaps of 5 are.
+  check(`${what} but for a gap of 10`, !s.failed && near(whole - s.volume, off(3) - (rim(3) * 10) / (20 * Math.PI), 1e-4), `${s.failed} ${whole - s.volume} ${off(3) - (rim(3) * 10) / (20 * Math.PI)}`);
+  await t.accept();
+  s = await state();
+  check(`${what} is kept so`, !s.failed && !!last(s).part, JSON.stringify(last(s)));
+}
 
 await t.done();

@@ -7,7 +7,7 @@ import { createEffect, createMemo, createRoot, createSignal, on, untrack } from 
 import { assemblyOf, assemblyText } from '../assembly/source';
 import { parseAssembly } from '../assembly/model';
 import { simulating } from '../assembly/motion';
-import { knownStudio, loadStudio } from '../assembly/parts';
+import { knownStudio, loadStudio, stillStudio } from '../assembly/parts';
 import { asm, assemblyRead, changeChecks, extraDraft, keepPoses, mateDraft, posesNow, reading, selectInstances, unreadable } from '../assembly/store';
 import { travelling } from '../assembly/travel';
 import { Engine, heavyText, heldEngine } from '../engine/client';
@@ -116,8 +116,18 @@ async function studio(tab: string) {
   const t = tabById(tab)!, text = textOf(t), open = tab === activeTabId();
   if (knownStudio(tab)?.text === text) return knownStudio(tab)!;
   if (heavyText(text) && !(open && doc.rollback === null) && !heldEngine(tab)) throw new NotNow(`Open ${t.name} to have it checked, as its large import takes minutes to build.`);
-  // Read in the open Part Studio's own engine, and nothing may change there meanwhile.
-  return open ? serial(async () => { if (documentText() !== text) throw new Stopped(); return loadStudio(tab, text); }) : loadStudio(tab, text);
+  // Adding a check changes nothing it's about.
+  const known = knownStudio(tab), same = known?.text && known.volumes && !known.error && partsBy(known.text) === partsBy(text) ? stillStudio(tab, text) : null;
+  if (same) return same;
+  if (!open) return loadStudio(tab, text);
+  // Nobody waits for a check, so it's never read in the engine someone works in. Only a large import is, which would take
+  // minutes and gigabytes to build once more, and nothing may change there meanwhile.
+  return heavyText(text) ? serial(async () => { if (documentText() !== text) throw new Stopped(); return loadStudio(tab, text); }) : loadStudio(tab, text, true);
+}
+/** What of a Part Studio's text its parts follow from: all but its checks, and how its variables are sorted. */
+function partsBy(text: string): string {
+  const data = JSON.parse(text), { checks: _, variable_folders: __, variable_notes: ___, ...app } = data.app ?? {};
+  return JSON.stringify({ ...data, app });
 }
 let stands: { at: string; map: Map<string, Promise<Stand>> } = { at: '', map: new Map() };
 /** The document as it is. */
@@ -127,9 +137,9 @@ export function world(over: () => boolean): World {
   return { text: (id) => textOf(tabById(id)!), studio, shared: shared(), over, kernel, stands: stands.map };
 }
 
-/** How long it has to be quiet before the slow ones are looked at, in ms. */
-const QUIET = 1500;
-let changedAt = 0, timer = 0, held = false, hurry = false;
+/** How long it has to be quiet before the slow ones are looked at, and before the quick ones are, in ms. */
+const QUIET = 1500, SHORTLY = 300;
+let changedAt = 0, timer = 0, held = false, hurry = false, soon = false;
 if (typeof window !== 'undefined') {
   window.addEventListener('pointerdown', () => { held = true; }, true);
   for (const e of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(e, () => { held = false; changedAt = performance.now(); }, true);
@@ -153,7 +163,8 @@ async function work() {
   if (!left.length) return;
   if (midway() || busy() || waiting()) return wake(150);
   const quick = left.filter((r) => !r.slow).sort((a, b) => Number(b.tab.id === activeTabId()) - Number(a.tab.id === activeTabId()));
-  const wait = hurry ? 0 : changedAt + QUIET - performance.now();
+  const quiet = performance.now() - changedAt, wait = hurry ? 0 : QUIET - quiet;
+  if (quick[0] && !hurry && !soon && (held || quiet < SHORTLY)) return wake(held ? 100 : SHORTLY - quiet);
   const next = quick[0] ?? (wait <= 0 && !engaged() ? left.find(settled) : undefined);
   if (!next) return wake(Math.max(200, wait));
   setRunning(next.key);
@@ -205,10 +216,11 @@ createRoot(() => {
 export async function checkNow(ms: number, quick = false) {
   const until = performance.now() + ms, open = () => rows().filter((r) => !isDone(r) && !(quick && r.slow));
   if (!open().length) return;
-  if (!quick) hurry = true;
+  if (quick) soon = true;
+  else hurry = true;
   wake(0);
   while (open().length && performance.now() < until) await new Promise((r) => setTimeout(r, 30));
-  hurry = false;
+  hurry = soon = false;
 }
 /** Has one looked at again. */
 export function checkAgain(key: string) {

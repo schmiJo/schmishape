@@ -163,8 +163,11 @@ const cache = new Map<string, StudioParts>();
 const stale = new WeakSet<StudioParts>();
 onMeasuring(() => { for (const s of cache.values()) stale.add(s); });
 
-/** A Part Studio's parts. Reading is slow compared with drawing, so a studio is only read again if its document changed. */
-export function loadStudio(tab: string, text: string | null): Promise<StudioParts> {
+/**
+ * A Part Studio's parts. Reading is slow compared with drawing, so a studio is only read again if its document changed.
+ * `aside` leaves the engine someone works in alone, though it has the part built already: for what nobody waits for.
+ */
+export function loadStudio(tab: string, text: string | null, aside = false): Promise<StudioParts> {
   const known = cache.get(tab);
   if (known && known.text === text && !stale.has(known)) return Promise.resolve(known);
   const run = (tails.get(tab) ?? Promise.resolve()).then(async (): Promise<StudioParts> => {
@@ -183,7 +186,7 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
     // The Part Studio's own engine has it built already, if it's been kept, or is the one in use and idle. Opening it
     // here would build it all again, which with a large import takes minutes.
     // Not while it's rolled back: the faces it lists follow its last rebuild, which this would change.
-    const own = (await engineUpToDate(tab, text)) ?? (engineTab() === tab && !engine.busy && doc.rollback === null && documentText() === text ? engine : null);
+    const own = aside ? null : (await engineUpToDate(tab, text)) ?? (engineTab() === tab && !engine.busy && doc.rollback === null && documentText() === text ? engine : null);
     let found: StudioParts;
     try {
       found = own ? await readStudio(own, text) : await withReader(tab, heavyText(text), async (from) => {
@@ -212,6 +215,16 @@ export async function readAlready(tab: string, text: string | null): Promise<Stu
   // It may have been read meanwhile, and from a newer text.
   if (kept && cache.get(tab) === known) cache.set(tab, kept);
   return kept;
+}
+
+/** Takes a tab's parts as read for its text of now, which differs from the one they were read from in nothing they follow from. */
+export function stillStudio(tab: string, text: string): StudioParts | null {
+  const known = cache.get(tab);
+  if (!known || stale.has(known)) return null;
+  const now = { ...known, text };
+  cache.set(tab, now);
+  void keepParts(text, now);
+  return now;
 }
 
 /** Another tab with the same text has the same parts, so they needn't be read again. */

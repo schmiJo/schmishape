@@ -106,13 +106,53 @@ const sameArea = (a: SketchRegion, b: SketchRegion) =>
   a.loops.every((l, i) => l.length === b.loops[i].length && l.every((p, k) => Math.hypot(p[0] - b.loops[i][k][0], p[1] - b.loops[i][k][1]) < 1e-6));
 
 /**
+ * What a sketch gets from the part, by all that it follows from: the steps before it and the values of the variables. The
+ * kernel can take seconds over it, and most changes, such as a name, a color or a check, leave all of that as it was.
+ */
+const fromPart = new Map<string, unknown>();
+const FROM_PART = 200;
+/** A long text in 28 letters, so that a large document isn't kept once for each of its sketches. */
+function short(text: string): string {
+  const half = (seed: number) => {
+    let a = 0xdeadbeef ^ seed, b = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, '0');
+  };
+  return half(0) + half(0x9e3779b9);
+}
+async function onceFor<T>(long: string, find: () => Promise<T>, good: (got: T) => boolean): Promise<T> {
+  const key = short(long);
+  const got = fromPart.has(key) ? (fromPart.get(key) as T) : await find();
+  // What didn't work out is asked again: it may have been stopped.
+  if (!good(got)) return got;
+  // The one used longest ago goes first.
+  fromPart.delete(key);
+  fromPart.set(key, got);
+  if (fromPart.size > FROM_PART) fromPart.delete(fromPart.keys().next().value!);
+  return got;
+}
+/** The steps before a place, as far as they shape the part: their names don't. */
+function stepsBefore(features: any[], env: Record<string, number>) {
+  const upTo = [short(JSON.stringify(env))];
+  for (const { name, ...rest } of features) upTo.push(short(upTo[upTo.length - 1] + JSON.stringify(rest)));
+  return (at: number) => upTo[Math.min(at, features.length)];
+}
+
+/**
  * The areas a sketch makes on its face as the face is at `at`, the place in the history they're picked from. One that was
  * there when the sketch was made is picked as it was then, so nothing between the two can take it away. The others need
  * the edges added since, and those that have gone stay on record for the features that already use them.
  */
-async function onItsFace(sketch: any, plane: unknown, position: number, at: number, changed: boolean): Promise<SketchRegion[]> {
-  const then = (await imprinted(sketch, { plane, position })) ?? [];
-  const now = changed ? await imprinted(sketch, { plane, position, edges_at: at }, HERE) : null;
+async function onItsFace(sketch: any, plane: unknown, position: number, at: number, changed: boolean, before: (at: number) => string): Promise<SketchRegion[]> {
+  const key = (upto: number) => JSON.stringify([sketch, plane, position]) + before(upto);
+  const then = (await onceFor(key(position), () => imprinted(sketch, { plane, position }), (x) => !!x)) ?? [];
+  const now = changed ? await onceFor(`${key(at)}${HERE}${at}`, () => imprinted(sketch, { plane, position, edges_at: at }, HERE), (x) => !!x) : null;
   // The face may have gone by then, and then what it was is all there is to pick from.
   if (!now) return then;
   const bare = (r: SketchRegion) => r.id.slice(0, -1);
@@ -129,9 +169,10 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
   const out = new Map<number, SketchRegion[]>();
   const lines = new Map<number, SketchLine[]>();
   const texts = new Map<number, V2[][]>();
+  const before = stepsBefore(features, env);
   for (const [position, f] of features.entries()) {
     if (f.type !== 'constrained_sketch' || (f.name ?? '').startsWith('~')) continue;
-    // Geometry projected from a part depends on the parts before the sketch, so those sketches are never taken from the cache.
+    // Geometry projected from a part depends on the parts before the sketch, so for those sketches the parts count too.
     const linked = (f.sketch?.entities ?? []).some((e: any) => e.type === 'projected');
     const where = linked ? { context: { plane: f.plane, position } } : {};
     // So do the areas a sketch on a face makes together with that face's edges.
@@ -139,11 +180,12 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
     const key = JSON.stringify([f.sketch, env]);
     let got = linked || onFace ? undefined : known.get(key);
     if (!got) {
-      const solved = await engine.call('sketch_solve', { sketch: f.sketch, parameters: env, ...where });
+      const solve = () => engine.call('sketch_solve', { sketch: f.sketch, parameters: env, ...where });
+      const solved = linked ? await onceFor(`${key}${JSON.stringify(f.plane)}${before(position)}`, solve, (x) => x.ok) : await solve();
       const sketch = solved.ok ? JSON.parse(solved.text).sketch : f.sketch;
       const r = await engine.call('sketch_arrangement', { sketch, ...where });
       const raw: any[] = r.ok ? JSON.parse(r.text).regions : [];
-      const cells: any[] = onFace ? await onItsFace(sketch, f.plane, position, at, changesSince(features, position, at)) : [];
+      const cells: any[] = onFace ? await onItsFace(sketch, f.plane, position, at, changesSince(features, position, at), before) : [];
       got = { regions: [...raw.map(readRegion), ...cells], lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
     }
     next.set(key, got);
