@@ -123,7 +123,8 @@ console.log('A large import, opened again');
   const sources = () => page.evaluate(async () => (await window.schmishape.engine.importSources()).map((s) => s.from).join());
   const look = () => page.evaluate(() => {
     const m = window.schmishape.mesh();
-    return { volume: window.schmishape.doc.solid?.volume, area: window.schmishape.doc.solid?.area, parts: JSON.stringify(m.parts), faces: m.faces, edges: m.edges, points: [...m.positions], indices: [...m.indices].join(), lines: m.segments.length };
+    // What finer meshes know a part by has the engine's own number, another after every reload.
+    return { volume: window.schmishape.doc.solid?.volume, area: window.schmishape.doc.solid?.area, parts: JSON.stringify(m.parts.map(({ shape: _, ...p }) => p)), faces: m.faces, edges: m.edges, points: [...m.positions], indices: [...m.indices].join(), lines: m.segments.length };
   });
   const same = (a, b) => ['volume', 'area', 'parts', 'faces', 'edges', 'indices', 'lines'].every((k) => a[k] === b[k]) && a.points.every((v, i) => Math.abs(v - b.points[i]) < 1e-4);
   const again = async () => { await page.reload(); await page.waitForFunction(() => window.schmishape?.doc.features.length === 1 && window.schmishape.mesh()?.faces, { timeout: 60000 }); await t.settle(300); };
