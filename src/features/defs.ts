@@ -1731,7 +1731,9 @@ export const DEFS: FeatureDef[] = ([
     needsBody: true,
     fields: [
       { key: 'edges', label: 'Edges to fillet', kind: 'edges' },
-      { ...dim('radius', 'Radius'), when: (v) => !v.variable },
+      { key: 'measure', label: 'Measured by', kind: 'segment', options: [{ value: 'radius', label: 'Radius' }, { value: 'width', label: 'Width' }], when: (v) => !v.variable },
+      { ...dim('radius', 'Radius'), when: (v) => !v.variable && v.measure !== 'width' },
+      { ...dim('width', 'Width'), when: (v) => !v.variable && v.measure === 'width', hint: 'Straight across, from one rim of the fillet to the other. It stays the same where the angle between the faces changes.' },
       { ...TANGENT, when: (v) => !v.variable },
       {
         key: 'variable', label: 'Variable radius', kind: 'group', checkable: true,
@@ -1743,20 +1745,20 @@ export const DEFS: FeatureDef[] = ([
         ],
       },
     ],
-    defaults: () => ({ edges: [], radius: '3', variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
+    defaults: () => ({ edges: [], measure: 'radius', radius: '3', width: '4', variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
     missing: (v) => (v.edges.length ? null : 'Click edges in the view'),
     make(v) {
       if (!v.edges.length) return null;
-      if (!v.variable) return { type: 'fillet', edges: edgeField(v.edges), radius: num(v.radius), ...propagation(v) };
+      if (!v.variable) return { type: 'fillet', edges: edgeField(v.edges), ...(v.measure === 'width' ? { width: num(v.width) } : { radius: num(v.radius) }), ...propagation(v) };
       const mid = v.midOn ? [{ at: 0.5, radius: num(v.rMid) }] : [];
       return { type: 'fillet_radii', sets: [{ edges: edgeField(v.edges), along: [{ at: 0, radius: num(v.r0) }, ...mid, { at: 1, radius: num(v.r1) }] }] };
     },
     read(f) {
-      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), radius: str(f.radius), variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
+      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), measure: f.width === undefined ? 'radius' : 'width', radius: str(f.radius ?? 3), width: str(f.width ?? 4), variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
       const set = f.sets[0];
       const along = set.along ?? [{ radius: set.radius }, { radius: set.radius }];
       const mid = along.length > 2 ? along[Math.floor(along.length / 2)] : null;
-      return { edges: edgeList(set.edges), radius: str(along[0].radius), variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
+      return { edges: edgeList(set.edges), measure: 'radius', radius: str(along[0].radius), width: '4', variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
     },
   },
   {
