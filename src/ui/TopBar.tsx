@@ -5,6 +5,8 @@ import { doc, setTitle, UNTITLED } from '../store/doc';
 import { setPaletteOpen } from '../store/ui';
 import { versionsOpen } from '../store/versions';
 import { closeOnEscape } from './ContextMenu';
+import { branches } from '../versions/branches';
+import { place } from '../versions/graph';
 import { Icon } from './icons';
 import { TabBar } from './TabBar';
 
@@ -92,7 +94,7 @@ export function TopBar() {
       <div class="bar bar-actions">
         <button class="tool" aria-label="Undo" data-tip="Undo" data-keys="Ctrl Z" disabled={!c('undo').enabled!()} onClick={() => void c('undo').run()}><Icon name="undo" /></button>
         <button class="tool" aria-label="Redo" data-tip="Redo" data-keys="Ctrl Shift Z" disabled={!c('redo').enabled!()} onClick={() => void c('redo').run()}><Icon name="redo" /></button>
-        <button class="tool" classList={{ on: versionsOpen() }} aria-label="Versions" data-tip="Versions" data-testid="versions-button" disabled={!c('versions').enabled!()} onClick={() => void c('versions').run()}><Icon name="versions" /></button>
+        <button class="tool" classList={{ on: versionsOpen(), 'with-branch': branches().length > 1 }} aria-label="Versions" data-tip={branches().length > 1 ? `Versions. The branch ${place()!.name} is open` : 'Versions'} data-testid="versions-button" disabled={!c('versions').enabled!()} onClick={() => void c('versions').run()}><Icon name="versions" /><Show when={branches().length > 1}><span class="tool-branch" data-testid="open-branch">{place()!.name}</span></Show></button>
         <button class="search" onClick={() => setPaletteOpen(true)} aria-label="Search commands" data-tip="Search commands" data-keys="Ctrl K" data-testid="search"><Icon name="search" size={14} /><span class="search-words">Search</span><kbd>Ctrl K</kbd></button>
       </div>
     </header>

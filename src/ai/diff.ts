@@ -5,8 +5,9 @@ import { checksIn } from '../checks/model';
 import { parseDrawing, type DrawingData } from '../drawing/store';
 import { heavyText } from '../engine/client';
 import { tabById, tabDocumentText, type Tab } from '../store/tabs';
-import { namesUnder, pathTo, readItems, type Item } from '../store/folders';
-import { copiesIn, FOLDERS_KEY, readFolders, readShared, SHARED_KEY } from '../store/variables';
+import { readItems } from '../store/folders';
+import { FOLDERS_KEY, readFolders, readShared, SHARED_KEY } from '../store/variables';
+import { differences, filled, folderEach, isObject, movedInstances, orderIn, ownVariables, partsOf, plain, tabsIn, type Entries } from '../versions/compare';
 import { compareDrawing, compareStudio, r3, seeBoth, type Drawn, type Seen } from './whatif';
 
 /**
@@ -14,50 +15,21 @@ import { compareDrawing, compareStudio, r3, seeBoth, type Drawn, type Seen } fro
  * the texts, and what it makes, worked out on copies as what_if does. `[then, now]`, with null for what isn't there.
  */
 
-type Entries = Record<string, string>;
-/** Not worth telling: where the app remembers something was, or what's worked out from the rest. */
-const OURS = new Set(['made', 'frame', 'phase', 'loose', 'turned', 'next', 'next_id', 'next_entity', 'next_constraint', 'pose', 'poses', 'ends']);
-const plain = (v: unknown): string => JSON.stringify(v, (k, x) => (OURS.has(k) ? undefined : typeof x === 'number' ? Number(x.toFixed(6)) + 0 : x)) ?? 'null';
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const withIds = (v: unknown): v is { id: unknown }[] => Array.isArray(v) && v.length > 0 && v.every((x) => isObject(x) && x.id !== undefined);
-
-/** Where two things differ, by the way there, such as `sketch.constraints.3.value`. */
-function differences(a: any, b: any, at = '', out: Record<string, unknown> = {}): Record<string, unknown> {
-  if (plain(a) === plain(b)) return out;
-  // A sketch's geometry goes along with its dimensions, so where it is now says little.
-  if (at === 'sketch.entities') out['sketch.entities'] = 'changed';
-  else if (withIds(a) && withIds(b)) differences(Object.fromEntries(a.map((x) => [x.id, x])), Object.fromEntries(b.map((x) => [x.id, x])), at, out);
-  else if (isObject(a) && isObject(b)) {
-    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!OURS.has(k)) differences(a[k], b[k], at ? `${at}.${k}` : k, out);
-  } else out[at] = [a, b].some((x) => plain(x).length > 200) ? 'changed' : [a, b].map((x) => JSON.parse(plain(x)));
-  return out;
-}
-
 const MOST = 20;
 const some = (o: Record<string, unknown>) => {
   const all = Object.entries(o);
   return all.length > MOST ? { ...Object.fromEntries(all.slice(0, MOST)), and_more: all.length - MOST } : o;
 };
-const filled = (o: object) => Object.fromEntries(Object.entries(o).filter(([, v]) => (Array.isArray(v) ? v.length : isObject(v) ? Object.keys(v).length : v !== undefined)));
-
 /** Things with ids in a list: which are new, gone, or different, each by its id and name. */
 function listed(a: any[] = [], b: any[] = [], word: (x: any) => string = (x) => `${x.id} ${x.name ?? x.type}`) {
-  const was = new Map(a.map((x) => [x.id, x])), is = new Set(b.map((x) => x.id));
-  return filled({
-    new: b.filter((x) => !was.has(x.id)).map(word),
-    deleted: a.filter((x) => !is.has(x.id)).map(word),
-    changed: b.flatMap((x) => { const d = was.has(x.id) ? differences(was.get(x.id), x) : {}; return Object.keys(d).length ? [{ what: word(x), ...some(d) }] : []; }),
-  });
+  const { added, gone, both } = partsOf(a, b);
+  return filled({ new: added.map(word), deleted: gone.map(word), changed: both.flatMap(([was, is]) => { const d = differences(was, is); return Object.keys(d).length ? [{ what: word(is), ...some(d) }] : []; }) });
 }
-
 const byName = (list: { name: string; value: unknown }[]) => Object.fromEntries(list.map((p) => [p.name, p.value]));
 
-/** The folder each variable is in, for those in one. */
-const folderEach = (items: Item[]) => Object.fromEntries(namesUnder(items).flatMap((n) => { const path = pathTo(items, n); return path ? [[n, path]] : []; }));
 /** What was typed and picked in a Part Studio. */
 function editedStudio(a: any, b: any) {
-  const own = (d: any) => { const copies = copiesIn(d); return byName((d.parameters ?? []).filter((p: any) => !copies.includes(p.name))); };
-  const order = (d: any, other: any) => (d.features ?? []).map((f: any) => f.id).filter((id: number) => (other.features ?? []).some((f: any) => f.id === id)).join();
+  const own = (d: any) => byName(ownVariables(d)), order = (d: any, other: any) => orderIn(d, other).join();
   return filled({
     variables: differences(own(a), own(b)),
     variable_folders: differences(folderEach(readItems(a.app?.variable_folders)), folderEach(readItems(b.app?.variable_folders))),
@@ -74,14 +46,8 @@ async function comparedAssembly(a: Side, b: Side, solved: boolean) {
   const from = ({ parts }: Side) => (i: InstanceData): PartMesh | undefined => parts.get(i.tab)?.parts.find((p) => p.body === i.body);
   const [x, y] = solved ? [await suppose(a.data, from(a), a.shared), await suppose(b.data, from(b), b.shared)] : [null, null];
   const names = new Map([...(x?.names ?? []), ...(y?.names ?? [])]), named = (id: string) => `${id} ${names.get(id) ?? ''}`.trim();
-  const was = new Map(a.data.instances.map((i) => [i.id, i]));
   out.instances = listed(a.data.instances, b.data.instances, (i) => (names.has(i.id) ? named(i.id) : `${i.id} ${i.name ?? ''}`.trim()));
-  out.moved = b.data.instances.flatMap((i) => {
-    const old = was.get(i.id);
-    if (!old) return [];
-    const turned = 1 - Math.abs(old.pose.q.reduce((s, v, k) => s + v * i.pose.q[k], 0)) > 1e-9;
-    return turned || old.pose.p.some((v, k) => Math.abs(v - i.pose.p[k]) > 1e-3) ? [{ instance: named(i.id), position: [old.pose.p.map(r3), i.pose.p.map(r3)], ...(turned ? { turned: true } : {}) }] : [];
-  });
+  out.moved = movedInstances(a.data, b.data).map(({ was, is, turned }) => ({ instance: named(is.id), position: [was.pose.p.map(r3), is.pose.p.map(r3)], ...(turned ? { turned: true } : {}) }));
   for (const [k, word] of [['mates', 'mates'], ['groups', 'groups'], ['relations', 'relations'], ['patterns', 'patterns'], ['replicates', 'replicates'], ['positions', 'positions'], ['explodes', 'exploded_views']] as const) {
     // A group is told by which parts are in it, and a position from before joints were kept by where they were.
     const list = (d: AssemblyData) => (d[k] as any[] | undefined)?.map((g) => (k === 'groups' ? { ...g, instances: Object.keys(g.poses) } : k === 'positions' && !g.joints ? { ...g, places: g.poses } : g));
@@ -98,7 +64,6 @@ async function comparedAssembly(a: Side, b: Side, solved: boolean) {
 }
 
 export async function difference(a: Entries, b: Entries) {
-  const tabsIn = (e: Entries): Tab[] => (JSON.parse(e['schmishape.tabs'] ?? '{}').tabs ?? []).filter((t: Tab) => t.kind !== 'folder');
   const [was, is] = [tabsIn(a), tabsIn(b)], both = is.filter((t) => was.some((x) => x.id === t.id && x.kind === t.kind));
   const [sharedThen, sharedNow] = [readShared(a[SHARED_KEY] ?? null), readShared(b[SHARED_KEY] ?? null)];
   const textOf = (e: Entries, id: string) => e[`schmishape.document.${id}`] ?? null;

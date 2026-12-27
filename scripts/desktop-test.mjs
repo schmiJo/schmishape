@@ -109,6 +109,34 @@ async function outsideChanges() {
   await box(opened, 3);
   check('changed on both sides, the file’s is shown', await until(() => state(opened).then((x) => x.n === 1, () => false), 15_000), JSON.stringify(await state(opened)));
   check('and what was here is in Versions', await until(() => opened.evaluate(() => new Promise((r) => { const q = indexedDB.open('schmishape-versions'); q.onsuccess = () => { const g = q.result.transaction('versions').objectStore('versions').getAll(); g.onsuccess = () => { q.result.close(); r(g.result.some((v) => /changed from outside/.test(v.name) && Object.entries(v.entries).some(([k, t]) => k.startsWith('schmishape.document.') && JSON.parse(t).features?.length === 3))); }; }; })), 5000));
+  // With branches the file has the open one's state, and what's written into it before that is the other one's.
+  await up(opened); await wait(2500);
+  const press = (sel) => opened.waitForSelector(sel, { timeout: 20_000 }).then(() => opened.$eval(sel, (e) => e.click()));
+  const inFile = () => { try { const d = JSON.parse(readFileSync(made('Bracket left'), 'utf8')); return { on: d.graph?.name, n: holdsOf(made('Bracket left')) }; } catch { return {}; } };
+  const over = async (f) => { await Promise.all([opened.waitForNavigation({ waitUntil: 'load', timeout: 60_000 }), f()]); };
+  if (!(await opened.$('[data-testid=versions-panel]'))) await press('[data-testid=versions-button]');
+  await opened.waitForSelector('[data-testid=version-now]');
+  await opened.type('[data-testid=version-name]', 'Whole'); await press('[data-testid=version-create]');
+  await opened.waitForSelector('[data-version=Whole]');
+  await box(opened, 5);
+  const onMain = (await state(opened)).n;
+  await press('[data-version=Whole] [data-action=branch]');
+  await opened.waitForSelector('[data-testid=branch-name]'); await opened.type('[data-testid=branch-name]', 'lighter');
+  await over(() => press('[data-version=Whole] [data-action=confirm]'));
+  check('the other branch was all in the file before this one opened', inFile().on === 'main' && inFile().n === onMain, JSON.stringify(inFile()));
+  outside((d) => { const k = studio(d), t = JSON.parse(d.entries[k]); t.features.length = 1; t.features[0].name = 'Written outside'; d.entries[k] = JSON.stringify(t); });
+  await up(opened);
+  check('the branch that’s open is what’s in the file', await until(() => inFile().on === 'lighter' && inFile().n === onMain - 1, 30_000), JSON.stringify(inFile()));
+  check('and is what’s on the screen', (await state(opened)).n === onMain - 1, JSON.stringify(await state(opened)));
+  await over(() => press('[data-branch=main] [data-action=switch]'));
+  await up(opened);
+  check('what was written before that is on the branch it was written to', await opened.evaluate(() => window.schmishape.doc.features.map((f) => f.name).join()) === 'Written outside', JSON.stringify(await state(opened)));
+  check('with what it had before in a version', await opened.waitForSelector('[data-version="Before main was changed from outside"]', { timeout: 15_000 }).then(() => true, () => false));
+  check('and the file has that one again, with the panel open', await until(() => inFile().on === 'main' && inFile().n === 1, 20_000), JSON.stringify(inFile()));
+  // What looks at the document mustn't count as a change to it, or nothing would ever be quiet enough to be saved.
+  await opened.evaluate(() => { window.writes = 0; const set = Storage.prototype.setItem; Storage.prototype.setItem = function (...a) { if (/schmishape\.document\./.test(a[0])) window.writes++; return set.apply(this, a); }; });
+  await wait(4000);
+  check('and nothing is written while nothing is done', (await opened.evaluate(() => window.writes)) === 0, `${await opened.evaluate(() => window.writes)} writes`);
   await a.stop();
 }
 

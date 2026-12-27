@@ -68,7 +68,7 @@ const megabytes = (n: number) => `${(n / 1e6).toFixed(0)} MB`;
 const sourceOf = (c: Pick<Content, 'tabs' | 'entries'>): Looked => ({ tabs: c.tabs, read: (key) => c.entries[key] ?? null });
 /** What's in a file. The errors are for reading. */
 export function contentOf(text: string, name: string): Content {
-  let d: Pick<Content, 'title' | 'saved' | 'entries' | 'blobs'>;
+  let d: Omit<Content, 'tabs' | 'first' | 'heavy'>;
   if (isDocumentFile(text) || /\.schmishape$/i.test(name)) d = readDocument(text);
   else {
     // One Part Studio, which is shown as a document with nothing else in it.
