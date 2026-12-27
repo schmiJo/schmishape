@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --kernel]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--kernel') ? 'kernel' : null;
+const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -614,10 +614,63 @@ async function theKernel() {
   check('nothing is left running', await until(() => mine.every((p) => !alive(p)), 20000), `${mine.length} were started`);
 }
 
+/** Shortcuts of one's own, which every window goes by, and variables with notes, which are each document's. */
+async function ownTools() {
+  console.log('own shortcuts');
+  let a = await start();
+  const one = a.page, row = '[data-shortcut="fillet"]';
+  const press = async (p, ...k) => { for (const x of k) await p.keyboard.down(x); for (const x of [...k].reverse()) await p.keyboard.up(x); await wait(150); };
+  const there = (p, sel, ms = 20000) => p.waitForSelector(sel, { timeout: ms }).then(() => true, () => false);
+  /** Whether the keys start a fillet. It's closed again. */
+  const fillets = async (p, ...k) => {
+    await press(p, ...k);
+    const ok = await p.waitForFunction(() => [...document.querySelectorAll('.dock *')].some((e) => /^H[23]$/.test(e.tagName) && /Fillet/.test(e.textContent)), { timeout: 8000 }).then(() => true, () => false);
+    await press(p, 'Escape');
+    return ok;
+  };
+  await box(one, 20);
+  await press(one, 'Control', ',');
+  check('Ctrl , opens the settings', await there(one, '[data-testid=settings]'));
+  await one.click('[data-settings-page=shortcuts]');
+  await there(one, row);
+  await one.$eval(row, (e) => e.scrollIntoView({ block: 'center' }));
+  await one.click(`${row} .key-keys`);
+  await there(one, '[data-testid=key-wait]');
+  await press(one, 'Control', 'j');
+  check('a tool takes other keys', (await one.$eval(`${row} .key-keys`, (e) => e.textContent)) === 'Ctrl J');
+  for (let i = 0; i < 3 && await one.$('[data-testid=settings]'); i++) await press(one, 'Escape');
+  check('they work, and the ones before don’t', await fillets(one, 'Control', 'j') && !(await fillets(one, 'Shift', 'F')));
+  const two = await another(a, () => keys(one, 'N', true));
+  await box(two, 10);
+  check('in another window as well', await fillets(two, 'Control', 'j'));
+
+  console.log('the variable studio');
+  const variables = (p) => p.evaluate(() => { const v = window.schmishape.variables; return JSON.stringify([v.shared().map((x) => [x.name, x.value]), v.sharedNotes()]); });
+  await one.click('[data-testid=studio-shared]');
+  check('it opens over the view', await there(one, '[data-testid=variable-studio]'));
+  const type = async (text, k) => { await one.keyboard.type(text); await press(one, k); };
+  await type('wall', 'Enter'); await type('3', 'Tab'); await type('Never under 2', 'Enter');
+  const mine = JSON.stringify([[['wall', 3]], { wall: 'Never under 2' }]);
+  check('a variable and its note are typed in', await until(async () => (await variables(one)) === mine, 20000), await variables(one));
+  check('the other window’s document has neither', (await variables(two)) === '[[],{}]', await variables(two));
+  await two.evaluate(() => window.schmishape.variables.changeShared({ set: { wall: 9 }, notes: { wall: 'Another' } }));
+  await wait(1500);
+  check('and with one of the same name, each keeps its own', (await variables(one)) === mine && (await variables(two)) === JSON.stringify([[['wall', 9]], { wall: 'Another' }]), `${await variables(one)} ${await variables(two)}`);
+  await press(one, 'Escape'); await press(one, 'Escape');
+  await a.stop();
+  a = await start();
+  const all = [];
+  await until(async () => { all.length = 0; for (const p of await windows(a)) all.push(await variables(p).catch(() => '')); return all.includes(mine); }, 20000);
+  check('at the next start they’re there', all.includes(mine), all.join(' '));
+  check('and so are the keys', await fillets(a.page, 'Control', 'j'));
+  await a.stop();
+}
+
 try {
   if ((!only || only === 'windows') && !packaged) await manyWindows();
   if ((!only || only === 'outside') && !packaged) await outsideChanges();
   if (!only || only === 'rest') await theRest();
+  if ((!only || only === 'tools') && !packaged) await ownTools();
   if (!only || only === 'kernel') await theKernel();
 } catch (e) {
   check('it ran to the end', false, e.message);
