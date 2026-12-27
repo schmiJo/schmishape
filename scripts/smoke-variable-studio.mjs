@@ -227,11 +227,12 @@ check('one undo brings all four back, with the note', (await ones()) === 'p1,p2,
 await vars('changeShared', { remove: ['p1', 'p2', 'p3', 'p4'] }); await settle(200);
 
 console.log('A slow model, and many');
-await page.evaluate(() => { const e = Object.getPrototypeOf(window.schmishape.engine), call = e.call; e.call = async function (n, a) { if (n === 'parameter_set') await new Promise((r) => setTimeout(r, 900)); return call.call(this, n, a); }; window.__call = call; });
-const t0 = Date.now();
+await page.evaluate(() => { const e = Object.getPrototypeOf(window.schmishape.engine), call = e.call; e.call = async function (n, a) { if (n === 'parameter_set') { window.__held++; await free; } return call.call(this, n, a); }; window.__call = call; window.__held = 0; const free = new Promise((r) => { window.__free = r; }); });
+// Nothing is worked out until it's let go below, so how busy the computer is makes no difference.
 await page.click(`${row('bore_d')} .value`); await kb.type('26'); await press('Enter', 'ArrowDown'); await page.click(`${row('lid_t')} .value`); await kb.type('3'); await press('Enter');
-const took = Date.now() - t0;
-check('typing goes on while it’s worked out', took < 800 && (await cell('bore_d', 'value')) === '26' && (await cell('lid_t', 'value')) === '3', `${took} ms, ${await cell('bore_d', 'value')}, ${await cell('lid_t', 'value')}`);
+const held = await page.evaluate(() => window.__held);
+check('typing goes on while it’s worked out', held > 0 && (await cell('bore_d', 'value')) === '26' && (await cell('lid_t', 'value')) === '3', `${held} held, ${await cell('bore_d', 'value')}, ${await cell('lid_t', 'value')}`);
+await page.evaluate(() => window.__free());
 check('both get there', (await isValue('bore_d', 26)) && (await isValue('lid_t', 3)));
 await page.evaluate(() => { Object.getPrototypeOf(window.schmishape.engine).call = window.__call; }); await settle(200);
 await vars('changeShared', { set: Object.fromEntries([...Array(200).keys()].map((i) => [`size_${i}`, i % 5 ? i + 1 : 'bore_d + 1'])) }); await settle(200);
