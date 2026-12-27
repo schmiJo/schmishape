@@ -107,11 +107,44 @@ export function takeCommands(commands: { id: string; title: string; group: strin
   for (const c of commands) Object.defineProperty(c, 'keys', { get: () => keysOf(c.id), enumerable: true });
 }
 
+// Keys that can't be taken
+
+/** Mods in their order, and a letter, a digit, a sign or one of the keys with a name. */
+const WRITTEN = /^(Ctrl )?(Alt )?(Shift )?(\S|Space|Enter|Insert|PageUp|PageDown|F([1-9]|1\d|2[0-4]))$/u;
+const FIXED: Record<string, string> = {
+  Esc: 'Esc cancels and closes, so it stays as it is.', Enter: 'Enter accepts what’s open, so it stays as it is.', Tab: 'Tab goes from one field to the next.',
+  Delete: 'Delete removes what’s selected, so it stays as it is.', Backspace: 'Backspace removes what’s selected, so it stays as it is.',
+  '↑': 'The arrows turn the view and step through lists.', '↓': 'The arrows turn the view and step through lists.', '←': 'The arrows turn the view and step through lists.', '→': 'The arrows turn the view and step through lists.',
+  Home: 'Home and End step through lists.', End: 'Home and End step through lists.', ContextMenu: 'That key opens the menu of what’s selected.',
+};
+const EDITING: Record<string, string> = {
+  'Ctrl A': 'Ctrl A selects everything, in lists and sketches too.', 'Ctrl C': 'Ctrl C copies, everywhere.', 'Ctrl V': 'Ctrl V pastes, everywhere.', 'Ctrl X': 'Ctrl X cuts, in every field.',
+  'Shift F10': 'Shift F10 opens the menu of what’s selected.', 'Alt F4': 'The computer closes the window with that.', 'Alt Space': 'The computer keeps that for the window’s menu.',
+};
+const BROWSER: [RegExp, string][] = [
+  [/^Ctrl (Shift )?[WTNQ]$|^Ctrl F4$/, 'The browser keeps that for its own tabs and windows.'],
+  [/^Ctrl (\d|PageUp|PageDown)$/, 'The browser keeps that for its tabs and zooming.'],
+  [/^Ctrl [+\-=]$/, 'The browser zooms with that.'],
+  [/^(Ctrl (Shift )?R|(Ctrl |Shift )?F5)$/, 'The browser reloads the page with that.'],
+];
+
+/** Why a shortcut can't have these keys, or null if it can. Its own default it always can. */
+export function refusal(k: string, s: Shortcut): string | null {
+  if (s.keys.includes(k)) return null;
+  const key = k.split(' ').pop()!;
+  if (key === 'Enter' && k.startsWith('Ctrl ') && s.in.every((p) => p === 'sketch')) return null;
+  if (FIXED[key]) return FIXED[key];
+  if (EDITING[k]) return EDITING[k];
+  if (/(^| )F1[12]$/.test(k)) return `${desktop ? 'The window' : 'The browser'} keeps ${key} for ${key === 'F11' ? 'the full screen' : 'its tools'}.`;
+  if (!desktop) for (const [which, why] of BROWSER) if (which.test(k)) return why;
+  if (s.in.includes('sketch') && /^[\d.(]$/.test(k)) return 'In a sketch, numbers are for the size of what was just drawn.';
+  if (s.in.includes('sketch') && /^[+\-=]$/.test(k)) return 'In a sketch, + and − are for a polygon’s sides and a pattern’s copies.';
+  return WRITTEN.test(k) ? null : 'That key can’t be used.';
+}
+
 // What the person changed
 
 const KEY = 'schmishape.shortcuts';
-/** Mods in their order, and a letter, a digit, a sign or one of the keys with a name. */
-const WRITTEN = /^(Ctrl )?(Alt )?(Shift )?(\S|Space|Enter|Insert|PageUp|PageDown|F([1-9]|1\d|2[0-4]))$/u;
 type Own = Record<string, string[]>;
 /** Whatever of it can't be read is left out. An id that isn't known stays: a later version may have it. */
 function read(text: string | null): Own {
@@ -216,37 +249,6 @@ export const isPressed = (e: KeyboardEvent, id: string) => { const k = pressed(e
 export const pressedIn = (e: KeyboardEvent, place: Place) => { const k = pressed(e); return k === null ? undefined : list().find((s) => s.in.includes(place) && allKeysOf(s.id).includes(k)); };
 /** Whether this can be a shortcut while a field has the keyboard, and isn't a letter or a sign to type. */
 export const notTyped = (e: KeyboardEvent) => !graph(e) && (e.ctrlKey || e.metaKey || (e.altKey && e.code === 'Space') || /^F\d+$/.test(e.key));
-
-const FIXED: Record<string, string> = {
-  Esc: 'Esc cancels and closes, so it stays as it is.', Enter: 'Enter accepts what’s open, so it stays as it is.', Tab: 'Tab goes from one field to the next.',
-  Delete: 'Delete removes what’s selected, so it stays as it is.', Backspace: 'Backspace removes what’s selected, so it stays as it is.',
-  '↑': 'The arrows turn the view and step through lists.', '↓': 'The arrows turn the view and step through lists.', '←': 'The arrows turn the view and step through lists.', '→': 'The arrows turn the view and step through lists.',
-  Home: 'Home and End step through lists.', End: 'Home and End step through lists.', ContextMenu: 'That key opens the menu of what’s selected.',
-};
-const EDITING: Record<string, string> = {
-  'Ctrl A': 'Ctrl A selects everything, in lists and sketches too.', 'Ctrl C': 'Ctrl C copies, everywhere.', 'Ctrl V': 'Ctrl V pastes, everywhere.', 'Ctrl X': 'Ctrl X cuts, in every field.',
-  'Shift F10': 'Shift F10 opens the menu of what’s selected.', 'Alt F4': 'The computer closes the window with that.', 'Alt Space': 'The computer keeps that for the window’s menu.',
-};
-const BROWSER: [RegExp, string][] = [
-  [/^Ctrl (Shift )?[WTNQ]$|^Ctrl F4$/, 'The browser keeps that for its own tabs and windows.'],
-  [/^Ctrl (\d|PageUp|PageDown)$/, 'The browser keeps that for its tabs and zooming.'],
-  [/^Ctrl [+\-=]$/, 'The browser zooms with that.'],
-  [/^(Ctrl (Shift )?R|(Ctrl |Shift )?F5)$/, 'The browser reloads the page with that.'],
-];
-
-/** Why a shortcut can't have these keys, or null if it can. Its own default it always can. */
-export function refusal(k: string, s: Shortcut): string | null {
-  if (s.keys.includes(k)) return null;
-  const key = k.split(' ').pop()!;
-  if (key === 'Enter' && k.startsWith('Ctrl ') && s.in.every((p) => p === 'sketch')) return null;
-  if (FIXED[key]) return FIXED[key];
-  if (EDITING[k]) return EDITING[k];
-  if (/(^| )F1[12]$/.test(k)) return `${desktop ? 'The window' : 'The browser'} keeps ${key} for ${key === 'F11' ? 'the full screen' : 'its tools'}.`;
-  if (!desktop) for (const [which, why] of BROWSER) if (which.test(k)) return why;
-  if (s.in.includes('sketch') && /^[\d.(]$/.test(k)) return 'In a sketch, numbers are for the size of what was just drawn.';
-  if (s.in.includes('sketch') && /^[+\-=]$/.test(k)) return 'In a sketch, + and − are for a polygon’s sides and a pattern’s copies.';
-  return WRITTEN.test(k) ? null : 'That key can’t be used.';
-}
 
 /** Which page the settings open on. */
 export const [settingsPage, setSettingsPage] = createSignal<'general' | 'shortcuts'>('general');

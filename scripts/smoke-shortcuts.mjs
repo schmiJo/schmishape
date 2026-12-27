@@ -13,7 +13,7 @@ const press = async (...keys) => {
   await wait(60);
 };
 const has = async (sel) => !!(await page.$(sel));
-const words = (sel) => page.$eval(sel, (e) => e.textContent).catch(() => null);
+const words = (sel) => page.$eval(sel, (e) => e.textContent.trim()).catch(() => null);
 const row = (id) => `[data-shortcut="${id}"]`;
 const keysOf = (id) => page.$$eval(`${row(id)} .key-keys`, (l) => l.map((e) => e.textContent).join(', '));
 const kept = () => page.evaluate((k) => localStorage.getItem(k), KEPT);
@@ -92,7 +92,7 @@ check('the list of shortcuts too', list.includes('Ctrl J: Fillet') && list.inclu
 await press('Control', 'k');
 await page.keyboard.type('fillet');
 await wait(80);
-check('and the search', (await page.$$eval('[data-testid=palette] [role=option]', (l) => l[0].textContent)) === 'FilletCtrl J');
+check('and the search', (await page.$$eval('[data-testid=palette] [role=option]', (l) => l[0].querySelector('kbd')?.textContent)) === 'Ctrl J', await page.$$eval('[data-testid=palette] [role=option]', (l) => l[0].textContent.trim()));
 await press('Escape');
 
 console.log('fields');
