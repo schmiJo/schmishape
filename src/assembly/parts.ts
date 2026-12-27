@@ -1,5 +1,7 @@
 import { onMeasuring } from '../engine/measuring';
-import { Engine, engine, engineTab, type MeshData } from '../engine/client';
+import { Bench } from '../engine/bench';
+import { engine, engineTab, heavyText, type Engine, type MeshData } from '../engine/client';
+import { enginesAtMost } from '../engine/cores';
 import { doc, documentText, engineUpToDate } from '../store/doc';
 import { readOwnMass, type OwnMass } from '../features/mass';
 import { partLabel } from '../features/words';
@@ -134,9 +136,28 @@ export async function readStudio(from: Engine, text: string): Promise<StudioPart
   return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(summary.failed ? { failed: String(summary.failed) } : {}), ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}), ...(bodies?.ok && asked.boxes ? { boxes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, [b.box_min, b.box_max]])) } : {}), ...(rough ? { roughly: Number(rough) } : {}) };
 }
 
-// A kernel of its own: the main one holds whichever document is open, and reading a part mustn't disturb that.
-let reader: Engine | null = null;
-let tail: Promise<unknown> = Promise.resolve();
+// Kernels of their own: the main one holds whichever document is open, and reading a part mustn't disturb that. A few side
+// by side, as an assembly's Part Studios don't need each other, and most of opening one is building them.
+let readers: Bench | null = null;
+let readersOut = 0, readersTimer = 0;
+/** How long they stay once nothing is read, in ms: long enough to keep what slow steps built. */
+const READERS_STAY = 60000;
+async function withReader<T>(tab: string, job: (e: Engine) => Promise<T>): Promise<T> {
+  clearTimeout(readersTimer);
+  readersOut++;
+  try {
+    return await (readers ??= new Bench(enginesAtMost())).use(tab, ({ engine: e }) => {
+      e.keepsSteps = true;
+      return job(e);
+    });
+  } finally {
+    if (!--readersOut) readersTimer = window.setTimeout(() => { readers?.dispose(); readers = null; }, READERS_STAY);
+  }
+}
+/** What each tab's next read waits for: its last one, so that an older text never ends up in place of a newer one. */
+const tails = new Map<string, Promise<unknown>>();
+/** Large imports take gigabytes each, so they're read one at a time. */
+let heavyTail: Promise<unknown> = Promise.resolve();
 const cache = new Map<string, StudioParts>();
 /** Measured the other way than is chosen now. They stay in use until they're read again. */
 const stale = new WeakSet<StudioParts>();
@@ -146,7 +167,8 @@ onMeasuring(() => { for (const s of cache.values()) stale.add(s); });
 export function loadStudio(tab: string, text: string | null): Promise<StudioParts> {
   const known = cache.get(tab);
   if (known && known.text === text && !stale.has(known)) return Promise.resolve(known);
-  const run = tail.then(async (): Promise<StudioParts> => {
+  const heavy = heavyText(text), before = tails.get(tab) ?? Promise.resolve();
+  const run = (heavy ? Promise.all([before, heavyTail]) : before).then(async (): Promise<StudioParts> => {
     const again = cache.get(tab);
     if (again && again.text === text && !stale.has(again)) return again;
     if (!text) {
@@ -165,15 +187,11 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
     const own = (await engineUpToDate(tab, text)) ?? (engineTab() === tab && !engine.busy && doc.rollback === null && documentText() === text ? engine : null);
     let found: StudioParts;
     try {
-      let from: Engine;
-      if (own) from = own;
-      else {
-        if (!reader) (reader = new Engine()).keepsSteps = true;
-        from = reader;
+      found = own ? await readStudio(own, text) : await withReader(tab, async (from) => {
         const opened = await from.call('document_open', { text });
         if (!opened.ok) throw new Error(opened.text);
-      }
-      found = await readStudio(from, text);
+        return readStudio(from, text);
+      });
       void keepParts(text, found);
     } catch (e) {
       found = { text, parts: [], error: (e as Error).message };
@@ -181,7 +199,10 @@ export function loadStudio(tab: string, text: string | null): Promise<StudioPart
     cache.set(tab, found);
     return found;
   });
-  tail = run.catch(() => {});
+  const done = run.catch(() => {});
+  tails.set(tab, done);
+  if (heavy) heavyTail = done;
+  void done.then(() => { if (tails.get(tab) === done) tails.delete(tab); });
   return run;
 }
 

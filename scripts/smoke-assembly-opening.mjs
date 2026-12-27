@@ -13,10 +13,15 @@ const shown = () => page.evaluate(() => ({ opening: document.querySelector('[dat
 /** Reading a document takes this long from now on, also after a reload. */
 await page.evaluateOnNewDocument(() => {
   const post = Worker.prototype.postMessage;
-  window.opened = 0;
+  window.opened = window.opening = 0;
   Worker.prototype.postMessage = function (m, ...more) {
     const opens = m?.op === 'call' && m.message.startsWith('{"name":"document_open"');
-    if (opens) window.opened++;
+    if (opens) {
+      window.opened++;
+      window.opening++;
+      const done = (e) => { if (e.data?.id === m.id) { window.opening--; this.removeEventListener('message', done); } };
+      this.addEventListener('message', done);
+    }
     const late = opens ? Number(sessionStorage.getItem('slow') ?? 0) : 0;
     if (late) setTimeout(() => post.call(this, m, ...more), late);
     else post.call(this, m, ...more);
@@ -107,6 +112,38 @@ await does('tab_open', { tab: 't1' });
 await page.evaluate(() => window.schmishape.mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 5, dy: 5, dz: 5, at: { origin: [0, 0, 30] }, mode: 'new_body' } }));
 await does('tab_open', { tab: 'Both' });
 check('one that has changed since is read again', (await page.evaluate(() => window.schmishape.assembly.asm().instances.length)) === 2 && (await does('assembly_show')).instances.every((i) => !i.problem || /gone/.test(i.problem)));
+
+console.log('Several Part Studios read side by side');
+{
+  const ids = [];
+  for (let i = 1; i <= 5; i++) {
+    ids.push((await does('tab_new', { kind: 'part-studio', name: `Row ${i}` }), (await does('tabs_list')).open));
+    await does('feature_add', { name: `Row ${i}`, feature: box(i, 10, 10, [20 * i, 0, 0]) });
+  }
+  await does('tab_new', { kind: 'assembly', name: 'Row' });
+  const row = (await does('tabs_list')).open;
+  for (const id of ids) await does('instance_add', { tab: id });
+  const wide = () => page.evaluate(() => window.schmishape.assembly.asm().instances.map((i) => { const p = window.schmishape.assembly.partOf(i); return p ? Math.round(p.max[0] - p.min[0]) : 0; }).join());
+  await t.wait(800);
+  await slow(600);
+  await forget();
+  await start();
+  const most = await page.evaluate(async (id) => {
+    let most = 0, told = [];
+    while (window.schmishape.tabs.activeTabId() !== id || window.schmishape.assembly.reading?.() || !window.schmishape.assembly.asm().instances.length) {
+      most = Math.max(most, window.opening);
+      const p = document.querySelectorAll('[data-testid=assembly-opening] p')[1]?.textContent;
+      if (p && told.at(-1) !== p) told.push(p);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return { most, told, opened: window.opened };
+  }, row);
+  check('more than one is built at a time, and no more than there may be engines', most.most > 1 && most.most <= 3, JSON.stringify(most));
+  check('each is built once', most.opened === 5, String(most.opened));
+  check('and what’s told of it only goes forward', most.told.length > 1 && most.told.every((x, i) => !i || Number(/(\d+) of 5$/.exec(x)?.[1]) >= Number(/(\d+) of 5$/.exec(most.told[i - 1])?.[1])), most.told.join(' / '));
+  check('each part comes from its own Part Studio', (await wide()) === '1,2,3,4,5', await wide());
+  await slow(0);
+}
 
 console.log('One that can’t be read');
 await does('tab_open', { tab: 't1' });
