@@ -119,3 +119,10 @@ Asked for on 2026-12-27. Since 379fc69 the kernel remembers this while it runs, 
 Wanted: taking it out as bytes and handing it back in, as with saved steps, so that the first edit after a restart is quick too.
 Done in ee34091 (`saved_answers`, `offer_saved_answers`, `answers_added`). In WebAssembly, with the steps handed in, the first edit of
 the grip's feature 43 after a restart takes 13.9 s in place of 31.2 s, with 5.6 MB kept and the same mesh. Feature 81: 5.8 and 6.1 s.
+
+## Breaking off a rebuild that's out of date
+
+Asked for on 2026-12-27. When something is changed again while the last change is still being built, that building should end
+within about 0.1 s. The change stays in the document, all steps finished by then are kept, and the next change builds from the
+earliest step that's out of date, with the same result to the last bit as without a break. The native program would set the flag
+from a second thread as the next request comes in. In the browser a worker hears nothing while it computes, so it isn't used there.
