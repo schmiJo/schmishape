@@ -717,11 +717,17 @@ async function loadAll(data: AssemblyData, opening: boolean): Promise<boolean> {
   let next = 0;
   const say = () => { const [tab] = missing; if (tab && !left) setReading({ what: tabById(tab)?.name ?? '', done: wanted.length - missing.size, of: wanted.length, opening }); };
   const lane = async () => {
-    while (next < wanted.length && !left) {
-      const tab = wanted[next++], read = loadStudio(tab, tabDocumentText(tab));
-      await (leaving ? Promise.race([read, leaving]) : read);
-      missing.delete(tab);
-      say();
+    try {
+      while (next < wanted.length && !left) {
+        const tab = wanted[next++], read = loadStudio(tab, tabDocumentText(tab));
+        await (leaving ? Promise.race([read, leaving]) : read);
+        missing.delete(tab);
+        say();
+      }
+    } catch (e) {
+      // The others stop too, and say nothing more once it's been told.
+      left = true;
+      throw e;
     }
   };
   say();

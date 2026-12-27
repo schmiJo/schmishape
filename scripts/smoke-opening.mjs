@@ -252,8 +252,10 @@ await S(() => window.release());
 await middle();
 await S(() => { sessionStorage.removeItem('hold'); window.schmishape.engine.onProgress({ feature: 2, stage: 'rebuild', done: 1, total: 3 }); window.held.clear(); window.schmishape.stopEngine(); });
 await page.waitForFunction(() => !window.schmishape.opens(), { timeout: 60000, polling: 50 });
+// The notice is only there for three seconds, which settling can take longer than.
+const toldOff = await said(/is suppressed/);
 await settle();
-check('left to it, it opens with that one off, which can be turned on again', await S(() => window.schmishape.doc.features.map((f) => !!f.suppressed).join()) === 'false,true,false' && (await said(/is suppressed/)), (await toasts()).join(' | '));
+check('left to it, it opens with that one off, which can be turned on again', await S(() => window.schmishape.doc.features.map((f) => !!f.suppressed).join()) === 'false,true,false' && toldOff, (await toasts()).join(' | '));
 await tool('feature_suppress', { id: 2, suppressed: false });
 const same = async () => JSON.stringify(JSON.parse(await kept()).features) === JSON.stringify(JSON.parse(before).features);
 await until(same);
