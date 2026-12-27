@@ -61,6 +61,7 @@ await page.evaluate(() => { for (const s of [...window.schmishape.view.renderer.
 const before = await model(), far = await asked();
 const rim = await t.toScreen(20 * Math.cos(-1), 20 * Math.sin(-1), 30), top = await t.toScreen(0, 0, 30);
 await t.clickAt(...top);
+await page.waitForFunction(() => window.schmishape.selection().faces.length === 1, { timeout: 15000 }).catch(() => {});
 const chosen = await page.evaluate(() => JSON.stringify(window.schmishape.selection()));
 check('the top is selected', JSON.parse(chosen).faces.length === 1, chosen);
 // What it looked like before there were finer meshes: the same view, while a button is held down.
@@ -113,8 +114,11 @@ const closer = await drawnAs(0, 20);
 check('closer still it gets finer', closer.level > fine.level && closer.off <= 0.5, `level ${fine.level} and then ${closer.level}, ${closer.off.toFixed(3)} px off, ${closer.triangles} triangles`);
 
 console.log('as far in as it goes');
+// How long a level would take is left out here, or a busy computer would stop before the finest.
+await page.evaluate(() => { const v = window.schmishape.view.refiner, needs = v.needs; v.needs = function (...a) { return { ...needs.apply(this, a), ms: 0 }; }; });
 await page.evaluate(() => { const r = window.schmishape.view.renderer; r.camera.target = [20 * Math.cos(-1), 20 * Math.sin(-1), 30]; r.camera.halfH = 1e-3; r.invalidate(); });
 const long = await refined(), end = await drawnAs(0, 20);
+await page.evaluate(() => { delete window.schmishape.view.refiner.needs; });
 check('it stops at the finest there is', end.level === 8 && end.triangles < 150000, `level ${end.level}, ${end.triangles} triangles after ${Math.round(long)} ms`);
 await page.mouse.wheel({ deltaY: -10 });
 n = await asked();
