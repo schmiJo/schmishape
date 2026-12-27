@@ -61,6 +61,10 @@ check('uses are counted', (await cell('bore_d', 'uses')) === '3 features, 1 vari
 await page.click(`${row('bore_d')} .uses`); await settle(100);
 check('and unfold to a list', (await page.$$('[data-studio-uses=bore_d] .use-row')).length >= 5);
 await t.shot('uses');
+const wide = page.viewport(); await page.setViewport({ ...wide, width: 1024, height: 700 }); await settle(150);
+await page.hover(`${row('wall')} .uses`); await page.hover(`${row('bore_d')} .uses`); await wait(60);
+check('what’s cut off in a small window is told in full', (await page.$eval(`${row('bore_d')} .uses`, (e) => e.dataset.tip)) === '3 features, 1 variable, 1 other tab');
+await page.setViewport(wide); await settle(150);
 await page.evaluate(() => [...document.querySelectorAll('[data-studio-uses=bore_d] .use-row')].find((e) => e.innerText.includes('Cover')).scrollIntoView({ block: 'center' }));
 const cover = await page.evaluateHandle(() => [...document.querySelectorAll('[data-studio-uses=bore_d] .use-row')].find((e) => e.innerText.includes('Cover')));
 await cover.click(); await until((h) => window.schmishape.tabs.activeTabId() !== h, home); await settle(300);

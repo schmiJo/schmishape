@@ -431,15 +431,16 @@ function Studio(props: { scope: Scope }) {
     if (col === 'uses') { if (!isAdd(key)) toggleUses(key); } else if (same || isAdd(key)) edit(key, col, undefined, col !== 'note');
   };
 
+  /** Says all of a cell there isn't room for. */
+  const tip = (el: HTMLElement, text: string) => { const t = el.querySelector<HTMLElement>('.studio-text'); if (t && t.scrollWidth > t.clientWidth) el.dataset.tip = text; else delete el.dataset.tip; };
   function TextCell(p: { k: string; col: Exclude<Column, 'uses'>; label: string; hint?: string; lead?: JSX.Element }) {
     const state = () => (isAdd(p.k) ? undefined : typed().get(cellId(scope, p.k, p.col)));
     const text = () => textOf(p.k, p.col);
-    const tip = (el: HTMLElement) => { const t = el.querySelector<HTMLElement>('.studio-text'); if (t && t.scrollWidth > t.clientWidth) el.dataset.tip = text(); else delete el.dataset.tip; };
     return (
       <div
         id={domId(p.k, p.col)} role="gridcell" class={`studio-cell ${p.col}`} data-col={p.col}
         classList={{ cursor: at(`${p.k} ${p.col}`), pending: !!state() && !state()!.why, wrong: !!state()?.why, typing: edits(`${p.k} ${p.col}`) }}
-        onClick={() => clicked(p.k, p.col)} onPointerEnter={(e) => tip(e.currentTarget)}
+        onClick={() => clicked(p.k, p.col)} onPointerEnter={(e) => tip(e.currentTarget, text())}
       >
         {p.lead}
         <Show when={edits(`${p.k} ${p.col}`)} fallback={<span class="studio-text" classList={{ hint: !text() && !!p.hint }}>{text() || p.hint}</span>}>
@@ -476,7 +477,7 @@ function Studio(props: { scope: Scope }) {
           <TextCell k={p.name} col="value" label={`Value of ${p.name}`} />
           <Worth k={p.name} name={p.name} />
           <TextCell k={p.name} col="note" label={`Note on ${p.name}`} />
-          <div id={domId(p.name, 'uses')} role="gridcell" class="studio-cell uses" data-col="uses" classList={{ cursor: at(`${p.name} uses`), none: !told() }} aria-expanded={told() ? open() : undefined} onClick={() => clicked(p.name, 'uses')}>
+          <div id={domId(p.name, 'uses')} role="gridcell" class="studio-cell uses" data-col="uses" classList={{ cursor: at(`${p.name} uses`), none: !told() }} aria-expanded={told() ? open() : undefined} onPointerEnter={(e) => tip(e.currentTarget, told())} onClick={() => clicked(p.name, 'uses')}>
             <Show when={told()} fallback={<span class="studio-text">Not used</span>}><span class="tab-caret" classList={{ closed: !open() }}><Icon name="caret" size={13} /></span><span class="studio-text">{told()}</span></Show>
           </div>
           <div class="studio-tools" role="gridcell">
