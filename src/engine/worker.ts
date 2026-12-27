@@ -16,6 +16,9 @@ interface Exports {
   sx_drawing(p: number, n: number): number;
   sx_assembly(p: number, n: number): number;
   sx_saved_version(): number;
+  sx_answers_added(): number;
+  sx_answers_take(most: number): number;
+  sx_answers_offer(p: number, n: number): number;
   sx_saved_sources(): number;
   sx_saved_take(feature: number): number;
   sx_saved_offer(p: number, n: number): number;
@@ -149,9 +152,16 @@ self.onmessage = (e: MessageEvent) => {
       case 'saved-sources':
         self.postMessage({ id, ok: true, result: text(x.sx_saved_sources(), x.sx_out_len()) });
         break;
+      case 'answers-added':
+        self.postMessage({ id, ok: true, result: x.sx_answers_added() >>> 0 });
+        break;
+      case 'answers-offer':
+        self.postMessage({ id, ok: true, result: hand(bytes, x.sx_answers_offer) });
+        break;
       case 'saved-take':
+      case 'answers-take':
       case 'step-take': {
-        const taken = withBytes(op === 'step-take' ? x.sx_steps_take(feature) : x.sx_saved_take(feature));
+        const taken = withBytes(op === 'step-take' ? x.sx_steps_take(feature) : op === 'answers-take' ? x.sx_answers_take(feature) : x.sx_saved_take(feature));
         (self as unknown as Worker).postMessage({ id, ok: true, result: taken }, [taken.bytes.buffer] as Transferable[]);
         break;
       }

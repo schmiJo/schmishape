@@ -7,7 +7,7 @@ import { fasterVolumes } from './measuring';
 import wasmUrl from './engine.wasm?url';
 import { NativeKernel, type Kernel } from './native';
 import { ENGINE_BUILD, giveUpNative, nativePort, type Reply } from './place';
-import { dropSteps, findList, keepList, keepStep, knownSteps, neverStep, onStepRoom, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
+import { ANSWERS_ROOM, answersOf, dropSteps, findList, isAnswers, keepList, keepStep, knownSteps, neverStep, onStepRoom, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
 
 /** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. The frame of src/documents/apart.ts is given the page's. */
 let compiled: Promise<WebAssembly.Module> | null = (globalThis as any).schmishapeKernel ?? null;
@@ -142,6 +142,8 @@ export class Engine {
   private handedIn = new Set<string>();
   /** The steps last kept, to tell when there's nothing new. */
   private keptSteps = '';
+  /** Where they're kept, and how many the kernel had found then. */
+  private keptAnswers = '';
   private earlier: number | null = null;
   /** Whether it measures the faster way, as a new kernel does until it's told otherwise. */
   private measuresFaster = true;
@@ -172,7 +174,7 @@ export class Engine {
     this.id = `${VISIT}-${++kernels}`;
     this.prints = this.line = null;
     this.handedIn.clear();
-    this.keptSteps = '';
+    this.keptSteps = this.keptAnswers = '';
     this.measuresFaster = true;
     if (this.earlier !== null) this.keepEarlier(this.earlier);
   }
@@ -357,7 +359,7 @@ export class Engine {
     // One that's missing is as good as one that can't be read: it's kept again once it's built.
     wanted.forEach((k) => this.handedIn.add(k));
     for await (const { key, bytes } of stepBytes(wanted)) {
-      if (JSON.parse(await this.send<string>('step-offer', { bytes }, [bytes.buffer])).ok) offered.push(key);
+      if (JSON.parse(await this.send<string>(isAnswers(key) ? 'answers-offer' : 'step-offer', { bytes }, [bytes.buffer])).ok) offered.push(key);
       else await dropSteps([key]);
     }
     return { prints, line: list.line, offered };
@@ -376,7 +378,7 @@ export class Engine {
 
   /** There's another amount of room for them, so more or fewer may fit. */
   keepStepsAgain() {
-    this.keptSteps = '';
+    this.keptSteps = this.keptAnswers = '';
     this.stepsSoon();
   }
 
@@ -395,12 +397,14 @@ export class Engine {
     const list = { id: `${build}/${is.id}`, line: (this.line ??= crypto.randomUUID()), build, prints: is.prints };
     const named = (l: typeof slow) => l.map(({ key, feature, ms }) => ({ key, feature, ms: Math.round(ms) }));
     // The list first: what no list names may be cleared out by another window.
-    if (!(await keepList({ ...list, keys: named(slow) }))) return void (stepsFailed = true);
-    const known = await knownSteps(slow.map((s) => s.key)), kept: typeof slow = [];
+    const answers = answersOf(build, list.line), known = await knownSteps([...slow.map((s) => s.key), answers]), kept: typeof slow = [];
+    const withAnswers = known.has(answers) ? [{ key: answers, feature: 0, ms: 0 }] : [];
+    if (!(await keepList({ ...list, keys: [...named(slow), ...withAnswers] }))) return void (stepsFailed = true);
     let size = 0;
     for (const s of slow) {
       const a = known.get(s.key), unread = s.from === 'built' && this.handedIn.has(s.key);
-      if (a?.bad) continue;
+      // Named still, or it would be forgotten that it can't be.
+      if (a?.bad) { kept.push(s); continue; }
       let bytes = a?.size;
       if (bytes === undefined || unread) {
         if (s.bytes && size + s.bytes > stepSettings.room) continue;
@@ -420,7 +424,22 @@ export class Engine {
       size += bytes;
       kept.push(s);
     }
-    await keepList({ ...list, keys: named(kept) });
+    if (over()) return this.stepsSoon(HANDS_OFF);
+    const was = known.get(answers);
+    const added = await this.send<number>('answers-added', {}, [], true), found = `${answers} ${added}`, room = Math.min(ANSWERS_ROOM, stepSettings.room - size);
+    let there = !!was && (was.bad || (was.size > 0 && was.size <= room));
+    if (added && room > 0 && !was?.bad && (!there || found !== this.keptAnswers)) {
+      const made = await this.send<{ info: string; bytes: Uint8Array<ArrayBuffer> }>('answers-take', { feature: room }, [], true).catch(async (e) => {
+        if (e instanceof EngineCrash && e.message !== 'Stopped') await neverStep(answers);
+        throw e;
+      });
+      if (JSON.parse(made.info).ok && made.bytes.length && made.bytes.length <= room) {
+        if (!(await keepStep(answers, made.bytes))) return void (stepsFailed = true);
+        there = true;
+        this.keptAnswers = found;
+      }
+    }
+    await keepList({ ...list, keys: [...named(kept), ...(there ? [{ key: answers, feature: 0, ms: 0 }] : [])] });
     await tidySteps(BUILDS);
     this.keptSteps = mark;
   }

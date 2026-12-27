@@ -690,6 +690,44 @@ pub unsafe extern "C" fn sx_steps_offer(p: *mut u8, n: usize) -> *const u8 {
     })
 }
 
+// Saved answers: where free-form surfaces meet, as this engine found it for all it has had open. An edit asks much of it again.
+
+/// How many it has found itself, going round after four thousand million. While it's the same, there's nothing new.
+#[no_mangle]
+pub extern "C" fn sx_answers_added() -> u32 {
+    ENGINE.with(|e| e.borrow().session.answers_added() as u32)
+}
+
+/// They as bytes, no more than `most`, laid out as `sx_saved_take` does it.
+#[no_mangle]
+pub extern "C" fn sx_answers_take(most: u32) -> *const u8 {
+    ENGINE.with(|e| {
+        let e = &mut *e.borrow_mut();
+        let out = match e.session.saved_answers(most as usize) {
+            Ok(bytes) => with_info(Value::obj(vec![("ok", Value::Bool(true))]), &[&bytes]),
+            Err(why) => with_info(refused(why), &[]),
+        };
+        answer(e, out)
+    })
+}
+
+/// Hands in what `sx_answers_take` gave. Takes ownership of the bytes. Answers `{"ok": true}` or `{"ok": false, "error"}`.
+///
+/// # Safety
+/// `p` must come from `sx_alloc(n)` and hold `n` initialised bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sx_answers_offer(p: *mut u8, n: usize) -> *const u8 {
+    let bytes = Vec::from_raw_parts(p, n, n);
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let said = match e.session.offer_saved_answers(&bytes) {
+            Ok(_) => Value::obj(vec![("ok", Value::Bool(true))]),
+            Err(why) => refused(why),
+        };
+        answer(&mut e, said.to_text().into_bytes())
+    })
+}
+
 /// Lets go of what was offered and not taken.
 #[no_mangle]
 pub extern "C" fn sx_steps_drop() {

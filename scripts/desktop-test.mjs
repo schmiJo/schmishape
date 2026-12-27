@@ -525,6 +525,23 @@ async function theKernel() {
   const second = kernels(a).filter((p) => !first.includes(p));
   await box(two, 7);
   check('each has kernels of its own', second.length > 0 && near((await state(two)).volume, 343) && near((await state(a.page)).volume, whole), `${first.length} and ${second.length}`);
+  // The rest of what's kept between visits is tested in smoke-steps and smoke-answers. This is its way to the program and back.
+  const answers = () => two.evaluate(async () => { const s = window.schmishape, { about } = await s.steps.listSteps(); return { native: s.engine.native, added: await s.engine.send('answers-added', {}, [], true), kept: about.filter((x) => x.key.startsWith('answers:')).map((x) => x.size) }; });
+  await two.evaluate(async () => {
+    const s = window.schmishape, last = () => s.doc.features.at(-1).id;
+    Object.assign(s.steps.stepSettings, { least: 0, after: 100 });
+    const wave = (plane) => ({ type: 'constrained_sketch', plane, sketch: { format: 'coreshape-sketch', version: 1, constraints: [], entities: [{ id: 1, type: 'line', start: [20, 0], end: [60, 0] }, { id: 2, type: 'line', start: [60, 0], end: [60, 25] }, { id: 3, type: 'spline', through: [[60, 25], [44, 29], [32, 21], [20, 25]] }, { id: 4, type: 'line', start: [20, 25], end: [20, 0] }] } });
+    await s.mutate('feature_add', { name: 'Wave', feature: wave({ origin: [0, 0, 0] }) });
+    await s.mutate('feature_add', { name: 'Block', feature: { type: 'extrude', sketch: last(), length: 40, mode: 'new_body' } });
+    await s.mutate('feature_add', { name: 'Other wave', feature: wave({ origin: [0, 0, 0], z: [0, -1, 0], x: [1, 0, 0] }) });
+    await s.mutate('feature_add', { name: 'Both', feature: { type: 'extrude', sketch: last(), length: 60, mode: 'remove', opposite: true } });
+  });
+  const stored = await until(async () => (await answers()).kept[0] > 0, 20000), before = await answers();
+  await wait(500);
+  await two.reload();
+  await up(two);
+  const after = await answers();
+  check('where free-form surfaces meet is kept from this kernel, and handed to the next', stored && before.added > 0 && after.added === 0 && after.kept[0] === before.kept[0], JSON.stringify([before, after]));
   const during = await long(a, two);
   if (packaged) await two.close(); else await closeIt(two);
   check('closing one in the middle of something ends its own only', await until(() => !alive(during) && second.every((p) => !alive(p))) && first.every(alive));

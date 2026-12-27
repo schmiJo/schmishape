@@ -10,6 +10,9 @@ const AS: Record<string, (feature: number) => { op: string; a: number; b: number
   'step-sources': () => ({ op: 'saved-sources', a: 1, b: 0 }),
   'step-take': (feature) => ({ op: 'saved-take', a: feature, b: 1 }),
   'step-offer': () => ({ op: 'saved-offer', a: 1, b: 0 }),
+  'answers-added': () => ({ op: 'saved-version', a: 0, b: 3 }),
+  'answers-take': (most) => ({ op: 'saved-take', a: most, b: 2 }),
+  'answers-offer': () => ({ op: 'saved-offer', a: 2, b: 0 }),
   'step-drop': () => ({ op: 'mesh-reset', a: 1, b: 0 }),
   'earlier-limit': (megabytes) => ({ op: 'saved-version', a: megabytes, b: 1 }),
   measuring: (quick) => ({ op: 'saved-version', a: quick, b: 2 }),
@@ -99,9 +102,11 @@ function read(op: string | undefined, n: number, bytes: any): unknown {
     case 'step-drop':
     case 'earlier-limit':
     case 'measuring': return null;
-    case 'saved-version': return n;
+    case 'saved-version':
+    case 'answers-added': return n;
     case 'stl': return bytes;
     case 'saved-take':
+    case 'answers-take':
     case 'step-take': {
       const long = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true);
       return { info: dec.decode(bytes.subarray(4, 4 + long)), bytes: bytes.subarray(4 + long) };

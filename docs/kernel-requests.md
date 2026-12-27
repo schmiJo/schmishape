@@ -117,4 +117,5 @@ as one face beside it is a fillet, whatever the thickness. With sharp edges it w
 
 Asked for on 2026-12-27. Since 379fc69 the kernel remembers this while it runs, which halves an early edit of the grip or better.
 Wanted: taking it out as bytes and handing it back in, as with saved steps, so that the first edit after a restart is quick too.
-To be measured first: what it gains there, how large it is, and how long taking and handing in last.
+Done in ee34091 (`saved_answers`, `offer_saved_answers`, `answers_added`). In WebAssembly, with the steps handed in, the first edit of
+the grip's feature 43 after a restart takes 13.9 s in place of 31.2 s, with 5.6 MB kept and the same mesh. Feature 81: 5.8 and 6.1 s.

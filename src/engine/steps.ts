@@ -48,6 +48,16 @@ export interface StepKey { key: string; feature: number; ms: number }
 export interface StepList { id: string; line: string; build: string; prints: string[]; keys: StepKey[]; used: number; /** Its Part Studio was deleted, at this time. */ gone?: number }
 export interface StepAbout { key: string; size: number; /** Taking it out crashed the kernel, so it isn't tried again. */ bad?: boolean }
 
+/**
+ * Beside its steps, a document's lists name where its free-form surfaces meet, as the kernel found it: it's asked again for
+ * nearly every edit. There's one for all the states of a document, and it can hold some of others that were open in the
+ * same kernel, so it's never part of a file.
+ */
+export const answersOf = (build: string, line: string) => `answers:${build}:${line}`;
+export const isAnswers = (key: string) => key.startsWith('answers:');
+/** What it may take, in bytes. More makes nothing quicker. */
+export const ANSWERS_ROOM = 8e6;
+
 /** States of one document whose steps are kept: the last few, for going back. */
 const STATES = 3;
 const LOADED = Date.now();
