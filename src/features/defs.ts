@@ -1767,7 +1767,7 @@ export const DEFS: FeatureDef[] = ([
     needsBody: true,
     fields: [
       { key: 'edges', label: 'Edges to chamfer', kind: 'edges' },
-      { key: 'sizes', label: 'Chamfer type', kind: 'segment', options: [{ value: 'one', label: 'Equal distance' }, { value: 'two', label: 'Two distances' }] },
+      { key: 'sizes', label: 'Chamfer type', kind: 'segment', options: [{ value: 'one', label: 'Equal' }, { value: 'two', label: 'Two distances' }] },
       { ...dim('distance', 'Distance'), when: (v) => v.sizes !== 'two' },
       { ...dim('distance1', 'Distance 1'), when: (v) => v.sizes === 'two', flip: { key: 'flip', label: 'Swap the two sides' } },
       { ...dim('distance2', 'Distance 2'), when: (v) => v.sizes === 'two' },
