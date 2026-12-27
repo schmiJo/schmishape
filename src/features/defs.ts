@@ -1759,7 +1759,7 @@ export const DEFS: FeatureDef[] = ([
       {
         key: 'partial', label: 'Partial fillet', kind: 'group', checkable: true, when: (v) => !v.variable && !byWidth(v),
         fields: [
-          { key: 'partBy', label: 'Ends given by', kind: 'segment', options: [{ value: 'gap', label: 'Distance' }, { value: 'share', label: 'Percent' }], hint: 'It stops square at both ends. Edges that run on smoothly count as one.' },
+          { key: 'partBy', label: 'Given by', kind: 'segment', options: [{ value: 'gap', label: 'Distance' }, { value: 'share', label: 'Percent' }], hint: 'It stops square at both ends. Edges that run on smoothly count as one.' },
           { ...dim('gapStart', 'Gap at start'), when: (v) => v.partBy === 'gap' },
           { ...dim('gapEnd', 'Gap at end'), when: (v) => v.partBy === 'gap' },
           { ...percent('partFrom', 'From'), when: (v) => v.partBy === 'share' },
