@@ -30,6 +30,7 @@ import { setThickOpen, thickOpen } from './print/colors';
 import { applying, closePreview, openPreview, previewOpen, searching } from './preview/store';
 import { startFinding, stopSearch } from './variants/store';
 import { shared } from './store/variables';
+import { closeStudio, openStudio, studioShown } from './store/studio';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
 
@@ -226,6 +227,7 @@ export const COMMANDS: Command[] = [
   { id: 'preview', title: 'Preview other values', icon: 'preview', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), checked: () => previewOpen(), run: () => (previewOpen() ? closePreview() : openPreview()) },
   { id: 'variants', title: 'Find variants', icon: 'variants', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), run: startFinding },
   { id: 'check.add', title: 'Add a check', icon: 'check', group: 'Inspect', enabled: canCheck, run: () => startCheck() },
+  { id: 'variables', title: 'Variable studio', icon: 'variables', group: 'View', enabled: notSketching, checked: () => !!studioShown(), run: () => { if (studioShown()) closeStudio(); else openStudio(shared().length || notStudio() ? 'shared' : 'own'); } },
   { id: 'view.section', title: 'Section view', icon: 'section', keys: 'Shift X', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },

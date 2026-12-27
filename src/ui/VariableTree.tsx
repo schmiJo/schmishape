@@ -10,15 +10,16 @@ import { NewVariable } from './Sidebar';
 import './variables.css';
 
 const fail = (e: unknown) => toast((e as Error).message, 'error');
-const [renaming, setRenaming] = createSignal<string | null>(null);
-/** The folder a new variable is being typed in. */
-const [addingIn, setAddingIn] = createSignal<string | null>(null);
+/** The folder being renamed, after the place it's shown in: '' for the sidebar, as the variables over the whole view have the same ones. */
+export const [renaming, setRenaming] = createSignal<string | null>(null);
+/** The folder a new variable is being typed in, the same way. */
+export const [addingIn, setAddingIn] = createSignal<string | null>(null);
 
-const inFolder = (scope: Scope, at?: { inside?: string | null; around?: string }) => void addFolder(scope, at).then(setRenaming, fail);
-export const newFolder = (scope: Scope) => inFolder(scope);
+const inFolder = (scope: Scope, at?: { inside?: string | null; around?: string }, place = '') => void addFolder(scope, at).then((id) => setRenaming(place + id), fail);
+export const newFolder = (scope: Scope, place = '') => inFolder(scope, undefined, place);
 
 /** Where a variable or a folder can go, for its menu. */
-export function placeItems(scope: Scope, key: string, locked: boolean): MenuItem[] {
+export function placeItems(scope: Scope, key: string, locked: boolean, place = ''): MenuItem[] {
   const items = itemsOf(scope), around = foldersAround(items, key).at(-1);
   const lines = linesOf(items), own = lines.find((l) => l.key === key)?.folder;
   const under = new Set(own ? [key, ...linesOf(own.items).map((l) => l.key)] : []);
@@ -29,20 +30,21 @@ export function placeItems(scope: Scope, key: string, locked: boolean): MenuItem
   if (at < beside.length - 1) out.push({ label: 'Move down', disabled: locked, run: go({ on: beside[at + 1], where: 'after' }) });
   for (const f of foldersIn(items)) if (f !== around && !under.has(`:${f.id}`)) out.push({ label: `Move to ${pathOf(items, f)}`, disabled: locked, run: go({ on: `:${f.id}`, where: 'into' }) });
   if (around) out.push({ label: `Move out of ${around.name}`, disabled: locked, run: () => void moveOut(scope, key).catch(fail) });
-  if (!own) out.push({ label: 'Move to a new folder', disabled: locked, run: () => inFolder(scope, { around: key }) });
+  if (!own) out.push({ label: 'Move to a new folder', disabled: locked, run: () => inFolder(scope, { around: key }, place) });
   return out;
 }
 
 type Drop = Place & { scope: Scope };
-const [drop, setDrop] = createSignal<Drop | null>(null);
-const [dragged, setDragged] = createSignal<string | null>(null);
+export const [drop, setDrop] = createSignal<Drop | null>(null);
+export const [dragged, setDragged] = createSignal<string | null>(null);
 /** A drag ends in a click on the folder it started on, which shouldn't fold it. */
 let justDragged = false;
+export const wasDragged = () => justDragged;
 
-function startDrag(e: PointerEvent, scope: Scope, key: string) {
+export function startDrag(e: PointerEvent, scope: Scope, key: string) {
   if (e.button !== 0 || (e.target as HTMLElement).closest('input, button')) return;
   const x0 = e.clientX, y0 = e.clientY;
-  const list = (e.currentTarget as HTMLElement).closest<HTMLElement>('.variables');
+  const list = (e.currentTarget as HTMLElement).closest<HTMLElement>('.variables, .studio-scroll');
   let dragging = false, x = x0, y = y0, frame = 0;
   const look = () => {
     const under = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-line]');
@@ -103,23 +105,26 @@ function startDrag(e: PointerEvent, scope: Scope, key: string) {
   window.addEventListener('keydown', esc, true);
 }
 
-function FolderRow(props: { scope: Scope; folder: Folder; locked: () => boolean }) {
+/** The line where what's dragged would land, beside a row. */
+export const landing = (scope: Scope, key: string) => { const d = drop(); return d && d.scope === scope && d.on === key && d.where !== 'into' ? (d.where === 'before' ? 'drop-before' : 'drop-after') : ''; };
+
+export function FolderRow(props: { scope: Scope; folder: Folder; locked: () => boolean; place?: string }) {
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: (MenuItem | null)[] } | null>(null);
-  const id = props.folder.id;
+  const id = props.folder.id, place = props.place ?? '', named = place + id;
   const shut = () => isFolded(props.scope, id);
   const open = (x: number, y: number) => setMenu({
     x, y, items: [
-      { label: 'Rename', disabled: props.locked(), run: () => setRenaming(id) },
-      { label: 'Add a variable here', run: () => { fold(props.scope, id, false); setAddingIn(id); } },
-      { label: 'New folder inside', disabled: props.locked(), run: () => inFolder(props.scope, { inside: id }) },
+      { label: 'Rename', disabled: props.locked(), run: () => setRenaming(named) },
+      { label: 'Add a variable here', run: () => { fold(props.scope, id, false); setAddingIn(named); } },
+      { label: 'New folder inside', disabled: props.locked(), run: () => inFolder(props.scope, { inside: id }, place) },
       null,
-      ...placeItems(props.scope, `:${id}`, props.locked()),
+      ...placeItems(props.scope, `:${id}`, props.locked(), place),
       null,
       { label: 'Delete folder, keep its variables', disabled: props.locked(), run: () => void deleteFolder(props.scope, id).catch(fail) },
     ],
   });
   const finish = (el: HTMLInputElement, keep: boolean) => {
-    if (renaming() !== id) return;
+    if (renaming() !== named) return;
     setRenaming(null);
     if (keep) void renameFolder(props.scope, id, el.value).catch(fail);
   };
@@ -134,11 +139,11 @@ function FolderRow(props: { scope: Scope; folder: Folder; locked: () => boolean 
         aria-expanded={!shut()}
         data-folder={props.folder.name}
         data-tip={props.folder.name.length > 24 ? props.folder.name : undefined}
-        onClick={(e) => { if (renaming() !== id && !justDragged && e.detail < 2) fold(props.scope, id); }}
-        onDblClick={() => { if (!props.locked()) { fold(props.scope, id); setRenaming(id); } }}
+        onClick={(e) => { if (renaming() !== named && !justDragged && e.detail < 2) fold(props.scope, id); }}
+        onDblClick={() => { if (!props.locked()) { fold(props.scope, id); setRenaming(named); } }}
         onContextMenu={(e) => { e.preventDefault(); if (!menu()) open(e.clientX, e.clientY); }}
         onKeyDown={(e) => {
-          if (renaming() === id) return;
+          if (renaming() === named) return;
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); fold(props.scope, id); }
           if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
             e.preventDefault();
@@ -149,7 +154,7 @@ function FolderRow(props: { scope: Scope; folder: Folder; locked: () => boolean 
       >
         <span class="tab-caret" classList={{ closed: shut() }}><Icon name="caret" size={13} /></span>
         <Icon name="folder" />
-        <Show when={renaming() === id} fallback={<><span class="variable-folder-name">{props.folder.name}</span><span class="variable-count">{namesUnder(props.folder.items).length}</span></>}>
+        <Show when={renaming() === named} fallback={<><span class="variable-folder-name">{props.folder.name}</span><span class="variable-count">{namesUnder(props.folder.items).length}</span></>}>
           <input
             class="tab-rename"
             value={props.folder.name}
@@ -181,11 +186,10 @@ export function VariableTree(props: { scope: Scope; /** Whether any of them is a
       <For each={lines().map((l) => l.key)}>
         {(key) => {
           const line = createMemo<Line>((was) => byKey().get(key) ?? was, byKey().get(key)!);
-          const lands = () => { const d = drop(); return d && d.scope === props.scope && d.on === key && d.where !== 'into' ? (d.where === 'before' ? 'drop-before' : 'drop-after') : ''; };
           return (
             <>
               <div
-                class={`variable-line ${lands()}`}
+                class={`variable-line ${landing(props.scope, key)}`}
                 classList={{ dragged: dragged() === `${props.scope}/${key}` }}
                 style={{ '--in': Math.min(line().depth, 5) }}
                 data-line={key}

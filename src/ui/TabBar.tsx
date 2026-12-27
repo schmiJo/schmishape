@@ -4,6 +4,7 @@ import { showTabs } from '../documents/level';
 import { documentsOpen } from '../store/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { Icon } from './icons';
+import { VariablesTab } from './VariablesTab';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 const [menu, setMenu] = createSignal<Menu | null>(null);
@@ -185,6 +186,7 @@ export function TabBar() {
         <For each={shown()}>{(t) => <BarTab tab={t} />}</For>
         <Show when={openFolder() && !shown().length}><span class="tabs-empty">This folder is empty. Drag tabs onto it, or create one here with +.</span></Show>
       </div>
+      <VariablesTab />
       <button
         class="tab-tool"
         aria-label="Insert new tab"

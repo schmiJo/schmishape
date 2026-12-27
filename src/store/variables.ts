@@ -11,10 +11,15 @@ export type Value = number | string;
 /** A shared variable: what was typed, which may use other shared ones, and what that comes to. */
 export interface Shared { name: string; value: Value; now: number }
 /** One change to the list. `null` is not there: a variable added comes from it, and one removed goes to it. */
-export type SharedOp = { name: string; from: Value | null; to: Value | null } | { rename: string; to: string } | { folders: Item[]; was: Item[] };
+export type SharedOp = { name: string; from: Value | null; to: Value | null } | { rename: string; to: string } | { folders: Item[]; was: Item[] } | { note: string; from: string | null; to: string | null };
 export const isRename = (o: SharedOp): o is { rename: string; to: string } => 'rename' in o;
 /** A change to the folders alone, which no value or name goes by. */
 export const isFolders = (o: SharedOp): o is { folders: Item[]; was: Item[] } => 'folders' in o;
+
+/** What's written about one, which is empty as `null`. */
+export const isNote = (o: SharedOp): o is { note: string; from: string | null; to: string | null } => 'note' in o;
+/** A change that no value, name or text of a Part Studio goes by. */
+export const isAside = (o: SharedOp) => isFolders(o) || isNote(o);
 
 /** The key it's kept under, beside the tabs, so versions and document files take it with them. */
 export const SHARED_KEY = 'schmishape.variables';
@@ -39,6 +44,34 @@ export function foldersAfter(items: Item[], ops: SharedOp[], stay: () => void): 
     }
   }
   return items;
+}
+/** What's written about variables, by their names: the shared ones in a key of their own that isn't there without any. */
+export type Notes = Record<string, string>;
+export const NOTES_KEY = 'schmishape.variable-notes';
+export const [sharedNotes, setSharedNotes] = createSignal<Notes>({});
+export const notesFrom = (v: unknown): Notes => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1])) : {});
+export function readNotes(text: string | null): Notes {
+  try {
+    return notesFrom(JSON.parse(text ?? '{}'));
+  } catch {
+    return {};
+  }
+}
+/** The notes after some changes. One that's been written over since stays, as folders do. */
+export function notesAfter(notes: Notes, ops: SharedOp[], stay: () => void): Notes {
+  const out = { ...notes };
+  const put = (name: string, text: string | null | undefined) => { if (text) out[name] = text; else delete out[name]; };
+  for (const o of ops) {
+    if (isRename(o)) {
+      const text = out[o.rename];
+      delete out[o.rename];
+      put(o.to, text);
+    } else if (isNote(o)) {
+      if ((out[o.note] ?? null) === o.from) put(o.note, o.to);
+      else stay();
+    }
+  }
+  return out;
 }
 export const sharedByName = (name: string) => shared().find((v) => v.name === name);
 
@@ -223,9 +256,13 @@ export function upToDate(text: string, list = shared()): string {
   return written(d);
 }
 
-/** The text with one of its own variables made a copy of the shared one of that name. */
+/** The text with one of its own variables made a copy of the shared one of that name. What's written about it is the shared one's then. */
 export function madeCopy(text: string, name: string): string {
   const d = JSON.parse(text);
+  if (d.app?.variable_notes) {
+    delete d.app.variable_notes[name];
+    if (!Object.keys(d.app.variable_notes).length) delete d.app.variable_notes;
+  }
   setCopies(d, [...copiesIn(d).filter((n) => n !== name), name]);
   return written(d);
 }
@@ -271,7 +308,7 @@ function renameShared(s: UndoStep, ops: SharedOp[]) {
   for (const o of ops.filter(isRename)) {
     const name = (n: string) => (n === o.rename ? o.to : n);
     const value = (v: Value | null) => (typeof v === 'string' ? renameIn(v, o.rename, o.to) : v);
-    s.shared = s.shared?.map((x) => (isFolders(x) ? { folders: nameChanged(x.folders, o.rename, o.to), was: nameChanged(x.was, o.rename, o.to) } : isRename(x) ? { rename: name(x.rename), to: name(x.to) } : { name: name(x.name), from: value(x.from), to: value(x.to) }));
+    s.shared = s.shared?.map((x) => (isFolders(x) ? { folders: nameChanged(x.folders, o.rename, o.to), was: nameChanged(x.was, o.rename, o.to) } : isRename(x) ? { rename: name(x.rename), to: name(x.to) } : isNote(x) ? { ...x, note: name(x.note) } : { name: name(x.name), from: value(x.from), to: value(x.to) }));
   }
 }
 /** Steps of undo keep to the names there are now, so that going back to one finds the variable it means. */
@@ -283,7 +320,7 @@ export function renameSteps(ops: SharedOp[]) {
 }
 
 /** What undoes these changes. */
-export const inverse = (ops: SharedOp[]): SharedOp[] => ops.map((o) => (isFolders(o) ? { folders: o.was, was: o.folders } : isRename(o) ? { rename: o.to, to: o.rename } : { name: o.name, from: o.to, to: o.from })).reverse();
+export const inverse = (ops: SharedOp[]): SharedOp[] => ops.map((o) => (isFolders(o) ? { folders: o.was, was: o.folders } : isNote(o) ? { note: o.note, from: o.to, to: o.from } : isRename(o) ? { rename: o.to, to: o.rename } : { name: o.name, from: o.to, to: o.from })).reverse();
 
 /** The list after some changes, not yet worked out, or an error in words for whoever asked. */
 export function applied(list: Shared[], ops: SharedOp[]): { name: string; value: Value }[] {
@@ -293,7 +330,7 @@ export function applied(list: Shared[], ops: SharedOp[]): { name: string; value:
     if (out.some((v) => v.name === name)) throw new Error(`${name} is shared already.`);
   };
   for (const o of ops) {
-    if (isFolders(o)) continue;
+    if (isAside(o)) continue;
     if (isRename(o)) {
       if (!out.some((v) => v.name === o.rename)) throw new Error(`${o.rename} isn’t shared any more.`);
       free(o.to);

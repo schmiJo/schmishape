@@ -94,6 +94,19 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
     ],
   },
   {
+    title: 'Variable studio',
+    keys: [
+      ['Arrows, Tab', 'Go from cell to cell'],
+      ['Enter, F2', 'Edit a cell. Enter again takes it and goes down, Tab goes right'],
+      ['Typing', 'Writes over a cell'],
+      ['Up, Down', 'While typing an expression, choose one of the names offered'],
+      ['Delete', 'Remove the variable whose name it is on, or empty a note'],
+      ['Ctrl C, Ctrl V', 'Copy a row, or paste rows from a table'],
+      ['Ctrl F', 'Search the variables'],
+      ['Esc', 'Leave a cell as it was, or close the view'],
+    ],
+  },
+  {
     title: 'App',
     keys: [
       ['Click, Shift click', 'In a list, select from one row to another'],

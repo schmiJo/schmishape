@@ -15,6 +15,7 @@ import { watchShape } from '../store/last';
 import { bootTabs, inAssembly, inDrawing, notStudio } from '../store/tabs';
 import { DrawingForms, DrawingPanels, DrawingSheet } from '../drawing/ui';
 import { flatOpen } from '../store/sheetmetal';
+import { studioShown } from '../store/studio';
 import { documentsOpen, glProblem, mode, setStopped, toast } from '../store/ui';
 import { FeatureDialog } from './FeatureDialog';
 import { FlatPanel } from './FlatPanel';
@@ -41,6 +42,7 @@ import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
 import { Palette } from './Palette';
 import { UsesPanel } from './UsesPanel';
+import { VariableStudio } from './VariableStudio';
 import { Sections, SideEdge } from './sections';
 import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
 import { Settings, watchSettingsKeys } from './Settings';
@@ -98,7 +100,7 @@ export function App() {
       <Viewport />
       <Show when={inDrawing()}><DrawingSheet /></Show>
       <PreviewMarks />
-      <div class="ui" classList={{ drawing: inDrawing() }}>
+      <div class="ui" classList={{ drawing: inDrawing(), studied: !!studioShown() }}>
         <TopBar />
         <div class="left">
           <div class="left-panel" classList={{ away: !panelOpen() }}>
@@ -123,6 +125,7 @@ export function App() {
           <ThicknessBar />
           <PatternBar />
         </div>
+        <VariableStudio />
         <div class="over-tools">
           <Show when={!documentsOpen()}><Toasts /></Show>
           <Show when={booted() && !opens() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>

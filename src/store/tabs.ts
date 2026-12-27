@@ -8,6 +8,7 @@ import { isTrial, standardText, trialSpec } from '../standard/document';
 import { view } from '../viewport/instance';
 import type { Quat, V3 } from '../viewport/math';
 import { boot, doc, flushAutosave, mesh, NOT_OPENED, openText, rememberDoc, serial, setAutosaveKey, showDoc, standsIn, storage, whyNot, type DocMemory } from './doc';
+import { closeStudio } from './studio';
 import { clearSelection, mode, setMode, showAllParts, toast } from './ui';
 import { adopted, sharedByName, studios, undoStacks, upToDate, type SharedOp } from './variables';
 
@@ -269,6 +270,8 @@ export async function tabsSettled() {
 }
 
 export function activateTab(id: string, stepping = false): Promise<boolean> {
+  // The variables over the whole view give way to any tab that's gone to, the one under them too.
+  closeStudio();
   if (asked?.id === id) return asked.done;
   const elsewhere = asked ? asked.id !== id : activeTabId() !== id;
   const mine: NonNullable<typeof asked> = { id, done: inTurn(async () => {

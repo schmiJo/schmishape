@@ -1,10 +1,10 @@
 // The folders of the two lists of variables, the open Part Studio's own and the document's shared ones, and what can be done
 // to them. folders.ts has how they're made up. Which are folded is the person's view, kept apart from the document.
 import { createSignal } from 'solid-js';
-import { changeShared, commit, doc, keepOwnFolders, ownParameters, storage } from './doc';
+import { changeShared, commit, doc, keepOwnFolders, keepOwnNotes, ownNotes, ownParameters, setParameters, storage, useSharedFor } from './doc';
 import { folderAdded, folderById, folderRenamed, foldersAround, foldersIn, moved, namesUnder, newId, pathTo, readItems, shownItems, unpacked, worthKeeping, type Folder, type Item, type Place } from './folders';
 import { activeTabId } from './tabs';
-import { batching, endBatch, shared, sharedByName, sharedFolders, startBatch, type Value } from './variables';
+import { batching, endBatch, shared, sharedByName, sharedFolders, sharedNotes, startBatch, type Notes, type Value } from './variables';
 
 export type Scope = 'own' | 'shared';
 export const namesOf = (scope: Scope) => (scope === 'own' ? ownParameters() : shared()).map((v) => v.name);
@@ -53,16 +53,44 @@ export function moveOut(scope: Scope, key: string) {
 }
 
 /** A new variable, in a folder if one's given, as one step to undo. */
-export async function addVariable(scope: Scope, name: string, value: Value, folder: string | null = null) {
+export async function addVariable(scope: Scope, name: string, value: Value, folder: string | null = null, note = '') {
   if (scope === 'shared' && sharedByName(name)) throw new Error(`${name} is shared already.`);
   if (scope === 'own' && ownParameters().some((p) => p.name === name)) throw new Error(`There is a variable ${name} already. Change its value in the list.`);
-  const add = () => (scope === 'own' ? commit('parameter_set', { name, value }) : changeShared({ set: { [name]: value } }));
-  if (!folder) return void (await add());
+  const add = () => setVariable(scope, name, value);
+  if (!folder && !note) return void (await add());
   await asOneStep(async () => {
     await add();
-    await moveItem(scope, name, { on: `:${folder}`, where: 'into' });
+    if (note) await setNote(scope, name, note);
+    if (folder) await moveItem(scope, name, { on: `:${folder}`, where: 'into' });
   });
 }
+
+/** Gives one another value. */
+export const setVariable = (scope: Scope, name: string, value: Value) => (scope === 'own' ? commit('parameter_set', { name, value }) : changeShared({ set: { [name]: value } }));
+/** Takes one out, with what's written about it. */
+export const removeVariable = (scope: Scope, name: string) => (scope === 'shared' ? changeShared({ remove: [name] }) : asOneStep(async () => {
+  await commit('parameter_remove', { name });
+  if (ownNotes()[name]) await keepOwnNotes({ [name]: '' });
+}));
+/** Shares one of the open Part Studio's own, or has it use the one that's shared already. */
+export const shareVariable = (name: string) => (sharedByName(name) ? useSharedFor(name) : changeShared({ share: [name] }));
+
+/** Several variables at once, new ones and those there already, as one step to undo. It's all or nothing. */
+export async function putVariables(scope: Scope, values: Record<string, Value>, notes: Notes = {}, folder: string | null = null) {
+  const fresh = Object.keys(values).filter((n) => !namesOf(scope).includes(n));
+  await asOneStep(async () => {
+    if (scope === 'shared') await changeShared({ set: values, notes });
+    else {
+      await setParameters(values);
+      if (Object.keys(notes).length) await keepOwnNotes(notes);
+    }
+    if (folder && fresh.length) await setItems(scope, fresh.reduce((items, n) => moved(items, n, { on: `:${folder}`, where: 'into' }), itemsOf(scope)));
+  });
+}
+
+/** What's written about a list's variables. */
+export const notesOf = (scope: Scope): Notes => (scope === 'own' ? ownNotes() : sharedNotes());
+export const setNote = (scope: Scope, name: string, text: string) => (scope === 'own' ? keepOwnNotes({ [name]: text.trim() }) : changeShared({ notes: { [name]: text.trim() } }));
 
 /** Puts variables in folders by the folders' names, such as "Motor / Gears", making those that aren't there and taking away those it empties. */
 export function putInFolders(scope: Scope, to: Record<string, string>): Promise<void> {

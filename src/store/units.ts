@@ -117,8 +117,29 @@ export function unitProblem(typed: string, takes?: UnitKind): string | null {
 /** Whether what's typed so far may be on the way to a unit: the m of mm is a thousand times as long. */
 export const midUnit = (typed: string) => /[\d.)]\s*(m|c|i|inc|d|de)$/i.test(typed);
 
-/** An error of the kernel's in plainer words, where it's a unit it stumbled over. */
+/** What the kernel finds wrong with an expression, as a person would put it. */
+const WRONG: [RegExp, (e: string, ...m: string[]) => string][] = [
+  [/^the expression ended early/, (e) => `“${e}” isn’t finished.`],
+  [/^missing '\)'/, (e) => `“${e}” has a bracket that isn’t closed.`],
+  [/^expected ',' or '\)' in the call to (\w+)/, (e, f) => `The bracket after ${f} isn’t closed in “${e}”.`],
+  [/^unexpected '(.)'/u, (e, c) => (c === ')' ? `“${e}” closes a bracket that isn’t open.` : `“${c}” can’t be where it is in “${e}”.`)],
+  [/^division by zero/, (e) => `“${e}” divides by zero.`],
+  [/^there is no function named "([^"]*)"/, (_, f) => `There’s no function ${f}. There are sin, cos, tan, asin, acos, atan, atan2, sqrt, abs, floor, ceil, round, min and max.`],
+  [/^(\w+) takes (\d+) arguments?/, (e, f, n) => `${f} takes ${n === '1' ? 'one number' : 'two numbers, with a comma between them'}, unlike in “${e}”.`],
+  [/^(\w+) takes at least one argument/, (e, f) => `${f} needs at least one number, unlike in “${e}”.`],
+  [/^nested too deeply/, (e) => `“${e}” has too many brackets inside each other.`],
+  [/^"([^"]*)" is not a number/, (_, n) => `“${n}” isn’t a number.`],
+];
+
+/** An error of the kernel's in plainer words, where it's an expression it stumbled over. */
 export function plainUnits(message: string): string {
-  const e = /in the expression "([\s\S]*)": /.exec(message)?.[1];
-  return (e !== undefined && unitProblem(e)) || message;
+  const m = /in the expression "([\s\S]*)": ([\s\S]*)$/.exec(message);
+  if (!m) return message.replace(/the expression "([\s\S]*)" has no finite value/, '“$1” doesn’t come to a number');
+  const unit = unitProblem(m[1]);
+  if (unit) return unit;
+  for (const [what, say] of WRONG) {
+    const found = what.exec(m[2]);
+    if (found) return say(m[1], ...found.slice(1));
+  }
+  return message;
 }
