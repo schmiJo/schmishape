@@ -4,7 +4,7 @@ import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { sketchesCut } from '../sketch/cuts';
 import { changesSince, loadRegions, putSolved, regionCopySource, type Cutting, type RegionPick, type SketchRegion } from '../sketch/regions';
-import { engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
+import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { OwnMass } from '../features/mass';
@@ -188,6 +188,7 @@ const onBusy = (b: boolean) => {
 };
 const onProgress = (p: Progress) => {
   setWork(p);
+  dropOutdated();
   if (importRunning()) updateImport({ kernel: p });
 };
 
@@ -286,24 +287,109 @@ let tail: Promise<unknown> = Promise.resolve();
 /** How many changes are waiting their turn behind the one being worked on, for the status bar to say. */
 export const [waiting, setWaiting] = createSignal(0);
 /** Calls that belong together stay together, whatever else the UI asks for meanwhile. */
-export function serial<T>(fn: () => Promise<T>): Promise<T> {
+export const serial = <T>(fn: () => Promise<T>): Promise<T> => queue(null, async () => {
+  // What's asked is asked about the document as it is now.
+  if (behind && !lost && !opens()) await syncFrom(null, performance.now(), undefined, true);
+  return fn();
+});
+/** Those waiting: what each changes, or null for one that only asks. */
+const line: (Touch | null)[] = [];
+function queue<T>(touch: Touch | null, fn: () => Promise<T>): Promise<T> {
   setWaiting((n) => n + 1);
+  line.push(touch);
   const go = () => {
     setWaiting((n) => n - 1);
+    line.shift();
     return fn();
   };
   const run = tail.then(go, go);
   tail = run.catch(() => {});
+  dropOutdated();
   return run;
 }
 
+/**
+ * The place in the history from which a change has everything built again, or Infinity for one that builds nothing, or
+ * nothing that's known beforehand.
+ */
+type Touch = () => number;
+const ALL: Touch = () => -1, NOTHING: Touch = () => Infinity;
+interface Kind { touch?: Touch; /** Whether it can be broken off when the next makes its work outdated. */ breakable?: boolean }
+/** The change being made. `at` is where a feature it adds goes, which isn't in the list yet. */
+let making: { breakable: boolean; at: number; since: number } | null = null;
+/** What the page shows is of an earlier document: changes since were broken off, and are built with the next. */
+let behind = false;
+/** The kernel is empty after a crash or a stop, until the document has been opened in it again. */
+let lost = false;
+/** The document as it was last built whole, to go back to if one of those since crashes the kernel. */
+let builtText = '';
+/** A change that isn't in the queue yet but is sure to come, as with a value typed in a dialog while the last is built. */
+let coming: Touch | null = null;
+/** How long a change of a dialog's is built before the next breaks it off, so that dragging a size shows something on the way. */
+const LEAST = 500;
+
+/** Breaks off the change being made, if what the kernel is working on will be built again by the next one anyway. */
+function dropOutdated() {
+  if (!making?.breakable) return;
+  const next = coming ?? line[0], on = work()?.feature;
+  if (!next || on === undefined) return;
+  const i = doc.features.findIndex((f) => f.id === on);
+  // One that's being added goes before what's in its place now. With a step back it can be anywhere.
+  if (next() > (i >= 0 ? i : making.at < 0 ? Infinity : making.at - 0.5)) return;
+  const left = coming ? making.since + LEAST - performance.now() : 0;
+  if (left > 0) setTimeout(dropOutdated, left + 1);
+  else engine.setUnwanted(true);
+}
+/** Says that another change is on its way, from a place in the history on. It has to come, or `caughtUp` be called. */
+export function changeComing(from: number) {
+  coming = () => from;
+  dropOutdated();
+}
+/** Has the page show the document as it is, if changes were broken off and none came after them. */
+export function caughtUp(): Promise<void> {
+  coming = null;
+  return behind ? serial(async () => {}) : Promise.resolve();
+}
+
 /** The same for what changes the document, which is refused while one is being opened: it was meant for what's on show. */
-function change<T>(fn: () => Promise<T>): Promise<T> {
+function change<T>(fn: () => Promise<T>, { touch = NOTHING, breakable = false }: Kind = {}): Promise<T> {
   if (opens()) return Promise.reject(new StillOpening());
-  return serial(() => {
-    if (opens()) throw new StillOpening();
-    return fn();
+  return queue(touch, async () => {
+    coming = null;
+    try {
+      if (opens()) throw new StillOpening();
+      const at = touch();
+      engine.setUnwanted(false);
+      making = { breakable, at: Number.isFinite(at) ? at : doc.features.length, since: performance.now() };
+      return await fn();
+    } finally {
+      making = null;
+      engine.setUnwanted(false);
+      // Refused, or not one that builds, the last leaves what was broken off before it still to be built.
+      if (behind && !coming && !line[0] && !opens()) void serial(async () => {}).catch(() => { /* A crash is told and put right by itself. */ });
+    }
   });
+}
+/** Changes the kernel can break off as it builds them. */
+const BREAKABLE = new Set(['feature_add', 'feature_edit', 'feature_suppress', 'feature_delete', 'feature_move', 'parameter_set', 'parameter_remove', 'bend_edit']);
+/** Where a tool's change starts in the history. */
+function touchOf(tool: string, args: any): Touch {
+  const place = (id: unknown) => { const i = doc.features.findIndex((f) => f.id === id); return i < 0 ? -1 : i; };
+  if (tool === 'feature_add') return () => args.position ?? doc.features.length;
+  if (tool === 'feature_move') return () => Math.min(place(args.id), args.position ?? -1);
+  if (tool === 'feature_edit' || tool === 'feature_delete' || tool === 'feature_suppress') return () => place(args.id);
+  if (tool === 'parameter_set' || tool === 'parameter_remove') {
+    return () => {
+      const names = new Set<string>([...(args.name ? [args.name] : []), ...Object.keys(args.values ?? {})]);
+      for (let size = -1; size !== names.size;) {
+        size = names.size;
+        for (const p of doc.parameters) if ([...namesUsed({ value: p.value })].some((n) => names.has(n))) names.add(p.name);
+      }
+      const first = doc.features.findIndex((f) => [...namesUsed(f)].some((n) => names.has(n)));
+      return first < 0 ? Infinity : first;
+    };
+  }
+  return tool === 'bend_edit' ? ALL : NOTHING;
 }
 
 /** Another tab was asked for while this one was still being opened. It goes on being built in its own engine. */
@@ -476,7 +562,8 @@ const synced: ((ms: number) => void)[] = [];
 /** Called when the page has caught up with the kernel, with how long it took. */
 export const onSynced = (f: (ms: number) => void) => { synced.push(f); };
 
-async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): Promise<void> {
+/** `whole` isn't broken off, whatever comes next. */
+async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, whole = false): Promise<void> {
   // An imported file's text stays in the kernel and in the blob store: the page keeps a document without it, so an
   // edit after importing a 114 MB file doesn't copy it back, nor into each step of undo.
   const shown = known ?? (await unlessLeft(engine.call('document_show', { omit_texts_over: BIG_TEXT })));
@@ -487,7 +574,22 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   if (rollback !== null && rollback >= parsed.features.length - 1) rollback = null;
   if (rollback !== doc.rollback) setDoc('rollback', rollback);
   let summary = r && rollback === null ? readSummary(r.text) : null;
-  if (!summary) summary = readSummary((await unlessLeft(engine.call('rebuild', rollbackArgs()))).text);
+  if (!summary) {
+    try {
+      summary = readSummary((await unlessLeft(engine.call('rebuild', rollbackArgs(), !whole && !!making?.breakable))).text);
+    } catch (e) {
+      if (!(e instanceof BrokenOff)) throw e;
+      // The next change goes by the features and variables as they are now. The shape comes with it.
+      behind = true;
+      batch(() => {
+        setDoc('parameters', reconcile(parsed.parameters ?? []));
+        setDoc('app', reconcile(parsed.app && typeof parsed.app === 'object' ? parsed.app : {}));
+        setDoc('features', reconcile(parsed.features ?? [], { key: 'id' }));
+      });
+      saveSoon();
+      return;
+    }
+  }
   const solid = summary?.solid;
   // Not measured yet, a part that was built quickly is measured quickly too.
   if (solid && solid.volume === undefined && !heavyText(shown.text) && (volumeTook === null ? performance.now() - t0 < 150 : volumeTook < AT_ONCE)) {
@@ -518,6 +620,8 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   facesCache = null;
   edgesCache = null;
   looking++;
+  behind = lost = false;
+  builtText = lastGood;
   batch(() => {
     show(parsed, { steps: summary?.features ?? [], failed: failedWords(summary?.failed), notes: summary?.notes ?? [], solid: summary?.solid ?? null, env, planes, regions, holes: holeMap, sheets, mesh: m });
     setVolumeWanted(solid && solid.volume === undefined ? { text: lastGood, upto: rollback, by: engine } : null);
@@ -611,7 +715,14 @@ async function restoreOnce(failed: number) {
     toast('The model couldn’t be opened again after the kernel crashed, so this Part Studio is empty for now. Undo brings it back to try again.', 'error');
     return;
   }
-  const big = failed === 1 && lastGood ? bigImportIn(lastGood) : null;
+  // Of several changes built at once it isn't known which it was, so all of them go.
+  const several = failed === 1 && behind && !!builtText && builtText !== lastGood;
+  if (several) {
+    pushUndo(lastGood);
+    lastGood = builtText;
+    toast('The changes made just before that were undone too, as the kernel crashed on them again. Undo brings them back.', 'error');
+  }
+  const big = failed === 1 && !several && lastGood ? bigImportIn(lastGood) : null;
   const on = stoppedOn ?? big;
   const stopped = stoppedOn !== null;
   stoppedOn = null;
@@ -638,7 +749,8 @@ const onCrash = (message: string) => {
   // A stop while opening a document is taken care of by the open that was stopped.
   if (message === 'Stopped' && opening !== null) return;
   // A restore that crashes is followed by another, which tries less.
-  restored = serial(restore).then(() => !standsIn(), (e) => {
+  lost = true;
+  restored = queue(null, restore).then(() => !standsIn(), (e) => {
     if (e instanceof EngineCrash) return restored;
     toast(`The model couldn't be restored. ${(e as Error).message}`, 'error');
     return false;
@@ -726,9 +838,18 @@ export const tidyNote = (n: string) => n.replace(/: the curves of entities ([\d,
  * Runs a tool that changes the document, then brings the UI up to date. `called` sees the kernel's answer before that:
  * it can say how things are going, or take the change back in the kernel and throw, and then nothing on the page moves.
  */
-export function mutate(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>): Promise<ToolResult> {
-  return change(() => mutateNow(tool, args, called));
+export function mutate(tool: string, args: object = {}, called?: (r: ToolResult) => void | Promise<void>, how: How = {}): Promise<ToolResult> {
+  return change(() => {
+    how.start?.(lastGood);
+    return mutateNow(tool, args, called);
+  }, kindOf(tool, args, how.whole || !!called));
 }
+/**
+ * `start` is told the document as it is when the change's turn comes. `whole` is for who needs to know what came of it:
+ * others may be broken off when the next change makes them outdated, and their result says so.
+ */
+interface How { start?: (before: string) => void; whole?: boolean }
+const kindOf = (tool: string, args: object, whole = false): Kind => ({ touch: touchOf(tool, args), breakable: !whole && BREAKABLE.has(tool) });
 
 /**
  * One step of bringing the kernel's document to another text, as a tool call. `rebuilds` when the tool says how the build
@@ -826,9 +947,9 @@ function stepsBetween(fromText: string, toText: string): Change[] | null {
  * Brings the document to a text it was a moment ago, as undo, redo and cancelling a dialog do. It changes only what
  * differs, so what's built stays built, and opens the text whole only when that can't be done or doesn't come out the same.
  */
-export function returnTo(text: string): Promise<ToolResult> {
+export function returnTo(text: string, from = -1): Promise<ToolResult> {
   // Shared variables may have changed since it was that.
-  return change(() => returnNow(upToDate(text)));
+  return change(() => returnNow(upToDate(text)), { touch: () => from, breakable: true });
 }
 
 /**
@@ -844,16 +965,18 @@ function quickSteps(from: string, to: string) {
 async function takeSteps(on: Engine, steps: Change[], text: string): Promise<{ last: ToolResult | null; shown: ToolResult } | null> {
   let last: ToolResult | null = null;
   for (const s of steps) {
-    let r = await on.call(s.tool, s.args);
+    const may = on === engine && !!making?.breakable && BREAKABLE.has(s.tool);
+    let r = await on.call(s.tool, s.args, may);
     if (r.ok && s.adds !== undefined) {
-      const id = Number(/\(id (\d+)\)/.exec(r.text)?.[1]);
+      // One broken off doesn't say, and is seen by the text in the end.
+      const id = r.broken ? s.adds : Number(/\(id (\d+)\)/.exec(r.text)?.[1]);
       // It comes back under the id it had, or not at all.
       if (id !== s.adds) return null;
-      if (s.suppress) r = await on.call('feature_suppress', { id, suppressed: true });
+      if (s.suppress) r = await on.call('feature_suppress', { id, suppressed: true }, may);
     }
     if (!r.ok) return null;
     // A summary is only good if nothing changed after it.
-    last = s.rebuilds ? r : null;
+    last = s.rebuilds && !r.broken ? r : null;
   }
   const shown = await on.call('document_show', { omit_texts_over: BIG_TEXT });
   try {
@@ -963,7 +1086,7 @@ async function bringShared(tool: string, args: object): Promise<(() => Promise<v
   if (!missing.length) return null;
   const app = (copies: string[]) => engine.call('app_set', (({ app }) => (app ? { app } : {}))({ app: appNaming(doc.app, copies) }));
   const had = copiesIn(doc);
-  for (const v of missing) await engine.call('parameter_set', { name: v.name, value: v.now });
+  for (const v of missing) await engine.call('parameter_set', { name: v.name, value: v.now }, !!making?.breakable);
   await app([...had, ...missing.map((v) => v.name)]);
   return async () => {
     for (const v of missing) await engine.call('parameter_remove', { name: v.name });
@@ -977,7 +1100,7 @@ async function dropShared(tool: string): Promise<ToolResult | undefined> {
   const shown = await engine.call('document_show', { omit_texts_over: BIG_TEXT });
   const d = JSON.parse(shown.text);
   const gone: string[] = [];
-  for (const name of unusedCopies(d)) if ((await engine.call('parameter_remove', { name })).ok) gone.push(name);
+  for (const name of unusedCopies(d)) if ((await engine.call('parameter_remove', { name }, !!making?.breakable)).ok) gone.push(name);
   if (!gone.length) return shown;
   const app = appNaming(d.app, copiesIn(d).filter((n) => !gone.includes(n)));
   await engine.call('app_set', app ? { app } : {});
@@ -1228,11 +1351,13 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
       const takeOut = await bringShared(tool, args);
       const given = args as { id?: number; feature?: any };
       const scope = (tool === 'feature_add' || tool === 'feature_edit') && given.feature ? scopeToGive(given.feature, tool === 'feature_edit' ? doc.features.find((f) => f.id === given.id) : null, doc.features) : undefined;
+      // The parts are looked up in the shape on show.
+      if (scope && behind) await syncFrom(null, t0, undefined, true);
       if (scope) args = { ...args, feature: { ...given.feature, bodies: await presentParts(scope) } };
       let followed = false;
       try {
         try {
-          const call = engine.call(tool, args);
+          const call = engine.call(tool, args, !called && !!making?.breakable && BREAKABLE.has(tool));
           if (onItsWay && tool === 'document_open') Object.assign(onItsWay, { by: engine, call });
           r = await unlessLeft(call);
         } finally {
@@ -1246,7 +1371,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
           const now = JSON.parse((await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text).features ?? [];
           for (const c of copiesToFollow(doc.features, now)) {
             const { bodies: _, ...copy } = opOf(now.find((f: any) => f.id === c.id));
-            followed = (await engine.call('feature_edit', { id: c.id, feature: { ...copy, bodies: c.bodies } })).ok || followed;
+            followed = (await engine.call('feature_edit', { id: c.id, feature: { ...copy, bodies: c.bodies } }, !called && !!making?.breakable)).ok || followed;
           }
         }
       } catch (e) {
@@ -1262,8 +1387,11 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         setSelectedRegions(null);
       }
       const upgraded = tool === 'document_open' && [await upgradeHiddenCopies(), await upgradeAxes()].some(Boolean);
-      await syncFrom(upgraded || followed ? null : r, t0, await dropShared(tool));
-      return r;
+      const had = r.broken && tool === 'feature_add' ? new Set(doc.features.map((f) => f.id)) : null;
+      await syncFrom(upgraded || followed || r.broken ? null : r, t0, await dropShared(tool));
+      // Whoever added a feature goes on with it by its id.
+      if (had) r = { ...r, text: `(id ${doc.features.find((f) => !had.has(f.id))?.id})` };
+      return behind ? { ...r, broken: true } : { ...r, broken: undefined };
     } catch (e) {
       // Stopped while opening, which a large import makes slow: open it again with the feature it was on suppressed.
       const text = (args as { text?: unknown }).text;
@@ -1304,25 +1432,29 @@ export function pushUndo(before: string, sharing?: SharedOp[]) {
 const sharedWords = (name: string) => `${name} is shared by the whole document, so it’s changed there and not in this Part Studio.`;
 
 /** A change with its own undo step. */
-export async function commit(tool: string, args: object = {}) {
+export async function commit(tool: string, args: object = {}, whole = false) {
   // Two of one name by accident would leave this Part Studio with another value than the rest.
   if (tool === 'parameter_set' && isShared((args as { name: string }).name)) throw new ToolError(sharedWords((args as { name: string }).name));
-  const before = lastGood;
-  const r = await mutate(tool, args);
-  pushUndo(before);
-  return r;
+  return change(async () => {
+    const before = lastGood;
+    const r = await mutateNow(tool, args);
+    pushUndo(before);
+    return r;
+  }, kindOf(tool, args, whole));
 }
 
 /** Sets several variables as one change to undo, all or none. They can use each other in any order. Null if they all have those values already. */
-export async function setParameters(values: Record<string, number | string>): Promise<ToolResult | null> {
+export async function setParameters(values: Record<string, number | string>, whole = false): Promise<ToolResult | null> {
   for (const name of Object.keys(values)) if (isShared(name)) throw new ToolError(sharedWords(name));
-  const now = new Map(doc.parameters.map((p) => [p.name, String(p.value)]));
-  const changed = Object.entries(values).filter(([name, value]) => now.get(name) !== String(value));
-  if (!changed.length) return null;
-  const before = lastGood;
-  const r = await mutate('parameter_set', { values: Object.fromEntries(changed) });
-  pushUndo(before);
-  return r;
+  return change(async () => {
+    const now = new Map(doc.parameters.map((p) => [p.name, String(p.value)]));
+    const changed = Object.entries(values).filter(([name, value]) => now.get(name) !== String(value));
+    if (!changed.length) return null;
+    const before = lastGood;
+    const r = await mutateNow('parameter_set', { values: Object.fromEntries(changed) });
+    pushUndo(before);
+    return r;
+  }, kindOf('parameter_set', { values }, whole));
 }
 
 /**
@@ -1398,7 +1530,7 @@ function takeStep(from: () => UndoStep[], to: () => UndoStep[]) {
     const lost = step.text.includes('"shared"') ? copiesIn(JSON.parse(step.text)).filter((n) => !sharedByName(n)) : [];
     if (lost.length) toast(`${listed(lost)} ${lost.length > 1 ? 'aren’t' : 'isn’t'} shared any more, so this Part Studio has its own.`, 'info');
     await returnNow(upToDate(step.text));
-  });
+  }, { touch: ALL, breakable: true });
 }
 
 export const undo = () => takeStep(() => undoStack, () => redoStack);
@@ -1450,7 +1582,7 @@ async function bringUp(text: string | null, look: { rollback: number | null; see
   setOpens(true);
   if (text && look) void showLast(text, look.rollback, look.seen);
   try {
-    await serial(run);
+    await queue(null, run);
   } catch (e) {
     // Stopped or crashed after the kernel had it, as while it's drawn, it's opened again by itself.
     if (!crashed(e) || !lastGood || lastGood === before || !(await restored)) {
@@ -1539,7 +1671,9 @@ async function rollTo(index: number | null) {
   await syncFrom(null, t0);
 }
 
-export const setRollback = (index: number | null) => change(() => rollTo(index));
+export const setRollback = (index: number | null) => change(() => rollTo(index), rolling(() => index));
+/** What's after the bar isn't wanted. */
+const rolling = (to: () => number | null): Kind => ({ touch: () => { const i = to(); return i === null ? Infinity : i + 1; }, breakable: true });
 
 /** Where the rollback bar is, by feature as well as position, while editing takes it somewhere else for a moment. */
 export interface HeldBar { index: number | null; feature: number | null }
@@ -1550,7 +1684,7 @@ export const returnBar = (held: HeldBar) => change(() => {
   if (held.index === null) return rollTo(null);
   const at = doc.features.findIndex((f) => f.id === held.feature);
   return rollTo(at >= 0 ? at : held.index);
-});
+}, { breakable: true });
 
 /**
  * Stops the kernel. The feature it was on is then suppressed, as it would only take as long again, unless it was a change
@@ -1745,7 +1879,7 @@ export async function setPartsMass(bodies: string[], to: { material?: string; ma
   await commit('app_set', Object.keys(app).length ? { app } : {});
 }
 
-async function deleteOne(id: number) {
+async function deleteOne(id: number, start: Start) {
   const f = doc.features.find((x) => x.id === id);
   // The kernel would refuse a sketch in use too, but it says so by id.
   const takesFrom = (x: any) => x.sketch === id || (Array.isArray(x.sections) && x.sections.some((s: any) => s === id || s?.sketch === id)) || (Array.isArray(x.regions) && x.regions.some((r: any) => r?.sketch === id)) || [x.regions, x.sections].some((list) => Array.isArray(list) && list.some((r: any) => Array.isArray(r?.with) && r.with.includes(id)));
@@ -1753,7 +1887,7 @@ async function deleteOne(id: number) {
   if (users.length) throw new ToolError(`${f?.name} can't be deleted while ${users.join(', ')} ${users.length === 1 ? 'uses' : 'use'} it.`);
   try {
     // The kernel keeps what it built for the last few deleted, so undoing this puts it back at once, a large import too.
-    await mutate('feature_delete', { id });
+    await mutate('feature_delete', { id }, undefined, { start });
   } catch (e) {
     // The kernel names features by id, as in "f2 can't be deleted while f3 refer to it".
     const named = (e as Error).message.replace(/\b[fF](\d+)\b/g, (all, n) => doc.features.find((x) => x.id === Number(n))?.name ?? all);
@@ -1762,14 +1896,15 @@ async function deleteOne(id: number) {
 }
 
 /** Does something to each of several features as one change to undo. If one is refused, those before it stay done. */
-async function toEach(ids: number[], one: (id: number) => Promise<unknown>) {
-  const before = lastGood;
+async function toEach(ids: number[], one: (id: number, start: Start) => Promise<unknown>) {
+  let before: string | null = null;
   try {
-    for (const id of ids) await one(id);
+    for (const id of ids) await one(id, (text) => { before ??= text; });
   } finally {
-    if (lastGood !== before) pushUndo(before);
+    if (before !== null && lastGood !== before) pushUndo(before);
   }
 }
+type Start = (before: string) => void;
 
 /** Deletes features, the last first, as each may be used by those after it. */
 export const deleteFeatures = (ids: number[]) => toEach(doc.features.filter((f) => ids.includes(f.id)).map((f) => f.id as number).reverse(), deleteOne);
@@ -1777,9 +1912,7 @@ export const deleteFeature = (id: number) => deleteFeatures([id]);
 
 /** Deletes parts with a Delete part feature, as pressing Delete with parts selected does in Onshape. Undo takes it back. */
 export async function deleteParts(bodies: string[]) {
-  const before = lastGood;
-  await mutate('feature_add', { feature: { type: 'delete_bodies', bodies }, name: nextName('Delete part'), position: insertPosition() });
-  pushUndo(before);
+  await commit('feature_add', { feature: { type: 'delete_bodies', bodies }, name: nextName('Delete part'), position: insertPosition() });
 }
 
 /** The kernel names features by id. On screen they go by their names. */
@@ -1792,9 +1925,8 @@ const byName =(text: string) => text.replace(/\b[fF](\d+)\b/g, (all, n) => doc.f
 export async function moveFeature(id: number, position: number) {
   const from = doc.features.findIndex((x) => x.id === id);
   if (from < 0 || from === position) return;
-  const before = lastGood;
   try {
-    await mutate('feature_move', { id, position });
+    await commit('feature_move', { id, position });
   } catch (e) {
     // "moving f1 there would put f2 before f1, which it refers to": f2 uses f1.
     const m = /moving (f\d+) there would put (f\d+) before (f\d+), which it refers to/i.exec((e as Error).message);
@@ -1802,14 +1934,13 @@ export async function moveFeature(id: number, position: number) {
     const [, moved, user, used] = m;
     throw new ToolError(moved === user ? `${byName(user)} can’t go above ${byName(used)}, which it uses.` : `${byName(used)} can’t go below ${byName(user)}, which uses it.`);
   }
-  pushUndo(before);
 }
 
 /** Turns features off or on. */
 export function setSuppressed(ids: number[], suppressed: boolean) {
   const those = doc.features.filter((f) => ids.includes(f.id) && !!f.suppressed !== suppressed).map((f) => f.id as number);
   // Off from the last and on from the first, so none is built without what it uses.
-  return toEach(suppressed ? those.reverse() : those, (id) => mutate('feature_suppress', { id, suppressed }));
+  return toEach(suppressed ? those.reverse() : those, (id, start) => mutate('feature_suppress', { id, suppressed }, undefined, { start }));
 }
 
 /** The feature whose name is being typed in the list, by its menu or F2. */

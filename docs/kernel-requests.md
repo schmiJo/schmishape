@@ -126,3 +126,5 @@ Asked for on 2026-12-27. When something is changed again while the last change i
 within about 0.1 s. The change stays in the document, all steps finished by then are kept, and the next change builds from the
 earliest step that's out of date, with the same result to the last bit as without a break. The native program would set the flag
 from a second thread as the next request comes in. In the browser a worker hears nothing while it computes, so it isn't used there.
+
+Done in the kernel's 7d5c332, and used by the desktop app since. On the grip a break takes 21 to 38 ms.

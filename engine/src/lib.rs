@@ -649,6 +649,11 @@ pub fn name_build(name: &str) {
     ENGINE.with(|e| e.borrow_mut().session.set_build(name));
 }
 
+/// The flag by which another thread breaks off the call that's running. Only the desktop app's program has one.
+pub fn break_off_by(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    ENGINE.with(|e| e.borrow_mut().session.set_break_off(Some(flag)));
+}
+
 /// Each step that's built: `[{"feature": 3, "key", "ms", "bytes", "from": "saved" | "built" | "no", "why"}]`.
 #[no_mangle]
 pub extern "C" fn sx_steps_sources() -> *const u8 {

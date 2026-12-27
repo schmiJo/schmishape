@@ -22,7 +22,7 @@ use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
 
 const HELLO: u32 = 1;
 const ANSWER: u32 = 2;
@@ -35,6 +35,27 @@ const FILED: u32 = 5;
 const LARGE: usize = 128 << 10;
 /// The file's last answer hasn't been taken yet. The next one goes the slow way then.
 static FULL: AtomicBool = AtomicBool::new(false);
+
+/// Breaking off a request that's no longer wanted. Requests are counted as they come in, and one that asks for it says how
+/// many before it the unwanted one came.
+struct Breaking {
+    /// The one being worked on, counted from 1.
+    now: u64,
+    unwanted: u64,
+    flag: Arc<AtomicBool>,
+}
+
+impl Breaking {
+    /// Never set for any other request, or that would be broken off in its place.
+    fn tell(&self) {
+        self.flag.store(self.now == self.unwanted, Ordering::SeqCst);
+    }
+}
+
+/// Whether it's the request that breaks one off, which goes by the name of something older too: see `serve`.
+fn breaks_off(what: u32, b: i32) -> bool {
+    what == 8 && b == 4
+}
 
 /// Which build of the page's engine this one was built along with. Another one's page doesn't use it.
 const BUILD: &str = match option_env!("SCHMISHAPE_ENGINE") {
@@ -121,6 +142,8 @@ fn serve(what: u32, a: i32, b: i32, bytes: Vec<u8>) {
             engine::sx_measuring(a.max(0) as u32);
             say(ANSWER, 0, &[]);
         }
+        // It did what it's for when it came in.
+        8 if b == 4 => say(ANSWER, 0, &[]),
         8 if b == 3 => say(ANSWER, engine::sx_answers_added(), &[]),
         9 if a == 1 => give(engine::sx_steps_sources()),
         10 if b == 1 => {
@@ -173,22 +196,53 @@ fn main() {
     }));
     say(HELLO, 0, &[BUILD.as_bytes()]);
 
+    let flag = Arc::new(AtomicBool::new(false));
+    let breaking = Arc::new(Mutex::new(Breaking { now: 0, unwanted: 0, flag: flag.clone() }));
+    let (put, take) = mpsc::channel::<(u32, i32, i32, Vec<u8>)>();
+
+    // Reads what comes in while the engine is at work, so that a request can break off the one before it.
+    let heard = breaking.clone();
     std::thread::Builder::new()
-        .name("engine".into())
-        .stack_size(256 << 20)
-        .spawn(|| {
-            coreshape::progress::set_hook(|p| say(PROGRESS, 0, &[p.json().as_bytes()]));
-            engine::sx_init();
-            engine::name_build(BUILD);
+        .name("requests".into())
+        .spawn(move || {
             let mut input = unsafe { File::from_raw_fd(0) };
             let mut head = [0u8; 24];
+            let mut count = 0u64;
             while input.read_exact(&mut head).is_ok() {
                 let word = |k: usize| u32::from_le_bytes(head[k..k + 4].try_into().unwrap());
                 let mut bytes = vec![0; u64::from_le_bytes(head[16..].try_into().unwrap()) as usize];
                 if input.read_exact(&mut bytes).is_err() {
                     break;
                 }
-                serve(word(0), word(4) as i32, word(8) as i32, bytes);
+                let (what, a, b) = (word(0), word(4) as i32, word(8) as i32);
+                count += 1;
+                if breaks_off(what, b) {
+                    let mut of = heard.lock().unwrap_or_else(|e| e.into_inner());
+                    of.unwanted = count.saturating_sub(a.max(1) as u64);
+                    of.tell();
+                }
+                if put.send((what, a, b, bytes)).is_err() {
+                    break;
+                }
+            }
+        })
+        .expect("a thread for the requests");
+
+    std::thread::Builder::new()
+        .name("engine".into())
+        .stack_size(256 << 20)
+        .spawn(move || {
+            coreshape::progress::set_hook(|p| say(PROGRESS, 0, &[p.json().as_bytes()]));
+            engine::sx_init();
+            engine::name_build(BUILD);
+            engine::break_off_by(flag);
+            while let Ok((what, a, b, bytes)) = take.recv() {
+                {
+                    let mut of = breaking.lock().unwrap_or_else(|e| e.into_inner());
+                    of.now += 1;
+                    of.tell();
+                }
+                serve(what, a, b, bytes);
             }
             sandbox::end(0);
         })

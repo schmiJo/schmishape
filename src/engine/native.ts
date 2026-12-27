@@ -13,6 +13,7 @@ const AS: Record<string, (feature: number) => { op: string; a: number; b: number
   'answers-added': () => ({ op: 'saved-version', a: 0, b: 3 }),
   'answers-take': (most) => ({ op: 'saved-take', a: most, b: 2 }),
   'answers-offer': () => ({ op: 'saved-offer', a: 2, b: 0 }),
+  'break-off': (before) => ({ op: 'saved-version', a: before, b: 4 }),
   'step-drop': () => ({ op: 'mesh-reset', a: 1, b: 0 }),
   'earlier-limit': (megabytes) => ({ op: 'saved-version', a: megabytes, b: 1 }),
   measuring: (quick) => ({ op: 'saved-version', a: quick, b: 2 }),
@@ -34,6 +35,9 @@ export class NativeKernel implements Kernel {
   /** What each request waiting for its answer asked for. */
   private asked = new Map<number, string>();
   private over = false;
+  /** How many requests the program has been sent, and which of them each one waiting was. */
+  private sent = 0;
+  private places = new Map<number, number>();
 
   /** `build` is the page's engine, which the program has to belong to. */
   constructor(ask: () => Promise<MessagePort>, build: string, cores: number | null | undefined) {
@@ -56,8 +60,12 @@ export class NativeKernel implements Kernel {
   postMessage(m: any, _transfer?: Transferable[]) {
     const { id, op, message, upto, draft, feature, bytes, cores } = m;
     if (op === 'cores') return this.port?.postMessage({ cores });
+    // Which one to break off is said by how many before this it was. It's answered already if it isn't there.
+    const place = op === 'break-off' ? this.places.get(feature) : undefined;
+    if (op === 'break-off' && place === undefined) return this.onmessage?.({ data: { id, ok: true, result: null } });
     this.asked.set(id, op);
-    this.port?.postMessage({ id, ...(AS[op]?.(feature) ?? { op, a: op === 'mesh' ? upto : feature, b: Number(draft ?? 0) }), message, bytes, cores });
+    this.places.set(id, ++this.sent);
+    this.port?.postMessage({ id, ...(AS[op]?.(place === undefined ? feature : this.sent - place) ?? { op, a: op === 'mesh' ? upto : feature, b: Number(draft ?? 0) }), message, bytes, cores });
   }
 
   terminate() {
@@ -77,6 +85,7 @@ export class NativeKernel implements Kernel {
     if (m.ready || m.progress) return this.onmessage?.({ data: m });
     const op = this.asked.get(m.id);
     this.asked.delete(m.id);
+    this.places.delete(m.id);
     this.onmessage?.({ data: m.crash ? { id: m.id, ok: false, crash: m.crash } : { id: m.id, ok: true, result: read(op, m.n, m.bytes) } });
   }
 }
@@ -101,7 +110,8 @@ function read(op: string | undefined, n: number, bytes: any): unknown {
     case 'mesh-reset':
     case 'step-drop':
     case 'earlier-limit':
-    case 'measuring': return null;
+    case 'measuring':
+    case 'break-off': return null;
     case 'saved-version':
     case 'answers-added': return n;
     case 'stl': return bytes;

@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : null;
+const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -645,6 +645,166 @@ async function theKernel() {
   check('nothing is left running', await until(() => mine.every((p) => !alive(p)), 20000), `${mine.length} were started`);
 }
 
+/** A change made while the one before it is still built: the native kernel breaks that off, and what comes out is as if it hadn't. */
+async function breakingOff(inDialog) {
+  console.log('changed again before it’s built');
+  rmSync(join(dir, 'profile'), { recursive: true, force: true });
+  const a = await start(), page = a.page;
+  await page.evaluate(async (n) => {
+    const s = window.schmishape;
+    const holes = Array.from({ length: n }, (_, i) => ({ outer: { type: 'circle', cx: 10 + (i % 60) * 20, cy: 10 + Math.floor(i / 60) * 20, r: 'r' } }));
+    const text = JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 6, parameters: [{ name: 'r', value: 4 }, { name: 'top', value: 3 }], features: [
+      { type: 'sketch', regions: [{ outer: { type: 'rect', w: 1200, h: 1000 } }] }, { type: 'extrude', sketch: 1, length: 10 }, { type: 'sketch', regions: holes }, { type: 'extrude', sketch: 3, length: 12, start: -1, mode: 'remove' },
+      { type: 'solid', shape: 'box', dx: 5, dy: 5, dz: 'top', at: { origin: [-50, 0, 0] }, mode: 'new_body' },
+    ].map((f, i) => ({ id: i + 1, name: `F${i + 1}`, ...f })) });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const w = window.t = {
+      wait,
+      quiet: async () => { for (let calm = 0; calm < 4; calm = s.busy() ? 0 : calm + 1) await wait(50); },
+      /** Until the kernel is at the holes. */
+      at: async (id = 4) => { for (const t = Date.now(); s.work()?.feature !== id;) { if (Date.now() - t > 15000) throw new Error(`the kernel never came to ${id}: ${JSON.stringify([s.work(), s.busy(), s.dialogError(), s.doc.features.find((f) => f.id === id), { ...s.dialogValues }]).slice(0, 700)}`); await wait(5); } },
+      set: (values) => { const t = performance.now(); return s.variables.setParameters(values).then((r) => ({ broken: !!r?.broken, ms: performance.now() - t }), (e) => ({ error: e.message })); },
+      now: () => { const m = s.mesh(), h = (x) => { let n = 7; for (const b of new Uint8Array(x.buffer, x.byteOffset, x.byteLength)) n = (Math.imul(n, 31) + b) | 0; return n; };
+        return JSON.stringify({ mesh: [m.positions, m.indices, m.faceIds].map(h), parts: m.parts.map((p) => p.name), steps: s.doc.steps.map((x) => [x.id, x.state === 'failed', x.error ?? null]), values: s.doc.parameters.map((p) => p.value), features: s.doc.features.map((f) => f.id) }); },
+      text: () => JSON.stringify(JSON.parse(s.documentText())),
+    };
+    await s.mutate('document_open', { text });
+    // What it built for a value before would be taken again, and there'd be nothing to break off.
+    await s.engine.send('earlier-limit', { feature: 0 }, [], true);
+    await w.quiet();
+  }, 700);
+  const run = (fn, ...given) => page.evaluate(fn, ...given);
+  /** What of the model isn't as it was. */
+  const unlike = (is, was) => { if (is === was) return ''; const [x, y] = [is, was].map((v) => JSON.parse(v)); return Object.keys(y).filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k])).map((k) => `${k}: ${JSON.stringify(x[k]).slice(0, 220)} for ${JSON.stringify(y[k]).slice(0, 220)}`).join('; '); };
+
+  // As it comes out when each change is waited for, to hold the rest against.
+  const waited = await run(async () => {
+    const out = {};
+    for (const r of [5, 5.5, 6]) { const x = await t.set({ r }); await t.quiet(); out[r] = { ms: x.ms, now: t.now(), text: t.text() }; }
+    return out;
+  });
+  check('one change on its own isn’t broken off', !!waited[5].now && waited[5].now !== waited[6].now, `${Math.round(waited[5].ms)} ms`);
+
+  if (!inDialog) {
+    const twice = await run(async () => {
+      const first = t.set({ r: 5 }); await t.at(); const from = performance.now(), second = t.set({ r: 5.5 });
+      const x = await first, after = performance.now() - from, y = await second; await t.quiet();
+      const now = t.now(), text = t.text();
+      await window.schmishape.variables.undo(); await t.quiet(); const once = [t.now(), t.text()];
+      await window.schmishape.variables.undo(); await t.quiet(); const back = [t.now(), t.text()];
+      await window.schmishape.variables.redo(); await t.quiet(); const again = [t.now(), t.text()];
+      return { x, y, after, now, text, once, back, again };
+    });
+    check('a second one breaks the first off at once', twice.x.broken && !twice.y.broken && twice.after < 500, `${Math.round(twice.after)} ms after it`);
+    check('and it comes out as if both had been waited for', twice.now === waited[5.5].now && twice.text === waited[5.5].text);
+    check('each is a step of its own to undo', twice.once[0] === waited[5].now && twice.once[1] === waited[5].text && twice.back[0] === waited[6].now && twice.back[1] === waited[6].text);
+    check('and to redo', twice.again[0] === waited[5].now && twice.again[1] === waited[5].text);
+
+    const many = await run(async () => {
+      const all = []; for (const r of [4.1, 4.2, 4.3, 4.4]) { all.push(t.set({ r })); await t.wait(120); }
+      all.push(t.set({ r: 6 })); const got = await Promise.all(all); await t.quiet();
+      return { got: got.map((g) => g.broken), now: t.now() };
+    });
+    check('of many in a row only the last is built whole', many.got.slice(0, -1).filter(Boolean).length >= 3 && !many.got.at(-1) && many.now === waited[6].now, JSON.stringify(many.got));
+
+    const same = await run(async () => {
+      const first = t.set({ r: 5 }); await t.at(); const second = t.set({ r: 6 }); await first; const y = await second; await t.quiet();
+      return { y, now: t.now() };
+    });
+    check('going back to the value before counts as a change too', same.now === waited[6].now, unlike(same.now, waited[6].now));
+
+    const later = await run(async () => {
+      const first = t.set({ r: 5 }); await t.at(); const second = t.set({ top: 4 }), x = await first; await second;
+      const third = t.set({ r: 5.5 }); await t.at(); const named = window.schmishape.variables.commit('feature_rename', { id: 5, name: 'Lid' }), y = await third; await named; await t.quiet();
+      const tall = window.schmishape.doc.parameters.find((p) => p.name === 'top').value;
+      await t.set({ top: 3 }); await window.schmishape.variables.commit('feature_rename', { id: 5, name: 'F5' }); await t.quiet();
+      return { x, y, tall, now: t.now(), text: t.text() };
+    });
+    check('one that changes only what’s after it, or nothing that’s built, lets it finish', !later.x.broken && !later.y.broken && later.tall === 4 && later.now === waited[5.5].now && later.text === waited[5.5].text, [later.x.broken, later.y.broken, later.tall, unlike(later.now, waited[5.5].now), later.text === waited[5.5].text].join(' '));
+
+    const refused = await run(async () => {
+      const first = t.set({ r: 5 }); await t.at(); const second = window.schmishape.variables.commit('feature_edit', { id: 2, feature: { type: 'extrude', sketch: 99, length: 10 } }).then(() => 'taken', () => 'refused');
+      const x = await first, y = await second; await t.quiet();
+      return { x, y, now: t.now(), text: t.text() };
+    });
+    check('when the second is refused the first is built after all', refused.x.broken && refused.y === 'refused' && refused.now === waited[5].now && refused.text === waited[5].text, [refused.x.broken, refused.y, unlike(refused.now, waited[5].now), refused.text === waited[5].text].join(' '));
+
+    const asked = await run(async () => {
+      const first = t.set({ r: 5.5 }); await t.at(); const faces = window.schmishape.faceList(), second = t.set({ r: 6 });
+      const x = await first, n = (await faces).length; await second; await t.quiet();
+      return { x, n, now: t.now() };
+    });
+    check('something that asks in between is told about the first', !asked.x.broken && asked.n > 700 && asked.now === waited[6].now, `${asked.n} faces`);
+
+    const claude = await run(async () => {
+      const s = window.schmishape, first = s.runTool('parameter_set', { values: { r: 5 } }).then((r) => JSON.stringify(r), (e) => `threw ${e.message}`); await t.at(); const second = t.set({ r: 6 });
+      const said = await first; await second; await t.quiet();
+      return { said, now: t.now() };
+    });
+    check('a change of Claude’s is built whole, as Claude is told what came of it', /r to 5/i.test(claude.said) && claude.now === waited[6].now, claude.said.slice(0, 120));
+
+    const undone = await run(async () => {
+      const first = t.set({ r: 5 }); await t.at(); const from = performance.now(), second = window.schmishape.variables.undo(), x = await first, after = performance.now() - from; await second; await t.quiet();
+      return { x, after, now: t.now(), text: t.text() };
+    });
+    check('undo while it’s built breaks it off, and takes back that change', undone.x.broken && undone.after < 500 && undone.now === waited[6].now && undone.text === waited[6].text, [undone.x.broken, `${Math.round(undone.after)} ms`, unlike(undone.now, waited[6].now), undone.text === waited[6].text].join(' '));
+    await a.stop();
+    return;
+  }
+
+  console.log('in a dialog');
+  const dialog = await run(async () => {
+    const s = window.schmishape, until = async (is) => { for (const t0 = Date.now(); !is();) { if (Date.now() - t0 > 60000) throw new Error('it took too long'); await t.wait(5); } };
+    const before = t.now(), text = t.text();
+    await s.openDialog('extrude', 4); await t.quiet();
+    s.dialogSetValue('length', '8'); await t.at(); await t.wait(600); const from = performance.now(); s.dialogSetValue('length', '9');
+    await until(() => s.work()?.feature !== 4 || s.doc.features[3].length === 9); const after = performance.now() - from;
+    await s.acceptDialog(); await t.quiet();
+    const taken = { now: t.now(), error: s.dialogError(), length: s.doc.features[3].length };
+    await s.variables.undo(); await t.quiet(); const back = t.now() === before && t.text() === text;
+    await s.variables.commit('feature_edit', { id: 4, feature: { type: 'extrude', sketch: 3, length: 9, start: -1, mode: 'remove' } }); await t.quiet();
+    const plain = t.now(); await s.variables.undo(); await t.quiet();
+    await s.openDialog('extrude', 4); await t.quiet(); s.dialogSetValue('length', '7'); await t.at(); await t.wait(600);
+    const at = performance.now(); await s.cancelDialog(); const gone = performance.now() - at; await t.quiet();
+    return { after, taken, back, plain, gone, left: t.now() === before && t.text() === text };
+  });
+  check('a value typed while the last is built breaks that off', dialog.after < 500, `${Math.round(dialog.after)} ms`);
+  check('and what’s accepted is as if it had been typed at once', dialog.taken.now === dialog.plain && dialog.taken.length === 9 && !dialog.taken.error, `${dialog.taken.length} ${dialog.taken.error} ${unlike(dialog.taken.now, dialog.plain)}`);
+  check('it’s one step to undo', dialog.back);
+  check('Cancel while it’s built leaves the model as it was', dialog.left, `${Math.round(dialog.gone)} ms`);
+
+  console.log('and if it goes wrong');
+  const stopped = await run(async () => {
+    const s = window.schmishape, first = t.set({ r: 5 }); await t.at(); const second = t.set({ r: 5.5 }); await first; await t.at(); s.stopEngine(); const y = await second; await t.quiet();
+    await t.wait(300); await t.quiet(); return { y, off: s.doc.features.find((f) => f.suppressed)?.id, steps: s.doc.steps.length, r: s.doc.parameters[0].value, toasts: [...document.querySelectorAll('.toast')].map((x) => x.textContent) };
+  });
+  check('a stop in the second leaves a model to go on with', stopped.off === 4 && stopped.steps === 5 && /Stopped/.test(stopped.y.error ?? ''), JSON.stringify(stopped));
+  const kept = await run(async () => { const s = window.schmishape; await s.variables.commit('feature_suppress', { id: 4, suppressed: false }); await t.set({ r: 5.5 }); await t.quiet(); return t.now(); });
+  check('and it builds as before', kept === waited[5.5].now);
+
+  const tab = await run(async () => {
+    const s = window.schmishape, here = s.tabs.activeTabId(), first = t.set({ r: 4.7 }); await t.at(); const second = t.set({ r: 6 });
+    s.tabs.createTab('part-studio'); await Promise.all([first, second]); await t.quiet(); const there = s.doc.features.length;
+    await s.tabs.activateTab(here); await t.quiet(); return { there, now: t.now() };
+  });
+  check('a tab left meanwhile has both when it’s come back to', tab.there === 0 && tab.now === waited[6].now, String(tab.there));
+
+  // The kernel ends in the second, and again as the model is opened with both.
+  await run(async () => { const s = window.schmishape; window.first = t.set({ r: 4.6 }); await t.at(); window.second = t.set({ r: 4.5 }); await window.first; await t.at(); });
+  const killed = kernelsOf(a).map((p) => [p, used(p)]).sort((x, y) => y[1] - x[1])[0][0];
+  process.kill(killed, 'SIGABRT');
+  await until(() => !alive(killed));
+  await run(() => t.at());
+  const next = kernelsOf(a).map((p) => [p, used(p)]).sort((x, y) => y[1] - x[1])[0][0];
+  process.kill(next, 'SIGABRT');
+  await until(() => !alive(next));
+  const crashed = await run(async () => { const s = window.schmishape, y = await window.second; for (let i = 0; i < 200 && !(s.doc.parameters[0]?.value === 6 && !s.busy()); i++) await t.wait(100); await t.quiet(); return { y, now: t.now() }; });
+  check('after two crashes in a row it’s back to what was built last', crashed.now === waited[6].now, unlike(crashed.now, waited[6].now));
+  const undid = await run(async () => { await window.schmishape.variables.undo(); await t.quiet(); return window.schmishape.doc.parameters[0].value; });
+  check('and Undo brings the change before back', undid === 4.6, String(undid));
+  await a.stop();
+}
+
 /** Shortcuts of one's own, which every window goes by, and variables with notes, which are each document's. */
 async function ownTools() {
   console.log('own shortcuts');
@@ -703,6 +863,8 @@ try {
   if (!only || only === 'rest') await theRest();
   if ((!only || only === 'tools') && !packaged) await ownTools();
   if (!only || only === 'kernel') await theKernel();
+  if (!only || only === 'breaking') await breakingOff(false);
+  if (!only || only === 'breaking-dialog') await breakingOff(true);
 } catch (e) {
   check('it ran to the end', false, e.message);
   // What it broke off in is still open.

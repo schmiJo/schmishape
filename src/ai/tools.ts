@@ -1477,7 +1477,7 @@ async function setSeveral(a: any): Promise<Answer> {
   const wrong = Object.entries(values).find(([, v]) => typeof v !== 'string' && !Number.isFinite(v));
   if (wrong) throw new Refused(`${wrong[0]} has to be a number or an expression.`);
   const notes = modelNotes(doc.notes);
-  const r = await setParameters(values);
+  const r = await setParameters(values, true);
   return r ? await changed(r, `Set ${Object.entries(values).map(([k, v]) => `${k} to ${v}`).join(', ')}.`, notes) : say('They have those values already, so nothing changed.');
 }
 
@@ -1641,7 +1641,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
       if (name === 'feature_add') given.position ??= insertPosition();
       const did = deedOf(name, given), notes = modelNotes(doc.notes), had = [...(mesh()?.parts ?? [])];
       const also = name === 'feature_add' && given.feature?.type === 'sketch' ? ['the person can see this sketch in the app but not open it, as it\'s of the plain sketch type. A constrained_sketch can be opened, and can hold a curve by a formula too: see Curves by a formula in format_guide'] : [];
-      const r = await commit(name, given), left = mesh()?.parts ?? [];
+      const r = await commit(name, given, true), left = mesh()?.parts ?? [];
       // Parts joined to others by an Add that lists no bodies are easily missed.
       const gone = name === 'feature_add' || name === 'feature_edit' ? had.filter((p) => !left.some((q) => q.name === p.name)).map((p) => `${p.name} (${partLabel(had, p.name, partLooks())})`) : [];
       const answer = await changed(r, [did, gone.length ? `No longer a part of its own, joined to another or cut away: ${gone.join(', ')}. The parts are now ${left.map((p) => p.name).join(', ') || 'none'}.` : ''].filter(Boolean).join('\n'), notes, also);

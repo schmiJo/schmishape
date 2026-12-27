@@ -21,5 +21,4 @@ coreshape-drawing = { path = "../../../core_shape/crates/drawing" }
 opt-level = 3
 lto = true
 codegen-units = 1
-panic = "abort"
 strip = true

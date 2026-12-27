@@ -26,7 +26,12 @@ export interface ToolResult {
   ok: boolean;
   text: string;
   content: { type: string; text?: string; data?: string; mimeType?: string }[];
+  /** It was broken off as it was built, as something else was wanted by then. The change is made, and is built with the next one. */
+  broken?: boolean;
 }
+
+/** A call that changes nothing was broken off, so there's no answer. */
+export class BrokenOff extends Error {}
 
 export interface MeshData {
   positions: Float32Array;
@@ -217,6 +222,7 @@ export class Engine {
       const p = this.pending.get(m.id);
       if (!p) return;
       this.pending.delete(m.id);
+      this.breakable.delete(m.id);
       if (!this.aside.delete(m.id) && !this.busy) this.onBusyChange?.(false);
       if (m.ok) p.resolve(m.result);
       else {
@@ -234,8 +240,25 @@ export class Engine {
   /** It only measures volumes, beside the one in use. */
   measures = false;
 
+  /** Calls under way that may be broken off. */
+  private breakable = new Set<number>();
+  private unwanted = false;
+  /**
+   * Whether what's being worked on is still wanted. Once it isn't, calls that were said to be breakable end within moments,
+   * with their changes made and what's finished kept. Only the desktop app's kernel hears it: one in a worker hears nothing
+   * while it's at work.
+   */
+  setUnwanted(unwanted: boolean) {
+    if (this.unwanted === unwanted) return;
+    this.unwanted = unwanted;
+    if (unwanted) for (const id of this.breakable) this.breakOff(id);
+  }
+  private breakOff(id: number) {
+    if (this.native) this.send('break-off', { feature: id }, [], true).catch(() => {});
+  }
+
   /** `aside` is for what it does of its own accord. */
-  private send<T>(op: string, extra: object = {}, transfer: Transferable[] = [], aside = false): Promise<T> {
+  private send<T>(op: string, extra: object = {}, transfer: Transferable[] = [], aside = false, breakable = false): Promise<T> {
     if (!aside) this.turn++;
     return this.ready.then(
       () =>
@@ -248,6 +271,9 @@ export class Engine {
           else if (!this.busy) this.onBusyChange?.(true);
           this.pending.set(id, { resolve, reject });
           this.worker.postMessage({ id, op, cores: coresToTell(), ...extra }, transfer);
+          if (!breakable) return;
+          this.breakable.add(id);
+          if (this.unwanted) this.breakOff(id);
         }),
     );
   }
@@ -267,7 +293,7 @@ export class Engine {
    * Calls a tool from the CoreShape tool layer: the same call an AI makes. Volumes can take longer than all the rest of a
    * change, so they're left out of its answer unless it's asked with `mass: true`. `mass_properties` gives them after it.
    */
-  async call(name: string, args: object = {}): Promise<ToolResult> {
+  async call(name: string, args: object = {}, breakable = false): Promise<ToolResult> {
     if (LEAVES_VOLUMES.has(name) && !('mass' in args)) args = { ...args, mass: false };
     // A document the page keeps small names its large texts by hash, and they go back in with it.
     const a = args as { text?: unknown; blobs?: unknown };
@@ -283,7 +309,7 @@ export class Engine {
     let raw: string;
     this.quickOpen = offered.length > 0;
     try {
-      raw = await this.send<string>('call', { message: JSON.stringify({ name, arguments: args }) });
+      raw = await this.send<string>('call', { message: JSON.stringify({ name, arguments: args }) }, [], false, breakable);
       offered.forEach((k) => trying.delete(k));
     } catch (e) {
       if (e instanceof EngineCrash && e.message === 'Stopped') offered.forEach((k) => trying.delete(k));
@@ -295,7 +321,8 @@ export class Engine {
     } finally {
       this.quickOpen = false;
     }
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw), broken = parsed.structuredContent?.broken_off === true;
+    if (broken && !parsed.structuredContent.changed) throw new BrokenOff('It was broken off.');
     if (steps?.offered.length) {
       steps.offered.forEach((k) => this.handedIn.add(k));
       // What wasn't taken fits nothing in it. When it couldn't be opened they're gone already.
@@ -313,6 +340,7 @@ export class Engine {
       } else if (name === 'document_new') this.holds.clear();
       else if (f?.type === 'import_step' && typeof f.text === 'string' && f.text.length >= WORTH_KEEPING) this.toKeep = true;
     }
+    if (broken) return { ok: true, content: [], text: '', broken };
     return {
       ok: !parsed.isError,
       content: parsed.content,
@@ -570,6 +598,7 @@ export class Engine {
     this.worker.terminate();
     const stopped = [...this.pending.values()];
     this.pending.clear();
+    this.breakable.clear();
     for (const p of stopped) p.reject(new EngineCrash('Stopped'));
   }
 
@@ -582,6 +611,7 @@ export class Engine {
     this.worker.terminate();
     const stopped = [...this.pending.values()];
     this.pending.clear();
+    this.breakable.clear();
     this.onBusyChange?.(false);
     this.spawn();
     this.onCrash?.(why);

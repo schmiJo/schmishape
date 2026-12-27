@@ -3,7 +3,7 @@ import type { Ent } from '../sketch/geometry';
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { caughtUp, changeComing, doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { chosenFeature, clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -45,6 +45,8 @@ let before = '';
 let position = 0;
 let working = false;
 let again = false;
+/** It's being cancelled, so nothing more is built for it. */
+let leaving = false;
 let settle: Promise<void> = Promise.resolve();
 let touched = false;
 
@@ -226,11 +228,15 @@ async function findMerged(json: any) {
 /** Whether the dialog can keep the parts apart: by making the shape a part of its own, or joining only some. */
 export const mergeChoices = () => values.mode === 'add' && 'mergeAll' in values;
 
+/** What's being built for the preview. The same again needn't break it off. */
+let building = '';
 async function applyOnce() {
   const def = activeDef();
   if (!def) return;
   aim();
   const json = featureJson(def);
+  building = JSON.stringify(json);
+  let broken: boolean | undefined;
   if (!json) {
     if (featureId !== null && editingId() === null) {
       await mutate('feature_delete', { id: featureId });
@@ -245,15 +251,19 @@ async function applyOnce() {
     const r = await mutate('feature_add', { feature: json, name: nextName(def.namePrefix), position });
     featureId = Number(/\(id (\d+)\)/.exec(r.text)![1]);
     setDialogFeatureId(featureId);
+    broken = r.broken;
   } else {
     // The kernel keeps a feature's parts when an edit doesn't mention them, so an edit back to all of them says so.
     const had = doc.features.find((f) => f.id === featureId);
     const all = Array.isArray(had?.bodies) && had.bodies.length > 0 && !('bodies' in json) && !copiesFeatures(json);
     // The same goes for app data a dialog writes all of, such as a plane's display size turned off again.
     const app = def.ownsApp && had?.app && Object.keys(had.app).length > 0 && !('app' in json);
-    await mutate('feature_edit', { id: featureId, feature: { ...json, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
+    const r = await mutate('feature_edit', { id: featureId, feature: { ...json, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
+    broken = r.broken;
   }
   touched = true;
+  // What came of it isn't known, and isn't wanted either.
+  if (broken) return;
   // A new rib that misses the part on the side it starts on goes to the other, if it meets it there, and so does an extrude up to a face behind it.
   const behind = def.id === 'rib' ? /without meeting/ : def.id === 'extrude' ? /isn't ahead of the sketch/ : null;
   if (behind && editingId() === null && !aimed && !again && behind.test(doc.steps.find((s) => s.id === featureId)?.error ?? '')) {
@@ -283,6 +293,8 @@ export function applyPreview() {
   if (working) {
     again = true;
     setDialogError(null);
+    const def = activeDef();
+    if (def && JSON.stringify(featureJson(def)) !== building) changeComing(position);
     return settle;
   }
   working = true;
@@ -295,7 +307,8 @@ export function applyPreview() {
       } catch (e) {
         setDialogError(again ? null : (e as Error).message);
       }
-    } while (again);
+    } while (again && !leaving);
+    if (!leaving) await caughtUp().catch(() => {});
     working = false;
     setDialogBusy(false);
   })();
@@ -867,7 +880,13 @@ export async function leaveDialog() {
 
 export async function cancelDialog() {
   if (!activeDef()) return;
+  if (working) {
+    // What it's building goes away again.
+    leaving = true;
+    changeComing(position);
+  }
   await settle;
+  leaving = false;
   const changed = touched;
   const text = before;
   const back = resume;
@@ -877,7 +896,7 @@ export async function cancelDialog() {
     // The document goes back to how it was, so the bar's old position means what it did.
     setDoc('rollback', held.index);
     try {
-      await returnTo(text);
+      await returnTo(text, position);
     } catch (e) {
       toast((e as ToolError).message, 'error');
     }
