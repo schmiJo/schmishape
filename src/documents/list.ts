@@ -1,6 +1,7 @@
 import { desktop, desktopHandle } from '../desktop';
 import { openGiven } from '../files';
-import { loadVersions, openedFrom, restoreVersion, documentFile, versions } from '../store/versions';
+import { loadVersions, openedFrom, restoreVersion, documentFile } from '../store/versions';
+import { allVersions } from '../versions/graph';
 import { forgetFolder, keepFolder, keptFolders, type KeptFolder } from './kept';
 
 /** A document in the list, wherever it is. It's only ever read, until it's opened. */
@@ -89,7 +90,7 @@ export async function findFiles(): Promise<Found> {
 /** The versions the app keeps, each a whole document too. */
 export async function findVersions(): Promise<Item[]> {
   await loadVersions();
-  return versions().map((v) => ({
+  return allVersions().map((v) => ({
     id: `version ${v.id}`, name: v.name, folder: v.description, size: null, modified: v.created, open: false, kind: 'version',
     read: () => documentFile(v.id), openIt: () => restoreVersion(v.id),
   }));

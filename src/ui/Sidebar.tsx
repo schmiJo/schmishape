@@ -1,4 +1,5 @@
 import { batch, createMemo, createSignal, For, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { partLabel } from '../features/words';
 import { activeDef, editFeature, featurePickable, featurePicks, partPicked, pickFeature, leaveDialog, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
 import { failureWords } from '../features/defs';
@@ -15,7 +16,7 @@ import { openPreview } from '../preview/store';
 import { openUses, setUsesShown } from '../store/uses';
 import { openStudio } from '../store/studio';
 import { addVariable, removeVariable, setVariable, shareVariable, type Scope } from '../store/varfolders';
-import { newFolder, placeItems, VariableTree } from './VariableTree';
+import { newFolder, pickRenamed, placeItems, severalFor, VariableTree } from './VariableTree';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { exportFlatDxf } from '../files';
@@ -595,7 +596,8 @@ function variableMenu(items: () => (MenuItem | null)[]) {
   const [menu, setMenu] = createSignal<Menu | null>(null);
   return {
     open: (e: MouseEvent) => { e.preventDefault(); if (!menu()) setMenu({ x: e.clientX, y: e.clientY, items: items() }); },
-    view: () => <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>,
+    // Outside the list, or the list below it would show over it.
+    view: () => <Show when={menu()}>{(m) => <Portal><ContextMenu {...m()} close={() => setMenu(null)} /></Portal>}</Show>,
   };
 }
 const previewItem = (name: string, disabled = false): MenuItem => ({ label: 'Preview other values', command: 'preview', disabled: disabled || inDrawing(), run: () => openPreview(name) });
@@ -618,7 +620,7 @@ export function variableItems(scope: Scope, name: string, does: { rename: () => 
   ];
 }
 /** Renames a shared one, and the panel of its uses goes with it. */
-export const renameShared = (from: string, to: string) => changeShared({ rename: { from, to } }).then(() => { setUsesShown((s) => (s?.scope === 'shared' && s.name === from ? { ...s, name: to } : s)); });
+export const renameShared = (from: string, to: string) => changeShared({ rename: { from, to } }).then(() => { pickRenamed(from, to); setUsesShown((s) => (s?.scope === 'shared' && s.name === from ? { ...s, name: to } : s)); });
 /** Where a name is used, in a few words. */
 export function sharedWhere(name: string) {
   const list = sharedUsers(name), by = variablesUsing(name);
@@ -651,7 +653,7 @@ function SharedRow(props: { v: Shared }) {
     if (to && to !== props.v.name) renameShared(props.v.name, to).catch(fail);
   };
   const remove = () => void removeVariable('shared', props.v.name).catch(fail);
-  const menu = variableMenu(() => variableItems('shared', props.v.name, { rename: () => setRenaming(true) }));
+  const menu = variableMenu(() => severalFor('shared', props.v.name) ?? variableItems('shared', props.v.name, { rename: () => setRenaming(true) }));
   return (
     <div class="variable-row" data-shared={props.v.name} onContextMenu={menu.open}>
       {menu.view()}
@@ -743,7 +745,7 @@ function VariableRow(props: { name: string; value: number | string }) {
   };
   const share = () => void shareVariable(props.name).catch(fail);
   const remove = () => void removeVariable('own', props.name).catch(fail);
-  const menu = variableMenu(() => variableItems('own', props.name, { rename: () => {} }));
+  const menu = variableMenu(() => severalFor('own', props.name) ?? variableItems('own', props.name, { rename: () => {} }));
   return (
     <div class="variable-row" data-variable={props.name} onContextMenu={menu.open}>
       {menu.view()}

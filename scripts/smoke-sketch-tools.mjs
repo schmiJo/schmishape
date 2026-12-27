@@ -362,6 +362,30 @@ await shot('sketch-text-extruded');
 await page.evaluate(() => window.schmishape.undo?.());
 await settle(500);
 
+console.log('a quick drag');
+// Let go before the solver has answered, the end of a line still goes all the way to where it was dropped.
+await cmd('sketch');
+await wait(100);
+await page.$eval('[data-plane="1"]', (e) => e.click());
+await wait(700);
+await press('n');
+await wait(500);
+await page.evaluate(() => window.schmishape.session().setTool('line'));
+await clickSketch(-20, 5); await clickSketch(13, 11.5);
+await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await wait(200);
+await page.evaluate(() => window.schmishape.session().setTool('select'));
+let fellShort = 0, worst = '';
+for (let i = 0; i < 20; i++) {
+  const from = (await sketch()).entities[0].end, to = [from[0] + (i % 2 ? -7.3 : 7.3), from[1] + (i % 2 ? 4.1 : -4.1)];
+  const [ax, ay] = await sketchAt(...from), [bx, by] = await sketchAt(...to);
+  await page.mouse.move(ax, ay); await wait(30);
+  // All at once, as a fast hand does it on a busy computer.
+  await Promise.all([page.mouse.down(), page.mouse.move((ax + bx) / 2, (ay + by) / 2), page.mouse.move(bx - 2, by - 2), page.mouse.move(bx, by), page.mouse.up()]);
+  const end = (await sketch()).entities[0].end;
+  if (Math.hypot(end[0] - to[0], end[1] - to[1]) > 0.5) { fellShort++; worst = `${end} for ${to}`; }
+}
+check('20 quick drags all end where they were let go', fellShort === 0, fellShort ? `${fellShort} fell short, as ${worst}` : '');
+
 console.log(problems.length ? problems.map((p) => `problem: ${p}`).join('\n') : 'no console errors');
 check('no console errors', problems.length === 0);
 console.log(`\n${passed} passed, ${failures.length} failed`);

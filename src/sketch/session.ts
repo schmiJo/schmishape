@@ -61,6 +61,8 @@ type Draft =
   | { kind: 'box'; a: [number, number]; b: [number, number] }
   | { kind: 'offset'; chains: Chain[]; d: number };
 
+type Dragging = Extract<Draft, { kind: 'drag' }>;
+
 /** A size what was just drawn can be given: its dimension, the point of the shape its box is beside, and which way out. */
 interface Size { con: Omit<Con, 'id'>; label: string; now: number; at: V2; out: V2; text: string }
 export interface Sizing { items: Size[]; hold: string; begun: number | null }
@@ -176,6 +178,8 @@ export class SketchSession {
   readonly constructing = createSignal(false);
   private dragBusy = false;
   private dragNext: V2 | null = null;
+  private dragLast: { d: Dragging; to: V2 } | null = null;
+  private dragging: Promise<void> = Promise.resolve();
   /** The corners and edges of the parts before this sketch, to pick while the select tool is out. */
   part: PartGeometry | null = null;
   /** What the view has under a point on screen, which knows what's hidden behind a face. */
@@ -2040,7 +2044,7 @@ export class SketchSession {
     const d = this.draft;
     if (!d) return;
     if (d.kind === 'drag') {
-      this.endDrag();
+      this.endDrag(d);
       this.draft = null;
       (d.moved ? d.pulled : d.tapped)();
     } else if (d.kind === 'dimdrag') {
@@ -2072,28 +2076,40 @@ export class SketchSession {
   private dragTo(to: V2) {
     const d = this.draft;
     if (d?.kind !== 'drag') return;
-    if (this.dragBusy) {
-      this.dragNext = to;
-      return;
-    }
+    if (this.dragBusy) this.dragNext = to;
+    else this.dragging = this.drag(d, to);
+  }
+
+  private async drag(d: Dragging, to: V2): Promise<void> {
     this.dragBusy = true;
     const grab = typeof d.grab === 'string' ? d.grab : { edge: d.grab.edge, at: d.last };
-    void engine.call('sketch_drag', { sketch: this.data, grab, to, parameters: namedValues(), ...this.where() }).then((r) => {
-      this.dragBusy = false;
+    try {
+      const r = await engine.call('sketch_drag', { sketch: this.data, grab, to, parameters: namedValues(), ...this.where() });
       if (r.ok) {
         this.data = JSON.parse(r.text).sketch;
         d.last = to;
         this.invalidate();
       }
-      const next = this.dragNext;
-      this.dragNext = null;
-      if (next && this.draft === d) this.dragTo(next);
-    });
+    } catch (e) {
+      this.dragLast = this.dragNext = null;
+      throw e;
+    } finally {
+      this.dragBusy = false;
+    }
+    // Where it was let go comes before anything dragged since.
+    const last = this.dragLast, next = this.dragNext;
+    this.dragLast = null;
+    if (last) return this.drag(last.d, last.to);
+    this.dragNext = null;
+    if (next) this.dragTo(next);
   }
 
-  private endDrag() {
+  /** Lets go. What the solver hasn't answered yet still counts, or a quick drag would stop short of where it was let go. */
+  private endDrag(d: Dragging) {
+    if (this.dragBusy && this.dragNext) this.dragLast = { d, to: this.dragNext };
     this.dragNext = null;
     void this.enqueue(async () => {
+      await this.dragging.catch(() => {});
       await this.solve();
       await this.refreshRegions();
       this.invalidate();
