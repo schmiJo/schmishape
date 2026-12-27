@@ -1,6 +1,7 @@
 import earcut from 'earcut';
 import { engine } from '../engine/client';
-import { segPoints, type V2 } from './geometry';
+import { fromTo, inOnePlane, sketchesCut } from './cuts';
+import { segPoints, type Plane, type V2 } from './geometry';
 import { textOutlinesOf } from './text';
 
 /** A closed area a sketch's curves make, ready to draw and to pick. */
@@ -20,6 +21,10 @@ export interface SketchRegion {
   aroundAll?: boolean;
   /** The face has changed since the sketch was made and this is how it was then: only there for what was picked of it before. */
   before?: boolean;
+  /** Other sketches in the same plane whose lines cut it out: only there for one that has such a line round it. */
+  with?: number[];
+  /** Another sketch on show has the very same piece, which is the one to click. */
+  twin?: boolean;
 }
 
 /**
@@ -27,14 +32,23 @@ export interface SketchRegion {
  * The first is with the edges the face had when the sketch was made, and the second with those it has where it's picked,
  * after whatever was added to the part since.
  */
-const IMPRINT = '!', HERE = '^';
-type Imprint = true | 'here';
-export const isImprint = (id: string) => id.endsWith(IMPRINT) || id.endsWith(HERE);
+const IMPRINT = '!', HERE = '^', WITH = '&';
+/** What an id in the app says: the kernel's own id, whether a face's edges are in it, and the sketches that cut it, as in `r12^&19,23`. */
+function readId(id: string): { region: string; mark: string; with: number[] } {
+  const [own, others] = id.split(WITH), mark = own.endsWith(IMPRINT) ? IMPRINT : own.endsWith(HERE) ? HERE : '';
+  return { region: mark ? own.slice(0, -1) : own, mark, with: others ? others.split(',').map(Number) : [] };
+}
+const withMark = (others: number[]) => (others.length ? WITH + [...new Set(others)].sort((a, b) => a - b).join() : '');
+/** The other sketches a picked area is cut by, which it needs as much as its own. */
+export const cutBy = (id: string) => readId(id).with;
 /** An area as a feature names it: by its id if it's in the feature's own sketch, and otherwise with its sketch. */
-export const regionJson = (p: RegionPick, own?: number) =>
-  isImprint(p.id) ? { sketch: p.sketch, region: p.id.slice(0, -1), imprint: (p.id.endsWith(HERE) ? 'here' : true) as Imprint } : p.sketch === own ? p.id : { sketch: p.sketch, region: p.id };
+export const regionJson = (p: RegionPick, own?: number) => {
+  const { region, mark, with: others } = readId(p.id);
+  if (!mark && !others.length) return p.sketch === own ? region : { sketch: p.sketch, region };
+  return { sketch: p.sketch, region, ...(mark ? { imprint: mark === HERE ? ('here' as const) : (true as const) } : {}), ...(others.length ? { with: others } : {}) };
+};
 /** The id the app picks an area by, from how a feature names it. */
-export const regionId = (r: { region: string; imprint?: boolean | 'here' }) => r.region + (r.imprint === 'here' ? HERE : r.imprint ? IMPRINT : '');
+export const regionId = (r: { region: string; imprint?: boolean | 'here'; with?: number[] }) => r.region + (r.imprint === 'here' ? HERE : r.imprint ? IMPRINT : '') + withMark(r.with ?? []);
 
 function loopPoints(segs: any[]): V2[] {
   const out: V2[] = [];
@@ -66,7 +80,7 @@ export interface SketchLine { id: number; start: V2; end: V2; construction: bool
 /** One region of one sketch, as a dialog picks it. */
 export interface RegionPick { sketch: number; id: string }
 
-interface Solved { regions: SketchRegion[]; lines: SketchLine[]; texts: V2[][] }
+interface Solved { sketch: any; regions: SketchRegion[]; lines: SketchLine[]; texts: V2[][] }
 let known = new Map<string, Solved>();
 let linesBySketch = new Map<number, SketchLine[]>();
 let textsBySketch = new Map<number, V2[][]>();
@@ -160,16 +174,110 @@ async function onItsFace(sketch: any, plane: unknown, position: number, at: numb
   return [...kept, ...now.filter((n) => !kept.some((k) => bare(k) === bare(n))), ...then.filter((t) => !kept.includes(t)).map((t) => ({ ...t, before: true }))];
 }
 
+/** What decides which sketches cut each other's areas. */
+export interface Cutting {
+  /** The sketches on show: what can't be seen cuts nothing. */
+  shown: number[];
+  planes: Map<number, Plane>;
+  /** What an open dialog has picked, which stays there to be seen and dropped even if what cut it is hidden. */
+  picked: RegionPick[];
+}
+interface Drawn { f: any; position: number; sketch: any; /** It follows from the part before it. */ ofPart: boolean; own: SketchRegion[] }
+
+/** The areas features name together with other sketches, by the sketch they're in. */
+function namedCuts(features: any[], picked: RegionPick[]) {
+  const out = new Map<number, Set<string>>();
+  const add = (sketch: number, id: string) => { if (cutBy(id).length) out.set(sketch, (out.get(sketch) ?? new Set()).add(id)); };
+  for (const p of picked) add(p.sketch, p.id);
+  for (const f of features) for (const list of [f.regions, f.sections]) {
+    if (Array.isArray(list)) for (const r of list) if (typeof r?.region === 'string' && Array.isArray(r.with)) add(r.sketch, regionId(r));
+  }
+  return out;
+}
+
+/**
+ * The pieces that other sketches' lines cut out of each sketch's areas. An area no such line touches isn't among them, as
+ * it's there already, and one is named together with only those sketches that have a line round it, so that what's made of
+ * it doesn't follow the others.
+ */
+async function cutAreas(features: any[], drawn: Drawn[], at: number, cutting: Cutting, env: Record<string, number>, before: (at: number) => string) {
+  const out = new Map<number, SketchRegion[]>(), byId = new Map(drawn.map((d) => [d.f.id as number, d]));
+  const all = (d: Drawn, mark: string, others: number[]) => {
+    const list = others.map((id) => byId.get(id));
+    if (list.some((o) => !o)) return Promise.resolve(null);
+    const { plane } = d.f, context = { plane, position: d.position, ...(mark === HERE ? { edges_at: at } : {}), with: others };
+    const part = mark || d.ofPart || list.some((o) => o!.ofPart) ? before(mark === HERE ? at : Math.max(d.position, ...list.map((o) => o!.position))) : '';
+    const key = JSON.stringify([mark, d.sketch, plane, d.position, others, list.map((o) => [o!.f.plane, o!.f.sketch]), env, mark === HERE ? at : 0]) + part;
+    return onceFor(key, async () => {
+      const r = await engine.call('sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) });
+      if (!r.ok) return null;
+      return (JSON.parse(r.text).regions as any[]).flatMap((x): SketchRegion[] => {
+        const round = [...new Set([x.outer, ...x.holes].flat().map((s: any) => s.sketch).filter((n: unknown) => typeof n === 'number'))] as number[];
+        // One that needs no edge of the face is taken without them, and then doesn't follow what becomes of the face.
+        const byEdges = x.outer.every((s: any) => s.entity === undefined);
+        if (!round.length || !!x.imprint !== !!mark || x.face_only || (x.off_face && byEdges)) return [];
+        return [{ ...readRegion(x), id: x.id + mark + withMark(others), with: round.sort((a, b) => a - b), ...(mark ? { imprint: true, aroundAll: byEdges } : {}) }];
+      });
+    }, (x) => !!x);
+  };
+  const pieces = async (d: Drawn, mark: string, others: number[]) => {
+    let found = await all(d, mark, others);
+    // One that's a hair out of the plane is refused, and shouldn't keep the rest from cutting.
+    if (!found && others.length > 1) {
+      const good: number[] = [];
+      for (const o of others) if (await all(d, mark, [o])) good.push(o);
+      if (good.length) found = await all(d, mark, (others = good));
+    }
+    const least: SketchRegion[] = [];
+    for (const r of found ?? []) {
+      const few = r.with!.length < others.length ? (await all(d, mark, r.with!))?.find((x) => sameArea(x, r)) : r;
+      least.push(few ?? r);
+    }
+    return least;
+  };
+  const named = namedCuts(features, cutting.picked), shown = sketchesCut() ? drawn.filter((d) => d.position < at && !d.f.suppressed && cutting.shown.includes(d.f.id) && cutting.planes.has(d.f.id)) : [];
+  // Whose area it lies in has a piece that several sketches make, and of those the one drawn last.
+  const seen: { plane: Plane; whole: SketchRegion[]; cut: SketchRegion[]; rank: (mid: V2) => number }[] = [];
+  for (const d of [...drawn].reverse()) {
+    const plane = cutting.planes.get(d.f.id), found: SketchRegion[] = [];
+    const others = shown.includes(d) ? shown.filter((o) => o !== d && inOnePlane(plane!, cutting.planes.get(o.f.id)!)).map((o) => o.f.id as number) : [];
+    if (others.length) {
+      found.push(...(await pieces(d, '', others)));
+      if (d.f.plane?.on_face) found.push(...(await pieces(d, changesSince(features, d.position, at) ? HERE : IMPRINT, others)));
+      seen.push({ plane: plane!, whole: d.own.filter((r) => !r.before && !found.some((x) => holds(r, x))), cut: [...found], rank: (mid) => (d.own.some((r) => !cutDepth(r) && contains(r, mid)) ? features.length : 0) + d.position });
+    }
+    for (const id of named.get(d.f.id) ?? []) {
+      if (found.some((r) => r.id === id)) continue;
+      const { mark, with: by } = readId(id), was = (await all(d, mark, by))?.find((r) => r.id === id);
+      if (was) found.push({ ...was, before: true });
+    }
+    if (found.length) out.set(d.f.id, found);
+  }
+  const twins = new Set<SketchRegion>();
+  for (const a of seen) for (const r of a.cut) {
+    const mid = middle(r), rank = a.rank(mid);
+    const more = seen.some((b) => {
+      if (b === a || !inOnePlane(a.plane, b.plane)) return false;
+      const there = fromTo(a.plane, b.plane, mid), same = (q: SketchRegion) => Math.abs(q.area - r.area) <= 1e-7 * Math.max(1, r.area) && contains(q, there);
+      return b.whole.some(same) || (b.rank(there) > rank && b.cut.some(same));
+    });
+    if (more) twins.add(r);
+  }
+  for (const [id, list] of out) out.set(id, list.map((r) => (twins.has(r) ? { ...r, twin: true } : r)));
+  return out;
+}
+
 /**
  * Every drawn sketch's regions, at its solved position, to be picked by a feature at `at`. Only a sketch that changed goes
  * back to the kernel.
  */
-export async function loadRegions(features: any[], env: Record<string, number>, at: number) {
+export async function loadRegions(features: any[], env: Record<string, number>, at: number, cutting: Cutting) {
   const next = new Map<string, Solved>();
   const out = new Map<number, SketchRegion[]>();
   const lines = new Map<number, SketchLine[]>();
   const texts = new Map<number, V2[][]>();
   const before = stepsBefore(features, env);
+  const drawn: Drawn[] = [];
   for (const [position, f] of features.entries()) {
     if (f.type !== 'constrained_sketch' || (f.name ?? '').startsWith('~')) continue;
     // Geometry projected from a part depends on the parts before the sketch, so for those sketches the parts count too.
@@ -186,13 +294,15 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
       const r = await engine.call('sketch_arrangement', { sketch, ...where });
       const raw: any[] = r.ok ? JSON.parse(r.text).regions : [];
       const cells: any[] = onFace ? await onItsFace(sketch, f.plane, position, at, changesSince(features, position, at), before) : [];
-      got = { regions: [...raw.map(readRegion), ...cells], lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
+      got = { sketch, regions: [...raw.map(readRegion), ...cells], lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
     }
     next.set(key, got);
     out.set(f.id, got.regions);
     lines.set(f.id, got.lines);
     texts.set(f.id, got.texts);
+    drawn.push({ f, position, sketch: got.sketch, ofPart: linked || onFace, own: got.regions });
   }
+  for (const [id, more] of await cutAreas(features, drawn, at, cutting, env, before)) out.set(id, [...out.get(id)!, ...more]);
   linesBySketch = lines;
   textsBySketch = texts;
   known = next;
@@ -204,10 +314,10 @@ export const changesSince = (features: any[], position: number, at: number) =>
   features.slice(position + 1, at).some((f) => f.type !== 'constrained_sketch' && f.type !== 'sketch' && f.type !== 'plane' && !f.suppressed);
 
 /** What a sketch makes when nothing is picked, which is what the kernel builds from it: a loop in a loop is a hole. */
-export const wholeSketch = (regions: SketchRegion[] | undefined) => (regions ?? []).filter((r) => !r.imprint && r.depth % 2 === 0).map((r) => r.id);
+export const wholeSketch = (regions: SketchRegion[] | undefined) => (regions ?? []).filter((r) => !r.imprint && !r.with && r.depth % 2 === 0).map((r) => r.id);
 
 /** Whether a sketch's own curves close anything, without the edges of the face it's on. */
-export const closesItself = (regions: SketchRegion[] | undefined) => !!regions?.some((r) => !r.imprint);
+export const closesItself = (regions: SketchRegion[] | undefined) => !!regions?.some((r) => !r.imprint && !r.with);
 
 const inside = (loop: V2[], [x, y]: V2) => {
   let odd = false;
@@ -217,28 +327,40 @@ const inside = (loop: V2[], [x, y]: V2) => {
   }
   return odd;
 };
-/** Whether a region holds another, by the middle of the largest triangle of that one, which no outline runs through. */
-function holds(big: SketchRegion, small: SketchRegion) {
-  let most = 0, mid: V2 | null = null;
-  for (let i = 0; i < small.triangles.length; i += 3) {
-    const [a, b, c] = [0, 1, 2].map((k) => small.points[small.triangles[i + k]]);
+/** The middle of a region's largest triangle, which no outline runs through. */
+function middle(r: SketchRegion): V2 {
+  let most = -1, mid: V2 = [NaN, NaN];
+  for (let i = 0; i < r.triangles.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => r.points[r.triangles[i + k]]);
     const size = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
     if (size > most) [most, mid] = [size, [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3]];
   }
-  return !!mid && inside(big.loops[0], mid) && !big.loops.slice(1).some((l) => inside(l, mid!));
+  return mid;
 }
+const contains = (r: SketchRegion, p: V2) => inside(r.loops[0], p) && !r.loops.slice(1).some((l) => inside(l, p));
+/** Whether a region holds another. */
+const holds = (big: SketchRegion, small: SketchRegion) => contains(big, middle(small));
+
+/** How finely an area is cut: by its own sketch's lines, by the face's edges too, by other sketches, or by both. */
+const cutDepth = (r: SketchRegion) => (r.imprint ? 1 : 0) + (r.with ? 2 : 0);
 /**
- * The areas of a sketch to show and click. Where a part's edge runs through one, its pieces can be clicked, as in Onshape,
- * unless all of it is picked already, as it is when a sketch is taken whole.
+ * The areas of a sketch to show and click. Where a part's edge or another sketch's line runs through one, its pieces can be
+ * clicked, as in Onshape, unless all of it is picked already, as it is when a sketch is taken whole.
  */
 export function clickable(regions: SketchRegion[], picked: string[]) {
-  const pieces = regions.filter((r) => r.imprint && !r.before);
+  const has = new Set(picked), pieces = regions.filter((r) => cutDepth(r) && !r.before);
   // One from before the face changed is only shown to whoever has it already, and then in place of what's there now.
-  const old = regions.filter((r) => r.before && picked.includes(r.id));
+  const old = regions.filter((r) => r.before && has.has(r.id));
   if (!pieces.length && !old.length) return regions.filter((r) => !r.before);
-  const kept = [...regions.filter((r) => !r.imprint && picked.includes(r.id)), ...old];
-  const cut = regions.filter((r) => !r.imprint && !kept.includes(r) && pieces.some((p) => holds(r, p)));
-  return regions.filter((r) => (!r.before || old.includes(r)) && !cut.includes(r) && (!r.imprint || picked.includes(r.id) || !kept.some((k) => holds(k, r))));
+  const kept = regions.filter((r) => has.has(r.id));
+  const mids = new Map(regions.map((r) => [r, middle(r)]));
+  const inIt = (big: SketchRegion, small: SketchRegion) => contains(big, mids.get(small)!);
+  return regions.filter((r) => {
+    if (has.has(r.id)) return true;
+    if (r.before || r.twin) return false;
+    const depth = cutDepth(r);
+    return !pieces.some((p) => cutDepth(p) > depth && inIt(r, p)) && !(depth && kept.some((k) => k !== r && (k.before || cutDepth(k) < depth) && inIt(k, r)));
+  });
 }
 
 export const sameRegions = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));

@@ -108,10 +108,11 @@ function Segment(props: { field: FieldDef }) {
       <div class="segment" role="radiogroup" aria-label={props.field.label}>
         <For each={props.field.options}>
           {(o) => (
-            <button role="radio" aria-checked={values[props.field.key] === o.value} classList={{ on: values[props.field.key] === o.value }} disabled={o.disabled?.(values)} onClick={() => setValue(props.field.key, o.value)}>{o.label}</button>
+            <button role="radio" aria-checked={values[props.field.key] === o.value} classList={{ on: values[props.field.key] === o.value }} disabled={o.disabled?.(values)} data-choice={`${props.field.key}:${o.value}`} onClick={() => setValue(props.field.key, o.value)}>{o.label}</button>
           )}
         </For>
       </div>
+      <Show when={props.field.hint}><p class="field-hint wide">{props.field.hint}</p></Show>
     </div>
   );
 }

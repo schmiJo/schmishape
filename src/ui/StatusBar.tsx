@@ -111,9 +111,9 @@ export function Readout() {
         {/* Those of the model as it is, so not beside a preview of another. */}
         <Show when={doc.solid && !previewOpen()}>
           <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
-            <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
+            <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{doc.solid!.volume === undefined ? '…' : n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
           </span>
-          <span><b>{n(doc.solid!.area)}</b> mm²</span>
+          <span><b>{doc.solid!.area === undefined ? '…' : n(doc.solid!.area)}</b> mm²</span>
           <span><b>{size()}</b> mm</span>
           <span><b>{doc.solid!.faces}</b> faces</span>
         </Show>

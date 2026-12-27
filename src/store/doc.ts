@@ -2,7 +2,8 @@ import { onMeasuring } from '../engine/measuring';
 import { desktop } from '../desktop';
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { changesSince, loadRegions, putSolved, regionCopySource, type SketchRegion } from '../sketch/regions';
+import { sketchesCut } from '../sketch/cuts';
+import { changesSince, loadRegions, putSolved, regionCopySource, type Cutting, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
@@ -24,7 +25,8 @@ export interface Step {
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
 export interface HoleInfo { feature: number; number: number; start: V3; direction: V3; callout: string; bore: string; thread?: { size: string; major: number; pitch: number; depth: number | string } }
 export interface SolidInfo {
-  volume: number; area: number; bounds_min: V3; bounds_max: V3; faces: number; edges: number;
+  /** Not there while they're still being worked out, which is after everything else. */
+  volume?: number; area?: number; bounds_min: V3; bounds_max: V3; faces: number; edges: number;
   valid: boolean; shells?: number; holes_through?: number[]; defects?: string[]; touching_points?: number;
 }
 export interface Parameter { name: string; value: number | string }
@@ -133,6 +135,36 @@ export const volumeError = (): number | null => {
   return null;
 };
 
+/** A part on screen whose volume isn't known yet, by its document and where the bar is. */
+export interface VolumeJob { text: string; upto: number | null }
+export const [volumeWanted, setVolumeWanted] = createSignal<VolumeJob | null>(null);
+interface Measured { volume: number; area: number; notes?: string[] }
+/** The volume of what an engine built last. */
+export async function volumeOf(e: { call(name: string, args?: object): Promise<ToolResult> }): Promise<Measured | null> {
+  const r = await e.call('mass_properties');
+  return r.ok ? JSON.parse(r.text) : null;
+}
+/** Takes the volume of the part on screen, unless it's another by now. */
+export function giveVolume(job: VolumeJob, m: Measured | null) {
+  if (volumeWanted() !== job) return;
+  batch(() => {
+    setVolumeWanted(null);
+    if (!m || !doc.solid) return;
+    setDoc('solid', { volume: m.volume, area: m.area });
+    if (m.notes?.length) setDoc('notes', [...doc.notes, ...m.notes.filter((n) => !doc.notes.includes(n))]);
+  });
+}
+/** The volume right away, by the page's own kernel, for whoever can't go on without it. */
+export const volumeNow = async () => (volumeWanted() ? serial(async () => {
+  const job = volumeWanted();
+  if (job) giveVolume(job, await volumeOf(engine));
+  return doc.solid?.volume;
+}) : doc.solid?.volume);
+/** How long the open document's volume took last, in ms. */
+let volumeTook: number | null = null;
+/** What's measured this fast is measured with the change itself, so that it doesn't come in afterwards. */
+const AT_ONCE = 30;
+
 /** The holes each hole feature made, by feature id, as the history stands at the rollback bar. */
 export const [holes, setHoles] = createSignal<Map<number, HoleInfo[]>>(new Map());
 export const [sketchRegions, setSketchRegions] = createSignal<Map<number, SketchRegion[]>>(new Map());
@@ -183,7 +215,7 @@ let edgesCache: EdgeInfo[] | null = null;
 let saveTimer = 0;
 /** Where the open document autosaves, which depends on the tab. An assembly has no document to keep. */
 let saveKey: string | null = null;
-export const setAutosaveKey = (key: string | null) => { saveKey = key; };
+export const setAutosaveKey = (key: string | null) => { if (key !== saveKey) volumeTook = null; saveKey = key; };
 
 export const documentText = () => lastGood;
 export const isHidden = (f: { name?: string }) => (f.name ?? '').startsWith('~');
@@ -392,10 +424,19 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   if (rollback !== doc.rollback) setDoc('rollback', rollback);
   let summary = r && rollback === null ? readSummary(r.text) : null;
   if (!summary) summary = readSummary((await engine.call('rebuild', rollbackArgs())).text);
+  const solid = summary?.solid;
+  // Not measured yet, a part that was built quickly is measured quickly too.
+  if (solid && solid.volume === undefined && !heavyText(shown.text) && (volumeTook === null ? performance.now() - t0 < 150 : volumeTook < AT_ONCE)) {
+    const from = performance.now(), m = await volumeOf(engine);
+    volumeTook = performance.now() - from;
+    if (m) {
+      Object.assign(solid, { volume: m.volume, area: m.area });
+      summary.notes = [...(summary.notes ?? []), ...(m.notes ?? [])];
+    }
+  }
   plainRegionErrors(parsed.features ?? [], summary);
   noteIdle(parsed.features ?? [], summary);
   const env = await engine.env();
-  const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)));
   // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the
   // model again, which with a large import is a second's wait on every change.
   const placed = (parsed.features ?? []).some((f: any) => f.type === 'plane' || isSketchFeature(f));
@@ -407,6 +448,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   }
   const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [];
   if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
+  const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
   const m = await engine.mesh(rollback);
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
@@ -414,6 +456,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult): P
   looking++;
   batch(() => {
     show(parsed, { steps: summary?.features ?? [], failed: failedWords(summary?.failed), notes: summary?.notes ?? [], solid: summary?.solid ?? null, env, planes, regions, holes: holeMap, sheets, mesh: m });
+    setVolumeWanted(solid && solid.volume === undefined ? { text: lastGood, upto: rollback } : null);
     setDoc('ms', Math.round(performance.now() - t0));
     setLastTime(false);
     setEdition((n) => n + 1);
@@ -1491,17 +1534,33 @@ export const onDialogPlace = (f: () => number | null) => { dialogPlace = f; };
 const regionPlace = (features: any[], rollback: number | null) => dialogPlace() ?? (rollback === null ? features.length : rollback + 1);
 /** The place the areas on show were worked out for. */
 let regionsFrom = -1;
+/** The sketches on show, whose lines cut each other's areas, and those the areas were worked out with. */
+let cutters: number[] = [], cuttersFrom = '';
+/** What an open dialog has picked of sketches. */
+let dialogRegions: () => RegionPick[] = () => [];
+export const onDialogRegions = (f: () => RegionPick[]) => { dialogRegions = f; };
+const cutKey = () => (sketchesCut() ? cutters.join() : 'off');
+function cuttingNow(planes: PlaneInfo[]): Cutting {
+  cuttersFrom = cutKey();
+  return { shown: cutters, picked: dialogRegions(), planes: new Map(planes.flatMap((p) => (p.id !== undefined && p.origin && p.normal && p.x && p.y ? [[p.id, { origin: p.origin, x: p.x, y: p.y, z: p.normal }] as const] : []))) };
+}
+/** Tells which sketches are on show, so that those in one plane cut each other's areas. */
+export function setCutters(ids: number[]) {
+  cutters = [...ids].sort((a, b) => a - b);
+  if (cutKey() !== cuttersFrom) void refreshRegions();
+}
 /** Works the sketches' areas out again if they're to be picked from another place in the history, as when a dialog opens. */
 export const refreshRegions = (place?: number) => serial(async () => {
   if (!lastGood || opens() || studios.outside()) return;
   const features = JSON.parse(lastGood).features ?? [];
   const at = place ?? regionPlace(features, doc.rollback);
-  if (at === regionsFrom) return;
+  const cutsSame = cutKey() === cuttersFrom;
+  if (at === regionsFrom && cutsSame) return;
   const [from, to] = [Math.min(at, regionsFrom), Math.max(at, regionsFrom)];
   regionsFrom = at;
   // Most of the time nothing between the two places touches a face with a sketch on it.
-  if (!features.some((f: any, i: number) => f.type === 'constrained_sketch' && f.plane?.on_face && changesSince(features, Math.max(i, from - 1), to))) return;
-  setSketchRegions(await loadRegions(features, { ...doc.env }, at));
+  if (cutsSame && (!sketchesCut() || cutters.length < 2) && !features.some((f: any, i: number) => f.type === 'constrained_sketch' && f.plane?.on_face && changesSince(features, Math.max(i, from - 1), to))) return;
+  setSketchRegions(await loadRegions(features, { ...doc.env }, at, cuttingNow(doc.planes)));
 });
 
 /** The model as it stood at one point in the history, to pick from. */
@@ -1609,7 +1668,7 @@ export async function setPartsMass(bodies: string[], to: { material?: string; ma
 async function deleteOne(id: number) {
   const f = doc.features.find((x) => x.id === id);
   // The kernel would refuse a sketch in use too, but it says so by id.
-  const takesFrom = (x: any) => x.sketch === id || (Array.isArray(x.sections) && x.sections.some((s: any) => s === id || s?.sketch === id)) || (Array.isArray(x.regions) && x.regions.some((r: any) => r?.sketch === id));
+  const takesFrom = (x: any) => x.sketch === id || (Array.isArray(x.sections) && x.sections.some((s: any) => s === id || s?.sketch === id)) || (Array.isArray(x.regions) && x.regions.some((r: any) => r?.sketch === id)) || [x.regions, x.sections].some((list) => Array.isArray(list) && list.some((r: any) => Array.isArray(r?.with) && r.with.includes(id)));
   const users = doc.features.filter((x) => x.id !== id && takesFrom(x)).map((x) => x.name);
   if (users.length) throw new ToolError(`${f?.name} can't be deleted while ${users.join(', ')} ${users.length === 1 ? 'uses' : 'use'} it.`);
   try {

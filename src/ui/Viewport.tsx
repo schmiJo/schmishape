@@ -23,11 +23,12 @@ import { pointAt, pointerIn, thickness, viewDrawn } from '../print/colors';
 import { ThicknessTip } from './ThicknessBar';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
-import { clickable, closesItself, sketchLines, sketchTexts, type RegionPick, type SketchRegion } from '../sketch/regions';
+import { sketchesCut } from '../sketch/cuts';
+import { clickable, closesItself, cutBy, sketchLines, sketchTexts, wholeSketch, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { openAround } from '../sketch/ends';
 import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
-import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
@@ -510,7 +511,7 @@ export function Viewport() {
   const unpicked = (id: unknown) => regionsTakeFaces() && typeof id === 'number' && hiddenSketchIds().includes(id) && !regionPicksShown().some((p) => p.sketch === id);
   // A used sketch stays on show while it's chosen in a dialog, or one of its regions, points or lines is, or while one of
   // its regions is selected.
-  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [unpicked(values.sketch) ? null : values.sketch, ...regionPicksShown().map((p) => p.sketch), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch, ...(lit()?.features ?? [])]);
+  const alsoShown = (): (number | null | undefined)[] => (activeDef() ? [unpicked(values.sketch) ? null : values.sketch, ...regionPicksShown().flatMap((p) => [p.sketch, ...cutBy(p.id)]), ...(values.guides ?? []), ...sketchesIn(Object.values({ ...values }))] : [selectedRegions()?.sketch, ...(lit()?.features ?? [])]);
   let renderer!: Renderer;
   let labels: { name: string; plane: Plane; half: number; anyCorner?: boolean }[] = [];
   let marks: Marks | null = null;
@@ -809,7 +810,7 @@ export function Viewport() {
         const f = sketchId !== null ? doc.features.find((x) => x.id === sketchId) : null;
         if (f) {
           const all = sketchRegions().get(f.id) ?? [];
-          const ids = picks.length ? picks.filter((p) => p.sketch === f.id).map((p) => p.id) : all.filter((r) => r.depth % 2 === 0).map((r) => r.id);
+          const ids = picks.length ? picks.filter((p) => p.sketch === f.id).map((p) => p.id) : wholeSketch(all);
           const mid = regionsMiddle(all.filter((r) => ids.includes(r.id)));
           if (mid) {
             const plane = sketchPlane(f);
@@ -835,7 +836,7 @@ export function Viewport() {
         const sketchId = picks[0]?.sketch ?? (typeof values.sketch === 'number' ? values.sketch : null);
         const f = sketchId !== null ? doc.features.find((x) => x.id === sketchId) : null;
         const all = f ? sketchRegions().get(f.id) ?? [] : [];
-        const ids = picks.length ? picks.filter((p) => p.sketch === f?.id).map((p) => p.id) : all.filter((r) => r.depth % 2 === 0).map((r) => r.id);
+        const ids = picks.length ? picks.filter((p) => p.sketch === f?.id).map((p) => p.id) : wholeSketch(all);
         const mid = f ? regionsMiddle(all.filter((r) => ids.includes(r.id))) : null;
         const ax = f ? axisLine(f.id, values.axis, values.customAxis) : null;
         if (f && mid && ax !== null && Number.isFinite(degrees) && degrees > 0) {
@@ -939,6 +940,10 @@ export function Viewport() {
       renderer.setFaceColors(colorsOf(mesh()), colorsOf(previewBase()));
     });
 
+
+    // Sketches in one plane cut each other's areas, those that are on show.
+    const cutters = createMemo(() => (mode() === 'part' && !inAssembly() ? visibleSketches(alsoShown(), regionsTakeFaces()).map((f) => f.id as number).join() : null));
+    createEffect(() => { sketchesCut(); const ids = cutters(); if (ids !== null) setCutters(ids ? ids.split(',').map(Number) : []); });
 
     // The closed areas of those sketches, shaded and pickable. A dialog can only use what comes before it.
     createEffect(() => {

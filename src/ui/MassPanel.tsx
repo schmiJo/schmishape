@@ -32,7 +32,7 @@ export function MassPanel() {
     if (!ok.length) return null;
     const volume = ok.reduce((t, x) => t + x.mass.volume, 0);
     // The mesh is a close copy of the part. With the kernel's exact volume to hand, what comes from volumes is scaled to it.
-    const exact = scope().all && doc.solid ? doc.solid.volume / volume : 1;
+    const exact = scope().all && doc.solid?.volume !== undefined ? doc.solid.volume / volume : 1;
     // Weighted by mass where every part has one, and by volume where some don't.
     const known = ok.every((x) => gramsOf(x.of, 1) !== null);
     const w = (x: (typeof ok)[number]) => (known ? gramsOf(x.of, x.mass.volume * exact)! : x.mass.volume * exact);
@@ -49,7 +49,7 @@ export function MassPanel() {
     return { volume, mass: known ? total : null, center, inertia, known, typed: own.reduce((t, x) => t + x.of.mass!.grams!, 0), moved: ok.some((x) => x.of.mass?.center) };
   });
   // Exact figures from the kernel when it's about every part.
-  const volume = () => (scope().all && doc.solid ? doc.solid.volume : props()?.volume ?? 0);
+  const volume = () => (scope().all && doc.solid?.volume !== undefined ? doc.solid.volume : props()?.volume ?? 0);
   const names = () => scope().parts.map((p) => p.name);
   /** What's picked in the list: a material, `grams` or `density` for one of their own, or nothing. */
   const given = (w: Weighed) => (w.mass ? (w.mass.grams !== undefined ? 'grams' : 'density') : w.material ?? '');

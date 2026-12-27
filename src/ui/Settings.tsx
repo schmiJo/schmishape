@@ -7,6 +7,7 @@ import { mayBeNative, notNative } from '../engine/place';
 import { MOST_ROOM, setStepRoom, stepRoom, stepsUsed, USUAL_ROOM, type StepRoom } from '../engine/steps';
 import { displayMode, geometryHidden, setDefaultPlanesHidden, setDisplayMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, settingsOpen, snapsOn, toggleGeometry, toggleSnaps, type DisplayMode } from '../store/ui';
 import { isPressed, notTyped, setSettingsPage, settingsPage } from '../shortcuts';
+import { setSketchesCut, sketchesCut } from '../sketch/cuts';
 import { Icon } from './icons';
 import { ShortcutSettings, takeKey } from './ShortcutSettings';
 import { goesToUses, setGoesToUses } from './showuse';
@@ -124,6 +125,8 @@ function Sheet() {
           </Line>
           <Line label="Sketching">
             <label class="check"><input type="checkbox" data-testid="setting-snaps" checked={snapsOn()} onChange={() => toggleSnaps()} />Snap to points, angles and alignments</label>
+            <label class="check"><input type="checkbox" data-testid="setting-cuts" checked={sketchesCut()} onChange={(e) => setSketchesCut(e.currentTarget.checked)} />Sketches on the same face cut each other’s areas</label>
+            <span class="setting-note">For what you click next. Features already made stay as they are.</span>
           </Line>
           <Line label="Variables">
             <label class="check"><input type="checkbox" data-testid="setting-uses" checked={goesToUses()} onChange={(e) => setGoesToUses(e.currentTarget.checked)} />Move the view to where a variable is used</label>

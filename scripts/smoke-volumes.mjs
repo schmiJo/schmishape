@@ -25,6 +25,7 @@ const exactly = (text) => page.evaluate(async (text) => {
 }, text);
 const text = await page.evaluate(async () => (await window.schmishape.engine.call('document_show')).text);
 const shown = () => page.evaluate(async () => {
+  await window.schmishape.volumeNow();
   const s = window.schmishape, sum = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
   const m = s.mesh();
   return { volume: s.doc.solid?.volume, failed: s.doc.failed, stl: await sum(await s.engine.stl()), mesh: await sum(m.positions.slice().buffer), sources: JSON.stringify((await s.engine.stepSources()).map((x) => [x.feature, x.key])) };
@@ -81,4 +82,26 @@ await page.evaluate(() => { localStorage.removeItem('schmishape.faster-volumes')
 await wait(100);
 await settle(600);
 check('a change in another window counts here', (await now()).mesh === quick.mesh, (await now()).mesh);
+console.log('a slow volume comes by itself, and nobody waits for it');
+{
+  const got = await page.evaluate(async () => {
+    const s = window.schmishape, e = s.engine, was = e.call;
+    let here = 0;
+    e.call = function (n, a) { if (n === 'mass_properties') here++; return was.call(this, n, a); };
+    // Two that take long enough: what the first took says how the second is measured.
+    const tell = async (thickness) => { const from = performance.now(); await s.mutate('feature_edit', { id: 5, feature: { type: 'shell', thickness, open: [] } }); return { ms: performance.now() - from, volume: s.doc.solid.volume ?? null }; };
+    const first = await tell(2.5), asked = here, second = await tell(3), more = here - asked;
+    const from = performance.now();
+    while (s.doc.solid.volume === undefined && performance.now() - from < 30000) await new Promise((r) => setTimeout(r, 50));
+    const came = s.doc.solid.volume, itself = here - asked;
+    const exact = JSON.parse((await was.call(e, 'mass_properties')).text).volume;
+    delete e.call;
+    return { first, second, more, came, itself, exact, waited: Math.round(performance.now() - from) };
+  });
+  check('it’s shown first and measured after', got.second.volume === null && got.more === 0, JSON.stringify(got));
+  check('by another kernel, to the same number', got.itself === 0 && got.came === got.exact, `${got.came} and ${got.exact}`);
+  check('the corner says it', (await page.$eval('[data-testid=volume]', (e) => e.textContent)).includes('mm³') && !(await page.$eval('[data-testid=volume]', (e) => e.textContent)).includes('…'));
+  const said = await page.evaluate(async () => (await window.schmishape.runTool('feature_edit', { id: 5, feature: { type: 'shell', thickness: 3.5, open: [] } })).content.map((c) => c.text).join('\n'));
+  check('Claude is told the volume with its change', /"volume":\s*\d/.test(said), said.slice(0, 300));
+}
 await t.done();

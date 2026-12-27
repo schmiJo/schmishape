@@ -422,7 +422,7 @@ function readAxis(f: any): { axis: string; customAxis?: unknown } {
 export interface Section { sketch: number; id?: string; /** Where on its outline it starts, for a profile past those the dialog has fields for. */ start?: unknown }
 /** A region that's all of its sketch is written as the sketch, as lofts always were. */
 const sectionJson = (s: Section, start: unknown = s.start) => {
-  const region = !s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? {} : regionJson({ sketch: s.sketch, id: s.id! }) as { region: string; imprint?: boolean | 'here' };
+  const region = !s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? {} : regionJson({ sketch: s.sketch, id: s.id! }) as { region: string; imprint?: boolean | 'here'; with?: number[] };
   return 'region' in region || has(start) ? { sketch: s.sketch, ...region, ...(has(start) ? { start } : {}) } : s.sketch;
 };
 const readSection = (s: any): Section => (typeof s === 'number' ? { sketch: s } : { sketch: s.sketch, ...(s.region !== undefined ? { id: regionId(s) } : {}), ...(s.start !== undefined ? { start: s.start } : {}) });
@@ -1769,6 +1769,10 @@ export const DEFS: FeatureDef[] = ([
       { ...dim('width', 'Width'), when: (v) => !v.variable && byWidth(v), hint: 'Straight across, from one rim of the fillet to the other. It stays the same where the angle between the faces changes.' },
       { key: 'flipped', label: 'The other way round', kind: 'edges', waits: true, when: (v) => !v.variable && !byWidth(v) && v.uneven, hint: 'Edges of this fillet that have the two radii swapped. Edges that run on smoothly go along.' },
       { ...TANGENT, when: (v) => !v.variable && !v.partial && !shaped(v) },
+      {
+        key: 'overflow', label: 'Where it’s tight', kind: 'segment', options: [{ value: '', label: 'Automatic' }, { value: 'keep', label: 'Keep edges' }, { value: 'move', label: 'Keep round' }], when: (v) => plainFillet(v) && !shaped(v),
+        hint: 'What gives way where the fillet reaches past a neighbouring edge. Keep edges leaves that edge where it is and bends the fillet. Keep round lets the edge move.',
+      },
       { key: 'uneven', label: 'Asymmetric', kind: 'check', when: plainFillet, hint: 'Reaches further along one of the two faces than along the other.' },
       { key: 'conic', label: 'Conic', kind: 'check', when: plainFillet, hint: 'Flatter or sharper than a round.' },
       { key: 'rho', label: 'Rho', kind: 'expr', scrub: 0.01, when: (v) => plainFillet(v) && v.conic, hint: 'From 0.05, nearly flat, to 0.95, nearly sharp. On a square edge 0.414 is the plain round.' },
@@ -1792,7 +1796,7 @@ export const DEFS: FeatureDef[] = ([
         ],
       },
     ],
-    defaults: () => ({ edges: [], measure: 'radius', radius: '3', width: '4', ...EVEN, ...WHOLE, variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
+    defaults: () => ({ edges: [], measure: 'radius', radius: '3', width: '4', ...EVEN, ...WHOLE, overflow: '', variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: true }),
     missing: (v) => (v.edges.length ? null : 'Click edges in the view'),
     make(v) {
       if (!v.edges.length) return null;
@@ -1801,18 +1805,18 @@ export const DEFS: FeatureDef[] = ([
         return { type: 'fillet', edges: edgeField(v.edges), ...sides, ...(v.conic ? { rho: num(v.rho) } : {}), propagate: true };
       }
       if (!v.variable) {
-        const size = byWidth(v) ? { width: num(v.width) } : { radius: num(v.radius) };
+        const size = byWidth(v) ? { width: num(v.width) } : { radius: num(v.radius), ...(plainFillet(v) && v.overflow ? { overflow: v.overflow } : {}) };
         return { type: 'fillet', edges: edgeField(v.edges), ...size, ...(v.partial && !byWidth(v) ? { part: partOf(v), propagate: true } : propagation(v)) };
       }
       const mid = v.midOn ? [{ at: 0.5, radius: num(v.rMid) }] : [];
       return { type: 'fillet_radii', sets: [{ edges: edgeField(v.edges), along: [{ at: 0, radius: num(v.r0) }, ...mid, { at: 1, radius: num(v.r1) }] }] };
     },
     read(f) {
-      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), measure: f.width === undefined ? 'radius' : 'width', radius: str(f.radius ?? 3), width: str(f.width ?? 4), ...evenRead(f), ...partRead(f.part), variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
+      if (f.type !== 'fillet_radii') return { edges: edgeList(f.edges), measure: f.width === undefined ? 'radius' : 'width', radius: str(f.radius ?? 3), width: str(f.width ?? 4), ...evenRead(f), ...partRead(f.part), overflow: f.overflow ?? '', variable: false, r0: '2', midOn: false, rMid: '4', r1: '5', propagate: f.propagate !== false };
       const set = f.sets[0];
       const along = set.along ?? [{ radius: set.radius }, { radius: set.radius }];
       const mid = along.length > 2 ? along[Math.floor(along.length / 2)] : null;
-      return { edges: edgeList(set.edges), measure: 'radius', radius: str(along[0].radius), width: '4', ...EVEN, ...WHOLE, variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
+      return { edges: edgeList(set.edges), measure: 'radius', radius: str(along[0].radius), width: '4', ...EVEN, ...WHOLE, overflow: '', variable: !!set.along, r0: str(along[0].radius), midOn: !!mid, rMid: str(mid?.radius ?? 4), r1: str(along[along.length - 1].radius), propagate: true };
     },
   },
   {

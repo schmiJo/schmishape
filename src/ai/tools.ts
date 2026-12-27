@@ -30,7 +30,7 @@ import { MATERIALS, ownMassProblem, readOwnMass, type OwnMass } from '../feature
 import { partLabel } from '../features/words';
 import { regionJson } from '../sketch/regions';
 import { session } from '../sketch/controller';
-import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, work } from '../store/doc';
+import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, volumeNow, work } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
@@ -1478,7 +1478,7 @@ async function setSeveral(a: any): Promise<Answer> {
   if (wrong) throw new Refused(`${wrong[0]} has to be a number or an expression.`);
   const notes = modelNotes(doc.notes);
   const r = await setParameters(values);
-  return r ? changed(r, `Set ${Object.entries(values).map(([k, v]) => `${k} to ${v}`).join(', ')}.`, notes) : say('They have those values already, so nothing changed.');
+  return r ? await changed(r, `Set ${Object.entries(values).map(([k, v]) => `${k} to ${v}`).join(', ')}.`, notes) : say('They have those values already, so nothing changed.');
 }
 
 /** What a change did, in a sentence. The kernel says it itself for one that doesn't build anything. */
@@ -1499,19 +1499,31 @@ function deedOf(name: string, a: any): string {
 /** What there is to say of the model besides failures. Of a feature that changed nothing, its step says so. */
 const modelNotes = (list: string[]) => [...besidesIdle(list), ...doc.steps.filter((s) => s.idle).map((s) => `f${s.id} (${s.name}): ${s.idle}`)];
 
+const VOLUME_NOTE = /^the volume is only good/;
+/** The volume of all the history makes, wherever the rollback bar is. */
+async function wholeVolume(): Promise<number | undefined> {
+  if (doc.rollback === null) return volumeNow();
+  return serial(async () => {
+    const r = await engine.call('rebuild', { mass: true });
+    await engine.call('rebuild', { upto: doc.rollback });
+    return r.ok ? JSON.parse(r.text.slice(r.text.indexOf('{'))).solid?.volume : undefined;
+  });
+}
+
 /**
  * A change's answer: what was done, what's wrong, and the parts it left. The kernel's own lists every step of the history
  * each time, which features_list gives when it's wanted. `before` is the notes there were, which aren't said again.
  */
-function changed(r: ToolResult, did: string, before: string[], also: string[] = []): Answer {
+async function changed(r: ToolResult, did: string, before: string[], also: string[] = []): Promise<Answer> {
   const said = r.content.map((c) => c.text ?? '');
   const summary = said.map((x) => { try { return JSON.parse(x); } catch { return null; } }).find((v) => Array.isArray(v?.features));
   if (!summary) return { content: r.content };
   const words = said.filter((x) => x.trim() && !x.trimStart().startsWith('{'));
   const { solid } = summary;
+  if (solid && solid.volume === undefined) Object.assign(solid, { volume: await wholeVolume() });
   // The kernel leaves the built part as it was before the first feature that failed.
   const waiting = summary.features.filter((s: any) => s.state === 'blocked').length;
-  const notes = [...modelNotes(summary.notes ?? []).filter((n: string) => !before.includes(n) || /^the volume is only good/.test(n)).map(tidyNote), ...also];
+  const notes = [...modelNotes([...new Set([...(summary.notes ?? []), ...doc.notes.filter((n) => VOLUME_NOTE.test(n))])]).filter((n: string) => !before.includes(n) || VOLUME_NOTE.test(n)).map(tidyNote), ...also];
   return say([...words, did, JSON.stringify({
     ...(summary.failed ? { failed: summary.failed } : {}),
     ...(waiting ? { not_built_after_it: waiting } : {}),
@@ -1632,10 +1644,12 @@ async function runOne(name: string, args: any): Promise<Answer> {
       const r = await commit(name, given), left = mesh()?.parts ?? [];
       // Parts joined to others by an Add that lists no bodies are easily missed.
       const gone = name === 'feature_add' || name === 'feature_edit' ? had.filter((p) => !left.some((q) => q.name === p.name)).map((p) => `${p.name} (${partLabel(had, p.name, partLooks())})`) : [];
-      const answer = changed(r, [did, gone.length ? `No longer a part of its own, joined to another or cut away: ${gone.join(', ')}. The parts are now ${left.map((p) => p.name).join(', ') || 'none'}.` : ''].filter(Boolean).join('\n'), notes, also);
+      const answer = await changed(r, [did, gone.length ? `No longer a part of its own, joined to another or cut away: ${gone.join(', ')}. The parts are now ${left.map((p) => p.name).join(', ') || 'none'}.` : ''].filter(Boolean).join('\n'), notes, also);
       showNew(before);
       return answer;
     }
+    // Whoever asks for a rebuild by itself wants all it has to say.
+    if (name === 'rebuild') given.mass ??= true;
     const r = await serial(() => engine.call(name, given));
     return { content: r.content.map((c) => (c.text === undefined ? c : { ...c, text: tight(c.text) })), ...(r.ok ? {} : { isError: true }) };
   } catch (e) {

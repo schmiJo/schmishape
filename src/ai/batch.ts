@@ -1,6 +1,6 @@
 import { asmFreedom, asm, everything, instanceName, instanceProblem, mateFailures } from '../assembly/store';
 import { drawingError, rendered } from '../drawing/store';
-import { doc, tidyError } from '../store/doc';
+import { doc, tidyError, volumeNow } from '../store/doc';
 import { activateTab, activeTab, activeTabId, deleteTab, renameTab, tabById, tabs, unpackFolder } from '../store/tabs';
 import { endBatch, shared, startBatch } from '../store/variables';
 import type { Answer } from './tools';
@@ -112,6 +112,7 @@ export async function runBatch(a: { steps: Step[]; all_or_nothing?: boolean }, r
         // Another tab may have changed with it, and is only worked out when it's opened.
         if (s.tool === 'shared_variables') for (const id of states.keys()) if (id !== activeTabId()) { states.delete(id); stale.add(id); }
         if (batch.tabs.includes(activeTabId())) {
+          await volumeNow();
           states.set(activeTabId(), stateHere());
           stale.delete(activeTabId());
         }

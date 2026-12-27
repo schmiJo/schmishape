@@ -66,6 +66,9 @@ export interface AssemblyResult {
 }
 export type Distance = { distance: number; from: V3; to: V3; exact: boolean; at_least: number } | { why: string };
 
+/** What rebuilds, and can leave out the volumes. */
+const LEAVES_VOLUMES = new Set(['rebuild', 'document_open', 'document_edit', 'parameter_set', 'feature_add', 'feature_edit', 'feature_suppress', 'feature_delete', 'feature_move', 'bend_edit']);
+
 /** The kernel panicked, or was stopped. The instance is gone, and so is its document. */
 export class EngineCrash extends Error {}
 
@@ -254,8 +257,12 @@ export class Engine {
     this.worker.postMessage({ id, op: 'measuring', feature: faster ? 1 : 0, cores: coresToTell() });
   }
 
-  /** Calls a tool from the CoreShape tool layer: the same call an AI makes. */
+  /**
+   * Calls a tool from the CoreShape tool layer: the same call an AI makes. Volumes can take longer than all the rest of a
+   * change, so they're left out of its answer unless it's asked with `mass: true`. `mass_properties` gives them after it.
+   */
   async call(name: string, args: object = {}): Promise<ToolResult> {
+    if (LEAVES_VOLUMES.has(name) && !('mass' in args)) args = { ...args, mass: false };
     // A document the page keeps small names its large texts by hash, and they go back in with it.
     const a = args as { text?: unknown; blobs?: unknown };
     if (name === 'document_open' && typeof a.text === 'string' && !a.blobs) {

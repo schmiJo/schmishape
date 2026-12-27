@@ -104,6 +104,22 @@ for (const thickness of [2, 0.1]) {
   await mutate('feature_delete', { id: last(after).id });
 }
 
+console.log('\nwhere it’s tight');
+{
+  const under = (u) => (u * Math.sqrt(36 - u * u) + 36 * Math.asin(u / 6)) / 2, moved = 4800 - 40 * (24 - (under(6) - under(2)));
+  await t.fresh();
+  await mutate('feature_add', { feature: box(40, 30, 4), name: 'Plate' });
+  await mutate('feature_add', { feature: { type: 'fillet', edges: { between: ['f1:end', 'f1:side.0'] }, radius: 6 }, name: 'Fillet 1' });
+  const id = last(await state()).id, plain = (await state()).volume;
+  const choose = async (value) => { await t.edit(id); await page.click(`[data-choice="overflow:${value}"]`); await settle(500); await t.accept(); return state(); };
+  let s = await choose('move');
+  check('Keep round lets the far edge move', !s.failed && Math.abs(s.volume - moved) < 1e-3 && last(s).overflow === 'move', `${s.failed} ${s.volume} for ${moved}`);
+  s = await choose('keep');
+  check('Keep edges leaves it', !s.failed && Math.abs(s.volume - plain) < 1e-6 && last(s).overflow === 'keep', `${s.failed} ${s.volume} for ${plain}`);
+  s = await choose('');
+  check('Automatic is what it was', !s.failed && s.volume === plain && last(s).overflow === undefined, `${s.failed} ${JSON.stringify(last(s))}`);
+}
+
 console.log('\nwhat can’t be, in plain words');
 for (const [what, dims, feature] of [
   ['three asymmetric edges at a corner', [60, 40, 20], { type: 'fillet', edges: { any: [{ between: ['f1:end', 'f1:side.0'] }, { between: ['f1:end', 'f1:side.1'] }, { between: ['f1:side.0', 'f1:side.1'] }] }, radius: 3, radius2: 5, propagate: true }],

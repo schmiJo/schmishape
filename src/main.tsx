@@ -15,7 +15,7 @@ import { ErrorBoundary } from 'solid-js';
 import { render } from 'solid-js/web';
 import { engine, EngineCrash } from './engine/client';
 import { setValue as dialogSetValue, startFeature, values as dialogValues } from './features/dialog';
-import { busy, doc, documentText, lastTime, mesh, mutate, opens, pushUndo, sayOpening, setRollback, sketchRegions, StillOpening, stopEngine } from './store/doc';
+import { busy, doc, documentText, lastTime, mesh, mutate, opens, pushUndo, sayOpening, setRollback, volumeNow, sketchRegions, StillOpening, stopEngine } from './store/doc';
 import * as assembly from './assembly/store';
 import * as tabs from './store/tabs';
 import * as variables from './store/variables';
@@ -35,6 +35,7 @@ import * as tabView from './documents/here';
 import * as thickness from './print/colors';
 import { Tooltip } from './ui/Tooltip';
 import { sheetParts } from './store/sheetmetal';
+import './store/volumes';
 import * as folders from './store/varfolders';
 import * as uses from './store/uses';
 import { saveWholeDocument } from './files';
@@ -45,7 +46,7 @@ import * as branches from './versions/branches';
 import { changesBetween } from './versions/changes';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { branches, createVersion, versions, changesBetween, shortcuts, steps, tabView, unsaved, askToClose, finish, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { branches, createVersion, versions, changesBetween, shortcuts, steps, tabView, unsaved, askToClose, finish, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, volumeNow, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

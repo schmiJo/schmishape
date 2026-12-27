@@ -43,7 +43,7 @@ export async function open(suite) {
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const settle = async (ms = 250) => { await wait(ms); await quiet(page); await wait(60); };
-  const mutate = (tool, args) => page.evaluate((t, a) => window.schmishape.mutate(t, a).then((r) => r.text), tool, args);
+  const mutate = (tool, args) => page.evaluate((t, a) => window.schmishape.mutate(t, a).then(async (r) => { await window.schmishape.volumeNow(); return r.text; }), tool, args);
   const toScreen = (x, y, z = 0) => page.evaluate((p) => {
     const b = document.querySelector('[data-testid=viewport]').getBoundingClientRect();
     const q = window.schmishape.view.renderer.camera.project(p);
@@ -73,7 +73,9 @@ export async function open(suite) {
     async type(field, text) { await page.$eval(`[data-field=${field}]`, (e) => { e.focus(); e.select(); }); await page.keyboard.type(text); await settle(400); },
     async accept() { await page.$eval('[data-testid=dialog-ok]', (e) => e.click()); await settle(500); },
     async edit(id) { await page.$eval(`[data-feature="${id}"]`, (e) => e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))); await settle(700); },
-    state: () => page.evaluate(() => {
+    state: () => page.evaluate(async () => {
+      // A part that takes a while to measure has its volume afterwards.
+      await window.schmishape.volumeNow();
       const d = window.schmishape.doc;
       return {
         features: JSON.parse(JSON.stringify(d.features)),

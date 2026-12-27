@@ -123,14 +123,15 @@ export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[], lo
 
 /** The parts of the document an engine has open, whose text this is. */
 export async function readStudio(from: Engine, text: string): Promise<StudioParts> {
-  const built = await from.call('rebuild');
+  // Volumes are only worked out for whoever asks for them, which is a note the kernel has on them too.
+  const measured = asked.boxes || /"checks"\s*:/.test(text), built = await from.call('rebuild', { mass: measured });
   if (!built.ok) throw new Error(built.text);
   const faces = await from.call('faces_list');
   const edges = await from.call('edges_list');
   const planes = await from.call('planes_list');
   const holes = /"type"\s*:\s*"hole"/.test(text) ? await from.call('holes_list') : null;
   const summary = built.text.includes('{') ? JSON.parse(built.text.slice(built.text.indexOf('{'))) : {};
-  const bodies = asked.boxes || /"checks"\s*:/.test(text) ? await from.call('bodies_list') : null;
+  const bodies = measured ? await from.call('bodies_list') : null;
   const rough = (summary.notes ?? []).map((n: string) => /^the volume is only good to within ([\d.eE+-]+)/.exec(n)?.[1]).find(Boolean);
   const mesh = await from.mesh(null);
   return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(summary.failed ? { failed: String(summary.failed) } : {}), ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}), ...(bodies?.ok && asked.boxes ? { boxes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, [b.box_min, b.box_max]])) } : {}), ...(rough ? { roughly: Number(rough) } : {}) };

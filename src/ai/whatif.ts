@@ -40,7 +40,7 @@ export interface Built { failed: Map<number, { name: string; why: string }>; blo
 export async function build(e: Engine, text: string, strict = false): Promise<Built> {
   const opened = await e.call('document_open', { text });
   if (!opened.ok) throw new Error(tidyError(opened.text));
-  const summary = JSON.parse((await e.call('rebuild')).text);
+  const summary = JSON.parse((await e.call('rebuild', { mass: true })).text);
   const failed = new Map<number, { name: string; why: string }>(summary.features.filter((f: any) => f.state === 'failed').map((f: any) => [f.id, { name: f.name, why: tidyError(f.error ?? 'It can’t be built.') }]));
   if (strict && failed.size) return { failed, blocked: 0, notes: [], bodies: new Map(), studio: { text, parts: [] } };
   const listed = await e.call('bodies_list');
