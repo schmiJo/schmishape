@@ -307,8 +307,9 @@ export function applyPreview() {
       } catch (e) {
         setDialogError(again ? null : (e as Error).message);
       }
+      // Within the loop, as something can be changed while it waits for this.
+      if (!again && !leaving) await caughtUp().catch(() => {});
     } while (again && !leaving);
-    if (!leaving) await caughtUp().catch(() => {});
     working = false;
     setDialogBusy(false);
   })();

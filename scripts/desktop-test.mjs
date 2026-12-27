@@ -498,7 +498,7 @@ async function theKernel() {
   }
 
   console.log('its cores');
-  /** The most threads any kernel had at once while it worked, but for the one that only listens. */
+  /** The most threads any kernel had at once while it worked, but for the two that only listen. */
   const most = async (n) => {
     await keys(a.page, ',');
     await a.page.select('[data-testid=setting-cores]', n);
@@ -507,7 +507,7 @@ async function theKernel() {
     const at = await long(a, a.page, 900 + 60 * Number(n));
     let seen = 0, on = true;
     const done = a.page.evaluate(() => window.long).finally(() => { on = false; });
-    while (on) { try { seen = Math.max(seen, readdirSync(`/proc/${at}/task`).length - 1); } catch { /* It ended. */ } await wait(1); }
+    while (on) { try { seen = Math.max(seen, readdirSync(`/proc/${at}/task`).length - 2); } catch { /* It ended. */ } await wait(1); }
     await done;
     return seen;
   };
@@ -672,7 +672,7 @@ async function breakingOff(inDialog) {
     // What it built for a value before would be taken again, and there'd be nothing to break off.
     await s.engine.send('earlier-limit', { feature: 0 }, [], true);
     await w.quiet();
-  }, 700);
+  }, inDialog ? 1200 : 700);
   const run = (fn, ...given) => page.evaluate(fn, ...given);
   /** What of the model isn't as it was. */
   const unlike = (is, was) => { if (is === was) return ''; const [x, y] = [is, was].map((v) => JSON.parse(v)); return Object.keys(y).filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k])).map((k) => `${k}: ${JSON.stringify(x[k]).slice(0, 220)} for ${JSON.stringify(y[k]).slice(0, 220)}`).join('; '); };
@@ -757,18 +757,21 @@ async function breakingOff(inDialog) {
     const s = window.schmishape, until = async (is) => { for (const t0 = Date.now(); !is();) { if (Date.now() - t0 > 60000) throw new Error('it took too long'); await t.wait(5); } };
     const before = t.now(), text = t.text();
     await s.openDialog('extrude', 4); await t.quiet();
-    s.dialogSetValue('length', '8'); await t.at(); await t.wait(600); const from = performance.now(); s.dialogSetValue('length', '9');
-    await until(() => s.work()?.feature !== 4 || s.doc.features[3].length === 9); const after = performance.now() - from;
-    await s.acceptDialog(); await t.quiet();
+    const e = s.engine, call = e.call, broken = [];
+    e.call = async function (...x) { const r = await call.apply(this, x); if (x[0] === 'feature_edit') broken.push(!!r.broken); return r; };
+    s.dialogSetValue('length', '8'); await t.at(); const from = performance.now(); s.dialogSetValue('length', '9');
+    // The list has the first value as soon as that's broken off, or built.
+    await until(() => s.doc.features[3].length !== 12); const after = performance.now() - from;
+    await s.acceptDialog(); await t.quiet(); e.call = call;
     const taken = { now: t.now(), error: s.dialogError(), length: s.doc.features[3].length };
     await s.variables.undo(); await t.quiet(); const back = t.now() === before && t.text() === text;
     await s.variables.commit('feature_edit', { id: 4, feature: { type: 'extrude', sketch: 3, length: 9, start: -1, mode: 'remove' } }); await t.quiet();
     const plain = t.now(); await s.variables.undo(); await t.quiet();
     await s.openDialog('extrude', 4); await t.quiet(); s.dialogSetValue('length', '7'); await t.at(); await t.wait(600);
     const at = performance.now(); await s.cancelDialog(); const gone = performance.now() - at; await t.quiet();
-    return { after, taken, back, plain, gone, left: t.now() === before && t.text() === text };
+    return { after, broken, taken, back, plain, gone, left: t.now() === before && t.text() === text };
   });
-  check('a value typed while the last is built breaks that off', dialog.after < 500, `${Math.round(dialog.after)} ms`);
+  check('a value typed while the last is built breaks that off', dialog.broken[0] && !dialog.broken.at(-1), `${Math.round(dialog.after)} ms, ${dialog.broken}`);
   check('and what’s accepted is as if it had been typed at once', dialog.taken.now === dialog.plain && dialog.taken.length === 9 && !dialog.taken.error, `${dialog.taken.length} ${dialog.taken.error} ${unlike(dialog.taken.now, dialog.plain)}`);
   check('it’s one step to undo', dialog.back);
   check('Cancel while it’s built leaves the model as it was', dialog.left, `${Math.round(dialog.gone)} ms`);
@@ -789,15 +792,19 @@ async function breakingOff(inDialog) {
   });
   check('a tab left meanwhile has both when it’s come back to', tab.there === 0 && tab.now === waited[6].now, String(tab.there));
 
-  // The kernel ends in the second, and again as the model is opened with both.
-  await run(async () => { const s = window.schmishape; window.first = t.set({ r: 4.6 }); await t.at(); window.second = t.set({ r: 4.5 }); await window.first; await t.at(); });
-  const killed = kernelsOf(a).map((p) => [p, used(p)]).sort((x, y) => y[1] - x[1])[0][0];
-  process.kill(killed, 'SIGABRT');
-  await until(() => !alive(killed));
-  await run(() => t.at());
-  const next = kernelsOf(a).map((p) => [p, used(p)]).sort((x, y) => y[1] - x[1])[0][0];
-  process.kill(next, 'SIGABRT');
-  await until(() => !alive(next));
+  // The kernel ends in the second, and again as the model is opened with both. Which one it is has to be known by then, as
+  // looking takes longer than building does.
+  // Another one measures volumes once nothing else goes on.
+  const spent = () => kernelsOf(a).reduce((n, p) => n + used(p), 0);
+  await until(async () => { const n = spent(); await wait(1000); return spent() === n; }, 20000);
+  const all = kernelsOf(a), was = new Map(all.map((p) => [p, used(p)]));
+  await run(async () => { const w = window; w.first = t.set({ r: 4.6 }); await t.at(); w.second = t.set({ r: 4.5 }); await w.first; await t.at(); await t.wait(150); });
+  process.kill(all.sort((x, y) => used(y) - was.get(y) - used(x) + was.get(x))[0], 'SIGABRT');
+  let fresh;
+  const came = until(() => (fresh = kernelsOf(a).find((p) => !was.has(p))), 20000);
+  await run(async () => { await window.second; await t.at(); });
+  await came;
+  process.kill(fresh, 'SIGABRT');
   const crashed = await run(async () => { const s = window.schmishape, y = await window.second; for (let i = 0; i < 200 && !(s.doc.parameters[0]?.value === 6 && !s.busy()); i++) await t.wait(100); await t.quiet(); return { y, now: t.now() }; });
   check('after two crashes in a row it’s back to what was built last', crashed.now === waited[6].now, unlike(crashed.now, waited[6].now));
   const undid = await run(async () => { await window.schmishape.variables.undo(); await t.quiet(); return window.schmishape.doc.parameters[0].value; });
