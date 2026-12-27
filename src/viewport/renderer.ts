@@ -1,5 +1,6 @@
 import type { FineMesh, MeshData } from '../engine/client';
 import { Camera } from './camera';
+import { FADE, gather, inView, movedSince, runsOf, type PartRuns, type Run } from './cull';
 import { freeFine, lineArray, makeFine, spansOf, type Fine } from './fine';
 import { add, cross, normalize, quatRotate, scale, type Quat, type V3 } from './math';
 
@@ -153,14 +154,19 @@ layout(location=0) in vec2 aCorner;
 layout(location=1) in vec3 aA;
 layout(location=2) in vec3 aB;
 layout(location=3) in uint aId;
+// How large the part it's on is.
+layout(location=4) in float aSize;
 uniform mat4 uVP;
 uniform vec2 uRes;
 uniform vec3 uWidths;
 uniform float uBias;
+// Pixels to a millimetre, or 0 where every edge is drawn in full.
+uniform float uFade;
 uniform uint uFirst;
 uniform highp usampler2D uStates;
 flat out uint vState;
 flat out uint vId;
+flat out float vFade;
 out float vDist;
 out vec3 vW;
 flat out float vHalf;
@@ -182,7 +188,9 @@ void main(){
   float z = mix(ca.z, cb.z, aCorner.x) - uBias;
   vDist = aCorner.y * hw;
   vHalf = width * 0.5;
-  gl_Position = vState == 4u ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(s / (uRes * 0.5), z, 1.0);
+  // What's marked shows however small its part is.
+  vFade = uFade > 0.0 && vState == 0u ? clamp((aSize * uFade - ${FADE[0].toFixed(1)}) / ${(FADE[1] - FADE[0]).toFixed(1)}, 0.0, 1.0) : 1.0;
+  gl_Position = vState == 4u || vFade <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(s / (uRes * 0.5), z, 1.0);
 }`;
 
 const LINE_FS = `#version 300 es
@@ -191,6 +199,7 @@ flat in uint vState;
 in float vDist;
 in vec3 vW;
 flat in float vHalf;
+flat in float vFade;
 uniform vec4 uColor0, uColor1, uColor2;
 uniform vec4 uClip;
 uniform float uClipOn;
@@ -200,7 +209,7 @@ void main(){
   vec4 c = vState == 0u ? uColor0 : (vState == 1u ? uColor1 : uColor2);
   // One pixel of fade centred on the edge of the line, so it comes out as wide as it says.
   float a = clamp(vHalf + 0.5 - abs(vDist), 0.0, 1.0);
-  o = vec4(c.rgb, c.a * a);
+  o = vec4(c.rgb, c.a * a * vFade);
 }`;
 
 const PICK_FS = `#version 300 es
@@ -353,8 +362,8 @@ function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
 }
 
 interface GpuLines { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; count: number; states: StateTex; /** The mesh whose edges they are. */ of?: GpuMesh }
-interface GpuMesh { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; indexCount: number; lines: GpuLines; faceStates: StateTex; faceColors: ColorTex; data: MeshData; /** Each part's triangles, once a section view wants them apart. */ parts?: PartRange[]; cut?: Cut; finer?: Finer }
-interface PartRange { start: number; count: number; face: number; faces: number[]; sheet: boolean; /** Its finer mesh, if that's drawn. */ piece?: Piece }
+interface GpuMesh { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; indexCount: number; lines: GpuLines; faceStates: StateTex; faceColors: ColorTex; data: MeshData; /** Where its parts are, if it has many. */ runs: PartRuns | null; /** Each part's triangles, once a section view wants them apart. */ parts?: PartRange[]; cut?: Cut; finer?: Finer }
+interface PartRange { /** Which part, by its place among them. */ part: number; start: number; count: number; face: number; faces: number[]; sheet: boolean; /** Its finer mesh, if that's drawn. */ piece?: Piece }
 /** A body's finer mesh, and the numbers of its first face and edge in the whole. */
 interface Piece { fine: Fine; face: number; edge: number }
 /** Which bodies of a mesh are drawn finer, by their place among its parts, and what's left to draw of the mesh itself. */
@@ -366,9 +375,13 @@ interface GpuRegions { vao: WebGLVertexArrayObject; buffers: WebGLBuffer[]; coun
 /** A color for each face, as RGBA bytes. Alpha zero means the default. */
 class ColorTex {
   tex: WebGLTexture;
-  data = new Uint8Array(TEX_W * 8 * 4);
+  /** As many rows as the faces or edges take, so that none is left without a place. */
+  private rows: number;
+  data: Uint8Array;
   dirty = true;
-  constructor(private gl: WebGL2RenderingContext) {
+  constructor(private gl: WebGL2RenderingContext, count = 0) {
+    this.rows = Math.max(8, Math.ceil(count / TEX_W));
+    this.data = new Uint8Array(TEX_W * this.rows * 4);
     this.tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -388,7 +401,7 @@ class ColorTex {
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     if (this.dirty) {
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, TEX_W, 8, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.data);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, TEX_W, this.rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.data);
       this.dirty = false;
     }
   }
@@ -399,15 +412,22 @@ class ColorTex {
 
 class StateTex {
   tex: WebGLTexture;
-  data = new Uint8Array(TEX_W * 8);
+  /** As many rows as the faces or edges take, so that none is left without a place. */
+  private rows: number;
+  data: Uint8Array;
   dirty = true;
-  constructor(private gl: WebGL2RenderingContext) {
+  constructor(private gl: WebGL2RenderingContext, count = 0) {
+    this.rows = Math.max(8, Math.ceil(count / TEX_W));
+    this.data = new Uint8Array(TEX_W * this.rows);
     this.tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   }
+  /** Whether anything has a state at all. */
+  any = false;
   set(states: Map<number, number>) {
+    this.any = states.size > 0;
     this.data.fill(0);
     for (const [i, v] of states) if (i < this.data.length) this.data[i] = v;
     this.dirty = true;
@@ -418,7 +438,7 @@ class StateTex {
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     if (this.dirty) {
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, TEX_W, 8, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, this.data);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, TEX_W, this.rows, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, this.data);
       this.dirty = false;
     }
   }
@@ -508,7 +528,7 @@ export class Renderer {
     this.loop();
   }
 
-  private makeLines(segments: Float32Array, ids: Uint32Array): GpuLines {
+  private makeLines(segments: Float32Array, ids: Uint32Array, states = 0, sizes?: Float32Array): GpuLines {
     const gl = this.gl;
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
@@ -530,8 +550,18 @@ export class Renderer {
     gl.enableVertexAttribArray(3);
     gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, 0, 0);
     gl.vertexAttribDivisor(3, 1);
+    const buffers = [seg, id];
+    if (sizes) {
+      const size = gl.createBuffer()!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, size);
+      gl.bufferData(gl.ARRAY_BUFFER, sizes, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(4);
+      gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(4, 1);
+      buffers.push(size);
+    }
     gl.bindVertexArray(null);
-    return { vao, buffers: [seg, id], count: ids.length, states: new StateTex(gl) };
+    return { vao, buffers, count: ids.length, states: new StateTex(gl, states) };
   }
 
   private freeLines(l: GpuLines | null) {
@@ -564,9 +594,15 @@ export class Renderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idx);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.indices, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    const lines = this.makeLines(m.segments, m.segmentIds);
+    const runs = runsOf(m);
+    let sizes: Float32Array | undefined;
+    if (runs) {
+      sizes = new Float32Array(m.segmentIds.length);
+      runs.sizes.forEach((s, i) => sizes!.fill(s, runs.segments[i], runs.segments[i + 1]));
+    }
+    const lines = this.makeLines(m.segments, m.segmentIds, m.edges, sizes);
     this.meshLines.add(lines);
-    return (lines.of = { vao, buffers: [pos, nor, face, idx], indexCount: m.indices.length, lines, faceStates: new StateTex(gl), faceColors: new ColorTex(gl), data: m });
+    return (lines.of = { vao, buffers: [pos, nor, face, idx], indexCount: m.indices.length, lines, faceStates: new StateTex(gl, m.faces), faceColors: new ColorTex(gl, m.faces), data: m, runs });
   }
 
   private freeMesh(m: GpuMesh | null) {
@@ -623,7 +659,7 @@ export class Renderer {
           return out;
         };
         m.finer.corners = left('corners');
-        m.finer.lines = left('lines').map(([from, count]) => ({ vao: lineArray(this.gl, this.quad, m.lines.buffers[0], m.lines.buffers[1], from), count }));
+        m.finer.lines = left('lines').map(([from, count]) => ({ vao: lineArray(this.gl, this.quad, m.lines.buffers[0], m.lines.buffers[1], from, m.lines.buffers[2]), count }));
       }
     }
     return m.finer.pieces.size ? m.finer : null;
@@ -701,10 +737,33 @@ export class Renderer {
     }
   }
 
+  /** Puts the parts that were moved where they are now, as in a drag, and leaves the rest of the mesh as it is on the GPU. */
+  private moveParts(g: GpuMesh, m: MeshData): boolean {
+    const parts = movedSince(m, g.data), runs = runsOf(m), at = runs?.vertices;
+    if (!parts || !runs || !at) return false;
+    const gl = this.gl;
+    const put = (buffer: WebGLBuffer, data: Float32Array, from: number, to: number) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      if (to > from) gl.bufferSubData(gl.ARRAY_BUFFER, from * 4, data, from, to - from);
+    };
+    for (const p of parts) {
+      put(g.buffers[0], m.positions, at[p] * 3, at[p + 1] * 3);
+      put(g.buffers[1], m.normals, at[p] * 3, at[p + 1] * 3);
+      put(g.lines.buffers[0], m.segments, runs.segments[p] * 6, runs.segments[p + 1] * 6);
+    }
+    this.freeLines(g.cut?.lines ?? null);
+    g.cut = undefined;
+    g.data = m;
+    g.runs = runs;
+    return true;
+  }
+
   setMesh(m: MeshData | null) {
     this.fineTurn++;
-    this.freeMesh(this.mesh);
-    this.mesh = m && m.indices.length ? this.makeMesh(m) : null;
+    if (!m || !this.mesh || !this.moveParts(this.mesh, m)) {
+      this.freeMesh(this.mesh);
+      this.mesh = m && m.indices.length ? this.makeMesh(m) : null;
+    }
     this.mesh?.faceColors.set(this.colors.main);
     if (m && m.indices.length) {
       const r = Math.hypot(m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]) / 2;
@@ -1085,7 +1144,8 @@ export class Renderer {
   /** Each part's triangles together in the index buffer, which is put in that order if it isn't yet. */
   private partRanges(m: GpuMesh): PartRange[] {
     if (m.parts) return m.parts;
-    const { data } = m, gl = this.gl;
+    const { data, runs } = m, gl = this.gl;
+    if (runs) return (m.parts = data.parts.map((p, i) => ({ part: i, start: runs.indices[i], count: runs.indices[i + 1] - runs.indices[i], face: p.faces[0] ?? 0, faces: p.faces, sheet: p.sheet })));
     const partOf = new Map(data.parts.flatMap((p, i) => p.faces.map((f) => [f, i] as const)));
     const triangles: number[][] = data.parts.map(() => []);
     for (let t = 0; t < data.indices.length; t += 3) triangles[partOf.get(data.faceIds[data.indices[t]]) ?? 0]?.push(t);
@@ -1094,7 +1154,7 @@ export class Renderer {
     m.parts = triangles.map((list, i) => {
       const start = at;
       for (const t of list) for (let k = 0; k < 3; k++) sorted[at++] = data.indices[t + k];
-      return { start, count: at - start, face: data.parts[i].faces[0] ?? 0, faces: data.parts[i].faces, sheet: data.parts[i].sheet };
+      return { part: i, start, count: at - start, face: data.parts[i].faces[0] ?? 0, faces: data.parts[i].faces, sheet: data.parts[i].sheet };
     });
     m.data = { ...data, indices: sorted };
     gl.bindVertexArray(m.vao);
@@ -1145,7 +1205,10 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.fillBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...c[0], ...c[1], ...c[3], ...c[2]]), gl.DYNAMIC_DRAW);
     gl.enable(gl.STENCIL_TEST);
+    const seen = m.runs && inView(m.runs, this.camera, this.dpr);
     for (const r of cut.parts) {
+      // A finer mesh reaches out a little past the box, which is round the part's own.
+      if (seen && !r.piece && !seen[r.part]) continue;
       const state = m.faceStates.data[r.face];
       if (r.sheet || state === 4) continue;
       gl.colorMask(false, false, false, false);
@@ -1208,7 +1271,12 @@ export class Renderer {
     const finer = this.finerOf(m);
     gl.uniform1ui(prog.u.uFirst, 0);
     gl.bindVertexArray(m.vao);
-    if (!finer) return gl.drawElements(gl.TRIANGLES, m.indexCount, gl.UNSIGNED_INT, 0);
+    if (!finer) {
+      const runs: Run[] = m.runs ? gather(m.runs.indices, inView(m.runs, this.camera, this.dpr), 1500) : [{ start: 0, count: m.indexCount }];
+      for (const r of runs) gl.drawElements(gl.TRIANGLES, r.count, gl.UNSIGNED_INT, r.start * 4);
+      if (m.runs) this.drew.triangles += runs.reduce((n, r) => n + r.count / 3, 0);
+      return;
+    }
     for (const [from, count] of finer.corners) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, from * 4);
     for (const { fine, face } of finer.pieces.values()) {
       gl.uniform1ui(prog.u.uFirst, face);
@@ -1217,7 +1285,7 @@ export class Renderer {
     }
   }
 
-  private drawLines(prog: { u: Record<string, WebGLUniformLocation | null> }, l: GpuLines, vp: Float32Array, widths: [number, number, number], colors?: number[][], bias = 3e-4) {
+  private drawLines(prog: { u: Record<string, WebGLUniformLocation | null> }, l: GpuLines, vp: Float32Array, widths: [number, number, number], colors?: number[][], bias = 3e-4, fade = false) {
     const gl = this.gl;
     const d = this.dpr;
     this.setClip(prog, this.meshLines.has(l));
@@ -1225,6 +1293,8 @@ export class Renderer {
     gl.uniform2f(prog.u.uRes, this.outW, this.outH);
     gl.uniform3f(prog.u.uWidths, widths[0] * d, widths[1] * d, widths[2] * d);
     gl.uniform1f(prog.u.uBias, bias);
+    const perMm = fade && l.of?.runs && !this.aside ? 1 / this.camera.worldPerPixel : 0;
+    gl.uniform1f(prog.u.uFade, perMm);
     l.states.bind(0);
     gl.uniform1i(prog.u.uStates, 0);
     if (colors) {
@@ -1234,21 +1304,56 @@ export class Renderer {
     }
     const finer = l.of && this.finerOf(l.of);
     gl.uniform1ui(prog.u.uFirst, 0);
-    for (const s of finer ? finer.lines : [l]) {
-      gl.bindVertexArray(s.vao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.count);
+    if (finer) {
+      for (const s of finer.lines) {
+        gl.bindVertexArray(s.vao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.count);
+      }
+      for (const [i, { fine, edge }] of finer.pieces) {
+        gl.uniform1ui(prog.u.uFirst, edge);
+        gl.bindVertexArray(fine.lines);
+        // It's all of one part, so it has one size.
+        gl.vertexAttrib1f(4, l.of!.runs?.sizes[i] ?? 0);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fine.data.segmentIds.length);
+      }
+      return;
     }
-    for (const { fine, edge } of finer?.pieces.values() ?? []) {
-      gl.uniform1ui(prog.u.uFirst, edge);
-      gl.bindVertexArray(fine.lines);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fine.data.segmentIds.length);
+    gl.bindVertexArray(l.vao);
+    if (!l.of?.runs) return gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, l.count);
+    const { data, runs } = l.of, wanted = inView(runs, this.camera, this.dpr);
+    // Of a part too small for its edges, only what's marked is drawn.
+    if (perMm) for (let i = 0; i < wanted.length; i++) if (wanted[i] && runs.sizes[i] * perMm <= FADE[0] && !(l.states.any && data.parts[i].edges.some((e) => l.states.data[e]))) wanted[i] = 0;
+    // An instanced draw can only start at the first, so each stretch is one of its own by where its buffers start.
+    const from = (start: number) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, l.buffers[0]);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, start * 24);
+      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 24, start * 24 + 12);
+      gl.bindBuffer(gl.ARRAY_BUFFER, l.buffers[1]);
+      gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, 0, start * 4);
+      gl.bindBuffer(gl.ARRAY_BUFFER, l.buffers[2]);
+      gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, start * 4);
+    };
+    let at = 0;
+    for (const r of gather(runs.segments, wanted, 250)) {
+      if (r.start !== at) from((at = r.start));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, r.count);
+      this.drew.lines += r.count;
     }
+    if (at) from(0);
   }
+
+  /** How much of the models with many parts was drawn since it was last set to nothing, for the tests. */
+  drew = { triangles: 0, lines: 0 };
 
   /** Edges get finer as the part gets smaller on screen, so a part seen from far away isn't all outline. */
   private edgeWidth() {
     const across = this.meshSize / this.camera.worldPerPixel;
     return Math.max(0.65, Math.min(1, 0.65 + across / 1400));
+  }
+
+  /** Whether the edges of small parts fade out. Where a part shows by its edges, or through others, they stay. */
+  private get fades() {
+    return !this.ghostPreview && (this.displayMode === 'shaded' || this.showsThickness);
   }
 
   private draw() {
@@ -1333,7 +1438,7 @@ export class Renderer {
         this.drawLines(this.line, this.mesh.lines, vp, [width * (display === 'wireframe' ? 1 : 0.8), 2.25, 2.25], [faint, MARK_RGBA, MARK_RGBA]);
         gl.enable(gl.DEPTH_TEST);
       }
-      if (display !== 'no-edges' && display !== 'wireframe') this.drawLines(this.line, this.mesh.lines, vp, [width, 2.25, 2.25], [base, MARK_RGBA, MARK_RGBA]);
+      if (display !== 'no-edges' && display !== 'wireframe') this.drawLines(this.line, this.mesh.lines, vp, [width, 2.25, 2.25], [base, MARK_RGBA, MARK_RGBA], undefined, this.fades);
       else if (display === 'no-edges') this.drawLines(this.line, this.mesh.lines, vp, [0, 2.25, 2.25], [[0, 0, 0, 0], MARK_RGBA, MARK_RGBA]);
     }
 
@@ -1555,7 +1660,7 @@ export class Renderer {
       m.lines.states.data.forEach((v, i, a) => { a[i] = v === 4 ? 4 : 0; });
       m.lines.states.dirty = true;
       // The band reaches over the faces either side, which at a glancing angle sit nearer than the edge, so it gets more lift than a drawn line.
-      this.drawLines(this.pickLine, m.lines, vp, [10, 10, 10], undefined, 1.5e-3);
+      this.drawLines(this.pickLine, m.lines, vp, [10, 10, 10], undefined, 1.5e-3, this.fades && !this.pickMesh);
       m.lines.states.data.set(saved);
       m.lines.states.dirty = true;
     }

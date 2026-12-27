@@ -12,8 +12,8 @@ export const chordOf = (level: number) => 0.25 ** level;
 /** The first level that's off by no more than this. */
 export const levelFor = (off: number) => Math.max(0, Math.ceil(-Math.log(off) / Math.log(4) - 1e-9));
 
-/** Lines from two buffers, with the points of each and what it belongs to, from one of them on. */
-export function lineArray(gl: WebGL2RenderingContext, quad: WebGLBuffer, segments: WebGLBuffer, ids: WebGLBuffer, from = 0) {
+/** Lines from two buffers, with the points of each and what it belongs to, from one of them on. In a model with many parts a third has the size of each one's part. */
+export function lineArray(gl: WebGL2RenderingContext, quad: WebGLBuffer, segments: WebGLBuffer, ids: WebGLBuffer, from = 0, sizes?: WebGLBuffer) {
   const vao = gl.createVertexArray()!;
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -29,6 +29,12 @@ export function lineArray(gl: WebGL2RenderingContext, quad: WebGLBuffer, segment
   gl.enableVertexAttribArray(3);
   gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, 0, from * 4);
   gl.vertexAttribDivisor(3, 1);
+  if (sizes) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, sizes);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, from * 4);
+    gl.vertexAttribDivisor(4, 1);
+  }
   gl.bindVertexArray(null);
   return vao;
 }
