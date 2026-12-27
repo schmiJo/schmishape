@@ -1,0 +1,214 @@
+// The documents window's views, as pictures, as a list and by folder, for all documents and for the open one's tabs, and
+// what a right click offers there.
+// Usage: node scripts/smoke-document-views.mjs <url> <screenshot folder>
+import { box as block, open } from './harness.mjs';
+
+const t = await open('document-views');
+const { page, check, settle, wait, shot } = t;
+const text = (sel) => page.$$eval(sel, (l) => l.map((e) => e.textContent));
+const names = (sel = '.document, .document-row') => page.$$eval(sel, (l) => l.map((e) => e.dataset.document));
+const menu = () => page.$$eval('[data-testid=context-menu] button', (l) => l.map((e) => e.dataset.item));
+const item = async (name) => { await page.click(`[data-testid=context-menu] [data-item="${name}"]`); await settle(250); };
+const right = async (x, y) => { await page.mouse.click(x, y, { button: 'right' }); await wait(120); };
+const box = (sel) => page.$eval(sel, (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+const view = async (v) => { await page.click(`[data-view=${v}]`); await settle(300); };
+
+const quietDocs = () => page.waitForFunction(() => !document.querySelector('.document .spinner'), { timeout: 60_000 });
+
+await page.evaluate(async (plate) => {
+  await window.schmishape.mutate('feature_add', { feature: plate, name: 'Plate' });
+  const d = await navigator.storage.getDirectory(), body = window.schmishape.documentText();
+  for await (const n of d.keys()) await d.removeEntry(n, { recursive: true });
+  const cad = await d.getDirectoryHandle('CAD', { create: true });
+  for (const [path, name, extra] of [[[], 'b plate', 0], [['drill', 'gears'], 'a gear 10', 900], [['drill', 'gears'], 'a gear 9', 100], [['drill'], 'housing', 4000]]) {
+    let at = cad;
+    for (const p of path) at = await at.getDirectoryHandle(p, { create: true });
+    const w = await (await at.getFileHandle(`${name}.coreshape`, { create: true })).createWritable();
+    await w.write(body + ' '.repeat(extra));
+    await w.close();
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  window.showDirectoryPicker = async () => cad;
+}, block(40, 30, 10));
+
+console.log('\nall documents');
+await page.keyboard.down('Shift'); await page.keyboard.press('D'); await page.keyboard.up('Shift');
+await page.waitForSelector('[data-testid=documents-list], .documents-list');
+let l = await box('.documents-list');
+await right(l.x + 40, l.y + l.h - 60);
+check('a right click offers a folder to add while there’s nothing', (await menu()).includes('Add a folder…'), (await menu()).join());
+await item('Add a folder…');
+await page.waitForSelector('.document');
+await quietDocs();
+check('which then lists its documents, newest first', (await names()).join() === 'housing.coreshape,a gear 9.coreshape,a gear 10.coreshape,b plate.coreshape', (await names()).join());
+l = await box('.documents-cards');
+await right(l.x + l.w / 2, l.y + l.h - 20);
+await shot('menu');
+check('a right click beside the cards opens a menu, without choosing any', (await menu()).includes('As a list') && (await menu()).includes('Sort by name') && !(await page.$('.document.on')), (await menu()).join());
+await item('As a list');
+check('from which the view changes', (await text('.documents-columns button, .documents-columns span')).join() === 'Name,Folder,Changed,Size', (await text('.documents-columns button, .documents-columns span')).join());
+await shot('list');
+await page.click('[data-sort=name]');
+await wait(80);
+check('a column’s name sorts by it, 9 before 10', (await names()).join() === 'a gear 9.coreshape,a gear 10.coreshape,b plate.coreshape,housing.coreshape', (await names()).join());
+await page.click('[data-sort=name]');
+await wait(80);
+check('and again the other way round', (await names())[0] === 'housing.coreshape', (await names()).join());
+await page.click('[data-sort=size]');
+await wait(80);
+check('by size the largest is first', (await names()).join() === 'housing.coreshape,a gear 10.coreshape,a gear 9.coreshape,b plate.coreshape', (await names()).join());
+check('no row is wider than the list', await page.$eval('.documents-cards', (e) => e.scrollWidth <= e.clientWidth));
+await page.keyboard.press('ArrowDown'); await wait(60); await page.keyboard.press('ArrowDown'); await wait(200);
+check('the arrow keys go along the rows', (await page.$eval('.document.on', (e) => e.dataset.document)) === 'a gear 10.coreshape');
+const row = await box('.document.on');
+await right(row.x + 60, row.y + 10);
+check('a right click on one has its own menu', (await menu()).join() === 'Open', (await menu()).join());
+await page.keyboard.press('Escape');
+await wait(80);
+check('Esc closes the menu only', !(await menu().catch(() => [])).length && !!(await page.$('[data-testid=documents]')));
+
+await view('folders');
+await settle(400);
+const tree = () => page.$$eval('.documents-tree .tree-row', (l) => l.map((e) => `${Math.round((parseFloat(e.style.paddingLeft) - 8) / 14)} ${e.dataset.folder ?? e.dataset.document}`));
+await page.click('.document-row[data-document="a gear 9.coreshape"]');
+await page.waitForFunction(() => document.querySelector('[data-testid=documents-parts]'), { timeout: 60_000 });
+await settle(300);
+await shot('folders');
+check('by folder, they’re in their folders', (await tree()).join('|') === '0 CAD|1 drill|2 gears|3 a gear 10.coreshape|3 a gear 9.coreshape|2 housing.coreshape|1 b plate.coreshape', (await tree()).join('|'));
+const [a, b] = [await box('.documents-tree'), await box('.documents-preview')];
+check('on the left, with the one that’s chosen large on the right', b.x > a.x + a.w - 2 && b.w > 2 * a.w && (await page.$eval('.documents-preview h3', (e) => e.textContent)) === 'a gear 9', JSON.stringify([a, b]));
+const m = await box('[data-testid=documents-model]'), clip = { x: m.x + 40, y: m.y + 60, width: m.w - 80, height: m.h - 100 };
+const look = async () => Buffer.from(await page.screenshot({ clip })).toString('base64');
+for (const button of ['left', 'right']) {
+  const was = await look();
+  await page.mouse.move(m.x + m.w / 2, m.y + m.h / 2);
+  await wait(100);
+  const still = (await look()) === was;
+  await page.mouse.down({ button }); await page.mouse.move(m.x + m.w / 2 + 90, m.y + m.h / 2 + 30, { steps: 4 }); await page.mouse.up({ button });
+  await settle(150);
+  const turned = await look();
+  await page.mouse.move(m.x + m.w / 2 - 90, m.y + m.h / 2, { steps: 3 });
+  await wait(100);
+  check(`a drag with the ${button} button turns the model, until it’s let go`, still && turned !== was && (await look()) === turned);
+}
+await page.click('.tree-folder[data-folder=gears]');
+await wait(80);
+check('a click folds a folder', (await tree()).length === 5, (await tree()).join('|'));
+await page.type('[data-testid=documents-search]', 'gear');
+await wait(80);
+check('and a search finds what’s in it all the same', (await names()).length === 2, (await tree()).join('|'));
+await page.keyboard.press('Escape');
+await page.keyboard.down('Shift'); await page.keyboard.press('D'); await page.keyboard.up('Shift');
+await page.waitForSelector('.documents-tree');
+check('the view is remembered', !!(await page.$('.document-row')));
+const root = await box('.tree-folder[data-folder=CAD]');
+await right(root.x + 60, root.y + 10);
+check('a folder that was added can be taken off with a right click', (await menu()).join() === 'Fold,Stop looking in this folder', (await menu()).join());
+await page.keyboard.press('Escape');
+await wait(60);
+await page.click('[data-testid=documents-versions]');
+await settle(300);
+check('versions have no folders, and it says when there are none', !!(await page.$('[data-testid=documents-nothing], .document-row')));
+await page.click('[data-testid=documents-files]');
+await settle(300);
+await view('cards');
+
+console.log('\nthe tabs of the open one');
+await page.evaluate(async (f) => {
+  const { tabs } = window.schmishape;
+  tabs.renameTab(tabs.activeTabId(), 'Plate');
+  await tabs.createTab('part-studio');
+  await window.schmishape.mutate('feature_add', { feature: f, name: 'Cube' });
+  await tabs.createTab('folder', null);
+}, block(20, 20, 20));
+await settle(400);
+await page.click('[data-testid=documents-tabs-of]').catch(() => {});
+if (!(await page.$('[data-testid=tabs-window]'))) await page.click('[data-testid=tab-manager-toggle]');
+await page.waitForSelector('[data-testid=tabs-list]');
+if (await page.$('.tab-rename')) { await page.keyboard.press('Enter'); await wait(100); }
+l = await box('[data-testid=tabs-list]');
+const count = (kind) => page.evaluate((k) => window.schmishape.tabs.tabs().filter((x) => x.kind === k).length, kind);
+await right(l.x + l.w / 2, l.y + l.h - 30);
+await shot('tabs-menu');
+check('a right click beside the tabs offers new ones and the views', (await menu()).includes('Create Assembly') && (await menu()).includes('By folder'), (await menu()).join());
+await item('By folder');
+await page.waitForSelector('.tab-row');
+await shot('tabs-folders');
+const other = await page.evaluate(() => { const s = window.schmishape.tabs; return s.tabs().find((x) => x.kind === 'part-studio' && x.id !== s.activeTabId()).id; });
+await page.click(`.tab-row[data-tab="${other}"]`);
+await settle(500);
+check('a click shows the tab on the right, and stays', !!(await page.$('[data-testid=tabs-window]')) && (await page.$eval('[data-testid=tabs-preview] h3', (e) => e.textContent)) === 'Plate', await page.$eval('[data-testid=tabs-preview] h3', (e) => e.textContent));
+const turns = () => page.waitForFunction(() => document.querySelector('[data-testid=tabs-preview] [data-testid=documents-model]')?.style.visibility !== 'hidden', { timeout: 30_000 }).then(() => true, () => false);
+check('with its model to turn, built for it', await turns());
+await page.click('.tab-row[data-kind=assembly]');
+await settle(400);
+check('one with nothing in it says so', (await page.$eval('[data-testid=tabs-preview]', (e) => e.textContent)).includes('Nothing in it yet') && await page.$eval('[data-testid=tabs-preview] [data-testid=documents-model]', (e) => e.style.visibility === 'hidden'), await page.$eval('[data-testid=tabs-preview]', (e) => e.textContent));
+await page.click(`.tab-row[data-tab="${other}"]`);
+await wait(300);
+check('and back at the first its model is there at once', await page.$eval('[data-testid=tabs-preview] [data-testid=documents-model]', (e) => e.style.visibility !== 'hidden'));
+await shot('tabs-chosen');
+const folders = await count('folder');
+const fold = await box('.tab-folder');
+await right(fold.x + 80, fold.y + 12);
+check('a folder has its own menu', (await menu()).includes('Unpack folder'), (await menu()).join());
+await page.keyboard.press('Escape');
+await wait(60);
+await view('list');
+check('as a list, each says what it is', (await text('.row-kind')).join() === 'Part Studio,Part Studio,Assembly', (await text('.row-kind')).join());
+await shot('tabs-list');
+const r1 = await box(`.tab-row[data-tab="${other}"]`), f1 = await box('.tab-folder');
+await page.mouse.move(r1.x + 100, r1.y + 12); await page.mouse.down(); await page.mouse.move(r1.x + 105, r1.y + 40, { steps: 3 }); await page.mouse.move(f1.x + 100, f1.y + f1.h / 2, { steps: 5 }); await page.mouse.up();
+await wait(150);
+check('a row can be dragged into a folder', (await page.evaluate((id) => !!window.schmishape.tabs.tabById(id).parent, other)) && !!(await page.$('[data-testid=tabs-window]')) && folders === 1);
+await page.click(`.tab-row[data-tab="${other}"]`);
+await settle(800);
+check('and a click goes to it', !(await page.$('[data-testid=tabs-window]')) && (await page.evaluate(() => window.schmishape.tabs.activeTabId())) === other);
+
+console.log('\ngoing to a tab by its name');
+const finder = () => page.$$eval('[data-testid=tab-finder] [role=option] .finder-name', (l) => l.map((e) => e.textContent)).catch(() => []);
+const combo = async (mod) => { await page.keyboard.down(mod); await page.keyboard.press('Space'); await page.keyboard.up(mod); await wait(200); };
+const active = () => page.evaluate(() => { const s = window.schmishape.tabs; return s.tabById(s.activeTabId()).name; });
+const start = await active();
+await combo('Control');
+const open2 = await finder();
+await shot('finder');
+check('Ctrl Space lists the tabs, the open one last and folders left out', open2.length === 3 && open2[2] === start, open2.join());
+await page.keyboard.press('Enter');
+await settle(600);
+const next = await active();
+check('Enter alone goes to the one before', next !== start && next === open2[0], next);
+await combo('Alt');
+check('Alt Space does the same', (await finder())[0] === start, (await finder()).join());
+await page.keyboard.type('zzz');
+await wait(80);
+check('it says when nothing matches', !(await finder()).length && !!(await page.$('[data-testid=tab-finder] .palette-empty')));
+await page.keyboard.press('Enter');
+await wait(80);
+check('and Enter then goes nowhere', (await active()) === next && !!(await page.$('[data-testid=tab-finder]')));
+for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+await page.keyboard.type(start.slice(0, 3).toLowerCase());
+await wait(80);
+check('letters find a name', (await finder())[0] === start, (await finder()).join());
+await page.keyboard.press('Escape');
+await wait(80);
+check('Esc closes it and stays', !(await page.$('[data-testid=tab-finder]')) && (await active()) === next);
+await page.keyboard.down('Shift'); await page.keyboard.press('D'); await page.keyboard.up('Shift');
+await page.waitForSelector('[data-testid=documents]');
+await page.click('[data-testid=documents-search]');
+await combo('Control');
+check('it opens from a field and over the documents window', !!(await page.$('[data-testid=tab-finder]')) && await page.evaluate(() => { const b = document.querySelector('[data-testid=tab-finder]').getBoundingClientRect(); return !!document.elementFromPoint(b.x + 60, b.y + 60).closest('[data-testid=tab-finder]'); }));
+await page.click(`[data-testid=tab-finder] [data-tab]`);
+await settle(600);
+check('and a click goes there, with both closed', (await active()) === start && !(await page.$('[data-testid=tab-finder], [data-testid=documents]')), await active());
+
+console.log('\nin a small window');
+await page.setViewport({ width: 800, height: 560 });
+await page.keyboard.down('Shift'); await page.keyboard.press('D'); await page.keyboard.up('Shift');
+await page.waitForSelector('[data-testid=documents]');
+await settle(300);
+for (const v of ['cards', 'list', 'folders']) {
+  await view(v);
+  check(`it fits ${v === 'cards' ? 'as pictures' : v === 'list' ? 'as a list' : 'by folder'}`, await page.evaluate(() => { const d = document.querySelector('.documents'); return d.scrollWidth <= d.clientWidth + 1 && [...d.querySelectorAll('.documents-head > *')].every((e) => e.getBoundingClientRect().right <= d.getBoundingClientRect().right); }));
+}
+await shot('small');
+await t.done();

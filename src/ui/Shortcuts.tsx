@@ -105,6 +105,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['Ctrl S', 'Save this Part Studio to a file'],
       ['Ctrl Shift S', 'Save the whole document to a file'],
       ['Shift D', 'Documents'],
+      ['Ctrl Space', 'Go to a tab by its name. Enter alone goes back to the last one'],
       ['Alt T', 'Tabs of this document'],
       ['Ctrl O', 'Open file'],
       ['Ctrl ,', 'Settings'],

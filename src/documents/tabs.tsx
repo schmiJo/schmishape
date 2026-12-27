@@ -1,13 +1,15 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
-import { activateTab, activeTabId, childrenOf, folderPath, iconForTab, renamingTab, setRenamingTab, tabById, tabs, type Tab } from '../store/tabs';
-import { setDocumentsOpen } from '../store/ui';
-import { dropClass, insertMenu, keyMenu, levelClass, startDrag, tabMenu, TabMenu, TabName, wasDragged } from '../ui/TabBar';
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { activateTab, activeTabId, childrenOf, folderPath, iconForTab, lastDeleted, renamingTab, restoreTab, setRenamingTab, tabById, tabs, type Tab } from '../store/tabs';
+import { documentsOpen, setDocumentsOpen } from '../store/ui';
+import { dropClass, insertItems, insertMenu, keyMenu, levelClass, menuAt, startDrag, tabMenu, TabMenu, TabName, wasDragged } from '../ui/TabBar';
 import { Icon } from '../ui/icons';
 import { dark } from '../ui/theme';
 import { WindowHead } from './head';
-import { tabCards } from './here';
+import { shownOf, tabCards } from './here';
 import { windowKeys, type Way } from './keys';
 import { inFolder, showTabs } from './level';
+import { ModelView, SheetView } from './looks';
+import { view, viewItems, ViewSwitch } from './views';
 import { imageOf } from './pictures';
 
 const KIND: Record<Tab['kind'], string> = { 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing', folder: 'Folder' };
@@ -66,13 +68,75 @@ function TabCardOf(props: { tab: Tab; folder?: boolean }) {
   );
 }
 
+/** The same as a row, which goes to the tab in the list, and beside the picture shows it there first. */
+function TabRowOf(props: { tab: Tab; folder?: boolean }) {
+  let el!: HTMLDivElement;
+  const t = () => props.tab, on = () => chosen() === t().id, image = () => imageOf(tabCards[t().id]?.picture, dark());
+  createEffect(() => { if (on()) el.scrollIntoView({ block: 'nearest' }); });
+  return (
+    <div
+      ref={el} class={`tab-card tab-row ${on() ? 'on' : ''} ${dropClass(t().id)}`} role="option" aria-selected={on()} data-tab={t().id} data-kind={t().kind} data-axis="y" title={t().name}
+      onPointerDown={(e) => startDrag(e, t(), 'y')}
+      onClick={() => { if (wasDragged() || renamingTab() === t().id) return; if (view() === 'folders') setChosen(t().id); else go(t().id); }}
+      onDblClick={() => { if (renamingTab() !== t().id) go(t().id); }}
+      onContextMenu={(e) => { e.preventDefault(); setChosen(t().id); tabMenu(t(), e.clientX, e.clientY); }}
+    >
+      <Show when={view() === 'list'}><span class="row-picture"><Show when={image()}>{(src) => <img src={src()} alt="" draggable={false} />}</Show></span></Show>
+      <Icon name={iconForTab(t())} size={14} /><TabName tab={t()} inWindow />
+      <Show when={t().id === activeTabId()}><span class="tree-open">Open now</span></Show>
+      <Show when={view() === 'list'}><span class="row-kind">{KIND[t().kind]}</span></Show>
+      <Show when={view() === 'list' && props.folder}><span class="row-folder">{tabById(t().parent)?.name}</span></Show>
+    </div>
+  );
+}
+const Tabs = (props: { all: Tab[]; folder?: boolean }) => (
+  <div classList={{ 'tab-cards': view() === 'cards', 'tab-rows': view() !== 'cards' }}>
+    <For each={props.all}>{(t) => <Show when={view() === 'cards'} fallback={<TabRowOf tab={t} folder={props.folder} />}><TabCardOf tab={t} folder={props.folder} /></Show>}</For>
+  </div>
+);
+
+/** The chosen tab, large: its model to turn, its sheet, or its picture as long as there's neither. */
+function TabPane() {
+  const t = () => tabById(chosen()), card = () => tabCards[chosen()];
+  // Its picture is there once it has been looked at, and with that what's in it.
+  const [shown] = createResource(() => t() && { id: chosen(), key: card()?.key }, async ({ id }) => ({ id, is: await shownOf(id, () => chosen() === id && view() === 'folders' && documentsOpen() === 'tabs').catch(() => null) }));
+  const now = () => (shown.latest?.id === chosen() ? shown.latest?.is ?? undefined : undefined);
+  const sheet = () => { const s = now(); return s?.kind === 'sheet' ? s : null; };
+  const empty = () => { const s = now(); return s?.kind === 'model' && !s.mesh.indices.length; };
+  return (
+    <section class="documents-preview" aria-label="Preview" data-testid="tabs-preview">
+      <Show when={t()} fallback={<p class="documents-hint">Select a tab to look at it here.</p>}>
+        {(x) => (
+          <header><h3>{x().name}</h3><p>{[KIND[x().kind], ...folderPath(x().parent).map((f) => f.name)].join(' in ')}</p></header>
+        )}
+      </Show>
+      <div class="documents-view" classList={{ none: !t() }}>
+        <ModelView shown={now()} />
+        <Show when={sheet()}>{(s) => <SheetView sheet={s()} />}</Show>
+        <Show when={!now() && imageOf(card()?.picture, dark())}>{(src) => <img class="documents-image" src={src()} alt="" draggable={false} />}</Show>
+        <Show when={t() && ((!now() && !imageOf(card()?.picture, dark())) || empty())}><p class="documents-says">{card()?.busy ? <><span class="spinner" />Making its picture</> : card()?.why ?? 'There’s nothing in this tab yet.'}</p></Show>
+      </div>
+      <Show when={t()}><footer><span class="documents-kept" /><button class="btn primary" data-testid="tabs-go" onClick={() => go(chosen())}>{chosen() === activeTabId() ? 'Go back to it' : 'Open'}</button></footer></Show>
+    </section>
+  );
+}
+
+/** What a right click beside the tabs offers, for the folder it's in. */
+function emptyMenu(e: MouseEvent) {
+  const el = e.target as HTMLElement;
+  if (e.defaultPrevented || el.closest('.tab-card, .tab-folder, .documents-preview')) return;
+  e.preventDefault();
+  const folder = el.closest<HTMLElement>('[data-tab-level]')?.dataset.tabLevel || inFolder(), gone = lastDeleted();
+  menuAt(e.clientX, e.clientY, [...insertItems(folder, () => setDocumentsOpen(false)), ...(gone ? [null, { label: `Bring back ${gone.name}`, run: () => restoreTab() }] : []), null, ...viewItems()]);
+}
+
 /** The tabs in a folder, or at the top of the document, and then each folder in it with its own. */
 function Group(props: { folder: string | null }) {
   const own = () => childrenOf(props.folder).filter(isTab), folders = () => childrenOf(props.folder).filter((t) => !isTab(t));
   return (
     <div class={`tab-group ${levelClass(props.folder)}`} data-tab-level={props.folder ?? ''}>
       <Show when={own().length} fallback={<Show when={!folders().length}><p class="tab-group-empty">This folder is empty. Drag tabs onto it, or create one with +.</p></Show>}>
-        <div class="tab-cards"><For each={own()}>{(t) => <TabCardOf tab={t} />}</For></div>
+        <Tabs all={own()} />
       </Show>
       <For each={folders()}>{(f) => (
         <section aria-label={f.name}>
@@ -107,7 +171,8 @@ export function TabsLevel(props: { box: () => HTMLElement }) {
   /** The next one to a side, by where they are, as folders make rows of their own. */
   const move = (way: Way) => {
     const all = shown(), at = all.findIndex((t) => t.id === chosen()), now = cardOf(chosen())?.getBoundingClientRect();
-    if (way === 'left' || way === 'right' || !now) return void setChosen((all[at + (way === 'left' || way === 'up' ? -1 : 1)] ?? all[Math.max(at, 0)])?.id ?? '');
+    if (view() !== 'cards' && (way === 'left' || way === 'right')) return;
+    if (view() !== 'cards' || way === 'left' || way === 'right' || !now) return void setChosen((all[at + (way === 'left' || way === 'up' ? -1 : 1)] ?? all[Math.max(at, 0)])?.id ?? '');
     const rows = all.map((t) => ({ id: t.id, b: cardOf(t.id)!.getBoundingClientRect() })).filter(({ b }) => (way === 'down' ? b.top >= now.bottom : b.bottom <= now.top));
     const nearest = Math.min(...rows.map(({ b }) => Math.abs(b.top - now.top)));
     const row = rows.filter(({ b }) => Math.abs(b.top - now.top) < nearest + 4).sort((a, b) => Math.abs(a.b.left - now.left) - Math.abs(b.b.left - now.left));
@@ -124,17 +189,19 @@ export function TabsLevel(props: { box: () => HTMLElement }) {
   return (
     <>
       <WindowHead search={(el) => { search = el; }} placeholder="Search tabs" query={query()} onQuery={setQuery} testid="tabs-search">
+        <ViewSwitch />
         <button class="mini" aria-label="Insert new tab" aria-haspopup="menu" data-tip="Insert new tab" data-testid="tabs-insert" onClick={(e) => insertMenu(e, inFolder(), () => setDocumentsOpen(false))}><Icon name="plus" /></button>
       </WindowHead>
-      <div class="tabs-list" classList={{ few: shown().length <= 8 }} ref={list} role="listbox" aria-label="Tabs" data-testid="tabs-list">
+      <div class="tabs-list" classList={{ few: shown().length <= 8, beside: view() === 'folders' }} onContextMenu={emptyMenu} ref={list} role="listbox" aria-label="Tabs" data-testid="tabs-list">
         <Show when={found()} fallback={<Group folder={inFolder()} />}>
           {(all) => (
             <Show when={all().length} fallback={<p class="documents-nothing">No tab’s name has “{query().trim()}” in it.</p>}>
-              <div class="tab-group"><div class="tab-cards"><For each={all()}>{(t) => <TabCardOf tab={t} folder />}</For></div></div>
+              <div class="tab-group"><Tabs all={all()} folder /></div>
             </Show>
           )}
         </Show>
       </div>
+      <Show when={view() === 'folders'}><TabPane /></Show>
       <TabMenu />
     </>
   );

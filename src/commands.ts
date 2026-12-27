@@ -17,7 +17,7 @@ import { mateTypeName } from './assembly/solver';
 import { setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, tabFinderOpen, setTabFinderOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -229,6 +229,8 @@ export const COMMANDS: Command[] = [
   { id: 'view.section', title: 'Section view', icon: 'section', keys: 'Shift X', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
+  // Its key is watched in ui/TabFinder.tsx.
+  { id: 'tab.find', title: 'Go to a tab', icon: 'search', keys: 'Ctrl Space', group: 'View', run: () => setTabFinderOpen(true) },
   { id: 'tab.manager', title: 'Tabs of this document', icon: 'tab-manager', keys: 'Alt T', group: 'View', run: () => showTabs() },
   { id: 'asm.insert', title: 'Insert parts', icon: 'insert', keys: 'I', group: 'Assembly', enabled: inAsm, run: openInsert },
   { id: 'asm.standard', title: 'Insert standard part', icon: 'standard-part', group: 'Assembly', enabled: inAsm, run: openStandard },
@@ -317,7 +319,7 @@ function hidePicked(rest = false) {
 
 /** Escape in a text box, which keeps its keys to itself: the box deals with its text, and what's selected goes as anywhere. */
 export function escapeTyping(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !typing(e.target) || session() || activeDef() || paletteOpen() || shortcutsOpen() || documentsOpen()) return;
+  if (e.key !== 'Escape' || !typing(e.target) || session() || activeDef() || paletteOpen() || tabFinderOpen() || shortcutsOpen() || documentsOpen()) return;
   if (inAssembly()) selectInstances([]);
   else clearSelection();
 }
@@ -325,7 +327,7 @@ export function escapeTyping(e: KeyboardEvent) {
 export function handleKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
-  if (paletteOpen() || shortcutsOpen() || documentsOpen()) return;
+  if (paletteOpen() || tabFinderOpen() || shortcutsOpen() || documentsOpen()) return;
   if (ctrl && key === 'k') {
     e.preventDefault();
     setPaletteOpen(true);

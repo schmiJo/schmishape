@@ -1,23 +1,24 @@
 import { desktop } from '../desktop';
 import './documents.css';
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { fmtNum } from '../features/words';
 import { openWholeDocument } from '../files';
 import { documentsOpen, setDocumentsOpen, toast } from '../store/ui';
 import type { Tab } from '../store/tabs';
 import { Icon } from '../ui/icons';
 import { Toasts } from '../ui/Toasts';
-import { rotationPivot } from '../ui/Viewport';
-import { DARK, LIGHT, Renderer } from '../viewport/renderer';
 import { dark } from '../ui/theme';
-import type { V3 } from '../viewport/math';
 import { addFolder, askFolder, can, removeFolder, type Item } from './list';
-import type { Shown } from './frame';
 import { WindowHead } from './head';
 import { windowKeys, type Way } from './keys';
 import { imageOf } from './pictures';
+import { ModelView, SheetView } from './looks';
 import { TabsLevel } from './tabs';
-import { cards, choose, closeList, dropPreview, found, listError, load, matching, openChosen, openList, pictureKey, preview, query, setQuery, setStage, showTab, source, stage, switchTo, want } from './store';
+import { setSort, sort, SORTS, sortWords, view, viewItems, ViewSwitch, type SortBy } from './views';
+import { chain, shutFolder, toggleFolder, tree, type FolderNode } from './tree';
+import { menuAt, TabMenu } from '../ui/TabBar';
+import type { MenuItem } from '../ui/ContextMenu';
+import { cards, choose, closeList, dropPreview, found, listError, load, matching, openChosen, openList, pictureKey, preview, query, setQuery, showTab, source, switchTo, want } from './store';
 
 const DAY = 86_400_000;
 /** When it was changed: the time for today and yesterday, and otherwise the day. */
@@ -32,6 +33,42 @@ const bytes = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.
 const sizes = (v: readonly number[]) => `${v.map(fmtNum).join(' × ')} mm`;
 const bare = (name: string) => name.replace(/\.(schmishape|coreshape)$/i, '');
 
+// ----- The menus -----
+
+const fail = (e: Error) => toast(e.message, 'error');
+const add = () => void addFolder().then((added) => { if (added) return load('files'); }).catch(fail);
+const drop = (id: string) => Promise.resolve(removeFolder(id)).then(() => { dropPreview(); return load('files'); }).catch(fail);
+
+const sortItems = (): (MenuItem | null)[] => (Object.keys(SORTS) as SortBy[]).filter((by) => source() === 'files' || by !== 'size').map((by) => ({ label: `Sort by ${sortWords(by)}`, on: sort().by === by, run: () => setSort(by) }));
+/** What a right click beside the documents offers. */
+function emptyMenu(e: MouseEvent) {
+  e.preventDefault();
+  const files: (MenuItem | null)[] = [
+    ...(desktop?.newWindow ? [{ label: 'New window', keys: 'Ctrl Shift N', run: () => desktop!.newWindow!() }] : []),
+    { label: 'Open a file…', run: () => { setDocumentsOpen(false); return openWholeDocument(); } },
+    ...(can() === 'folders' ? [{ label: 'Add a folder…', run: add }] : []),
+    null,
+  ];
+  menuAt(e.clientX, e.clientY, [...(source() === 'files' ? files : []), ...viewItems(), null, ...sortItems(), null, { label: 'Look again', run: () => load() }]);
+}
+function itemMenu(e: MouseEvent, item: Item) {
+  e.preventDefault();
+  e.stopPropagation();
+  void choose(item);
+  menuAt(e.clientX, e.clientY, [
+    { label: item.open ? 'Go back to it' : 'Open', run: () => openChosen() },
+    ...(item.show ? [{ label: 'Show in folder', run: () => item.show!() }] : []),
+  ]);
+}
+function folderMenu(e: MouseEvent, f: FolderNode) {
+  e.preventDefault();
+  e.stopPropagation();
+  menuAt(e.clientX, e.clientY, [
+    { label: f.shut ? 'Unfold' : 'Fold', disabled: !f.count, run: () => toggleFolder(f.key) },
+    ...(f.place ? [null, { label: 'Stop looking in this folder', run: () => drop(f.place!.id) }] : []),
+  ]);
+}
+
 // ----- The cards -----
 
 function CardOf(props: { item: Item; seen: (el: HTMLElement, item: Item) => void }) {
@@ -43,7 +80,7 @@ function CardOf(props: { item: Item; seen: (el: HTMLElement, item: Item) => void
     <button
       ref={el} class="document" classList={{ on: chosen() }} role="option" aria-selected={chosen()} tabIndex={-1} data-document={props.item.name}
       title={[props.item.name, props.item.folder].filter(Boolean).join('\n')}
-      onClick={() => void choose(props.item)} onDblClick={() => { void choose(props.item); void openChosen(); }}
+      onClick={() => void choose(props.item)} onDblClick={() => { void choose(props.item); void openChosen(); }} onContextMenu={(e) => itemMenu(e, props.item)}
     >
       <span class="document-picture">
         <Show when={card()?.image} fallback={<Show when={card()?.why} fallback={<Show when={card()?.busy} fallback={<Icon name="part" />}><span class="spinner" /></Show>}>{(why) => <span class="document-why">{why()}</span>}</Show>}>
@@ -52,7 +89,12 @@ function CardOf(props: { item: Item; seen: (el: HTMLElement, item: Item) => void
         <Show when={props.item.open}><span class="document-open">Open now</span></Show>
       </span>
       <span class="document-name">{bare(props.item.name)}</span>
-      <span class="document-about"><Show when={props.item.folder}><span class="document-folder">{props.item.kind === 'file' ? props.item.folder.split(/[\\/]/).pop() : props.item.folder}</span></Show><Show when={props.item.modified}>{(t) => <span>{when(t())}</span>}</Show></span>
+      <Show when={view() === 'list'}>
+        <span class="document-folder">{props.item.kind === 'file' ? props.item.folder.split(/[\\/]/).pop() : props.item.folder}</span>
+        <span class="document-when">{props.item.open && !props.item.modified ? '' : props.item.modified && when(props.item.modified)}</span>
+        <span class="document-size">{props.item.size !== null && bytes(props.item.size)}</span>
+      </Show>
+      <Show when={view() !== 'list'}><span class="document-about"><Show when={props.item.folder}><span class="document-folder">{props.item.kind === 'file' ? props.item.folder.split(/[\\/]/).pop() : props.item.folder}</span></Show><Show when={props.item.modified}>{(t) => <span>{when(t())}</span>}</Show></span></Show>
     </button>
   );
 }
@@ -85,121 +127,57 @@ function Cards(props: { grid: (el: HTMLElement) => void }) {
     onCleanup(() => { items.delete(card); io?.unobserve(card); });
   };
   return (
-    <div class="documents-cards" ref={el} role="listbox" aria-label="Documents" data-testid="documents-cards">
+    <div class="documents-cards" classList={{ rows: view() === 'list' }} ref={el} role="listbox" aria-label="Documents" data-testid="documents-cards">
       <For each={matching()}>{(item) => <CardOf item={item} seen={seen} />}</For>
     </div>
   );
 }
 
+/** The names of the list's columns. A click sorts by one, and another turns the order round. */
+function Columns() {
+  const all = (): [SortBy | null, string][] => [['name', 'Name'], [null, source() === 'files' ? 'Folder' : 'Description'], ['changed', source() === 'files' ? 'Changed' : 'Created'], ...(source() === 'files' ? [['size', 'Size'] as [SortBy, string]] : [])];
+  return (
+    <div class="documents-columns" classList={{ versions: source() === 'versions' }} data-testid="documents-columns">
+      <For each={all()}>{([by, name]) => (
+        <Show when={by} fallback={<span>{name}</span>}>
+          <button classList={{ on: sort().by === by, down: sort().down }} aria-pressed={sort().by === by} data-sort={by} onClick={() => setSort(by!)}>{name}<Show when={sort().by === by}><Icon name="caret" size={10} /></Show></button>
+        </Show>
+      )}</For>
+    </div>
+  );
+}
+
+/** The folders that are looked in, with the documents in them, as they lie on the disk. */
+function Tree() {
+  onMount(() => want([]));
+  return (
+    <div class="documents-tree" role="tree" aria-label="Folders and documents" data-testid="documents-tree">
+      <For each={tree()}>{(n) => (n.item ? (() => {
+        let el!: HTMLButtonElement;
+        const chosen = () => preview()?.item === n.item;
+        createEffect(() => { if (chosen()) el.scrollIntoView({ block: 'nearest' }); });
+        return (
+          <button
+            ref={el} class="tree-row document-row" classList={{ on: chosen() }} role="treeitem" aria-selected={chosen()} tabIndex={-1} data-document={n.item.name} style={{ 'padding-left': `${8 + 14 * n.depth}px` }}
+            title={[n.item.name, n.item.folder].filter(Boolean).join('\n')}
+            onClick={() => void choose(n.item!)} onDblClick={() => { void choose(n.item!); void openChosen(); }} onContextMenu={(e) => itemMenu(e, n.item!)}
+          >
+            <Icon name="document" size={14} /><span class="tree-name">{bare(n.item.name)}</span><Show when={n.item.open}><span class="tree-open">Open now</span></Show>
+          </button>
+        );
+      })() : (
+        <button
+          class="tree-row tree-folder" classList={{ gone: n.folder.place?.state === 'gone' }} role="treeitem" aria-expanded={!n.folder.shut} data-folder={n.folder.name} title={n.folder.path} style={{ 'padding-left': `${8 + 14 * n.depth}px` }}
+          onClick={() => toggleFolder(n.folder.key)} onContextMenu={(e) => folderMenu(e, n.folder)}
+        >
+          <span class="tab-caret" classList={{ closed: n.folder.shut }}><Show when={n.folder.count}><Icon name="caret" size={12} /></Show></span><Icon name="folder" size={14} /><span class="tree-name">{n.folder.name}</span><span class="tree-count">{n.folder.place?.state === 'gone' ? 'not there now' : n.folder.count}</span>
+        </button>
+      ))}</For>
+    </div>
+  );
+}
+
 // ----- The preview -----
-
-/** The model, turned, moved and zoomed as in the main view, and only looked at. */
-function ModelView(props: { shown: Shown | undefined }) {
-  let canvas!: HTMLCanvasElement, host!: HTMLDivElement;
-  const [wrong, setWrong] = createSignal(false);
-  const mesh = () => (props.shown?.kind === 'model' && props.shown.mesh.indices.length ? props.shown.mesh : null);
-  const fit = () => { const r = stage(), m = mesh(); if (r && m) { r.camera.fitPoints(m.positions, r.camera.viewRot('iso')); r.invalidate(); } };
-  let drag: { button: number; x: number; y: number; ctrl: boolean; alt: boolean; pivot: V3 } | null = null;
-  onMount(() => {
-    let r: Renderer;
-    try {
-      r = new Renderer(canvas);
-    } catch {
-      return void setWrong(true);
-    }
-    const resize = () => { if (host.clientWidth && host.clientHeight) r.resize(host.clientWidth, host.clientHeight, Math.min(window.devicePixelRatio || 1, 2)); };
-    const ro = new ResizeObserver(() => { const { width, height } = r.camera; resize(); if (!mesh() || (width === 1 && height === 1)) fit(); });
-    ro.observe(host);
-    resize();
-    createEffect(() => { r.shades = dark() ? DARK : LIGHT; r.invalidate(); });
-    setStage(r);
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const b = host.getBoundingClientRect();
-      r.camera.zoomAt(Math.exp(e.deltaY * (e.ctrlKey ? 0.012 : 0.0016)), e.clientX - b.left, e.clientY - b.top);
-      r.invalidate();
-    };
-    host.addEventListener('wheel', wheel, { passive: false });
-    onCleanup(() => {
-      ro.disconnect();
-      host.removeEventListener('wheel', wheel);
-      setStage(null);
-      r.dispose();
-      // A browser only has room for a few of these, and lets go of the oldest one, which is the main view's.
-      r.gl.getExtension('WEBGL_lose_context')?.loseContext();
-    });
-  });
-  createEffect(on([mesh, stage], ([m, r]) => {
-    if (!r) return;
-    if (props.shown?.kind === 'model') r.setFaceColors(new Map(props.shown.colors));
-    r.setMesh(m);
-    fit();
-  }));
-  const at = (e: PointerEvent) => { const b = host.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top] as const; };
-  const down = (e: PointerEvent) => {
-    const r = stage(), [x, y] = at(e);
-    if (!r || !mesh() || e.button > 2) return;
-    host.setPointerCapture(e.pointerId);
-    drag = { button: e.button, x, y, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, pivot: e.button === 2 ? rotationPivot(mesh(), r, x, y, new Set()) : r.camera.target };
-    e.preventDefault();
-  };
-  const move = (e: PointerEvent) => {
-    const r = stage();
-    if (!drag || !r) return;
-    const [x, y] = at(e), dx = x - drag.x, dy = y - drag.y;
-    drag.x = x;
-    drag.y = y;
-    // Left selects in the main view, and here there's nothing to select.
-    if (drag.button === 0) return;
-    if (drag.button === 1 || drag.ctrl) r.camera.pan(dx, dy);
-    else r.camera.orbit(dx, dy, drag.pivot, drag.alt);
-    r.invalidate();
-  };
-  return (
-    <div
-      class="documents-model" ref={host} style={{ visibility: mesh() ? undefined : 'hidden' }} data-testid="documents-model"
-      onPointerDown={down} onPointerMove={move} onPointerUp={() => { drag = null; }} onPointerCancel={() => { drag = null; }} onContextMenu={(e) => e.preventDefault()}
-    >
-      <canvas ref={canvas} />
-      <Show when={wrong()}><p class="documents-says" style={{ visibility: mesh() ? 'visible' : undefined }}>This window can’t draw 3D, so there’s no picture of it.</p></Show>
-      <Show when={mesh() && !wrong()}><button class="mini documents-fit" aria-label="Fit to window" data-tip="Fit to window" onPointerDown={(e) => e.stopPropagation()} onClick={fit}><Icon name="fit" /></button></Show>
-    </div>
-  );
-}
-
-function SheetView(props: { sheet: Shown & { kind: 'sheet' } }) {
-  let host!: HTMLDivElement;
-  const [place, setPlace] = createSignal({ zoom: 0, x: 0, y: 0 });
-  const url = createMemo(() => { const u = URL.createObjectURL(new Blob([props.sheet.svg], { type: 'image/svg+xml' })); onCleanup(() => URL.revokeObjectURL(u)); return u; });
-  const fit = () => {
-    const w = host.clientWidth, h = host.clientHeight, zoom = Math.max(0.05, Math.min((w - 20) / props.sheet.width, (h - 20) / props.sheet.height));
-    setPlace({ zoom, x: (w - props.sheet.width * zoom) / 2, y: (h - props.sheet.height * zoom) / 2 });
-  };
-  onMount(() => {
-    const ro = new ResizeObserver(fit);
-    ro.observe(host);
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const b = host.getBoundingClientRect(), p = place(), x = e.clientX - b.left, y = e.clientY - b.top;
-      const zoom = Math.min(Math.max(p.zoom * Math.exp(-e.deltaY * 0.0015), 0.05), 40);
-      setPlace({ zoom, x: x - ((x - p.x) * zoom) / p.zoom, y: y - ((y - p.y) * zoom) / p.zoom });
-    };
-    host.addEventListener('wheel', wheel, { passive: false });
-    onCleanup(() => { ro.disconnect(); host.removeEventListener('wheel', wheel); });
-  });
-  createEffect(on(() => props.sheet, fit, { defer: true }));
-  let from: { x: number; y: number } | null = null;
-  return (
-    <div
-      class="documents-sheet" ref={host} data-testid="documents-sheet" onDblClick={fit} onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => { host.setPointerCapture(e.pointerId); from = { x: e.clientX, y: e.clientY }; e.preventDefault(); }}
-      onPointerMove={(e) => { if (!from) return; const { zoom, x, y } = place(); setPlace({ zoom, x: x + e.clientX - from.x, y: y + e.clientY - from.y }); from = { x: e.clientX, y: e.clientY }; }}
-      onPointerUp={() => { from = null; }} onPointerCancel={() => { from = null; }}
-    >
-      <img src={url()} alt="The drawing’s sheet" draggable={false} style={{ left: `${place().x}px`, top: `${place().y}px`, width: `${props.sheet.width * place().zoom}px`, height: `${props.sheet.height * place().zoom}px` }} />
-    </div>
-  );
-}
 
 const KINDS: [Tab['kind'], string, string][] = [['part-studio', 'Part Studio', 'Part Studios'], ['assembly', 'assembly', 'assemblies'], ['drawing', 'drawing', 'drawings']];
 
@@ -261,12 +239,8 @@ function PreviewPane() {
 
 // ----- The window -----
 
-const fail = (e: Error) => toast(e.message, 'error');
-const add = () => void addFolder().then((added) => { if (added) return load('files'); }).catch(fail);
-
 function Folders() {
   const list = () => found().files?.folders ?? [];
-  const drop = (id: string) => Promise.resolve(removeFolder(id)).then(() => { dropPreview(); return load('files'); }).catch(fail);
   return (
     <footer class="documents-folders" data-testid="documents-folders">
       <Show when={list().length}><span>Looks in</span></Show>
@@ -307,10 +281,15 @@ function DocumentsLevel(props: { box: () => HTMLElement }) {
   openList();
   onCleanup(closeList);
   const go = (way: Way) => {
-    const list = matching(), at = list.findIndex((i) => i === preview()?.item);
+    const list = view() === 'folders' ? tree().flatMap((n) => (n.item ? [n.item] : [])) : matching(), at = list.findIndex((i) => i === preview()?.item);
+    if ((way === 'left' || way === 'right') && view() !== 'cards') {
+      // Left folds the folder the chosen one is in, and right unfolds what's folded.
+      if (view() === 'folders') way === 'left' ? shutFolder(chain(preview()?.item)) : shutFolder(null);
+      return;
+    }
     if (!list.length) return;
     let step = 1;
-    if ((way === 'up' || way === 'down') && grid) {
+    if (view() === 'cards' && (way === 'up' || way === 'down') && grid) {
       const all = [...grid.children] as HTMLElement[];
       step = Math.max(1, all.filter((x) => x.offsetTop === all[0]?.offsetTop).length);
     }
@@ -326,6 +305,7 @@ function DocumentsLevel(props: { box: () => HTMLElement }) {
           <button classList={{ on: source() === 'files' }} aria-pressed={source() === 'files'} data-testid="documents-files" onClick={() => switchTo('files')}>Files</button>
           <button classList={{ on: source() === 'versions' }} aria-pressed={source() === 'versions'} data-testid="documents-versions" onClick={() => switchTo('versions')}>Versions</button>
         </div>
+        <ViewSwitch />
       </WindowHead>
       <Show when={source() === 'files' && can() !== 'folders'}>
         <p class="documents-limits" data-testid="documents-limits">
@@ -333,13 +313,15 @@ function DocumentsLevel(props: { box: () => HTMLElement }) {
           <button class="link" onClick={() => { setDocumentsOpen(false); void openWholeDocument(); }}>Open a file</button>
         </p>
       </Show>
-      <div class="documents-list">
+      <div class="documents-list" classList={{ narrow: view() === 'folders' }} onContextMenu={emptyMenu}>
+        <Show when={view() === 'list' && !none()}><Columns /></Show>
         <Show when={found()[source()]} fallback={<p class="documents-nothing"><span class="spinner" /></p>}>
-          <Show when={!none()} fallback={<Nothing />}><Cards grid={(el) => { grid = el; }} /></Show>
+          <Show when={!none()} fallback={<Nothing />}><Show when={view() === 'folders'} fallback={<Cards grid={(el) => { grid = el; }} />}><Tree /></Show></Show>
         </Show>
         <Show when={source() === 'files' && can() === 'folders' && (found().files?.folders.length || found().files?.items.length)}><Folders /></Show>
       </div>
       <PreviewPane />
+      <TabMenu />
     </>
   );
 }
@@ -351,7 +333,7 @@ function DocumentsWindow() {
   onCleanup(() => { if (before?.isConnected) before.focus(); });
   return (
     <div class="palette-scrim documents-scrim" onPointerDown={() => setDocumentsOpen(false)} onContextMenu={(e) => e.preventDefault()}>
-      <div class="documents" ref={box} role="dialog" aria-modal="true" aria-label={inTabs() ? 'Tabs of this document' : 'Documents'} data-testid={inTabs() ? 'tabs-window' : 'documents'} onPointerDown={(e) => e.stopPropagation()}>
+      <div class="documents" classList={{ folders: view() === 'folders' }} ref={box} role="dialog" aria-modal="true" aria-label={inTabs() ? 'Tabs of this document' : 'Documents'} data-testid={inTabs() ? 'tabs-window' : 'documents'} onPointerDown={(e) => e.stopPropagation()}>
         <Show when={inTabs()} fallback={<DocumentsLevel box={() => box} />}><TabsLevel box={() => box} /></Show>
       </div>
       <div class="documents-toasts" onPointerDown={(e) => e.stopPropagation()}><Toasts /></div>

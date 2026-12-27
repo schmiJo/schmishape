@@ -7,6 +7,7 @@ import { Icon } from './icons';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 const [menu, setMenu] = createSignal<Menu | null>(null);
+export const menuAt = (x: number, y: number, items: (MenuItem | null)[]) => setMenu({ x, y, items });
 /** The right-click menu of a tab and the one of +, for the bar and the window with all tabs. */
 export const TabMenu = () => <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>;
 
@@ -105,19 +106,19 @@ export const levelClass = (level: string | null) => {
   const d = drop();
   return d && 'level' in d && d.level === level ? 'drop-into' : '';
 };
-/** The menu of + in a folder, or in the one the bar shows. `then` hears of a tab that opens. */
+/** What + offers in a folder, or in the one the bar shows. `then` hears of a tab that opens. */
+export function insertItems(folder?: string | null, then?: () => void): MenuItem[] {
+  const make = (kind: Tab['kind']) => () => { if (kind !== 'folder') then?.(); return createTab(kind, folder); };
+  return [
+    { label: 'Create Part Studio', command: 'tab.part-studio', run: make('part-studio') },
+    { label: 'Create Assembly', command: 'tab.assembly', run: make('assembly') },
+    { label: 'Create Drawing', command: 'tab.drawing', disabled: !tabs().some((t) => t.kind === 'part-studio'), run: make('drawing') },
+    { label: 'Create folder', command: 'tab.folder', run: make('folder') },
+  ];
+}
 export function insertMenu(e: MouseEvent & { currentTarget: HTMLElement }, folder?: string | null, then?: () => void) {
-  const b = e.currentTarget.getBoundingClientRect(), make = (kind: Tab['kind']) => () => { if (kind !== 'folder') then?.(); return createTab(kind, folder); };
-  setMenu({
-    x: b.left,
-    y: b.bottom + 8,
-    items: [
-      { label: 'Create Part Studio', command: 'tab.part-studio', run: make('part-studio') },
-      { label: 'Create Assembly', command: 'tab.assembly', run: make('assembly') },
-      { label: 'Create Drawing', command: 'tab.drawing', disabled: !tabs().some((t) => t.kind === 'part-studio'), run: make('drawing') },
-      { label: 'Create folder', command: 'tab.folder', run: make('folder') },
-    ],
-  });
+  const b = e.currentTarget.getBoundingClientRect();
+  menuAt(b.left, b.bottom + 8, insertItems(folder, then));
 }
 
 /** Holds the active tab, somewhere inside it. */

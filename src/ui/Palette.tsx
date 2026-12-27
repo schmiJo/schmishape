@@ -3,7 +3,7 @@ import { COMMANDS } from '../commands';
 import { paletteOpen, setPaletteOpen } from '../store/ui';
 import { Icon } from './icons';
 
-function score(title: string, q: string) {
+export function score(title: string, q: string) {
   if (!q) return 1;
   const t = title.toLowerCase();
   const i = t.indexOf(q);
