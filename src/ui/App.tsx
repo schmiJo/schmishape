@@ -44,7 +44,7 @@ import { TabFinder } from './TabFinder';
 import { Palette } from './Palette';
 import { UsesPanel } from './UsesPanel';
 import { VariableStudio } from './VariableStudio';
-import { Sections, SideEdge } from './sections';
+import { Panels, Sections, SideEdge } from './sections';
 import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
 import { Settings, watchSettingsKeys } from './Settings';
 import { Shortcuts } from './Shortcuts';
@@ -141,7 +141,7 @@ export function App() {
         </div>
         <ToolBar />
         <div class="right">
-          <div class="dock">
+          <Panels>
             <FeatureDialog />
             <AppearanceDialog />
             <CheckDialog />
@@ -159,7 +159,7 @@ export function App() {
             <Show when={claudeOpen()}><ClaudePanel /></Show>
             <Show when={onshapeOpen()}><OnshapePanel /></Show>
             <ImportCard />
-          </div>
+          </Panels>
           <MeasureBox />
           <Readout />
         </div>

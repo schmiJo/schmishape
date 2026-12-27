@@ -13,7 +13,7 @@ const COMMAND = `claude mcp add --scope user schmishape -- node ${/\s/.test(SCRI
 export function ClaudePanel() {
   const copy = () => navigator.clipboard.writeText(COMMAND).then(() => toast('Copied'), () => toast('The browser didn’t allow copying. Select the command and copy it.', 'error'));
   return (
-    <section class="mass-panel claude-panel" aria-label="Claude Code" data-testid="claude-panel">
+    <section class="mass-panel claude-panel" aria-label="Claude Code" data-testid="claude-panel" data-card="claude">
       <header class="flat-head">
         <h2>Claude Code</h2>
         <button class="mini" aria-label="Close Claude Code" data-tip="Close" onClick={() => setClaudeOpen(false)}><Icon name="close" /></button>

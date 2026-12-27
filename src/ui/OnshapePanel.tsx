@@ -17,7 +17,7 @@ export function OnshapePanel() {
     await openAnswers(answers).finally(() => setBusy(false));
   };
   return (
-    <section class="mass-panel claude-panel onshape-panel" aria-label="Import from Onshape" data-testid="onshape-panel">
+    <section class="mass-panel claude-panel onshape-panel" aria-label="Import from Onshape" data-testid="onshape-panel" data-card="onshape">
       <header class="flat-head">
         <h2>Import from Onshape</h2>
         <button class="mini" aria-label="Close Import from Onshape" data-tip="Close" onClick={() => setOnshapeOpen(false)}><Icon name="close" /></button>

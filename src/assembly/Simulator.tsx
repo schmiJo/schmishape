@@ -12,7 +12,7 @@ const force = (r: Reading, v: number) => `${fmtNum(Number(Math.abs(v).toPrecisio
 export function SimulatorPanel() {
   const tooWeak = (r: Reading) => motors() && r.type === 'revolute' && strength() !== null && Math.abs(r.load) >= strength()! * 0.999;
   return (
-    <section class="mass-panel" aria-label="Simulator" data-testid="simulator">
+    <section class="mass-panel" aria-label="Simulator" data-testid="simulator" data-card="simulator">
       <header class="flat-head">
         <h2>Simulator</h2>
         <button class="mini" aria-label="Close the simulator" data-tip="Close, and put the parts back" onClick={() => closeSimulator()}><Icon name="close" /></button>
@@ -63,7 +63,7 @@ export function RobotPanel() {
   const m = () => mechanism();
   const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
   return (
-    <section class="mass-panel" aria-label="Export robot" data-testid="robot-panel">
+    <section class="mass-panel" aria-label="Export robot" data-testid="robot-panel" data-card="robot">
       <header class="flat-head">
         <h2>Export robot (URDF)</h2>
         <button class="mini" aria-label="Close Export robot" data-tip="Close" onClick={() => setRobotOpen(false)}><Icon name="close" /></button>

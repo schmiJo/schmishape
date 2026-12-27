@@ -87,7 +87,7 @@ export function MassPanel() {
   const outside = () => { const s = scope().parts, c = own()?.center, mm = m(); if (!c || s.length !== 1 || !mm) return false; const of = new Set(s[0].faces); let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; mm.faceIds.forEach((f, i) => { if (of.has(f)) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], mm.positions[i * 3 + k]); hi[k] = Math.max(hi[k], mm.positions[i * 3 + k]); } }); return c.some((x, k) => x < lo[k] - 1e-3 || x > hi[k] + 1e-3); };
   const unit = () => (props()?.known ? 'g·mm²' : 'mm⁵');
   return (
-    <section class="mass-panel" aria-label="Mass properties" data-testid="mass-panel">
+    <section class="mass-panel" aria-label="Mass properties" data-testid="mass-panel" data-card="mass">
       <header class="flat-head">
         <h2>Mass properties</h2>
         <button class="mini" aria-label="Close mass properties" data-tip="Close" onClick={() => setMassOpen(false)}><Icon name="close" /></button>

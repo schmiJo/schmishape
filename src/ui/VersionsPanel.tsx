@@ -255,7 +255,7 @@ export function VersionsPanel() {
   const others = () => allVersions().length - versions().length;
 
   return (
-    <section class="mass-panel versions-panel" aria-label="Versions" data-testid="versions-panel">
+    <section class="mass-panel versions-panel" aria-label="Versions" data-testid="versions-panel" data-card="versions">
       <header class="flat-head">
         <h2>Versions</h2>
         <button class="mini" aria-label="Close versions" data-tip="Close" onClick={() => setVersionsOpen(false)}><Icon name="close" /></button>

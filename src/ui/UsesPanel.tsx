@@ -180,7 +180,7 @@ function Panel(props: { shown: Shown }) {
   const indirect = () => found().uses.filter((u) => u.through.length).length;
   const total = () => { const n = found().uses.length; return `${n} ${n === 1 ? 'use' : 'uses'}${indirect() ? `, ${indirect()} through other variables` : ''}`; };
   return (
-    <section class="mass-panel uses-panel" aria-label={`Where ${s().name} is used`} data-testid="uses-panel">
+    <section class="mass-panel uses-panel" aria-label={`Where ${s().name} is used`} data-testid="uses-panel" data-card="uses">
       <header class="flat-head">
         <h2 data-tip={s().name}>{s().name}<Show when={now() !== undefined}><span class="use-worth"> = {fmt(now()!)}</span></Show></h2>
         <button class="mini" classList={{ on: everything() }} aria-label="Light everything it drives" aria-pressed={everything()} data-tip="Light everything it drives" onClick={() => setEverything(!everything())} data-testid="uses-light"><Icon name="eye" size={14} /></button>

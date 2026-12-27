@@ -135,7 +135,7 @@ export function PrintPanel() {
   const faceName = (t: Target, face: number) => faceWord(t.faces[face]?.surface);
 
   return (
-    <section class="mass-panel" aria-label="Print check" aria-busy={busy()} data-testid="print-panel">
+    <section class="mass-panel" aria-label="Print check" aria-busy={busy()} data-testid="print-panel" data-card="print">
       <header class="flat-head">
         <h2>Print check</h2>
         <button class="mini" aria-label="Close print check" data-tip="Close" onClick={() => setPrintOpen(false)}><Icon name="close" /></button>

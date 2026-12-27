@@ -159,13 +159,49 @@ kbd { font: inherit; font-size: 11px; color: var(--text-2); }
 .sidebar > .panel.drop-below::after { bottom: 0; }
 .sidebar { min-height: 30px; }
 .sidebar.drop-here { box-shadow: inset 0 0 0 2px var(--icon-accent); }
-.sidebar > .panel.floating {
-  position: fixed; z-index: 3; display: flex; flex-direction: column; min-height: 30px; max-height: calc(100vh - 16px); margin: 0; padding: 0 0 4px; overflow: auto; resize: both;
-  background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); pointer-events: auto;
-}
-.sidebar > .panel.floating > h2:first-child { position: sticky; top: 0; z-index: 1; margin: 0; background: var(--panel); }
-.sidebar > .panel.floating.folded { resize: none; padding: 0; }
 .sidebar > .panel.floating :is(.parts-list, .asm-list, .asm-mates, .check-list) { max-height: none; }
+/* The cards over the view: a sheet, and on it one window or several, each at the place src/ui/cards.tsx gives it. The
+   strip at the top moves a card of several, and the headings in it are those of the sidebar. */
+.stack { background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); pointer-events: auto; }
+.stack.floating, .stack-over { position: fixed; }
+.sidebar > .panel.stacked, .dock > .stacked { position: fixed; min-height: 0; max-height: none; margin: 0; overflow: auto; background: none; border: 0; border-radius: 0; box-shadow: none; pointer-events: auto; }
+.sidebar > .panel.stacked { display: flex; flex-direction: column; padding: 0 0 4px; }
+.sidebar > .panel.stacked.folded { padding: 0; }
+.sidebar > .panel.stacked > h2:first-child { position: sticky; top: 0; z-index: 1; margin: 0; background: var(--panel); }
+.sidebar > .panel.joined:not(.upper), .dock > .stacked.joined:not(.upper) { border-top: 1px solid var(--alloy-2); }
+.sidebar > .panel.upper:not(.joined), .dock > .upper:not(.joined) { border-radius: 7px 7px 0 0; }
+.sidebar > .panel.lower, .dock > .lower { border-bottom-left-radius: 7px; border-bottom-right-radius: 7px; }
+/* A menu opened in a window lies over the windows below it. */
+.stacked:has(.menu-scrim) { z-index: 35 !important; }
+.dock > [data-card] > .flat-head { cursor: grab; user-select: none; touch-action: none; }
+.dock > .joined > .flat-head { height: 28px; padding-left: 8px; border-bottom: 0; color: var(--text-2); }
+.dock > .joined > .flat-head:hover { color: var(--text); }
+.dock > .joined > .flat-head h2 { font-size: 11px; }
+.dock > .joined > .flat-head::before { content: ''; flex: none; width: 5px; height: 5px; margin: 0 6px 2px 2px; border: solid currentColor; border-width: 0 1.3px 1.3px 0; transform: rotate(45deg); opacity: .75; }
+.dock > .joined.folded > .flat-head::before { margin: 0 7px 0 1px; transform: rotate(-45deg); }
+.dock > .joined.folded > :not(.flat-head) { display: none; }
+.stack.moving, .dock > .moving { opacity: .6; }
+.stack-over, .stack-drop { pointer-events: none; }
+.stack-over > * { position: absolute; pointer-events: auto; touch-action: none; }
+.stack-strip { display: none; top: 0; left: 0; right: 0; height: 13px; cursor: grab; }
+.stack-over.joined > .stack-strip { display: block; }
+.stack-strip::before { content: ''; position: absolute; top: 5px; left: calc(50% - 12px); width: 24px; height: 3px; border-radius: 2px; background: var(--alloy-3); }
+.stack-strip:hover::before { background: var(--line-strong); }
+.stack-split { left: 0; right: 0; height: 7px; cursor: ns-resize; }
+.stack-split::after { content: ''; position: absolute; top: 3px; left: 0; right: 0; height: 1px; }
+.stack-split:is(:hover, :active)::after { background: var(--marker); }
+.stack-grip.s { bottom: -4px; left: 8px; right: 8px; height: 7px; cursor: ns-resize; }
+.stack-grip.e { top: 8px; bottom: 12px; right: -4px; width: 6px; cursor: ew-resize; }
+.stack-grip.w { top: 8px; bottom: 12px; left: -4px; width: 6px; cursor: ew-resize; }
+.stack-grip.se, .stack-grip.sw { bottom: -4px; width: 14px; height: 14px; }
+.stack-grip.se { right: -4px; cursor: nwse-resize; }
+.stack-grip.sw { left: -4px; cursor: nesw-resize; }
+.stack-over.in-dock > :is(.e, .w, .se, .sw) { display: none; }
+.stack-gap { flex: 0 1000 auto; }
+/* What it would be joined to, and the line where it would go. */
+.stack-drop { position: fixed; z-index: 34; border-radius: var(--panel-radius); }
+.stack-drop:not(.own) { background: color-mix(in srgb, var(--marker) 9%, transparent); }
+.stack-drop i { position: absolute; left: 6px; right: 6px; height: 2px; border-radius: 1px; background: var(--icon-accent); }
 .side-edge { position: absolute; top: 0; right: 0; bottom: 0; width: 5px; cursor: ew-resize; touch-action: none; }
 .side-edge:hover { background: var(--alloy-3); }
 /* With the panel put away, what floats stays. */
@@ -283,8 +319,9 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .dock > * { flex: 0 1 auto; min-height: 36px; }
 .dock > .dialog { min-height: 96px; }
 .dock:has(> .dialog:not(.floating)) > :not(.dialog) { flex-shrink: 1000; }
-.dialog { position: relative; width: 100%; display: flex; flex-direction: column; }
-.dialog.floating { position: fixed; z-index: 5; min-height: 0; box-shadow: var(--raised-shadow); }
+/* What's being worked in lies over any card that floats there. */
+.dialog { position: relative; z-index: 32; width: 100%; display: flex; flex-direction: column; }
+.dialog.floating { position: fixed; min-height: 0; box-shadow: var(--raised-shadow); }
 .dialog header { display: flex; align-items: center; gap: 4px; flex: none; height: 34px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--alloy-2); cursor: move; user-select: none; touch-action: none; }
 .dialog h3 { flex: 1; min-width: 0; overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .dialog-body { display: flex; flex: 1; flex-direction: column; gap: 4px; min-height: 0; padding: 0 12px 12px; overflow-y: auto; }
