@@ -25,6 +25,8 @@ export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast
 /** What the pointer rests on or the last pick, in words, for the status bar. */
 export const [hoverText, setHoverText] = createSignal('');
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
+/** The search that goes to a tab. */
+export const [tabFinderOpen, setTabFinderOpen] = createSignal(false);
 /** The window over the app with all documents, or with the tabs of the open one. */
 export const [documentsOpen, setDocumentsOpen] = createSignal<'documents' | 'tabs' | false>(false);
 

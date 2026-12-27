@@ -73,6 +73,17 @@
       "inputSchema": { "type": "object", "properties": {} }
     },
     {
+      "name": "saved_steps",
+      "description": "How much room there is for what slow steps built, which is kept on the computer so that a document opens in seconds the next time, and how it's used: which slow steps of the open Part Studio are kept and which aren't. With document_mb or all_mb it changes the limits, as the person can in the settings, and the person is told. Raise them when slow steps of a document worked on often don't fit, and lower them when the disk is short of space. With less, what's too much is deleted at once, and only costs building it again. Leave them alone otherwise.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_mb": { "type": "number", "minimum": 0, "maximum": 2000, "description": "Megabytes for each document. 200 unless changed. 0 keeps nothing." },
+          "all_mb": { "type": "number", "minimum": 0, "maximum": 50000, "description": "Megabytes for all documents together. 600 unless changed." }
+        }
+      }
+    },
+    {
       "name": "undo",
       "description": "Takes back the last change in the open tab, whoever made it. Each tool call that changes something is one step, and a batch is one in each tab it changed.",
       "inputSchema": { "type": "object", "properties": { "steps": { "type": "integer", "minimum": 1, "maximum": 20 } } }
@@ -472,12 +483,13 @@
     },
     {
       "name": "explode_set",
-      "description": "Adds an exploded view to the open assembly, or changes one if given its id. Its steps go one after another, each moving its instances by a shift in mm from where they've got to. It's only for showing: no part moves for good. An empty list of steps deletes it.",
+      "description": "Adds an exploded view to the open assembly, or changes one if given its id. Its steps go one after another, each moving its instances by a shift in mm from where they've got to. With automatic instead of steps they're worked out from where the parts are and what holds them, and given back, so they can be changed after. It's only for showing: no part moves for good. An empty list of steps deletes it.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "id": { "type": "string", "description": "An exploded view to change, like x9, or its name." },
           "name": { "type": "string" },
+          "automatic": { "type": "boolean" },
           "steps": {
             "type": "array",
             "items": {
@@ -489,8 +501,7 @@
               "required": ["instances", "shift"]
             }
           }
-        },
-        "required": ["steps"]
+        }
       }
     },
     {

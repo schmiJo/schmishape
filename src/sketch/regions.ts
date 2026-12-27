@@ -14,7 +14,20 @@ export interface SketchRegion {
   loops: V2[][];
   points: V2[];
   triangles: number[];
+  /** Only there with the edges of the face the sketch is on: a part's edge closes it or cuts it out of a larger one. */
+  imprint?: boolean;
+  /** What surrounds it is the face's own outline, as the face around a circle drawn in the middle of it. */
+  aroundAll?: boolean;
 }
+
+/** Marks an area made with a face's edges among the picks, so it's one id everywhere in the app. The kernel has it apart. */
+const IMPRINT = '!';
+export const isImprint = (id: string) => id.endsWith(IMPRINT);
+/** An area as a feature names it: by its id if it's in the feature's own sketch, and otherwise with its sketch. */
+export const regionJson = (p: RegionPick, own?: number) =>
+  isImprint(p.id) ? { sketch: p.sketch, region: p.id.slice(0, -1), imprint: true } : p.sketch === own ? p.id : { sketch: p.sketch, region: p.id };
+/** The id the app picks an area by, from how a feature names it. */
+export const regionId = (r: { region: string; imprint?: boolean }) => (r.imprint ? r.region + IMPRINT : r.region);
 
 function loopPoints(segs: any[]): V2[] {
   const out: V2[] = [];
@@ -71,6 +84,16 @@ const readLines = (sketch: any): SketchLine[] =>
     .filter((e: any) => e.type === 'line' && Array.isArray(e.start) && Array.isArray(e.end))
     .map((e: any) => ({ id: e.id, start: e.start, end: e.end, construction: !!e.construction }));
 
+/** The areas that need the edges of the face a sketch is on, but for the face itself, which is picked as a face. */
+async function imprinted(sketch: any, context: unknown): Promise<SketchRegion[]> {
+  const r = await engine.call('sketch_arrangement', { sketch, context, imprint: true });
+  if (!r.ok) return [];
+  const byEdges = (x: any) => x.outer.every((s: any) => s.entity === undefined);
+  // A hole of the face as it is isn't something the sketch made.
+  return (JSON.parse(r.text).regions as any[]).filter((x) => x.imprint && !x.face_only && !(x.off_face && byEdges(x)))
+    .map((x) => ({ ...readRegion(x), id: x.id + IMPRINT, imprint: true, aroundAll: byEdges(x) }));
+}
+
 /** Every drawn sketch's regions, at its solved position. Only a sketch that changed goes back to the kernel. */
 export async function loadRegions(features: any[], env: Record<string, number>) {
   const next = new Map<string, Solved>();
@@ -82,14 +105,17 @@ export async function loadRegions(features: any[], env: Record<string, number>) 
     // Geometry projected from a part depends on the parts before the sketch, so those sketches are never taken from the cache.
     const linked = (f.sketch?.entities ?? []).some((e: any) => e.type === 'projected');
     const where = linked ? { context: { plane: f.plane, position } } : {};
+    // So do the areas a sketch on a face makes together with that face's edges.
+    const onFace = !!f.plane?.on_face;
     const key = JSON.stringify([f.sketch, env]);
-    let got = linked ? undefined : known.get(key);
+    let got = linked || onFace ? undefined : known.get(key);
     if (!got) {
       const solved = await engine.call('sketch_solve', { sketch: f.sketch, parameters: env, ...where });
       const sketch = solved.ok ? JSON.parse(solved.text).sketch : f.sketch;
       const r = await engine.call('sketch_arrangement', { sketch, ...where });
       const raw: any[] = r.ok ? JSON.parse(r.text).regions : [];
-      got = { regions: raw.map(readRegion), lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
+      const cells: any[] = onFace ? await imprinted(sketch, { plane: f.plane, position }) : [];
+      got = { regions: [...raw.map(readRegion), ...cells], lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
     }
     next.set(key, got);
     out.set(f.id, got.regions);
@@ -103,7 +129,40 @@ export async function loadRegions(features: any[], env: Record<string, number>) 
 }
 
 /** What a sketch makes when nothing is picked, which is what the kernel builds from it: a loop in a loop is a hole. */
-export const wholeSketch = (regions: SketchRegion[] | undefined) => (regions ?? []).filter((r) => r.depth % 2 === 0).map((r) => r.id);
+export const wholeSketch = (regions: SketchRegion[] | undefined) => (regions ?? []).filter((r) => !r.imprint && r.depth % 2 === 0).map((r) => r.id);
+
+/** Whether a sketch's own curves close anything, without the edges of the face it's on. */
+export const closesItself = (regions: SketchRegion[] | undefined) => !!regions?.some((r) => !r.imprint);
+
+const inside = (loop: V2[], [x, y]: V2) => {
+  let odd = false;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const [ax, ay] = loop[i], [bx, by] = loop[j];
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) odd = !odd;
+  }
+  return odd;
+};
+/** Whether a region holds another, by the middle of the largest triangle of that one, which no outline runs through. */
+function holds(big: SketchRegion, small: SketchRegion) {
+  let most = 0, mid: V2 | null = null;
+  for (let i = 0; i < small.triangles.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => small.points[small.triangles[i + k]]);
+    const size = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+    if (size > most) [most, mid] = [size, [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3]];
+  }
+  return !!mid && inside(big.loops[0], mid) && !big.loops.slice(1).some((l) => inside(l, mid!));
+}
+/**
+ * The areas of a sketch to show and click. Where a part's edge runs through one, its pieces can be clicked, as in Onshape,
+ * unless all of it is picked already, as it is when a sketch is taken whole.
+ */
+export function clickable(regions: SketchRegion[], picked: string[]) {
+  const pieces = regions.filter((r) => r.imprint);
+  if (!pieces.length) return regions;
+  const kept = regions.filter((r) => !r.imprint && picked.includes(r.id));
+  const cut = regions.filter((r) => !r.imprint && !kept.includes(r) && pieces.some((p) => holds(r, p)));
+  return regions.filter((r) => !cut.includes(r) && (!r.imprint || picked.includes(r.id) || !kept.some((k) => holds(k, r))));
+}
 
 export const sameRegions = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 

@@ -26,6 +26,7 @@ import { view } from './viewport/instance';
 import * as dimension from './sketch/dimension';
 import { litDimensions } from './sketch/lit';
 import { lit, selectedRegions, selection, setSelection, toast } from './store/ui';
+import * as shortcuts from './shortcuts';
 import { App, Crashed } from './ui/App';
 import * as preview from './preview/store';
 import * as variants from './variants/store';
@@ -42,7 +43,7 @@ import { finish } from './store/filed';
 import { documentFile, openDocumentFile, unsaved, versionTexts } from './store/versions';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { steps, tabView, unsaved, askToClose, finish, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { shortcuts, steps, tabView, unsaved, askToClose, finish, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

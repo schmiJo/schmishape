@@ -13,13 +13,15 @@ import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setR
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { openPreview } from '../preview/store';
 import { openUses, setUsesShown } from '../store/uses';
-import { addVariable, type Scope } from '../store/varfolders';
+import { openStudio } from '../store/studio';
+import { addVariable, removeVariable, setVariable, shareVariable, type Scope } from '../store/varfolders';
 import { newFolder, placeItems, VariableTree } from './VariableTree';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { exportFlatDxf } from '../files';
 import { Icon, iconForFeature } from './icons';
 import { setMassOpen } from './MassPanel';
+import { keysOf } from '../shortcuts';
 
 const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -85,8 +87,8 @@ function DefaultGeometry(props: { openMenu: (m: Menu) => void }) {
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: 'New sketch', keys: 'Shift S', command: 'menu.sketch', run: () => startSketch(p.plane) },
-        { label: 'Normal to plane', keys: 'N', run: () => normalTo(p.plane) },
+        { label: 'New sketch', keys: keysOf('sketch'), command: 'menu.sketch', run: () => startSketch(p.plane) },
+        { label: 'Normal to plane', keys: keysOf('view.normal'), run: () => normalTo(p.plane) },
         null,
         { label: geometryHidden().has(p.id) ? 'Show plane' : 'Hide plane', run: () => toggleGeometry(p.id) },
       ],
@@ -299,8 +301,8 @@ export function Features() {
     const frame = isPlaneFeature(f) ? planeFrame(f.id) : null;
     const planeItems: (MenuItem | null)[] = isPlaneFeature(f)
       ? [
-        { label: 'New sketch', keys: 'Shift S', disabled: !frame, run: () => startSketch(frame!, { on_plane: f.id }) },
-        { label: 'Normal to plane', keys: 'N', disabled: !frame, run: () => normalTo(frame!) },
+        { label: 'New sketch', keys: keysOf('sketch'), disabled: !frame, run: () => startSketch(frame!, { on_plane: f.id }) },
+        { label: 'Normal to plane', keys: keysOf('view.normal'), disabled: !frame, run: () => normalTo(frame!) },
         { label: hiddenPlanes().includes(f.id) ? 'Show plane' : 'Hide plane', run: () => setPlanesHidden([f.id], !hiddenPlanes().includes(f.id)) },
         null,
       ]
@@ -584,9 +586,9 @@ export function Parts() {
   );
 }
 
-const shortNumber = (n: number) => Number(n.toFixed(3));
+export const shortNumber = (n: number) => Number(n.toFixed(3));
 /** A dialog or a sketch has names and values in it that a change of names would pass by. */
-const midway = () => !!activeDef() || !!session();
+export const midway = () => !!activeDef() || !!session();
 
 /** Right-clicking a variable, for what its row has no room to name. */
 function variableMenu(items: () => (MenuItem | null)[]) {
@@ -599,6 +601,29 @@ function variableMenu(items: () => (MenuItem | null)[]) {
 const previewItem = (name: string, disabled = false): MenuItem => ({ label: 'Preview other values', command: 'preview', disabled: disabled || inDrawing(), run: () => openPreview(name) });
 
 const usesItem = (scope: Scope, name: string): MenuItem => ({ label: 'Where it’s used', command: 'uses', run: () => openUses(scope, name) });
+
+/** What can be done with a variable, for its menu here and in the view of all of them. Only a shared one can be renamed. */
+export function variableItems(scope: Scope, name: string, does: { rename: () => void; uses?: () => void; place?: string }): (MenuItem | null)[] {
+  const uses = usesItem(scope, name);
+  if (does.uses) uses.run = does.uses;
+  return [
+    // Where a Part Studio has its own one of this name, a shared one changes nothing there.
+    previewItem(name, scope === 'shared' && !notStudio() && !isShared(name)),
+    uses,
+    null,
+    ...placeItems(scope, name, midway(), does.place),
+    null,
+    scope === 'shared' ? { label: 'Rename', disabled: midway(), run: does.rename } : { label: sharedByName(name) ? 'Use the shared one instead' : 'Share with every Part Studio', disabled: midway(), run: () => shareVariable(name).catch(fail) },
+    { label: 'Remove', run: () => removeVariable(scope, name).catch(fail) },
+  ];
+}
+/** Renames a shared one, and the panel of its uses goes with it. */
+export const renameShared = (from: string, to: string) => changeShared({ rename: { from, to } }).then(() => { setUsesShown((s) => (s?.scope === 'shared' && s.name === from ? { ...s, name: to } : s)); });
+/** Where a name is used, in a few words. */
+export function sharedWhere(name: string) {
+  const list = sharedUsers(name), by = variablesUsing(name);
+  return [list.length ? `Used in ${list.join(', ')}` : '', by.length ? `${list.length ? 'used' : 'Used'} by ${by.join(', ')}` : ''].filter(Boolean).join(', ') || 'Not used yet';
+}
 const usesButton = (scope: Scope, name: () => string) => <button class="row-more variable-uses" aria-label={`Where ${name()} is used`} data-tip="Where it’s used" onClick={() => openUses(scope, name())}><Icon name="search" size={13} /></button>;
 
 /** Says all of an expression there isn't room for. */
@@ -614,7 +639,7 @@ function SharedRow(props: { v: Shared }) {
   const set = (box: HTMLInputElement) => {
     const value = numberOr(box.value);
     if (value === '' || value === props.v.value) return;
-    changeShared({ set: { [props.v.name]: value } }).catch((e) => {
+    setVariable('shared', props.v.name, value).catch((e) => {
       box.value = String(props.v.value);
       fail(e);
     });
@@ -623,22 +648,10 @@ function SharedRow(props: { v: Shared }) {
     if (!renaming()) return;
     setRenaming(false);
     const to = text.trim();
-    if (to && to !== props.v.name) {
-      const from = props.v.name;
-      changeShared({ rename: { from, to } }).then(() => setUsesShown((s) => (s?.scope === 'shared' && s.name === from ? { ...s, name: to } : s))).catch(fail);
-    }
+    if (to && to !== props.v.name) renameShared(props.v.name, to).catch(fail);
   };
-  const remove = () => void changeShared({ remove: [props.v.name] }).catch(fail);
-  const menu = variableMenu(() => [
-    // Where a Part Studio has its own one of this name, this one changes nothing there.
-    previewItem(props.v.name, !notStudio() && !isShared(props.v.name)),
-    usesItem('shared', props.v.name),
-    null,
-    ...placeItems('shared', props.v.name, midway()),
-    null,
-    { label: 'Rename', disabled: midway(), run: () => setRenaming(true) },
-    { label: 'Remove', run: remove },
-  ]);
+  const remove = () => void removeVariable('shared', props.v.name).catch(fail);
+  const menu = variableMenu(() => variableItems('shared', props.v.name, { rename: () => setRenaming(true) }));
   return (
     <div class="variable-row" data-shared={props.v.name} onContextMenu={menu.open}>
       {menu.view()}
@@ -649,10 +662,7 @@ function SharedRow(props: { v: Shared }) {
           <span
             class="variable-name"
             data-tip={users()}
-            onPointerEnter={() => {
-              const list = sharedUsers(props.v.name), by = variablesUsing(props.v.name);
-              setUsers((props.v.name.length > 14 ? `${props.v.name}\n` : '') + ([list.length ? `Used in ${list.join(', ')}` : '', by.length ? `${list.length ? 'used' : 'Used'} by ${by.join(', ')}` : ''].filter(Boolean).join(', ') || 'Not used yet'));
-            }}
+            onPointerEnter={() => setUsers((props.v.name.length > 14 ? `${props.v.name}\n` : '') + sharedWhere(props.v.name))}
             onDblClick={() => { if (!midway()) setRenaming(true); }}
           >
             {props.v.name}
@@ -726,22 +736,14 @@ function VariableRow(props: { name: string; value: number | string }) {
   const set = (box: HTMLInputElement) => {
     const value = numberOr(box.value);
     if (value === '' || value === props.value) return;
-    commit('parameter_set', { name: props.name, value }).catch((e) => {
+    setVariable('own', props.name, value).catch((e) => {
       if (e instanceof StillOpening) box.value = String(props.value);
       fail(e);
     });
   };
-  const share = () => void (sharedByName(props.name) ? useSharedFor(props.name) : changeShared({ share: [props.name] })).catch(fail);
-  const remove = () => void commit('parameter_remove', { name: props.name }).catch(fail);
-  const menu = variableMenu(() => [
-    previewItem(props.name),
-    usesItem('own', props.name),
-    null,
-    ...placeItems('own', props.name, midway()),
-    null,
-    { label: sharedByName(props.name) ? 'Use the shared one instead' : 'Share with every Part Studio', disabled: midway(), run: share },
-    { label: 'Remove', run: remove },
-  ]);
+  const share = () => void shareVariable(props.name).catch(fail);
+  const remove = () => void removeVariable('own', props.name).catch(fail);
+  const menu = variableMenu(() => variableItems('own', props.name, { rename: () => {} }));
   return (
     <div class="variable-row" data-variable={props.name} onContextMenu={menu.open}>
       {menu.view()}
@@ -765,8 +767,8 @@ function VariableRow(props: { name: string; value: number | string }) {
   );
 }
 
-export function Variables() {
-  const [adding, setAdding] = createSignal(false);
+/** The Part Studio's configurations: a button with what can be done with them, and the list to choose one from. */
+export function configurationTools() {
   const [naming, setNaming] = createSignal(false);
   const [menu, setMenu] = createSignal<Menu | null>(null);
   const active = () => activeConfiguration();
@@ -788,47 +790,65 @@ export function Variables() {
       ],
     });
   };
+  return {
+    button: () => (
+      <>
+        <button class="mini" aria-label="Configurations" data-tip="Configurations" onClick={more} data-testid="configurations"><Icon name="caret" size={13} /></button>
+        <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
+      </>
+    ),
+    list: () => (
+      <>
+        <Show when={configurations().length}>
+          <label class="config-row">
+            <span>Configuration</span>
+            <select class="select" data-testid="configuration" value={active() ?? ''} onChange={(e) => void applyConfiguration(e.currentTarget.value).catch(fail)}>
+              <Show when={!active()}><option value="" selected>Choose one</option></Show>
+              <For each={configurations()}>{(c) => <option value={c.name} selected={c.name === active()}>{c.name}{c.name === active() && changed() ? ' (changed)' : ''}</option>}</For>
+            </select>
+          </label>
+        </Show>
+        <Show when={naming()}>
+          <div class="variable-row adding">
+            <input
+              placeholder="Configuration name"
+              aria-label="Configuration name"
+              ref={(el) => queueMicrotask(() => el.focus())}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape') setNaming(false);
+                if (e.key === 'Enter') {
+                  const name = e.currentTarget.value.trim();
+                  if (name) saveConfiguration(name).then(() => setNaming(false)).catch(fail);
+                }
+              }}
+              onBlur={() => setNaming(false)}
+            />
+          </div>
+        </Show>
+      </>
+    ),
+  };
+}
+
+export function Variables() {
+  const [adding, setAdding] = createSignal(false);
+  const conf = configurationTools();
   return (
     <section class="panel variables" aria-label="Variables">
       <h2>
         Variables ({ownParameters().length})
         <span class="panel-tools">
+          <button class="mini" aria-label="Variable studio" data-tip="Open in the whole view" onClick={() => openStudio('own')} data-testid="studio-own"><Icon name="variables" size={14} /></button>
           <Show when={ownParameters().length}><button class="mini" aria-label="Preview other values" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-own"><Icon name="preview" size={13} /></button></Show>
-          <button class="mini" aria-label="Configurations" data-tip="Configurations" onClick={more} data-testid="configurations"><Icon name="caret" size={13} /></button>
+          {conf.button()}
           <button class="mini" aria-label="New folder for variables" data-tip="New folder" disabled={midway()} onClick={() => newFolder('own')} data-testid="own-folder"><Icon name="folder" size={14} /></button>
           <button class="mini" aria-label="Add a variable" data-tip="Add a variable" onClick={() => setAdding(true)}><Icon name="plus" size={13} /></button>
         </span>
       </h2>
-      <Show when={configurations().length}>
-        <label class="config-row">
-          <span>Configuration</span>
-          <select class="select" data-testid="configuration" value={active() ?? ''} onChange={(e) => void applyConfiguration(e.currentTarget.value).catch(fail)}>
-            <Show when={!active()}><option value="" selected>Choose one</option></Show>
-            <For each={configurations()}>{(c) => <option value={c.name} selected={c.name === active()}>{c.name}{c.name === active() && changed() ? ' (changed)' : ''}</option>}</For>
-          </select>
-        </label>
-      </Show>
-      <Show when={naming()}>
-        <div class="variable-row adding">
-          <input
-            placeholder="Configuration name"
-            aria-label="Configuration name"
-            ref={(el) => queueMicrotask(() => el.focus())}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Escape') setNaming(false);
-              if (e.key === 'Enter') {
-                const name = e.currentTarget.value.trim();
-                if (name) saveConfiguration(name).then(() => setNaming(false)).catch(fail);
-              }
-            }}
-            onBlur={() => setNaming(false)}
-          />
-        </div>
-      </Show>
+      {conf.list()}
       <VariableTree scope="own" worked={ownParameters().some((p) => typeof p.value === 'string')} locked={midway} row={(name) => <VariableRow name={name} value={doc.parameters.find((p) => p.name === name)?.value ?? ''} />} />
       <Show when={adding()}><NewVariable what="variable" add={(name, value) => addVariable('own', name, value)} close={() => setAdding(false)} /></Show>
-      <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
     </section>
   );
 }
@@ -848,6 +868,7 @@ function SharedList(props: { folds?: boolean }) {
         Shared ({shared().length})
         <span class="panel-tools">
           <Show when={props.folds}><button class="mini" aria-label={open() ? 'Hide shared variables' : 'Show shared variables'} data-tip={open() ? 'Hide' : 'Show'} data-testid="shared-toggle" onClick={() => setSharedOpen(!open())}><Icon name="caret" size={13} /></button></Show>
+          <button class="mini" aria-label="Variable studio of the shared ones" data-tip="Open in the whole view" onClick={() => openStudio('shared')} data-testid="studio-shared"><Icon name="variables" size={14} /></button>
           <Show when={shared().length && !inDrawing()}><button class="mini" aria-label="Preview other values of shared variables" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-shared"><Icon name="preview" size={13} /></button></Show>
           <button class="mini" aria-label="New folder for shared variables" data-tip="New folder" disabled={midway()} onClick={() => { setSharedOpen(true); newFolder('shared'); }} data-testid="shared-folder"><Icon name="folder" size={14} /></button>
           <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => { setSharedOpen(true); setAdding(true); }}><Icon name="plus" size={13} /></button>

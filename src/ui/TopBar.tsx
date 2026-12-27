@@ -7,6 +7,7 @@ import { versionsOpen } from '../store/versions';
 import { closeOnEscape } from './ContextMenu';
 import { Icon } from './icons';
 import { TabBar } from './TabBar';
+import { keysOf } from '../shortcuts';
 
 type MenuEntry = string | { heading: string } | null;
 const APP_MENU: MenuEntry[] = [
@@ -15,7 +16,7 @@ const APP_MENU: MenuEntry[] = [
   { heading: 'Edit' },
   'undo', 'redo', 'palette', null, 'claude', 'settings',
   { heading: 'View' },
-  'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'print', 'tab.manager',
+  'fit', 'view.normal', 'view.planes', 'view.sketches', 'view.section', 'mass', 'print', 'variables', 'tab.manager',
   { heading: 'Help' },
   'shortcuts',
 ];
@@ -90,10 +91,10 @@ export function TopBar() {
         <TabBar />
       </div>
       <div class="bar bar-actions">
-        <button class="tool" aria-label="Undo" data-tip="Undo" data-keys="Ctrl Z" disabled={!c('undo').enabled!()} onClick={() => void c('undo').run()}><Icon name="undo" /></button>
-        <button class="tool" aria-label="Redo" data-tip="Redo" data-keys="Ctrl Shift Z" disabled={!c('redo').enabled!()} onClick={() => void c('redo').run()}><Icon name="redo" /></button>
+        <button class="tool" aria-label="Undo" data-tip="Undo" data-keys={keysOf('undo')} disabled={!c('undo').enabled!()} onClick={() => void c('undo').run()}><Icon name="undo" /></button>
+        <button class="tool" aria-label="Redo" data-tip="Redo" data-keys={keysOf('redo')} disabled={!c('redo').enabled!()} onClick={() => void c('redo').run()}><Icon name="redo" /></button>
         <button class="tool" classList={{ on: versionsOpen() }} aria-label="Versions" data-tip="Versions" data-testid="versions-button" disabled={!c('versions').enabled!()} onClick={() => void c('versions').run()}><Icon name="versions" /></button>
-        <button class="search" onClick={() => setPaletteOpen(true)} aria-label="Search commands" data-tip="Search commands" data-keys="Ctrl K" data-testid="search"><Icon name="search" size={14} /><span class="search-words">Search</span><kbd>Ctrl K</kbd></button>
+        <button class="search" onClick={() => setPaletteOpen(true)} aria-label="Search commands" data-tip="Search commands" data-keys={keysOf('palette')} data-testid="search"><Icon name="search" size={14} /><span class="search-words">Search</span><Show when={keysOf('palette')}><kbd>{keysOf('palette')}</kbd></Show></button>
       </div>
     </header>
   );

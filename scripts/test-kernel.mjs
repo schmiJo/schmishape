@@ -49,8 +49,10 @@ check('and so is an assembly', words(await k.send('assembly', { message: '{"do":
 const slow = nativeKernel({ filed: false });
 await slow.ready;
 for (const x of [k, slow]) await x.call('document_open', { text: plate(12, 10) });
+// What a body goes by depends on what else a kernel has shown.
+const plain = (x) => (typeof x === 'string' ? x.replace(/"shape":\d+,/g, '') : x);
 const [big, same] = [await k.mesh(), await slow.mesh()];
-check('a large one comes through the file, or without one through the pipe, and is the same', k.filed > 0 && slow.filed === 0 && Object.keys(big).every((f) => Buffer.from(big[f]).equals(Buffer.from(same[f]))), `${(big.positions.length / 1e3).toFixed(0)} kB of corners`);
+check('a large one comes through the file, or without one through the pipe, and is the same', k.filed > 0 && slow.filed === 0 && Object.keys(big).every((f) => Buffer.from(plain(big[f])).equals(Buffer.from(plain(same[f])))), `${(big.positions.length / 1e3).toFixed(0)} kB of corners`);
 const twice = Promise.all([k.send('stl'), k.send('stl'), k.send('mesh-reset'), k.mesh()]), once = await slow.send('stl');
 check('several asked for at once don’t get into each other', (await twice).slice(0, 2).every((b) => Buffer.compare(b, once) === 0) && Buffer.compare((await twice)[3].positions, big.positions) === 0);
 await slow.end();
@@ -74,6 +76,30 @@ for (const [name, x] of [['the program', k], ['WebAssembly', w]]) {
   check('and exactly as at first when told to go back', again.volume === quick.volume && again.mesh.equals(quick.mesh) && again.stl.equals(quick.stl));
 }
 await k.call('document_open', { text: plate(6, 4) }); await w.call('document_open', { text: plate(6, 4) });
+
+console.log('one body, finer');
+const pair = (r) => doc([{ type: 'solid', shape: 'cylinder', radius: 20, height: 30, at: { origin: [0, 0, 0] }, mode: 'new_body' }, { type: 'solid', shape: 'sphere', radius: r, at: { origin: [60, 0, 0] }, mode: 'new_body' }]);
+const thirds = {};
+for (const [name, x] of [['the program', k], ['WebAssembly', w]]) {
+  await x.call('document_open', { text: pair(10) });
+  const whole = await x.mesh(), parts = JSON.parse(whole.info).parts, finer = async (shape, level) => { const b = await x.send('mesh', { a: shape, b: level + 2 }), v = new DataView(b.buffer, b.byteOffset, 56), sizes = Array.from({ length: 7 }, (_, i) => Number(v.getBigUint64(i * 8, true))); let at = 56; return sizes.map((n) => b.slice(at, (at += n))); };
+  const fine = await finer(parts[1].shape, 4), p = f32(fine[0]), faces = new Set(new Uint32Array(fine[2].slice().buffer));
+  // The middle of each triangle's sides is where it's farthest off.
+  const at = new Uint32Array(fine[3].slice().buffer);
+  let off = 0;
+  for (let i = 0; i < at.length; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) off = Math.max(off, 10 - Math.hypot((p[at[i + a] * 3] + p[at[i + b] * 3]) / 2 - 60, (p[at[i + a] * 3 + 1] + p[at[i + b] * 3 + 1]) / 2, (p[at[i + a] * 3 + 2] + p[at[i + b] * 3 + 2]) / 2));
+  check(`${name} gives one as fine as it’s asked for`, off > 1e-4 && off <= 0.25 ** 4 * 1.01, `${off.toFixed(5)} mm off, ${at.length / 3} triangles`);
+  check('its faces and edges are numbered from its own first', faces.size === parts[1].faces.length && [...faces].every((f) => f < faces.size) && Math.max(0, ...new Uint32Array(fine[5].slice().buffer)) < parts[1].edges.length, [...faces]);
+  check('the whole is still said to be the same', JSON.parse((await x.mesh()).info).same === true);
+  await x.send('mesh-reset');
+  check('and comes as it was', Buffer.from((await x.mesh()).positions).equals(Buffer.from(whole.positions)));
+  await x.call('document_open', { text: pair(12) });
+  const after = JSON.parse((await x.mesh()).info).parts;
+  check('a body that stays the same keeps its number, and one that changed gets another', after[0].shape === parts[0].shape && after[1].shape !== parts[1].shape, [...parts, ...after].map((q) => q.shape).join(' '));
+  check('one that isn’t there is said to be gone', JSON.parse(words((await finer(9999, 4))[6])).error === 'gone');
+  thirds[name] = fine;
+}
+check('both give the same triangles', [2, 3, 5].every((i) => Buffer.from(thirds['the program'][i]).equals(Buffer.from(thirds.WebAssembly[i]))));
 
 console.log('imports it keeps built');
 const step = await k.call('export', { format: 'step' });

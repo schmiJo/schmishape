@@ -291,10 +291,26 @@ const every = (s, all = s.$defs) => {
 const denied = [];
 await a.call('tab_open', { tab: 'Plate and pin' });
 for (const tool of tools.filter((x) => !['undo', 'tab_restore', 'explode_show'].includes(x.name))) {
-  const r = await a.call(tool.name, { ...every(tool.inputSchema), ...(tool.name === 'tab_new' ? { kind: 'x' } : {}) });
+  const r = await a.call(tool.name, { ...every(tool.inputSchema), ...(tool.name === 'tab_new' ? { kind: 'x' } : {}), ...(tool.name === 'saved_steps' ? { document_mb: 200, all_mb: 600 } : {}) });
   if (/takes no "/.test(r.text)) denied.push(`${tool.name}: ${r.text}`);
 }
 check('while every field the tools list is taken', !denied.length, denied.join(' '));
+
+// The room for what slow steps built
+{
+  const room = () => page.evaluate(() => localStorage.getItem('schmishape.step-room'));
+  const inAssembly = JSON.parse((await a.call('saved_steps')).text);
+  check('an assembly has no steps of its own to tell of', inAssembly.document_mb === 200 && !inAssembly.open, JSON.stringify(inAssembly).slice(0, 200));
+  await a.call('tab_new', { kind: 'part-studio', name: 'Steps' });
+  const now = JSON.parse((await a.call('saved_steps')).text);
+  check('it hears how much room saved steps have, and what they take', now.document_mb === 200 && now.all_mb === 600 && now.used_mb >= 0 && Array.isArray(now.open.not_kept), JSON.stringify(now).slice(0, 200));
+  const more = JSON.parse((await a.call('saved_steps', { document_mb: 900 })).text);
+  check('it can give them more, and all together never less than one', more.document_mb === 900 && more.all_mb === 900 && (await room()) === '{"document":900,"all":900}', await room());
+  check('and the person is told', (await page.$$eval('.toast', (l) => l.map((e) => e.textContent).join(' '))).includes('900 MB for each document'));
+  await a.call('saved_steps', { document_mb: 200, all_mb: 600 });
+  await a.call('tab_delete', { tab: 'Steps' });
+  check('the usual is what’s there without saying', (await room()) === null, String(await room()));
+}
 
 // Several variables, a sketch solved with them, and short answers
 await a.call('tab_new', { kind: 'part-studio', name: 'Seat' });

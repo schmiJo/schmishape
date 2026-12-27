@@ -446,6 +446,31 @@ console.log('every type gives its freedoms');
   check('undo goes back to the revolute', (await state()).mates[0].type === 'revolute', (await state()).mates[0].type);
 }
 
+console.log('several in the list of mates');
+{
+  await parked();
+  const before = (await state()).mates.length;
+  const group = await page.evaluate(() => { const a = window.schmishape.assembly; return a.groupInstances(a.asm().instances.map((i) => i.id)); });
+  await settle(200);
+  const id = (await state()).mates[0].id, lit = () => page.$$eval('[data-testid=mates] .asm-row.selected', (r) => r.map((x) => x.dataset.mate ?? x.dataset.group).join());
+  const groups = () => page.evaluate(() => (window.schmishape.assembly.asm().groups ?? []).map((g) => [g.id, g.suppressed]).flat().join());
+  await page.click(`[data-mate="${id}"]`);
+  await page.keyboard.down('Shift'); await page.click(`[data-group="${group}"]`); await page.keyboard.up('Shift');
+  check('Shift selects from one to another', (await lit()) === `${id},${group}`, await lit());
+  await menuOn('group', group, 'Suppress 2');
+  check('the menu is for all of them', (await state()).mates[0].suppressed && (await groups()) === `${group},true`, await groups());
+  await parked(); await ctrl('z');
+  await page.click(`[data-mate="${id}"]`);
+  await page.keyboard.down('Control'); await page.click(`[data-group="${group}"]`); await page.keyboard.up('Control');
+  await parked();
+  await page.keyboard.press('Delete'); await settle(200);
+  check('Delete deletes them all', (await state()).mates.length === before - 1 && !(await groups()), await groups());
+  await ctrl('z');
+  check('and one undo brings them back', (await state()).mates.length === before && (await groups()) === `${group},false`, await groups());
+  await ctrl('z');
+  check('as it was', !(await groups()) && !(await state()).mates[0].suppressed);
+}
+
 console.log('suppress and delete');
 {
   const id = (await state()).mates[0].id;

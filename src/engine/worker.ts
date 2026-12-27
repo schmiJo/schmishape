@@ -10,7 +10,7 @@ interface Exports {
   sx_call(p: number, n: number): number;
   sx_tools(): number;
   sx_env(): number;
-  sx_mesh(upto: number, draft: number): number;
+  sx_mesh(upto: number, kind: number): number;
   sx_mesh_reset(): void;
   sx_stl(): number;
   sx_drawing(p: number, n: number): number;
@@ -82,9 +82,10 @@ function withBytes(from: number) {
   return out;
 }
 
-function mesh(upto: number, draft: boolean) {
+/** `kind` is 0 for the mesh as it's shown, 1 for a draft, and from 2 on how fine to make the one body that `upto` is the number of. */
+function mesh(upto: number, kind: number) {
   // Call first: meshing can grow memory, which detaches any view or buffer taken before it.
-  const table = at(x.sx_mesh(upto, draft ? 1 : 0));
+  const table = at(x.sx_mesh(upto, kind));
   const buf = x.memory.buffer;
   const t = new Uint32Array(buf, table, 14).slice();
   const info = text(t[12], t[13]);
@@ -122,7 +123,7 @@ self.onmessage = (e: MessageEvent) => {
         self.postMessage({ id, ok: true, result: call(message) });
         break;
       case 'mesh': {
-        const m = mesh(upto, draft);
+        const m = mesh(upto, Number(draft));
         (self as unknown as Worker).postMessage({ id, ok: true, result: m.out }, m.transfer as Transferable[]);
         break;
       }

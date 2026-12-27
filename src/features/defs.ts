@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
+import { closesItself, regionId, regionJson, sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
 import { engine } from '../engine/client';
 import { doc, isHidden, numberOr, serial, sketchRegions, tidyError } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
@@ -248,12 +248,14 @@ const isOrigin = (p: unknown[]) => p.every((c) => c === 0);
 const picks = (v: Values) => (v.regions ?? []) as RegionPick[];
 /** A part's flat faces, picked in the same box as regions, as Onshape's Extrude takes them. */
 const pickedFaces = (v: Values) => (v.faces ?? []) as string[];
+/** Whether a sketch's open curves will do, for a surface, a thin wall or sheet metal. */
+const openWill = (v: Values) => v.body === 'surface' || !!v.thinOn;
 /**
  * Whether something is picked: regions, faces, or a sketch with no regions on record, which stays chosen for the kernel
  * to say why it can't build.
  */
 export const regionsChosen = (v: Values) =>
-  picks(v).length > 0 || pickedFaces(v).length > 0 || (v.sketch !== null && v.sketch !== undefined && !sketchRegions().get(Number(v.sketch))?.length);
+  picks(v).length > 0 || pickedFaces(v).length > 0 || (v.sketch !== null && v.sketch !== undefined && !(openWill(v) ? closesItself(sketchRegions().get(Number(v.sketch))) : sketchRegions().get(Number(v.sketch))?.length));
 
 /**
  * The sketch and regions an extrude takes. All of one sketch is just that sketch, so it keeps up as regions come and go.
@@ -265,7 +267,7 @@ function regionsJson(v: Values): { sketch?: number; regions?: unknown[] } {
   if (!list.length) return v.sketch === null || v.sketch === undefined || pickedFaces(v).length ? {} : { sketch: Number(v.sketch) };
   const first = list[0].sketch;
   if (list.every((p) => p.sketch === first) && sameRegions(list.map((p) => p.id), wholeSketch(sketchRegions().get(first)))) return { sketch: first };
-  return { sketch: first, regions: list.map((p) => (p.sketch === first ? p.id : { sketch: p.sketch, region: p.id })) };
+  return { sketch: first, regions: list.map((p) => regionJson(p, first)) };
 }
 
 /** All of a sketch, as a dialog taking regions starts with it. */
@@ -281,7 +283,7 @@ function readRegions(f: any): { sketch: number | null; regions: RegionPick[]; fa
 function readSketchRegions(f: any): { sketch: number; regions: RegionPick[] } {
   const there = (p: RegionPick) => (sketchRegions().get(p.sketch) ?? []).some((r) => r.id === p.id);
   if (Array.isArray(f.regions) && f.regions.length) {
-    const list = f.regions.map((r: any): RegionPick => (typeof r === 'string' ? { sketch: f.sketch, id: r } : { sketch: r.sketch, id: r.region }));
+    const list = f.regions.map((r: any): RegionPick => (typeof r === 'string' ? { sketch: f.sketch, id: r } : { sketch: r.sketch, id: regionId(r) }));
     return { sketch: f.sketch ?? list[0].sketch, regions: list.filter(there) };
   }
   return { sketch: f.sketch, regions: wholeSketch(sketchRegions().get(f.sketch)).map((id) => ({ sketch: f.sketch, id })) };
@@ -418,10 +420,10 @@ function readAxis(f: any): { axis: string; customAxis?: unknown } {
 export interface Section { sketch: number; id?: string; /** Where on its outline it starts, for a profile past those the dialog has fields for. */ start?: unknown }
 /** A region that's all of its sketch is written as the sketch, as lofts always were. */
 const sectionJson = (s: Section, start: unknown = s.start) => {
-  const region = !s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? {} : { region: s.id };
+  const region = !s.id || sameRegions([s.id], wholeSketch(sketchRegions().get(s.sketch))) ? {} : regionJson({ sketch: s.sketch, id: s.id! }) as { region: string; imprint?: boolean };
   return 'region' in region || has(start) ? { sketch: s.sketch, ...region, ...(has(start) ? { start } : {}) } : s.sketch;
 };
-const readSection = (s: any): Section => (typeof s === 'number' ? { sketch: s } : { sketch: s.sketch, id: s.region, ...(s.start !== undefined ? { start: s.start } : {}) });
+const readSection = (s: any): Section => (typeof s === 'number' ? { sketch: s } : { sketch: s.sketch, ...(s.region !== undefined ? { id: regionId(s) } : {}), ...(s.start !== undefined ? { start: s.start } : {}) });
 /** How many of a loft's profiles have a field for where they start. */
 export const LOFT_STARTS = 6;
 const loftStarts = Array.from({ length: LOFT_STARTS }, (_, i) => `at${i}`);
@@ -819,7 +821,7 @@ const readSheet = (f: any): Values => ({
  * walls as deep as Depth, with a bend at each corner and arc. The part keeps its thickness, bend radius and K factor for
  * the flanges and the flat pattern after it.
  */
-const chainSketch = (v: Values) => has(v.sketch) && !picks(v).length && !sketchRegions().get(Number(v.sketch))?.length;
+const chainSketch = (v: Values) => has(v.sketch) && !picks(v).length && !closesItself(sketchRegions().get(Number(v.sketch)));
 const SHEET_METAL_DEF: FeatureDef = {
   id: 'sheet-metal',
   title: 'Sheet metal model',
@@ -831,7 +833,7 @@ const SHEET_METAL_DEF: FeatureDef = {
     ...SHEET_FIELDS,
   ],
   defaults: () => ({ ...allOf(lastSketchId()), depth: '30', ...sheetDefaults() }),
-  missing: (v) => (regionsChosen(v) ? null : 'Click a region or a chain of lines'),
+  missing: (v) => (regionsChosen(v) || chainSketch(v) ? null : 'Click a region or a chain of lines'),
   make(v) {
     if (this.missing!(v)) return null;
     return {

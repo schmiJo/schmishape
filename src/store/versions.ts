@@ -4,10 +4,11 @@
 // in, is a document file, which keeps everything somewhere other than this browser.
 import { createSignal } from 'solid-js';
 import { blobHashes, blobsFor, storeBlob } from '../engine/blobs';
+import { closeStudio } from './studio';
 import { doc, flushAutosave, setAutosaveKey, storage, UNTITLED } from './doc';
 
 /** What a version or a document file holds: the browser's keys for this document, and what's in them. */
-const WORKSPACE = /^schmishape\.(tabs|title|variables|variable-folders|(document|assembly|drawing|dimension-places)\.[^.]+)$/;
+const WORKSPACE = /^schmishape\.(tabs|title|variables|variable-folders|variable-notes|(document|assembly|drawing|dimension-places)\.[^.]+)$/;
 /** Which picture each tab had last (src/documents/here.ts). It isn't part of the document, and goes with it. */
 export const TAB_PICTURES = 'schmishape.tab-pictures';
 /** Another document has been put in this one's place, and the page is about to read it. */
@@ -254,5 +255,7 @@ export const isDocumentFile = (text: string) => new RegExp(`^\\s*\\{\\s*"format"
 /** Opens a document file in place of this document, after keeping this one as a version. `from` is where the list of documents has it. */
 export async function openDocumentFile(text: string, name: string, from?: string) {
   const { entries, blobs } = readDocument(text);
+  // The variables on show over the whole view were this document's.
+  closeStudio();
   await replaceWith(entries, `Before opening ${name}`, blobs, from, true);
 }

@@ -131,8 +131,11 @@ export interface PatternData {
 /** Copies of instances at every face of another part like the one the connector's on, such as a screw in every hole. */
 export interface ReplicateData { id: string; name: string; of: string[]; target: string; connector: ConnectorRef; suppressed: boolean; /** Only holes that are the same out to where they start as well: not a countersunk one for one that's plain. */ whole?: boolean }
 
-/** An exploded view: steps that move instances by a shift, one after another, only for showing. */
-export interface ExplodeData { id: string; name: string; steps: { instances: string[]; shift: [number, number, number] }[] }
+/**
+ * An exploded view: steps that move instances by a shift, one after another, only for showing. `spread` is how far apart its
+ * dialog's slider last put everything, 1 or none for as it was made: the shifts are what they came to.
+ */
+export interface ExplodeData { id: string; name: string; steps: { instances: string[]; shift: [number, number, number] }[]; spread?: number }
 
 /**
  * A named position: where each instance was, to take them all back there, as far as the mates let them go. Ones saved since

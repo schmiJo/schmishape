@@ -48,7 +48,7 @@
 .tab-group.drop-into { background: light-dark(#fdf6e6, #2b2619); }
 .tab-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(206px, 1fr)); gap: 10px; }
 .few .tab-cards { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
-.tab-card { cursor: pointer; }
+.tab-card { cursor: pointer; user-select: none; }
 .tab-card.old img { opacity: .5; }
 .tab-card.drop-before { box-shadow: -3px 0 0 -1px var(--marker); }
 .tab-card.drop-after { box-shadow: 3px 0 0 -1px var(--marker); }
@@ -67,6 +67,55 @@
 .tab-folder-name:hover { background: var(--alloy-1); }
 .tab-folder-count { color: var(--text-2); }
 .tab-group-empty { padding: 10px 0; color: var(--text-2); }
+
+/* As a list: the same documents as rows under the names of the columns. */
+.documents-views { flex: none; }
+.documents-views button { display: grid; place-items: center; width: 24px; }
+.documents-columns, .documents-cards.rows .document { display: grid; grid-template-columns: 34px minmax(0, 1fr) minmax(0, 118px) 112px 60px; align-items: center; column-gap: 8px; }
+.documents-columns { flex: none; height: 26px; padding: 0 18px 0 11px; color: var(--text-2); border-bottom: 1px solid var(--alloy-2); }
+.documents-columns > :first-child { grid-column: 1 / 3; }
+.documents-columns button { display: flex; align-items: center; gap: 3px; height: 100%; text-align: left; }
+.documents-columns button:hover, .documents-columns button.on { color: var(--text); }
+.documents-columns button.on:not(.down) .icon { transform: rotate(180deg); }
+.documents-columns [data-sort=size], .document-size { justify-content: end; text-align: right; }
+.documents-cards.rows { display: block; padding: 4px; }
+.documents-cards.rows .document { width: 100%; height: 28px; padding: 0 6px; border: 0; }
+.documents-cards.rows .document:hover:not(.on), .tree-row:hover:not(.on), .tab-row:hover:not(.on) { background: var(--alloy-1); }
+.documents-cards.rows .document.on, .tree-row.on, .tab-row.on { background: var(--selected); box-shadow: none; }
+.documents-cards.rows .document-picture { width: 34px; height: 24px; margin: 0; aspect-ratio: auto; }
+.documents-cards.rows .document-picture > .icon { width: 14px; height: 14px; }
+.documents-cards.rows .document-why { display: none; }
+.documents-cards.rows .document-open { left: 0; bottom: 0; width: 100%; height: 100%; padding: 0; color: transparent; background: none; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--marker); }
+.documents-cards.rows .document-name { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.documents-cards.rows .document > :is(.document-folder, .document-when, .document-size) { overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+
+/* By folder: a tree on the left, and all the rest for the one that's chosen. */
+.documents.folders { grid-template-columns: 300px minmax(0, 1fr); }
+.documents-tree { flex: 1; min-height: 0; padding: 4px; overflow-y: auto; }
+.tree-row { display: flex; align-items: center; gap: 5px; width: 100%; height: 24px; padding-right: 8px; text-align: left; border-radius: var(--radius); user-select: none; }
+.tree-row > .icon { flex: none; color: var(--text-2); }
+.tree-row .tab-caret { display: grid; place-items: center; flex: none; width: 12px; }
+.tree-row.document-row { margin-left: 17px; width: calc(100% - 17px); }
+.tree-folder.gone { color: var(--text-2); }
+.tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-count { flex: none; color: var(--text-2); }
+.tree-open { flex: none; color: var(--marker-ink); font-size: 11px; font-weight: 500; }
+.tabs-list.beside { grid-column: 1 / 2; border-right: 1px solid var(--alloy-2); }
+.tabs-list.beside > .tab-group { padding: 4px; }
+.beside .tab-group section { margin-top: 2px; }
+.beside .tab-folder { border-bottom: 0; }
+.beside .tab-group section > .tab-group { padding-top: 0; }
+.tabs-list.beside ~ .documents-preview { grid-row: 2 / 4; }
+.tab-row { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: var(--radius); user-select: none; }
+.tab-row > .icon { flex: none; color: var(--text-2); }
+.tab-row .tab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-row .tab-rename { flex: 1; width: 0; }
+.tab-row.drop-before { box-shadow: inset 0 2px 0 var(--marker); }
+.tab-row.drop-after { box-shadow: inset 0 -2px 0 var(--marker); }
+.tabs-list:not(.beside) .tab-row { height: 30px; }
+.row-picture { position: relative; flex: none; width: 36px; height: 24px; overflow: hidden; background: var(--ground, #fbfcfc); border-radius: 3px; }
+.row-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.row-kind, .row-folder { flex: none; width: 120px; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 
 .documents-nothing { flex: 1; display: grid; place-content: center; justify-items: center; padding: 20px; color: var(--text-2); text-align: center; }
 .documents-nothing p { max-width: 44ch; }
@@ -114,6 +163,7 @@
 .documents-apart { position: fixed; left: 0; top: 0; width: 0; height: 0; border: 0; visibility: hidden; }
 
 @media (max-width: 900px) {
+  .documents.folders { grid-template-columns: 230px minmax(0, 1fr); }
   .documents { width: calc(100vw - 16px); height: calc(100vh - 16px); grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
   .documents-tabs { max-height: 50px; }
   .documents-cards { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }

@@ -11,6 +11,7 @@ import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dis
 import { applyTies, conHidden, noLinks, tidyLinks, type SketchLinks } from './links';
 import { chainsOf, offsetAt, offsetBuild, offsetChain, type Built, type Chain } from './offset';
 import { patternable, patternBuild, patternPreview, type PatternSetup } from './pattern';
+import { keysOf } from '../shortcuts';
 
 export type Tool = 'select' | 'line' | 'rect' | 'rect-center' | 'circle' | 'circle-3pt' | 'arc' | 'arc-center' | 'arc-tangent' | 'slot' | 'polygon' | 'spline' | 'point' | 'trim' | 'extend' | 'sketch-fillet' | 'offset' | 'mirror' | 'sketch-linear' | 'sketch-circular' | 'dimension' | 'text';
 
@@ -2604,7 +2605,7 @@ export class SketchSession {
     const m = this.measureFor(d.first, d.second ?? null, this.cursor);
     if (!m || m.value === 0) {
       // A point by itself has no size, and neither have two things in one place.
-      toast(d.second ? 'These two lie on each other, so there’s nothing to measure. A coincident constraint (I) keeps them there.' : 'Click a second thing to measure this against.');
+      toast(d.second ? `These two lie on each other, so there’s nothing to measure. A coincident constraint${keysOf('constraint.coincident') ? ` (${keysOf('constraint.coincident')})` : ''} keeps them there.` : 'Click a second thing to measure this against.');
       return;
     }
     this.draft = null;

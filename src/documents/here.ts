@@ -108,13 +108,13 @@ async function settle(id: string, key: string | null, full: string | null, s: Sh
   await keepPicture(p);
   await keepShown(full, s);
 }
-/** Takes a tab's picture if that needs no building, unless there's one already. */
-async function take(id: string): Promise<boolean> {
+/** Takes a tab's picture if that needs no building, unless there's one already and what it shows isn't wanted as a whole. */
+async function take(id: string, whole = false): Promise<boolean> {
   const had = await contentKey(here(), id);
   if (!had) return false;
   const there = await pictureFor(had);
   // It may only have been too much to build.
-  if (there && !imageless(there)) { await put(id, there); return true; }
+  if (!whole && there && !imageless(there)) { await put(id, there); return true; }
   // From here to `known` nothing is waited for, so they're of the same content.
   const from = here();
   if (!tabById(id) || empty(from, tabById(id)!)) return false;
@@ -183,7 +183,9 @@ let begun = false;
 /** The tabs being built now. */
 const taken = new Set<string>();
 const endSlot = (s: Slot) => { s.apart?.frame.end(); s.apart = null; s.built.clear(); };
-const endApart = () => slots.forEach(endSlot);
+const endApart = () => [...slots, looked].forEach(endSlot);
+/** The one that builds a tab to look at from all sides, beside those that make pictures. */
+const looked: Slot = { apart: null, built: new Set(), running: false };
 const shownHere = () => documentsOpen() === 'tabs';
 /** With the window closed the rest is made while the computer isn't used, and stops with the first press of a key. */
 const resting = () => !documentsOpen() && performance.now() - lastInput > IDLE && settled() && !document.hidden;
@@ -211,17 +213,17 @@ async function lastShape(id: string): Promise<boolean> {
   return true;
 }
 
-/** Gives whether it came to an end, and wasn't stopped before. */
-async function build(t: Tab, slot: Slot): Promise<boolean> {
+/** Gives whether it came to an end, and wasn't stopped before. With `whole` it's built though it has a picture, which stays if that fails. */
+async function build(t: Tab, slot: Slot, whole = false): Promise<boolean> {
   const from = here(), key = await contentKey(from, t.id);
   if (!key) return true;
-  const card = (more: Partial<TabCard>) => { if (tabCards[t.id]?.key === key) setTabCards(t.id, more); };
+  const card = (more: Partial<TabCard>) => { if (!whole && tabCards[t.id]?.key === key) setTabCards(t.id, more); };
   card({ busy: true });
   try {
-    if (await take(t.id)) return true;
+    if (await take(t.id, whole)) return true;
     if (t.kind !== 'drawing') {
       await gather(t.id);
-      if ((await take(t.id)) || (t.kind === 'part-studio' && (await lastShape(t.id)))) return true;
+      if ((await take(t.id, whole)) || (t.kind === 'part-studio' && (await lastShape(t.id)))) return true;
     }
     if (!may()) return false;
     if (madeFrom(here(), t.id).some((m) => heavyText(m.text))) { card({ why: 'Its large import takes minutes to build. It gets a picture once you’ve opened it.' }); return true; }
@@ -242,11 +244,34 @@ async function build(t: Tab, slot: Slot): Promise<boolean> {
     if (e instanceof Ended) return false;
     const why = e instanceof TookTooLong ? 'It takes too long to build for a picture. It gets one once you’ve opened it.' : (e as Error).message;
     card({ why });
-    if (e instanceof TookTooLong) await keepPicture({ key, why });
+    if (e instanceof TookTooLong && !whole) await keepPicture({ key, why });
     return true;
   } finally {
     card({ busy: false });
   }
+}
+
+let turn: Promise<unknown> = Promise.resolve();
+/**
+ * What a tab shows, to look at from all sides: from what's on hand, as it was kept, or built. Null if it's empty, can't
+ * be built, or isn't `wanted` any more by the time it would be its turn.
+ */
+export async function shownOf(id: string, wanted: () => boolean): Promise<Shown | null> {
+  const t = tabById(id), kept = async () => known(id) ?? findShown(await contentKey(here(), id, true));
+  if (!t || t.kind === 'folder' || empty(here(), t)) return null;
+  const now = await kept();
+  if (now) return now;
+  const mine = turn.then(async () => {
+    // Going along the tabs with the arrow keys builds none of them on the way.
+    await wait(250);
+    while (taken.has(id) && wanted()) await wait(100);
+    if (!wanted() || !tabById(id)) return null;
+    const there = await kept();
+    if (!there) await build(t, looked, true);
+    return there ?? kept();
+  });
+  turn = mine.catch(() => {});
+  return mine;
 }
 
 /** Those still without a picture, as they are in the window, those in folders last. */

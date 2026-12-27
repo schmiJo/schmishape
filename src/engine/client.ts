@@ -7,7 +7,7 @@ import { fasterVolumes } from './measuring';
 import wasmUrl from './engine.wasm?url';
 import { NativeKernel, type Kernel } from './native';
 import { ENGINE_BUILD, giveUpNative, nativePort, type Reply } from './place';
-import { dropSteps, findList, keepList, keepStep, knownSteps, neverStep, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
+import { dropSteps, findList, keepList, keepStep, knownSteps, neverStep, onStepRoom, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
 
 /** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. The frame of src/documents/apart.ts is given the page's. */
 let compiled: Promise<WebAssembly.Module> | null = (globalThis as any).schmishapeKernel ?? null;
@@ -39,11 +39,14 @@ export interface MeshData {
   edges: number;
   /** Each separate solid, by index into the faces and edges above. */
   /** Each body, by the kernel's name for it, such as f3 or f3.2. A sheet is a surface, with no inside. */
-  parts: { name: string; label?: string; color?: string; tint?: string; sheet: boolean; faces: number[]; edges: number[] }[];
+  parts: { name: string; label?: string; color?: string; tint?: string; /** What the engine calls this body where it stands, to ask for a finer mesh of it. It keeps that while it stays the same. */ shape?: string; sheet: boolean; faces: number[]; edges: number[] }[];
   min: V3;
   max: V3;
   error?: string;
 }
+
+/** One body, finer than in the whole model's mesh. Its faces and edges are numbered from its own first. */
+export type FineMesh = Pick<MeshData, 'positions' | 'normals' | 'faceIds' | 'indices' | 'segments' | 'segmentIds'>;
 
 /** A drawing as the engine writes it: SVG or DXF text, or a PDF's or PNG's bytes in base64. */
 export type DrawingResult =
@@ -95,10 +98,15 @@ let touched = -Infinity, held = false;
 for (const e of ['pointerdown', 'keydown', 'wheel', 'pointerup', 'pointercancel', 'blur']) window.addEventListener(e, () => { touched = performance.now(); held = e === 'pointerdown' || (held && (e === 'keydown' || e === 'wheel')); }, { capture: true, passive: true });
 /** For this long after that it isn't quiet yet. */
 const HANDS_OFF = 1000;
+/** Whether a mouse button is down. */
+export const holding = () => held;
 const personBusy = () => held || performance.now() - touched < HANDS_OFF;
 
 /** How many megabytes an engine may take for what its slow steps were before: the one worked in, and one kept aside. */
 const EARLIER_HERE = 600, EARLIER_ASIDE = 50;
+
+const VISIT = crypto.randomUUID().slice(0, 8);
+let kernels = 0;
 
 export class Engine {
   private worker!: Kernel;
@@ -153,8 +161,12 @@ export class Engine {
     this.emptied();
   }
 
+  /** Which kernel this is, of all there have been, as each numbers its bodies from one. */
+  id = '';
+
   /** The kernel is a new one, with no document. */
   private emptied() {
+    this.id = `${VISIT}-${++kernels}`;
     this.prints = this.line = null;
     this.handedIn.clear();
     this.keptSteps = '';
@@ -351,6 +363,12 @@ export class Engine {
     }, ms);
   }
 
+  /** There's another amount of room for them, so more or fewer may fit. */
+  keepStepsAgain() {
+    this.keptSteps = '';
+    this.stepsSoon();
+  }
+
   /** One step at a time, the slowest first. It ends as soon as anything else is wanted, and goes on when it's quiet again. */
   private async keepSteps() {
     const { turn } = this, over = () => this.turn !== turn || this.gone || personBusy(), build = buildName(this.native);
@@ -464,10 +482,19 @@ export class Engine {
         if (p[i + k] > max[k]) max[k] = p[i + k];
       }
     }
-    const out: MeshData = { ...m, faces: info.faces ?? 0, edges: info.edges ?? 0, parts: info.parts ?? [], min, max, error: info.ok ? undefined : info.error };
+    const out: MeshData = { ...m, faces: info.faces ?? 0, edges: info.edges ?? 0, parts: (info.parts ?? []).map((p: { shape?: number }) => (p.shape === undefined ? p : { ...p, shape: `${this.id}.${p.shape}` })), min, max, error: info.ok ? undefined : info.error };
     if (info.ok) this.lastMesh.set(draft, out);
     else this.lastMesh.delete(draft);
     return out;
+  }
+
+  /** One of a mesh's bodies by its `shape`, at a level of fineness, or why there's none. It's of the app's own accord, so it doesn't show as being busy. `ms` is how long the kernel took for it. */
+  async finer(shape: string, level: number): Promise<{ mesh: FineMesh; ms: number } | string> {
+    const [id, number] = shape.split('.');
+    if (id !== this.id) return 'gone';
+    const m = await this.send<any>('mesh', { upto: Number(number), draft: level + 2 }, [], true);
+    const said = JSON.parse(m.info);
+    return said.ok ? { mesh: m, ms: Number(said.ms) } : String(said.error);
   }
 
   /** Makes the next mesh come whole. */
@@ -547,6 +574,7 @@ const BIG_OPEN = 20e6;
 export let engine = new Engine();
 // It counts for all native kernels, so telling one is enough. Each hears it with the next thing it's asked, too.
 onCores(() => engine.tellCores());
+onStepRoom(() => engine.keepStepsAgain());
 let engineKey: string | null = null;
 /** Engines by tab, the one used longest ago first, with what each one's document was as it was left. */
 const pool = new Map<string, { engine: Engine; text: string | null }>();

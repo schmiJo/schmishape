@@ -17,7 +17,7 @@ import { mateTypeName } from './assembly/solver';
 import { setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, tabFinderOpen, setTabFinderOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -30,6 +30,8 @@ import { setThickOpen, thickOpen } from './print/colors';
 import { applying, closePreview, openPreview, previewOpen, searching } from './preview/store';
 import { startFinding, stopSearch } from './variants/store';
 import { shared } from './store/variables';
+import { closeStudio, openStudio, studioShown } from './store/studio';
+import { does, notTyped, pressedIn, setSettingsPage, takeCommands, type Place } from './shortcuts';
 import { view } from './viewport/instance';
 import { cross, normalize, type V3 } from './viewport/math';
 
@@ -37,6 +39,7 @@ export interface Command {
   id: string;
   title: string;
   icon: string;
+  /** Its key by default, and once src/shortcuts.ts has it, the one it has now. */
   keys?: string;
   group: string;
   enabled?: () => boolean;
@@ -226,9 +229,12 @@ export const COMMANDS: Command[] = [
   { id: 'preview', title: 'Preview other values', icon: 'preview', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), checked: () => previewOpen(), run: () => (previewOpen() ? closePreview() : openPreview()) },
   { id: 'variants', title: 'Find variants', icon: 'variants', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), run: startFinding },
   { id: 'check.add', title: 'Add a check', icon: 'check', group: 'Inspect', enabled: canCheck, run: () => startCheck() },
+  { id: 'variables', title: 'Variable studio', icon: 'variables', group: 'View', enabled: notSketching, checked: () => !!studioShown(), run: () => { if (studioShown()) closeStudio(); else openStudio(shared().length || notStudio() ? 'shared' : 'own'); } },
   { id: 'view.section', title: 'Section view', icon: 'section', keys: 'Shift X', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
+  // Its key is watched in ui/TabFinder.tsx.
+  { id: 'tab.find', title: 'Go to a tab', icon: 'search', keys: 'Ctrl Space', group: 'View', run: () => setTabFinderOpen(true) },
   { id: 'tab.manager', title: 'Tabs of this document', icon: 'tab-manager', keys: 'Alt T', group: 'View', run: () => showTabs() },
   { id: 'asm.insert', title: 'Insert parts', icon: 'insert', keys: 'I', group: 'Assembly', enabled: inAsm, run: openInsert },
   { id: 'asm.standard', title: 'Insert standard part', icon: 'standard-part', group: 'Assembly', enabled: inAsm, run: openStandard },
@@ -251,14 +257,17 @@ export const COMMANDS: Command[] = [
   ...MATE_TYPES.map((t): Command => ({ id: `asm.mate.${t}`, title: `${mateTypeName(t)} mate`, icon: `mate-${t}`, keys: t === 'fastened' ? 'M' : undefined, group: 'Assembly', enabled: () => inAsm() && asm().instances.length >= 2, run: () => startMate(t) })),
   { id: 'asm.relation', title: 'Couple two mates', icon: 'relation-gear', group: 'Assembly', enabled: () => inAsm() && asm().mates.length >= 1, run: () => startRelation() },
   // Its key is watched in ui/Settings.tsx, as it also works from a field that keeps its keys to itself.
-  { id: 'settings', title: 'Settings', icon: 'settings', keys: 'Ctrl ,', group: 'File', run: () => setSettingsOpen(true) },
+  { id: 'settings', title: 'Settings', icon: 'settings', keys: 'Ctrl ,', group: 'File', run: () => { setSettingsPage('general'); setSettingsOpen(true); } },
+  { id: 'settings.shortcuts', title: 'Change keyboard shortcuts', icon: 'settings', group: 'File', run: () => { setSettingsPage('shortcuts'); setSettingsOpen(true); } },
   { id: 'shortcuts', title: 'Keyboard shortcuts', icon: 'search', keys: '?', group: 'View', run: () => setShortcutsOpen(true) },
   { id: 'palette', title: 'Search commands', icon: 'search', keys: 'Ctrl K', group: 'View', run: () => setPaletteOpen(true) },
 ];
+takeCommands(COMMANDS);
 
 export const command = (id: string) => COMMANDS.find((c) => c.id === id)!;
 
-function typing(target: EventTarget | null) {
+/** Whether a key pressed there types something. */
+export function typing(target: EventTarget | null) {
   const t = target as HTMLElement | null;
   if (t?.tagName === 'INPUT' && ['checkbox', 'range'].includes((t as HTMLInputElement).type)) return false;
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
@@ -270,19 +279,11 @@ const runIfAllowed = (id: string) => {
   else if (lastTime() && !notStudio() && ['Model', 'Edit'].includes(c.group)) sayOpening();
 };
 
-/** Shift 1 to 7 are the views, and Z zooms, in a sketch too. By the key's place, as Shift 7 is a / on some keyboards. */
-function viewKey(e: KeyboardEvent): boolean {
+function zoom(by: number) {
   const c = view.renderer?.camera;
-  if (e.key.toLowerCase() === 'z' && c) {
-    c.zoomAt(e.shiftKey ? 1 / 1.25 : 1.25, c.width / 2, c.height / 2);
-    view.redraw();
-    return true;
-  }
-  const at = e.shiftKey ? /^Digit([1-7])$/.exec(e.code) : null;
-  if (!at) return false;
-  e.preventDefault();
-  setView(['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'][Number(at[1]) - 1]);
-  return true;
+  if (!c) return;
+  c.zoomAt(by, c.width / 2, c.height / 2);
+  view.redraw();
 }
 
 /** The arrows turn the view: by 15°, with Ctrl 5°, with Shift 90°. With both they move it. Not where a list has the keyboard. */
@@ -317,37 +318,74 @@ function hidePicked(rest = false) {
 
 /** Escape in a text box, which keeps its keys to itself: the box deals with its text, and what's selected goes as anywhere. */
 export function escapeTyping(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !typing(e.target) || session() || activeDef() || paletteOpen() || shortcutsOpen() || documentsOpen()) return;
+  if (e.key !== 'Escape' || !typing(e.target) || session() || activeDef() || paletteOpen() || tabFinderOpen() || shortcutsOpen() || documentsOpen()) return;
   if (inAssembly()) selectInstances([]);
   else clearSelection();
 }
 
+/** Which shortcuts count now. */
+export const placeNow = (): Place => (session() ? 'sketch' : inDrawing() ? 'drawing' : inAssembly() ? 'assembly' : 'part');
+
+const finishAnd = (id: string) => void finishSketch().then(() => startFeature(id));
+Object.assign(does, {
+  // These two are watched before anything else, in ui/Settings.tsx and ui/TabFinder.tsx, and aren't wanted where they weren't taken.
+  settings: () => {},
+  'tab.find': () => {},
+  'window.new': (e) => { if (!e.repeat) void desktop?.newWindow?.(); },
+  'zoom.out': () => zoom(1.25),
+  'zoom.in': () => zoom(1 / 1.25),
+  hide: () => hidePicked(),
+  'hide.others': () => hidePicked(true),
+  'hide.none': () => (inAssembly() ? showAll() : showAllParts()),
+  'select.clear': () => { if (!activeDef()) { if (inAssembly()) selectInstances([]); else clearSelection(); } },
+  rename: () => { if (!activeDef() && selectedFeature() !== null) setRenaming(selectedFeature()); },
+  'mate.flip': () => void asmKey('a'),
+  'mate.turn': () => void asmKey('q'),
+  'sketch.construction': () => session()?.toggleConstruction(),
+  'sketch.use': () => session()?.useSelection(),
+  'sketch.snaps': () => toggleSnaps(),
+  'sketch.finish': () => void finishSketch(),
+  'sketch.extrude': () => finishAnd('extrude'),
+  'sketch.revolve': () => finishAnd('revolve'),
+} satisfies typeof does);
+
+function runShortcut(id: string, e: KeyboardEvent) {
+  const s = session();
+  if (id.startsWith('tool.')) s?.setTool(id.slice(5) as Parameters<typeof s.setTool>[0]);
+  else if (id.startsWith('constraint.')) s?.useConstraint(id.slice(11));
+  else if (does[id]) does[id](e);
+  else if (command(id)) runIfAllowed(id);
+}
+
+/** These work from a field too, unless they'd type something there. */
+const FROM_FIELDS = new Set(['palette', 'window.new', 'save', 'save.document', 'open']);
+/** With Ctrl, what the browser would do itself if the app didn't, whether or not it does anything here. */
+const TAKEN = new Set(['k', 'o', 's', 'y', 'z']);
+
+/** What was pressed: a shortcut from src/shortcuts.ts, or one of the keys that stay as they are. */
 export function handleKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
-  if (paletteOpen() || shortcutsOpen() || documentsOpen()) return;
-  if (ctrl && key === 'k') {
-    e.preventDefault();
-    setPaletteOpen(true);
+  if (paletteOpen() || tabFinderOpen() || shortcutsOpen() || documentsOpen()) return;
+  const s = session(), hit = pressedIn(e, placeNow());
+  if (typing(e.target)) {
+    if (hit && FROM_FIELDS.has(hit.id) && notTyped(e)) {
+      e.preventDefault();
+      runShortcut(hit.id, e);
+    } else if (ctrl && ['k', 'o', 's'].includes(key)) e.preventDefault();
     return;
   }
-  if (ctrl && e.shiftKey && key === 'n' && desktop?.newWindow) {
-    e.preventDefault();
-    if (!e.repeat) void desktop.newWindow();
-    return;
+  if (s && !ctrl && !e.altKey) {
+    // Letters typed before the box for a new text is there are for it, not tools.
+    if (s.typeAhead(e.key)) return e.preventDefault();
+    // A number goes to the size of what was just drawn, or of what's being drawn.
+    if (/^[\d.(]$/.test(e.key) && s.beginSize(e.key)) return e.preventDefault();
   }
-  if (ctrl && key === 's') {
+  // The space bar presses the button that has the keyboard.
+  if (hit && !(e.code === 'Space' && buttonHas(e.target))) {
     e.preventDefault();
-    if (e.shiftKey) { if (notSketching()) void saveWholeDocument(); }
-    else if (inStudio()) void saveDocument();
-    return;
+    return runShortcut(hit.id, e);
   }
-  if (ctrl && key === 'o') {
-    e.preventDefault();
-    if (notSketching()) void openFile();
-    return;
-  }
-  if (typing(e.target)) return;
   if (ctrl && inAssembly() && !e.shiftKey && (key === 'c' || key === 'v')) {
     // Words marked on the page are copied as anywhere.
     if (key === 'c' && (!getSelection()?.isCollapsed || !copyInstances(selectedInstances()))) return;
@@ -360,74 +398,24 @@ export function handleKey(e: KeyboardEvent) {
   // Not the whole page as text, as a browser would. In a sketch it's everything drawn.
   if (ctrl && key === 'a') {
     e.preventDefault();
-    session()?.selectAll();
+    s?.selectAll();
     return;
   }
+  if (ctrl && TAKEN.has(key)) return e.preventDefault();
   if (key === 'enter' && !ctrl && buttonHas(e.target)) return;
-  if (ctrl && key === 'z') {
-    e.preventDefault();
-    runIfAllowed(e.shiftKey ? 'redo' : 'undo');
-    return;
-  }
-  if (ctrl && key === 'y') {
-    e.preventDefault();
-    runIfAllowed('redo');
-    return;
-  }
-  if (e.key === '?') {
-    setShortcutsOpen(true);
-    return;
-  }
-  if (e.altKey && !ctrl && !e.shiftKey && (e.code === 'KeyT' || e.code === 'KeyC')) {
-    e.preventDefault();
-    if (e.code === 'KeyC') setPaletteOpen(true);
-    else runIfAllowed('tab.manager');
-    return;
-  }
   if (arrowKey(e)) return e.preventDefault();
-  const s = session();
   if (s) {
-    if (ctrl && key === 'enter') {
-      e.preventDefault();
-      void finishSketch();
-      return;
-    }
     if (ctrl && key === 'c' && s.copySelection()) return e.preventDefault();
     if (ctrl && key === 'v' && s.pasteClipboard()) return e.preventDefault();
     if (ctrl || e.altKey) return;
-    // Letters typed before the box for a new text is there are for it, not tools.
-    if (s.typeAhead(e.key)) return e.preventDefault();
-    // A number goes to the size of what was just drawn, or of what's being drawn.
-    if (/^[\d.(]$/.test(e.key) && s.beginSize(e.key)) return e.preventDefault();
     if (key === 'tab' && !e.shiftKey && s.sizing[0]() && !buttonHas(e.target)) {
       e.preventDefault();
       s.focusSize(0);
       return;
     }
-    if (e.shiftKey && (key === 'e' || key === 'w')) {
-      void finishSketch().then(() => startFeature(key === 'e' ? 'extrude' : 'revolve'));
-      return;
-    }
-    if (e.shiftKey && key === 'h') {
-      setSketchesHidden(!sketchesHidden());
-      return;
-    }
-    if (viewKey(e)) return;
-    // Onshape's keys. Shift C, Shift P, S and J are for what it has no key for.
-    if (e.shiftKey) {
-      const shifted: Record<string, Parameters<typeof s.setTool>[0]> = { s: 'point', a: 'arc-tangent', f: 'sketch-fillet', c: 'circle-3pt', p: 'polygon' };
-      if (shifted[key]) return s.setTool(shifted[key]);
-      const held: Record<string, string> = { o: 'concentric', m: 'midpoint', l: 'perpendicular', q: 'symmetric', j: 'fix' };
-      if (held[key]) return s.useConstraint(held[key]);
-      return;
-    }
-    const constraints: Record<string, string> = { i: 'coincident', b: 'parallel', h: 'horizontal', v: 'vertical', t: 'tangent', e: 'equal' };
-    if (constraints[key]) return s.useConstraint(constraints[key]);
-    const tools: Record<string, Parameters<typeof s.setTool>[0]> = { l: 'line', g: 'rect', r: 'rect-center', c: 'circle', a: 'arc', d: 'dimension', m: 'trim', x: 'extend', o: 'offset', s: 'spline' };
-    if (tools[key]) return s.setTool(tools[key]);
+    if (e.shiftKey) return;
     if (s.tool[0]() === 'polygon' && (e.key === '+' || e.key === '=' || e.key === '-')) return s.morePolygonSides(e.key === '-' ? -1 : 1);
     if (s.pattern[0]() && (e.key === '+' || e.key === '=' || e.key === '-')) return s.setPattern({ count: s.pattern[0]()!.count + (e.key === '-' ? -1 : 1) });
-    if (key === 'j') return toggleSnaps();
     if (key === 'enter') return s.enterKey();
     if (key === 'escape') {
       // As in Onshape, Esc never closes a sketch with something in it: once too often pressed, it would be gone from view.
@@ -437,17 +425,12 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'delete' || key === 'backspace') {
       e.preventDefault();
       s.deleteSelection();
-      return;
     }
-    if (key === 'q') return s.toggleConstruction();
-    if (key === 'u') return s.useSelection();
-    if (key === 'f') return fitView();
-    if (key === 'n') return looksAtSketch();
-    if (key === 'p') return togglePlanes();
     return;
   }
   if (key === 'escape' && previewOpen()) return void (searching() ? stopSearch() : applying() || closePreview());
-  if (inAssembly() && !((ctrl || e.altKey || e.shiftKey) && 'aq'.includes(key)) && asmKey(key)) {
+  // Its letters are shortcuts.
+  if (inAssembly() && key.length > 1 && asmKey(key)) {
     e.preventDefault();
     return;
   }
@@ -457,10 +440,6 @@ export function handleKey(e: KeyboardEvent) {
     else clearSelection();
     return;
   }
-  if (key === 'f2' && !inAssembly() && !activeDef() && selectedFeature() !== null) {
-    e.preventDefault();
-    return void setRenaming(selectedFeature());
-  }
   if (key === 'enter' && activeDef()) {
     e.preventDefault();
     // With Shift, the same tool opens again for the next one.
@@ -468,22 +447,7 @@ export function handleKey(e: KeyboardEvent) {
     void acceptDialog().then(() => { if (again && !activeDef()) startFeature(again); });
     return;
   }
-  if (ctrl || e.altKey) return;
-  if (viewKey(e)) return;
-  if (key === ' ' && !activeDef() && !buttonHas(e.target)) {
-    e.preventDefault();
-    if (inAssembly()) selectInstances([]);
-    else clearSelection();
-    return;
-  }
-  if (!e.shiftKey && key === 'y') return hidePicked();
-  if (e.shiftKey && key === 'y') return inAssembly() ? showAll() : showAllParts();
-  if (e.shiftKey && key === 'i') return hidePicked(true);
-  if (e.shiftKey) {
-    const shifted: Record<string, string> = { s: 'sketch', e: 'extrude', w: 'revolve', f: 'fillet', x: 'view.section' };
-    if (shifted[key]) runIfAllowed(shifted[key]);
-    if (!['h', 'd'].includes(key)) return;
-  }
+  if (ctrl || e.altKey || e.shiftKey) return;
   if ((key === 'delete' || key === 'backspace') && !activeDef()) {
     const ids = selectedFeatures();
     // Whole parts, as picking them in the list selects them, go as in Onshape, with a Delete part feature. A face alone
@@ -502,14 +466,4 @@ export function handleKey(e: KeyboardEvent) {
     done.then(clearSelection).catch((err) => toast((err as Error).message, 'error'));
     return;
   }
-  if (e.shiftKey && key === 'h') return runIfAllowed('view.sketches');
-  if (e.shiftKey && key === 'd') {
-    // Its search takes the keyboard at once, and would get the letter too.
-    e.preventDefault();
-    return runIfAllowed('documents');
-  }
-  if (inAssembly() && key === 'i') return runIfAllowed('asm.insert');
-  if (inAssembly() && key === 'm') return runIfAllowed('asm.mate.fastened');
-  const single: Record<string, string> = { f: 'fit', n: 'view.normal', p: 'view.planes' };
-  if (single[key]) runIfAllowed(single[key]);
 }

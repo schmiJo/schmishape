@@ -76,10 +76,13 @@ What still builds everything, and what a later change could take on:
   one curve that meet end to end project as one arc (a whole circle when they close). Until then the app adds
   `{"near": midpoint, "tolerance": 0.45 of the way to the other piece}`.
 - **Parts of a sketch everywhere:** done in efbce21, for sweep, helix, fill and sheet metal, and `curves` for a sweep's path. Not built, and not urgent: curves for thin walls and ribs.
-- **Fillets one after the other as if at once.** Two edges that meet, rounded by 3 in one fillet, build. Rounded in two fillets, the second is refused
+- **Fillets one after the other as if at once:** done in 467626e, for the same radius. The wish was: Two edges that meet, rounded by 3 in one fillet, build. Rounded in two fillets, the second is refused
   ("a fillet of radius 3 doesn't fit on this edge"), as it runs on over the first one's round end, where a ball of the same radius just fits. The
   second should join the first and give the same solid as both at once, in either order.
-- **Areas of flat faces come from their facets.** A flat face with round corners reads 5343.8 mm² instead of 5345.06, and the end of a sweep 334.65
+- **Areas of flat faces come from their facets.** Asked for on 27 December 2026. A flat face with round corners reads 5343.8 mm² instead of 5345.06, and the end of a sweep 334.65
   where its profile has 335.92 (0.4 % low). A flat face's area can be had exactly from its outline.
 - **A fillet's straight edge that ends in an already rounded corner** is refused ("a blended edge ending where 4 edges meet needs a corner blend"), though all the
   corner's edges in one fillet build. Same wish as the fillets one after the other.
+- **Areas closed by the edges of the face a sketch is on** (Onshape's imprinting): done in c94a7fd. `sketch_arrangement` takes
+  `"imprint": true` and marks such regions the same way, with `"face_only"` for the bare face, and every region pick takes
+  `{"sketch": 40, "region": "r…", "imprint": true}`.

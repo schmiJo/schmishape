@@ -13,10 +13,25 @@ const shown = () => page.evaluate(() => ({ opening: document.querySelector('[dat
 /** Reading a document takes this long from now on, also after a reload. */
 await page.evaluateOnNewDocument(() => {
   const post = Worker.prototype.postMessage;
-  window.opened = 0;
+  window.opened = window.opening = 0;
+  // Those of large imports: which kernel each went to, and how many were being read at that moment.
+  window.large = [];
+  let reading = 0;
+  const kernels = new Map();
   Worker.prototype.postMessage = function (m, ...more) {
     const opens = m?.op === 'call' && m.message.startsWith('{"name":"document_open"');
-    if (opens) window.opened++;
+    if (opens) {
+      window.opened++;
+      window.opening++;
+      const done = (e) => { if (e.data?.id === m.id) { window.opening--; this.removeEventListener('message', done); } };
+      this.addEventListener('message', done);
+      if (/\\"bytes\\":\s*2\d{7}\b/.test(m.message)) {
+        if (!kernels.has(this)) kernels.set(this, kernels.size);
+        window.large.push([kernels.get(this), ++reading]);
+        const read = (e) => { if (e.data?.id === m.id) { reading--; this.removeEventListener('message', read); } };
+        this.addEventListener('message', read);
+      }
+    }
     const late = opens ? Number(sessionStorage.getItem('slow') ?? 0) : 0;
     if (late) setTimeout(() => post.call(this, m, ...more), late);
     else post.call(this, m, ...more);
@@ -107,6 +122,56 @@ await does('tab_open', { tab: 't1' });
 await page.evaluate(() => window.schmishape.mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 5, dy: 5, dz: 5, at: { origin: [0, 0, 30] }, mode: 'new_body' } }));
 await does('tab_open', { tab: 'Both' });
 check('one that has changed since is read again', (await page.evaluate(() => window.schmishape.assembly.asm().instances.length)) === 2 && (await does('assembly_show')).instances.every((i) => !i.problem || /gone/.test(i.problem)));
+
+console.log('Several Part Studios read side by side');
+{
+  const ids = [];
+  for (let i = 1; i <= 5; i++) {
+    ids.push((await does('tab_new', { kind: 'part-studio', name: `Row ${i}` }), (await does('tabs_list')).open));
+    await does('feature_add', { name: `Row ${i}`, feature: box(i, 10, 10, [20 * i, 0, 0]) });
+  }
+  await does('tab_new', { kind: 'assembly', name: 'Row' });
+  const row = (await does('tabs_list')).open;
+  for (const id of ids) await does('instance_add', { tab: id });
+  const wide = () => page.evaluate(() => window.schmishape.assembly.asm().instances.map((i) => { const p = window.schmishape.assembly.partOf(i); return p ? Math.round(p.max[0] - p.min[0]) : 0; }).join());
+  await t.wait(800);
+  await slow(600);
+  await forget();
+  await start();
+  const most = await page.evaluate(async (id) => {
+    let most = 0, told = [];
+    while (window.schmishape.tabs.activeTabId() !== id || window.schmishape.assembly.reading?.() || !window.schmishape.assembly.asm().instances.length) {
+      most = Math.max(most, window.opening);
+      const p = document.querySelectorAll('[data-testid=assembly-opening] p')[1]?.textContent;
+      if (p && told.at(-1) !== p) told.push(p);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return { most, told, opened: window.opened };
+  }, row);
+  check('more than one is built at a time, and no more than there may be engines', most.most > 1 && most.most <= 3, JSON.stringify(most));
+  check('each is built once', most.opened === 5, String(most.opened));
+  check('and what’s told of it only goes forward', most.told.length > 1 && most.told.every((x, i) => !i || Number(/(\d+) of 5$/.exec(x)?.[1]) >= Number(/(\d+) of 5$/.exec(most.told[i - 1])?.[1])), most.told.join(' / '));
+  check('each part comes from its own Part Studio', (await wide()) === '1,2,3,4,5', await wide());
+  // Three with a large import each: a small block, in a file that's long for the remark in it.
+  await does('tab_open', { tab: 't1' });
+  const step = await page.evaluate(async () => { const { text } = await window.schmishape.engine.call('export', { format: 'step' }); return text.slice(text.indexOf('ISO-10303')); });
+  for (let i = 1; i <= 3; i++) {
+    await does('tab_new', { kind: 'part-studio', name: `Large ${i}` });
+    const r = await page.evaluate((text, n) => window.schmishape.mutate('feature_add', { name: 'Import', feature: { type: 'import_step', text: text.replace('DATA;', `/*${String(n).repeat(21e6)}*/\nDATA;`) } }), step, i);
+    if (!r.ok) check('a large import works', false, r.text.slice(0, 300));
+  }
+  await does('tab_new', { kind: 'assembly', name: 'All large' });
+  const all = (await does('tabs_list')).open;
+  for (let i = 1; i <= 3; i++) await does('instance_add', { tab: `Large ${i}` });
+  await t.wait(1500);
+  await forget();
+  await start();
+  await page.waitForFunction((id) => window.schmishape.tabs.activeTabId() === id && !window.schmishape.assembly.reading?.() && window.schmishape.assembly.asm().instances.length, { timeout: 120000 }, all);
+  const large = await page.evaluate(() => window.large);
+  check('large imports are read one after the other by a single kernel, so that only one is held', large.length === 3 && large.every(([k, n]) => k === large[0][0] && n === 1), JSON.stringify(large));
+  check('and all the parts are there', (await wide()) === '20,5,20,5,20,5', await wide());
+  await slow(0);
+}
 
 console.log('One that can’t be read');
 await does('tab_open', { tab: 't1' });

@@ -20,6 +20,7 @@ import {
 } from './store';
 import { partsToCut, SCREWS } from './uncut';
 import './drawing.css';
+import { does, keysOf } from '../shortcuts';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 const keep = (e: KeyboardEvent) => e.stopPropagation();
@@ -294,7 +295,7 @@ export function DrawingTools() {
   const views = (e: MouseEvent) => open(e, [...PLAIN_VIEWS, ...(hasSheetMetal() ? ['flat' as const] : [])].map((t) => ({ label: t === 'flat' ? VIEW_NAMES.flat : `${VIEW_NAMES[t]} view`, command: `drawing.view.${t}`, run: () => void addView(t) })));
   const exports = (e: MouseEvent) => open(e, (['pdf', 'svg', 'dxf', 'png'] as DrawingFormat[]).map((f) => ({ label: `Export ${f.toUpperCase()}`, command: `drawing.export.${f}`, run: () => void exportDrawing(f) })));
   const form = (name: DrawingFormName, label: string, icon: string) => (
-    <button class="tool" classList={{ on: drawingForm() === name }} aria-label={label} data-tip={label} data-testid={`drawing-${name}`} onClick={() => setDrawingForm(drawingForm() === name ? null : name)}><Icon name={icon} /></button>
+    <button class="tool" classList={{ on: drawingForm() === name }} aria-label={label} data-tip={label} data-keys={keysOf(`drawing.${name}`)} data-testid={`drawing-${name}`} onClick={() => toggleForm(name)}><Icon name={icon} /></button>
   );
   return (
     <div class="tools" role="toolbar" aria-label="Drawing sheet tools">
@@ -307,12 +308,12 @@ export function DrawingTools() {
         {form('dimension', 'Dimension', 'dimension')}
         <Show when={ofAssembly()}>
           {form('balloon', 'Balloons', 'balloon')}
-          <button class="tool" classList={{ on: !!drawingData()?.drawing.parts_list }} aria-label="Parts list" aria-pressed={!!drawingData()?.drawing.parts_list} data-tip="Parts list on the sheet" data-testid="drawing-list" onClick={() => void showPartsList(!drawingData()?.drawing.parts_list)}><Icon name="parts-list" /></button>
+          <button class="tool" classList={{ on: !!drawingData()?.drawing.parts_list }} aria-label="Parts list" aria-pressed={!!drawingData()?.drawing.parts_list} data-tip="Parts list on the sheet" data-keys={keysOf('drawing.list')} data-testid="drawing-list" onClick={() => void showPartsList(!drawingData()?.drawing.parts_list)}><Icon name="parts-list" /></button>
         </Show>
       </div>
       <div class="tool-group">
         <button class="tool" aria-label="Export" aria-haspopup="menu" data-tip="Export" data-testid="drawing-export" onClick={exports}><Icon name="download" /></button>
-        <button class="tool" aria-label="Fit sheet" data-tip="Fit sheet" data-keys="Double-click" onClick={() => fitSheet()}><Icon name="fit" /></button>
+        <button class="tool" aria-label="Fit sheet" data-tip="Fit sheet" data-keys={keysOf('drawing.fit') ?? 'Double-click'} onClick={() => fitSheet()}><Icon name="fit" /></button>
       </div>
       <Show when={menu()}>{(m) => <ContextMenu {...m()} close={() => setMenu(null)} />}</Show>
     </div>
@@ -321,6 +322,15 @@ export function DrawingTools() {
 
 /** Fits the sheet on show, for the button among the drawing's tools. */
 let fitSheet = () => {};
+
+const toggleForm = (name: DrawingFormName) => setDrawingForm(drawingForm() === name ? null : name);
+Object.assign(does, {
+  ...Object.fromEntries((['section', 'detail', 'auxiliary', 'break', 'dimension'] as DrawingFormName[]).map((name) => [`drawing.${name}`, () => toggleForm(name)])),
+  'drawing.balloon': () => { if (ofAssembly()) toggleForm('balloon'); },
+  'drawing.list': () => { if (ofAssembly()) void showPartsList(!drawingData()?.drawing.parts_list); },
+  'drawing.fit': () => fitSheet(),
+  'drawing.export.pdf': () => void exportDrawing('pdf'),
+});
 
 /** A place picked on the sheet: the view it's in, the model point there, and that point by name if it has one. */
 interface Picked { view: PlacedView; at: V3; spot: Spot; line?: [V3, V3] }

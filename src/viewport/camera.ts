@@ -55,6 +55,12 @@ export class Camera {
     ]);
   }
 
+  /** What it's looking at, or will be when it gets to where it's going. */
+  get goal(): { target: V3; rot: Quat; halfH: number } {
+    const { target, rot, halfH } = this.anim?.to ?? this;
+    return { target, rot, halfH };
+  }
+
   /** World point to CSS pixels. */
   project(p: V3): [number, number] {
     const d = sub(p, this.target);
@@ -143,6 +149,10 @@ export class Camera {
     this.halfH = a.from.halfH + (a.to.halfH - a.from.halfH) * t;
     if (x >= 1) this.anim = null;
     return true;
+  }
+
+  get moving() {
+    return !!this.anim;
   }
 
   /** Where the view is heading, so quick clicks add up instead of fighting the animation. */

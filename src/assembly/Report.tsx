@@ -8,6 +8,7 @@ import { canGoOn, checkTravel, goOn, jointWay, positionWay, stopTravel, touching
 import { NumberField } from './ui';
 import { toast } from '../store/ui';
 import { checkInterference, clashes, clashesStale, partsMass, partsRows, readPartsList, report, reportBusy, savePartsCsv, setReport, unchecked } from './report';
+import { keysOr } from '../shortcuts';
 
 const grams = (g: number) => (g >= 1000 ? `${fmtNum(g / 1000)} kg` : `${fmtNum(g)} g`);
 
@@ -196,7 +197,7 @@ function TravelCheck() {
                     <For each={[...t().clashes, ...t().unsure]}>
                       {(x) => (
                         <tr>
-                          <td><button class="report-pair" data-tip="Take the parts there. Ctrl Z brings them back." onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
+                          <td><button class="report-pair" data-tip={`Take the parts there. ${keysOr('undo', 'Undo')} brings them back.`} onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
                           <td data-tip={'why' in x ? x.why : `At ${x.places} of the places`}>{'why' in x ? 'Not checked' : `${fmtNum(x.volume)} mm³`}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
                         </tr>
                       )}
@@ -212,7 +213,7 @@ function TravelCheck() {
                     <For each={t().closest}>
                       {(x) => (
                         <tr>
-                          <td><button class="report-pair" data-tip="Take the parts there. Ctrl Z brings them back." onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
+                          <td><button class="report-pair" data-tip={`Take the parts there. ${keysOr('undo', 'Undo')} brings them back.`} onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
                           <td data-tip="Measured on the parts as they’re drawn, which is off by up to this much on round faces.">{gapWords(x)}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
                         </tr>
                       )}

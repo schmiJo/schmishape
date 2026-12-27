@@ -1,7 +1,7 @@
 import { clickRow, keyInList, type PickList } from '../ui/listPick';
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
-import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, For, Match, on, Show, Switch, type JSX } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
@@ -11,12 +11,14 @@ import { RELATION_ENDS, RELATION_NAMES, RELATION_TYPES, relationRests, relationW
 import { replaceWith, samePart } from './replace';
 import { isInner, isUnder, topOf } from './sub';
 import { sourceOf } from './source';
+import { ExplodeFields, PlayButton, PlaySlider } from './ExplodeDialog';
+import { toggleShown } from './exploding';
 import {
   editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
   acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, limitedHere, theirLimits, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
-  openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
+  openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectedMates, selectMates, setMatesSuppressed, deleteMates, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
-  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, showExplode, shownExplode,
+  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
 } from './store';
 import { activateTab, activeTab, tabById } from '../store/tabs';
@@ -28,6 +30,7 @@ import type { ConnectorRef } from './model';
 import { MATE_DOF, MATE_LIMITS, MATE_OFFSETS, mateTypeName, tangentFreedom, type MateType, type Range } from './solver';
 import { fmtNum } from '../features/words';
 import { shapeOf } from './connectors';
+import { keysOf } from '../shortcuts';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 
@@ -85,6 +88,8 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
     return !s ? null : subProblem(s) ?? (failed ? `${failed.name}: ${mateFailures().get(failed.id)}` : part ?? null);
   };
   const open = () => unfolded().has(props.id);
+  /** Whether a part of it is selected, such as by a click in the view. Folded up, it stands for that part. */
+  const holds = () => selectedInstances().some((i) => isUnder(i, props.id));
   const joints = () => asm().mates.filter((m) => isUnder(m.id, props.id) && limitedHere(m));
   const menu = (x: number, y: number) => {
     const s = sub();
@@ -112,7 +117,7 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
         <>
           <div
             class="asm-row"
-            classList={{ selected: selectedSub()?.id === s().id, off: hidden(), failed: !!problem() }}
+            classList={{ selected: selectedSub()?.id === s().id || (holds() && !open()), holds: holds(), off: hidden(), failed: !!problem() }}
             data-sub={s().id}
             tabIndex={0}
             data-tip={problem() ?? undefined}
@@ -159,6 +164,24 @@ const picks: PickList = {
   selected: selectedInstances,
   select: selectInstances,
 };
+
+/** The mates, relations and groups, which can be selected together. */
+const matePicks: PickList = {
+  rows: '.asm-mates .asm-row:is([data-mate], [data-relation], [data-group])',
+  of: (row) => [(row.dataset.mate ?? row.dataset.relation ?? row.dataset.group)!],
+  selected: selectedMates,
+  select: selectMates,
+};
+/** The menu for several of them, when the one it's opened on is among them. */
+function severalMates(id: string, off: boolean): (MenuItem | null)[] | null {
+  const ids = selectedMates();
+  if (ids.length < 2 || !ids.includes(id)) return null;
+  return [
+    { label: `${off ? 'Unsuppress' : 'Suppress'} ${ids.length}`, run: () => setMatesSuppressed(ids, !off) },
+    null,
+    { label: `Delete ${ids.length}`, keys: 'Delete', danger: true, run: () => deleteMates(ids) },
+  ];
+}
 
 function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
   const inst = () => instanceById(props.id);
@@ -283,10 +306,12 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
   };
   /** The relation in the dialog, which takes the mates clicked. */
   const coupling = () => { const d = extraDraft(); return d?.kind === 'relation' ? d.item : null; };
-  const lit = () => { const r = coupling() ?? asm().relations?.find((x) => x.id === selectedMate()); return r ? r.first === props.mate.id || r.second === props.mate.id : selectedMate() === props.mate.id; };
+  const lit = () => { if (selectedMates().length > 1) return selectedMates().includes(props.mate.id); const r = coupling() ?? asm().relations?.find((x) => x.id === selectedMate()); return r ? r.first === props.mate.id || r.second === props.mate.id : selectedMate() === props.mate.id; };
   const menu = (x: number, y: number) => {
     if (coupling()) return;
-    setSelectedMate(props.mate.id);
+    const several = severalMates(props.mate.id, props.mate.suppressed);
+    if (several) return props.openMenu({ x, y, items: several });
+    selectMates([props.mate.id]);
     props.openMenu({
       x,
       y,
@@ -306,10 +331,11 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
       data-mate={props.mate.id}
       tabIndex={0}
       data-tip={failure() ?? who()}
-      onClick={() => { if (coupling()) return pickRelationMate(props.mate.id); selectInstances([]); setSelectedMate(props.mate.id); }}
+      onClick={(e) => { if (coupling()) pickRelationMate(props.mate.id); else clickRow(matePicks, e); }}
       onDblClick={() => { if (!coupling()) editMate(props.mate.id); }}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
+        if (!coupling() && keyInList(matePicks, e)) return;
         if (e.key === 'Enter') { e.stopPropagation(); if (coupling()) pickRelationMate(props.mate.id); else if (!mateDraft() && !extraDraft()) editMate(props.mate.id); }
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
@@ -331,6 +357,8 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
 function GroupRow(props: { group: GroupData; openMenu: (m: Menu) => void }) {
   const failure = () => mateFailures().get(props.group.id);
   const menu = (x: number, y: number) => {
+    const several = severalMates(props.group.id, props.group.suppressed);
+    if (several) return props.openMenu({ x, y, items: several });
     selectGroup(props.group.id);
     props.openMenu({
       x,
@@ -347,13 +375,14 @@ function GroupRow(props: { group: GroupData; openMenu: (m: Menu) => void }) {
   return (
     <div
       class="asm-row"
-      classList={{ selected: selectedMate() === props.group.id, off: props.group.suppressed, failed: !!failure() }}
+      classList={{ selected: selectedMates().includes(props.group.id), off: props.group.suppressed, failed: !!failure() }}
       data-group={props.group.id}
       tabIndex={0}
       data-tip={failure() ?? Object.keys(props.group.poses).map((id) => instanceById(id)).map((i) => i && instanceName(i)).join(', ')}
-      onClick={() => selectGroup(props.group.id)}
+      onClick={(e) => clickRow(matePicks, e)}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
+        if (keyInList(matePicks, e)) return;
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
           const b = e.currentTarget.getBoundingClientRect();
@@ -378,8 +407,9 @@ function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => voi
   const edit = () => { if (!extraDraft()) editExtra('relation', r().id); };
   const menu = (x: number, y: number) => {
     if (extraDraft()) return;
-    selectInstances([]);
-    setSelectedMate(r().id);
+    const several = severalMates(r().id, r().suppressed);
+    if (several) return props.openMenu({ x, y, items: several });
+    selectMates([r().id]);
     props.openMenu({
       x,
       y,
@@ -395,14 +425,15 @@ function RelationRow(props: { relation: RelationData; openMenu: (m: Menu) => voi
   return (
     <div
       class="asm-row"
-      classList={{ selected: selectedMate() === r().id, off: r().suppressed || !!rests(), failed: !!failure() }}
+      classList={{ selected: selectedMates().includes(r().id), off: r().suppressed || !!rests(), failed: !!failure() }}
       data-relation={r().id}
       tabIndex={0}
       data-tip={failure() ?? rests() ?? relationWords(r(), asm().mates)}
-      onClick={() => { if (extraDraft()) return; selectInstances([]); setSelectedMate(r().id); }}
+      onClick={(e) => { if (!extraDraft()) clickRow(matePicks, e); }}
       onDblClick={edit}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
       onKeyDown={(e) => {
+        if (!extraDraft() && keyInList(matePicks, e)) return;
         if (e.key === 'Enter' && !extraDraft()) { e.stopPropagation(); edit(); }
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
@@ -424,7 +455,7 @@ type ExtraKind = 'pattern' | 'replicate' | 'explode' | 'position';
 const EXTRA_WORDS: Record<ExtraKind, string> = { pattern: 'pattern', replicate: 'replicate', explode: 'exploded view', position: 'position' };
 
 /** A pattern, replicate, exploded view or named position in the list. */
-function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: string; tip: string; problem?: string | null; suppressed?: boolean; on?: boolean; click?: () => void; openMenu: (m: Menu) => void }) {
+function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: string; tip: string; problem?: string | null; suppressed?: boolean; on?: boolean; click?: () => void; extra?: JSX.Element; openMenu: (m: Menu) => void }) {
   const menu = (x: number, y: number) => {
     const items: (MenuItem | null)[] = [];
     items.push({ label: 'Edit', disabled: props.kind === 'position' && simulating(), run: () => editExtra(props.kind, props.id) });
@@ -449,6 +480,7 @@ function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: stri
         <RenameInput value={props.name} label="Name" commit={(name) => renameExtra(props.kind, props.id, name)} done={() => setRenamingMate(null)} />
       </Show>
       <Show when={props.problem}><span class="extra-note" aria-label="No longer fits" data-testid="position-note"><Icon name="note" size={14} /></span></Show>
+      {props.extra}
       <button class="row-more" aria-label={`Delete ${EXTRA_WORDS[props.kind]}`} data-tip="Delete" onClick={(e) => { e.stopPropagation(); deleteExtra(props.kind, props.id); }}><Icon name="minus" size={13} /></button>
     </div>
   );
@@ -457,6 +489,11 @@ function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: stri
 /** An assembly's side of the window: its instances, and the mates between them. */
 export function AssemblyPanels() {
   const [menu, setMenu] = createSignal<Menu | null>(null);
+  // What's selected in the view is brought into sight here. A row clicked in the list is in sight already.
+  createEffect(on(selectedInstances, (ids) => {
+    const id = ids.at(-1);
+    if (id) requestAnimationFrame(() => (document.querySelector(`.asm-row[data-instance="${CSS.escape(id)}"]`) ?? document.querySelector(`.asm-row[data-sub="${CSS.escape(topOf(id) ?? '')}"]`))?.scrollIntoView({ block: 'nearest' }));
+  }, { defer: true }));
   return (
     <>
       <section class="panel features" aria-label="Instances">
@@ -487,9 +524,9 @@ export function AssemblyPanels() {
               <For each={asm().explodes ?? []}>
                 {(x) => (
                   <>
-                    <ExtraRow kind="explode" id={x.id} name={x.name} icon="explode" tip={`${x.steps.length} ${x.steps.length === 1 ? 'step' : 'steps'}. Click to show it.`} openMenu={setMenu} on={shownExplode()?.id === x.id} click={() => showExplode(shownExplode()?.id === x.id ? null : x.id)} />
+                    <ExtraRow kind="explode" id={x.id} name={x.name} icon="explode" tip={`${x.steps.length} ${x.steps.length === 1 ? 'step' : 'steps'}. ${shownExplode()?.id === x.id ? 'Click to put the parts back together.' : 'Click to show it.'}`} openMenu={setMenu} on={shownExplode()?.id === x.id} click={() => { if (!extraDraft()) toggleShown(x.id); }} extra={<Show when={!extraDraft() && x.steps.length}><PlayButton id={x.id} testid="explode-row-play" /></Show>} />
                     <Show when={shownExplode()?.id === x.id && !extraDraft()}>
-                      <div class="asm-slider"><input type="range" min="0" max="1" step="0.01" value={shownExplode()!.amount} aria-label={`How far ${x.name} is exploded`} data-testid="explode-amount" onInput={(e) => showExplode(x.id, Number(e.currentTarget.value))} /></div>
+                      <div class="asm-slider"><PlaySlider id={x.id} name={x.name} testid="explode-amount" /></div>
                     </Show>
                   </>
                 )}
@@ -647,8 +684,8 @@ function MateDialog() {
         <div class="field">
           <span class="field-label">Align</span>
           <div class="mate-actions">
-            <button class="mate-action" classList={{ on: d().flip }} disabled={!ready()} aria-label="Flip primary axis" aria-pressed={d().flip} data-tip="Flip primary axis (A)" data-testid="mate-flip" onClick={() => updateDraft({ flip: !d().flip })}><Icon name="mate-flip" /></button>
-            <button class="mate-action" disabled={!ready()} aria-label="Reorient secondary axis" data-tip="Reorient secondary axis (Q)" data-testid="mate-turn" onClick={() => updateDraft({ quarter: (d().quarter + 1) % 4 })}><Icon name="mate-turn" /></button>
+            <button class="mate-action" classList={{ on: d().flip }} disabled={!ready()} aria-label="Flip primary axis" aria-pressed={d().flip} data-tip="Flip primary axis" data-keys={keysOf('mate.flip')} data-testid="mate-flip" onClick={() => updateDraft({ flip: !d().flip })}><Icon name="mate-flip" /></button>
+            <button class="mate-action" disabled={!ready()} aria-label="Reorient secondary axis" data-tip="Reorient secondary axis" data-keys={keysOf('mate.turn')} data-testid="mate-turn" onClick={() => updateDraft({ quarter: (d().quarter + 1) % 4 })}><Icon name="mate-turn" /></button>
           </div>
         </div>
         <Show when={MATE_OFFSETS[d().type]}>
@@ -889,30 +926,7 @@ function ExtraDialog() {
           )}
         </Match>
         <Match when={d().kind === 'relation' && (d().item as RelationDraft)}>{(r) => <RelationFields item={r()} />}</Match>
-        <Match when={d().kind === 'explode' && (d().item as import('./model').ExplodeData)}>
-          {(x) => {
-            const setStep = (i: number, change: object) => updateExtra({ steps: x().steps.map((s, k) => (k === i ? { ...s, ...change } : s)) });
-            return (
-              <>
-                <For each={x().steps}>
-                  {(s, i) => (
-                    <div class="explode-step" data-step={i()}>
-                      <div class="pick-head"><span class="pick-label">Step {i() + 1}: {s.instances.map((id) => (instanceById(id) ? instanceName(instanceById(id)!) : id)).join(', ')}</span><button class="link" aria-label={`Remove step ${i() + 1}`} onClick={() => updateExtra({ steps: x().steps.filter((_, k) => k !== i()) })}>Remove</button></div>
-                      <div class="explode-shift">
-                        <For each={[0, 1, 2]}>{(k) => <NumberField label={'XYZ'[k]} unit="mm" value={s.shift[k]} testid={`explode-${i()}-${'xyz'[k]}`} set={(v) => { const shift = [...s.shift] as [number, number, number]; shift[k] = v; setStep(i(), { shift }); }} />}</For>
-                      </div>
-                    </div>
-                  )}
-                </For>
-                <button class="btn" data-testid="explode-add" disabled={!selectedInstances().length} onClick={() => updateExtra({ steps: [...x().steps, { instances: [...selectedInstances()], shift: [0, 0, 30] }] })}>Add a step for the {selectedInstances().length || ''} selected</button>
-                <Show when={shownExplode()}>
-                  <label class="field"><span class="field-label">Show</span><input type="range" min="0" max="1" step="0.01" value={shownExplode()!.amount} data-testid="explode-preview" onInput={(e) => showExplode(x().id, Number(e.currentTarget.value))} /></label>
-                </Show>
-                <p class="field-hint">Each step moves its parts after the one before. Only the view moves: the parts stay where their mates put them.</p>
-              </>
-            );
-          }}
-        </Match>
+        <Match when={d().kind === 'explode'}><ExplodeFields /></Match>
       </Switch>
     </DialogFrame>
   );

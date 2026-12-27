@@ -1,0 +1,80 @@
+/* The variables over the whole view: a card where the view is, beside the panel on the left. The dock keeps its column
+   while there's something in it. */
+.studio { grid-area: 2 / 2 / 4 / 4; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); pointer-events: auto; container-type: inline-size; }
+.ui.studied:has(.dock > *) > .studio { grid-column-end: 3; }
+.ui.studied .dock { margin-top: 0; }
+.ui.studied > .left { grid-row-end: 4; }
+.ui.studied > .right { grid-row-end: 4; }
+.ui.studied > :is(.toolbar-place, .over-top), .ui.studied :is(.over-tools > :not(.toasts), .measure, .status-left, .status-right) { display: none; }
+.ui.studied > .over-tools { z-index: 2; margin-bottom: 8px; }
+/* What failed or is running lies over the end of the list, which scrolls clear of it. */
+.ui.studied > .right { z-index: 1; }
+.ui.studied .readout { padding: 0 8px 4px; }
+.ui.studied:has(.status-failed, .status-busy) .studio-scroll { padding-bottom: 88px; }
+
+.studio-head { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px; border-bottom: 1px solid var(--alloy-2); }
+.studio-lists { display: flex; min-width: 0; padding: 2px; background: var(--alloy-1); border-radius: var(--radius); }
+.studio-lists button { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 10px; border-radius: 4px; color: var(--text-2); white-space: nowrap; }
+.studio-lists button:hover { color: var(--text); }
+.studio-lists button.on { background: var(--panel); color: var(--text); font-weight: 500; box-shadow: 0 0 0 1px var(--panel-line); }
+.studio-lists b { max-width: 180px; overflow: hidden; text-overflow: ellipsis; font-weight: inherit; }
+.studio-lists span { color: var(--text-2); font-weight: 400; }
+.studio-conf { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.studio-conf :is(.config-row, .variable-row) { height: 26px; margin: 0; padding: 0; }
+.studio-conf .config-row > span { display: none; }
+.studio-search { display: flex; align-items: center; gap: 6px; width: 200px; min-width: 90px; height: 26px; margin-left: auto; padding: 0 8px; color: var(--text-2); background: var(--alloy-1); border: 1px solid transparent; border-radius: var(--radius); }
+.studio-search:focus-within { background: var(--panel); border-color: var(--accent); }
+.studio-search input { flex: 1; width: 0; padding: 0; color: var(--text); background: none; border: 0; outline: none; }
+.studio-actions { flex: none; display: flex; gap: 2px; }
+.studio-actions .mini { width: 26px; height: 26px; }
+
+.studio-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+.studio-grid { min-width: 640px; outline: none; }
+.studio-row { display: grid; grid-template-columns: minmax(150px, 1.1fr) minmax(130px, 1.2fr) 92px minmax(110px, 1.5fr) minmax(120px, 1.2fr) 52px; }
+.studio-line { position: relative; padding-left: 0; }
+.studio-top { position: sticky; z-index: 3; top: 0; height: 28px; align-items: center; background: var(--panel); border-bottom: 1px solid var(--alloy-2); color: var(--text-2); font-size: 11px; font-weight: 600; }
+.studio-top > span { padding: 0 10px; white-space: nowrap; }
+.studio-top > span:first-child { padding-left: 14px; }
+.studio-top > .worth { text-align: right; }
+.studio-line .studio-row { border-bottom: 1px solid var(--alloy-1); }
+.studio-line .studio-row:hover { background: var(--alloy-0); }
+.studio-cell { position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; height: 28px; padding: 0 10px; cursor: default; scroll-margin: 32px 0 44px; }
+.studio-cell.name { padding-left: calc(14px + var(--in, 0) * 16px); font-weight: 500; }
+.studio-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.studio-cell.worth { justify-content: flex-end; color: var(--text-2); }
+.studio-cell.uses { gap: 3px; padding-left: 6px; }
+.studio-cell.uses.none { padding-left: 22px; }
+.studio-cell:is(.note, .uses) { color: var(--text-2); }
+.studio-cell.uses:not(.none):hover { color: var(--text); }
+.studio-cell.pending .studio-text, .studio-row.coming { color: var(--text-2); font-style: italic; }
+.studio-cell.wrong .studio-text { color: var(--oxide); }
+/* The cell the keyboard is on, only marked faintly while it's elsewhere. */
+.studio-cell.cursor::after, .studio-folder.cursor::after { content: ''; position: absolute; inset: 0 0 -1px; border: 1px solid var(--alloy-3); border-radius: 3px; pointer-events: none; }
+.studio-grid:focus .cursor::after, .studio-cell.typing::after { border: 1.5px solid var(--accent) !important; }
+.studio-cell.typing { background: var(--panel); }
+.studio-input { flex: 1; width: 0; height: 100%; padding: 0; background: none; border: 0; outline: none; font-weight: inherit; color: var(--text); user-select: text; }
+.studio-tools { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-right: 8px; opacity: 0; }
+.studio-row:hover .studio-tools { opacity: 1; }
+.studio-folder { position: relative; border-bottom: 1px solid var(--alloy-1); scroll-margin: 32px 0 44px; }
+.studio .variable-folder { height: 28px; margin: 0; padding: 0 10px 0 calc(10px + var(--in, 0) * 16px); border-radius: 0; font-weight: 500; }
+.studio .variable-folder-name { flex: none; }
+.studio .variable-folder .tab-rename { flex: none; width: 200px; }
+.studio .variable-folder:focus-visible { outline: none; }
+.studio .variable-line.drop-before::before, .studio .variable-line.drop-after::after { left: calc(10px + var(--in, 0) * 16px); z-index: 1; }
+.studio-row.adding .hint, .studio-row.adding .icon { color: var(--text-2); font-weight: 400; }
+.studio-row.adding .hint { font-style: normal; }
+.studio-why { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 5px 14px 7px calc(14px + var(--in, 0) * 16px); color: var(--oxide); background: light-dark(#fcf4f2, #2e2422); border-bottom: 1px solid var(--alloy-1); line-height: 16px; }
+.studio-why .link { color: var(--text-2); }
+.studio-none { padding: 14px; color: var(--text-2); }
+.studio-uses { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 12px; padding: 0 10px 8px calc(6px + var(--in, 0) * 16px); background: var(--alloy-0); border-bottom: 1px solid var(--alloy-2); }
+.studio-uses .use-row:is(:hover, :focus-visible) { background: var(--alloy-2); }
+.studio-names { position: fixed; z-index: 45; padding: 4px; }
+.studio-names button { display: flex; justify-content: space-between; gap: 10px; }
+.studio-names button.on { background: var(--alloy-2); }
+
+/* Beside the tabs. While it's on, the tab under it is only the one that's gone back to. */
+.variables-tab { display: flex; align-items: center; gap: 5px; flex: none; height: 28px; margin-left: 2px; padding: 0 10px 0 8px; color: var(--text-2); border-radius: var(--radius); }
+.variables-tab:hover { background: var(--alloy-1); color: var(--text); }
+.variables-tab.on { background: var(--selected); color: var(--text); font-weight: 500; }
+.tabbar:has(.variables-tab.on) .tab.on { background: var(--alloy-1); font-weight: 400; }
+@media (max-width: 1100px) { .variables-tab-name { display: none; } .variables-tab { padding: 0 6px; } }
