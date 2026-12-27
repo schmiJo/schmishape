@@ -1767,13 +1767,25 @@ export const DEFS: FeatureDef[] = ([
     needsBody: true,
     fields: [
       { key: 'edges', label: 'Edges to chamfer', kind: 'edges' },
-      dim('distance', 'Distance'),
+      { key: 'sizes', label: 'Chamfer type', kind: 'segment', options: [{ value: 'one', label: 'Equal distance' }, { value: 'two', label: 'Two distances' }] },
+      { ...dim('distance', 'Distance'), when: (v) => v.sizes !== 'two' },
+      { ...dim('distance1', 'Distance 1'), when: (v) => v.sizes === 'two', flip: { key: 'flip', label: 'Swap the two sides' } },
+      { ...dim('distance2', 'Distance 2'), when: (v) => v.sizes === 'two' },
+      { key: 'flipped', label: 'The other way round', kind: 'edges', when: (v) => v.sizes === 'two', hint: 'Edges of this chamfer that have the two distances swapped. Edges that run on smoothly go along.' },
       TANGENT,
     ],
-    defaults: () => ({ edges: [], distance: '2', propagate: true }),
+    defaults: () => ({ edges: [], sizes: 'one', distance: '2', distance1: '2', distance2: '4', flip: false, flipped: [], propagate: true }),
     missing: (v) => (v.edges.length ? null : 'Click edges in the view'),
-    make: (v) => (v.edges.length ? { type: 'chamfer', edges: edgeField(v.edges), distance: num(v.distance), ...propagation(v) } : null),
-    read: (f) => ({ edges: edgeList(f.edges), distance: str(f.distance), propagate: f.propagate !== false }),
+    make(v) {
+      if (!v.edges.length) return null;
+      const sizes = v.sizes !== 'two' ? { distance: num(v.distance) }
+        : { distance: num(v.distance1), distance2: num(v.distance2), ...(v.flip ? { flip: true } : {}), ...(v.flipped?.length ? { flipped: edgeField(v.flipped) } : {}) };
+      return { type: 'chamfer', edges: edgeField(v.edges), ...sizes, ...propagation(v) };
+    },
+    read: (f) => ({
+      edges: edgeList(f.edges), sizes: f.distance2 === undefined ? 'one' : 'two', distance: str(f.distance), distance1: str(f.distance), distance2: str(f.distance2 ?? f.distance),
+      flip: !!f.flip, flipped: edgeList(f.flipped), propagate: f.propagate !== false,
+    }),
   },
   {
     id: 'shell',
