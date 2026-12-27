@@ -1,5 +1,5 @@
 import './variables.css';
-import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount, Show, untrack, createMemo, on } from 'solid-js';
 import { beginSketch, fitView, setView } from '../commands';
 import { importStep } from '../files';
 import { CONSTRAINTS } from './ToolBar';
@@ -31,7 +31,8 @@ import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, na
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
-import { toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { madeBy } from '../features/made';
+import { selectedCurve, selectedParts, setSelectedCurve, toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
 import { previewOpen } from '../preview/store';
@@ -756,6 +757,9 @@ export function Viewport() {
       renderer.invalidate();
     });
 
+    // A sketch's curve is let go as soon as something else is selected, wherever that happens.
+    createEffect(on([selection, selectedRegions, selectedFeatures, selectedParts, selectedGeometry], () => { if (selection().faces.length || selection().edges.length || selection().points?.length || selectedRegions() || selectedFeatures().length || selectedParts().length || selectedGeometry() !== null) setSelectedCurve(null); }, { defer: true }));
+
     // The points and sketch lines a box has picked, and the one under the pointer, drawn over the view.
     createEffect(() => {
       const kind = pickKind();
@@ -773,7 +777,9 @@ export function Viewport() {
       } else if (!activeDef() || cornerStartsPlane()) {
         // The points selected, numbered once there are more, as a plane through them goes by their order.
         const points = activeDef() ? [] : (selection().points ?? []).map((p) => p.at);
-        marks = points.length || hover?.point ? { points, numbered: points.length > 1, lines: [], hoverPoint: hover?.point ?? null, hoverLine: null } : null;
+        const curve = activeDef() ? null : selectedCurve();
+        const lines = curve ? curvesShown().find((s) => s.id === curve.sketch)?.segs.filter((g) => g.entity === curve.entity).map((g) => [g.a, g.b] as [V3, V3]) ?? [] : [];
+        marks = points.length || lines.length || hover ? { points, numbered: points.length > 1, lines, hoverPoint: hover?.point ?? null, hoverLine: null, hoverLines: hover?.lines ?? [] } : null;
       } else if (!key || !(kind === 'point' || kind === 'points' || kind === 'line')) marks = null;
       else {
         const list = [values[key]].flat().filter((x) => x !== null && x !== undefined);
@@ -1308,6 +1314,32 @@ export function Viewport() {
     return best && { ...(best as { sketch: number; entity: number }), lines: all.get((best as { sketch: number }).sketch)! };
   };
 
+  /** The curves of the sketches on show, construction lines too, as drawn. */
+  const curvesShown = createMemo(() => (activeDef() || mode() !== 'part' || inAssembly() ? [] : visibleSketches(alsoShown(), regionsTakeFaces()).map((f) => ({ id: f.id as number, segs: sketchCurveSegments(f, (f.sketch?.entities ?? []).map((e: any) => e.id)) }))));
+  /** A sketch's curve under the pointer with no dialog open. An edge of the part goes before it, and so does a face in front of it. */
+  const curveAt = (hit: PickHit | null, x: number, y: number): { sketch: number; entity: number; lines: [V3, V3][] } | null => {
+    if (hit?.kind === 'edge' || previewOpen()) return null;
+    let best: { sketch: number; entity: number; at: V3 } | null = null, bestGap = 5;
+    for (const { id, segs } of curvesShown()) {
+      for (const g of segs) {
+        const [ax, ay] = renderer.camera.project(g.a), [bx, by] = renderer.camera.project(g.b), dx = bx - ax, dy = by - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        const gap = Math.hypot(x - (ax + dx * t), y - (ay + dy * t));
+        if (gap < bestGap) {
+          bestGap = gap;
+          best = { sketch: id, entity: g.entity, at: g.a.map((v, i) => v + (g.b[i] - v) * t) as V3 };
+        }
+      }
+    }
+    if (!best) return null;
+    const front = hit?.kind === 'face' ? surfaceHit(mesh(), renderer, x, y)?.point : null;
+    if (front && dot(sub(front, best.at), renderer.camera.back()) > renderer.camera.worldPerPixel * 8) return null;
+    const { sketch, entity } = best;
+    return { sketch, entity, lines: curvesShown().find((s) => s.id === sketch)!.segs.filter((g) => g.entity === entity).map((g) => [g.a, g.b]) };
+  };
+  const curveWords = (c: { sketch: number; entity: number }) => { const w = pathWords({ sketch: c.sketch, curves: [c.entity] }); return `${w.name}${w.size ? `  ${w.size}` : ''}`; };
+  const selectCurve = (c: { sketch: number; entity: number }) => { clearSelection(); setSelectedCurve({ sketch: c.sketch, entity: c.entity }); };
+
   /** A sketch with nothing closed in it, whose curves are what a surface or thin loft goes between. */
   const openSketch = (id: number) => !closesItself(sketchRegions().get(id));
   /** Says why an outline that looks closed can't be picked, where one is under the pointer: where it's open, and by how much. */
@@ -1421,6 +1453,15 @@ export function Viewport() {
       setHoverText(`${w.name}${w.size ? `  ${w.size}` : ''}`);
       return;
     }
+    const curve = curveAt(hit, x, y);
+    if (curve) {
+      hoverToken++;
+      setHoverRef({ lines: curve.lines });
+      setHoverHit(null);
+      setHoverPlane(null);
+      setHoverText(curveWords(curve));
+      return;
+    }
     if (hoverRef()) setHoverRef(null);
     if (inAssembly()) asmHover(hit, x, y);
     const old = hoverHit();
@@ -1524,6 +1565,9 @@ export function Viewport() {
       togglePick(hit, end);
       return;
     }
+    // With Shift, what's selected is added to, which a sketch's curve can't be.
+    const curve = shift ? null : curveAt(hit, x, y);
+    if (curve) return selectCurve(curve);
     const cur = selection();
     if (!hit) {
       if (!shift) clearSelection();
@@ -1586,9 +1630,9 @@ export function Viewport() {
 
   /** "Edit Extrude 1", for the feature a face or edge was made by, as Onshape's menu offers it. */
   const madeByItems = (name: string | undefined): (MenuItem | null)[] => {
-    const id = Number(/^f(\d+):/.exec(name ?? '')?.[1] ?? NaN);
+    const id = madeBy(name);
     const f = doc.features.find((x) => x.id === id);
-    return f ? [{ label: `Edit ${f.name}`, run: () => editFeature(id) }, null] : [];
+    return f ? [{ label: `Edit ${f.name}`, run: () => editFeature(f.id) }, null] : [];
   };
   /** What can be done to the part something is on: its flat pattern if it's sheet metal, and hiding it or the rest. */
   const partItems = (i: number): (MenuItem | null)[] => {
@@ -1654,6 +1698,23 @@ export function Viewport() {
     if (previewOpen()) return setContext({ x: cx, y: cy, items: [fit, iso] });
     const hit = renderer.pick(x, y);
     if (inAssembly()) return setContext({ x: cx, y: cy, items: asmMenu(hit, fit, iso) });
+    const curve = cornerAt(hit, x, y) ? null : curveAt(hit, x, y);
+    if (curve) {
+      selectCurve(curve);
+      const f = doc.features.find((o) => o.id === curve.sketch);
+      return setContext({
+        x: cx,
+        y: cy,
+        items: [
+          { label: `Edit ${f.name}`, run: () => editSketch(f.id) },
+          { label: 'Extrude', keys: keysOf('extrude'), command: 'menu.extrude', run: () => startFeature('extrude') },
+          { label: 'Revolve', run: () => startFeature('revolve') },
+          null,
+          { label: 'Normal to sketch plane', keys: keysOf('view.normal'), run: () => normalTo(sketchPlane(f)) },
+          fit,
+        ],
+      });
+    }
     if (hit?.kind === 'region') {
       const r = shownRegions()[hit.id];
       if (!r) return;
@@ -1756,7 +1817,7 @@ export function Viewport() {
         x: cx,
         y: cy,
         items: [
-          ...madeByItems(edge?.name.split('|')[0]),
+          ...madeByItems(edge?.name),
           ...(sheet ? [{ label: 'Flange', run: () => startFeature('flange') }] : []),
           { label: 'Fillet', keys: keysOf('fillet'), run: () => startFeature('fillet') },
           { label: 'Chamfer', run: () => startFeature('chamfer') },

@@ -209,7 +209,7 @@ console.log('double-click puts it back');
   const [hx, hy] = await headerSpot();
   await page.mouse.move(hx, hy);
   await page.mouse.click(hx, hy, { count: 2 });
-  await wait(100);
+  await settle(300);
 }
 d = await dlg();
 check('into the dock', near(d.x, home.x) && near(d.y, home.y) && near(d.w, home.w), JSON.stringify(d));

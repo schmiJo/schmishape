@@ -44,6 +44,10 @@ export interface Lit { features: number[]; dims: { feature: number; id: number }
 export const [lit, setLit] = createSignal<Lit | null>(null);
 /** Regions picked in the view. An extrude takes them from one sketch, so a selection stays within one too. */
 export const [selectedRegions, setSelectedRegions] = createSignal<{ sketch: number; ids: string[] } | null>(null);
+/** A sketch's curve picked in the view, outside of that sketch. */
+export const [selectedCurve, setSelectedCurve] = createSignal<{ sketch: number; entity: number } | null>(null);
+/** The feature a tool goes by: the one selected in the list, or the sketch whose curve is selected. */
+export const chosenFeature = (): number | null => selectedFeature() ?? selectedCurve()?.sketch ?? null;
 export const [hoverPlane, setHoverPlane] = createSignal<number | null>(null);
 /** The selected row of default geometry: the origin, or a plane by its id. */
 export const [selectedGeometry, setSelectedGeometry] = createSignal<'origin' | number | null>(null);
@@ -58,6 +62,7 @@ export const [sketchesHidden, setSketchesHidden] = createSignal(false);
 export function clearSelection() {
   setSelection({ faces: [], edges: [] });
   setSelectedRegions(null);
+  setSelectedCurve(null);
   setSelectedGeometry(null);
   setSelectedFeature(null);
   setSelectedPart(null);

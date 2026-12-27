@@ -5,7 +5,7 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
-import { clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
+import { chosenFeature, clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
 import { lastSketchId, failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
@@ -706,7 +706,7 @@ function regionsFromSelection(): Values | undefined {
     const ids = picked.ids.filter((id) => there.some((r) => r.id === id));
     if (ids.length) return { sketch: picked.sketch, regions: ids.map((id) => ({ sketch: picked.sketch, id })) };
   }
-  const chosen = doc.features.find((f) => f.id === selectedFeature());
+  const chosen = doc.features.find((f) => f.id === chosenFeature());
   if (chosen && isSketchFeature(chosen)) return { sketch: chosen.id, regions: wholeSketch(sketchRegions().get(chosen.id)).map((id) => ({ sketch: chosen.id, id })) };
   return undefined;
 }
@@ -932,7 +932,7 @@ export async function startFeature(defId: string) {
   if (!def) return;
   const sel = selection();
   // A sketch selected first, in the list or by a region of it, is what a feature that takes a sketch takes.
-  const picked = doc.features.find((f) => f.id === selectedFeature());
+  const picked = doc.features.find((f) => f.id === chosenFeature());
   const chosenSketch = picked && isSketchFeature(picked) ? (picked.id as number) : selectedRegions()?.sketch ?? null;
   const points = sel.points ?? [];
   // An open sketch is what a sweep goes along, not what it sweeps.
@@ -965,7 +965,7 @@ export async function startFeature(defId: string) {
   const aside = planeAside();
   if (field.kind === 'plane' || field.kind === 'planes' || aside) {
     const g = selectedGeometry();
-    const chosen = doc.features.find((f) => f.id === selectedFeature());
+    const chosen = doc.features.find((f) => f.id === chosenFeature());
     const refs: unknown[] = typeof g === 'number' ? [refOfQuad(g)]
       : chosen && isPlaneFeature(chosen) && quadPickable(FEATURE_QUAD + chosen.id) ? [chosen.id]
       : base && !aside ? sel.faces.filter((i) => flatFace(base, i)).map((i) => surfaceRef(base, i)) : [];

@@ -197,7 +197,8 @@ export function workOutSteps(parts: ExplodePart[], links: ExplodeLink[], togethe
   /** Which units are still in each other's way: those with the same number. What's taken off has none. */
   const place: (number | null)[] = units.map(() => 0);
   const gapOf = (u: Unit, d: V3) => Math.min(0.12 * whole, Math.max(0.05 * whole, 0.5 * Math.abs(dot(u.size, d.map(Math.abs) as V3))));
-  const holders = new Map(movers.map((u) => [u.at, units.filter((o) => o.at === parent[u.at] || (parent[u.at] === null && o !== u && overlap(u, o))).map((o) => o.at)]));
+  /** What it has to get clear of: what it's mated to, and anything larger that it sits in, such as a housing it has no mate with. */
+  const holders = new Map(movers.map((u) => [u.at, units.filter((o) => o.at === parent[u.at] || (o !== u && (parent[u.at] === null || o.volume > u.volume) && overlap(u, o))).map((o) => o.at)]));
   /** How far a unit has to go at least to be seen apart from what holds it. What's further on than that isn't in its way. */
   const reach = (u: Unit, d: V3) => Math.max(0, ...holders.get(u.at)!.map((o) => out.span(u.at, o, d)?.[1] ?? 0)) + gapOf(u, d);
   const open = (a: number, b: number, d: V3, far: number) => { const room = out.room(a, b, d); return room === null ? !meet(units[a], units[b], d).some(([lo]) => lo >= -1e-6 && lo < far) : room >= far; };

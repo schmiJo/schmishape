@@ -175,11 +175,14 @@ function someOf(part: PartMesh, pose: Pose): Float32Array {
   return new Float32Array(out);
 }
 
-/** Parts that stay together when it's exploded: those in a group, a bearing's rings, and what's fastened inside a subassembly. */
+/**
+ * Parts that stay together when it's exploded: a bearing's rings, and what's fastened or grouped inside a subassembly. The
+ * assembly's own groups come apart: they only say that their parts don't move against each other, as what's screwed together doesn't.
+ */
 function goTogether(): string[][] {
   const data = asm(), kind = new Map(data.instances.map((i) => [i.id, i.tab]));
   return [
-    ...(data.groups ?? []).filter((g) => !g.suppressed).map((g) => Object.keys(g.poses)),
+    ...(data.groups ?? []).filter((g) => !g.suppressed).map((g) => Object.keys(g.poses)).filter((ids) => topOf(ids[0]) !== null && ids.every((id) => topOf(id) === topOf(ids[0]))),
     ...(data.subs ?? []).filter((s) => s.locked).map((s) => data.instances.filter((i) => isUnder(i.id, s.id)).map((i) => i.id)),
     ...data.mates.filter((m) => !m.suppressed && ((m.type === 'fastened' && topOf(m.a) !== null && topOf(m.a) === topOf(m.b)) || (kind.get(m.a) === kind.get(m.b) && standardOf(kind.get(m.a) ?? '')))).map((m) => [m.a, m.b]),
   ];

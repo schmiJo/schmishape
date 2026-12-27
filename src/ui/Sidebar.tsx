@@ -1,7 +1,8 @@
-import { batch, createMemo, createSignal, For, Show } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, on, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { partLabel } from '../features/words';
 import { activeDef, editFeature, featurePickable, featurePicks, partPicked, pickFeature, leaveDialog, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
+import { followSelection, madeSelected } from '../features/made';
 import { failureWords } from '../features/defs';
 import { inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
@@ -275,6 +276,10 @@ export function Features() {
 
   const showBarAfter = (i: number) => !filter().trim() && (doc.rollback === null ? !doc.features.slice(i + 1).some((f) => !isHidden(f)) : doc.rollback === i);
 
+  followSelection();
+  // What's clicked in the view is brought into sight here.
+  createEffect(on(madeSelected, (ids) => { if (ids.length) requestAnimationFrame(() => document.querySelector(`.feature-list .feature-row[data-feature="${ids.at(-1)}"]`)?.scrollIntoView({ block: 'nearest' })); }, { defer: true }));
+
   /** Its rows, for selecting several as in any list. */
   const picks: PickList = {
     rows: '.feature-list .feature-row[data-feature]',
@@ -340,7 +345,7 @@ export function Features() {
                   class="feature-row"
                   data-index={item.index}
                   data-feature={item.f.id}
-                  classList={{ dragging: drag()?.id === item.f.id, 'drop-above': dropAbove(item.index), 'drop-below': dropBelow(item.index), selected: pickKind() === 'features' ? featurePicks().includes(item.f.id) : pickTakesPlanes() && isPlaneFeature(item.f) ? refPicked(item.f.id) : selectedFeatures().includes(item.f.id) || (takesRegions() && regionPicksShown().some((r) => r.sketch === item.f.id)), failed: step()?.state === 'failed', off: !!item.f.suppressed || rolledBack(item.index) }}
+                  classList={{ dragging: drag()?.id === item.f.id, 'drop-above': dropAbove(item.index), 'drop-below': dropBelow(item.index), selected: pickKind() === 'features' ? featurePicks().includes(item.f.id) : pickTakesPlanes() && isPlaneFeature(item.f) ? refPicked(item.f.id) : selectedFeatures().includes(item.f.id) || madeSelected().includes(item.f.id) || (takesRegions() && regionPicksShown().some((r) => r.sketch === item.f.id)), failed: step()?.state === 'failed', off: !!item.f.suppressed || rolledBack(item.index) }}
                   tabIndex={0}
                   data-tip={rowTip(item.f.id, step())}
                   onPointerDown={(e) => startDrag(e, item.f, item.index)}
