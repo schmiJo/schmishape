@@ -112,3 +112,9 @@ After it: tangent where a line ends in the middle of a spline, normal, and the d
 
 Found on 2026-12-27 on the trigger of the grip. Thickening a cylindrical face fails with "it folds over itself near u, v" as soon
 as one face beside it is a fillet, whatever the thickness. With sharp edges it works.
+
+## Where free-form surfaces meet, kept between visits
+
+Asked for on 2026-12-27. Since 379fc69 the kernel remembers this while it runs, which halves an early edit of the grip or better.
+Wanted: taking it out as bytes and handing it back in, as with saved steps, so that the first edit after a restart is quick too.
+To be measured first: what it gains there, how large it is, and how long taking and handing in last.
