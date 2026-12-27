@@ -6,6 +6,9 @@
 /* Folders of variables. What's in one is set in, and the row in it is the one there'd be without. */
 .variable-line { position: relative; padding-left: calc(var(--in, 0) * 11px); user-select: none; }
 .variable-line.dragged { opacity: .45; }
+.variable-line.selected { background: var(--selected); }
+.variable-line:focus { outline: none; }
+.variable-line:not(.selected):focus-visible { outline: 1px solid var(--alloy-3); outline-offset: -1px; }
 .variable-line.drop-before::before, .variable-line.drop-after::after, .variable-end.drop-before::before { content: ''; position: absolute; left: calc(var(--in, 0) * 11px + 8px); right: 8px; height: 2px; background: var(--marker); border-radius: 1px; pointer-events: none; }
 .variable-line.drop-before::before, .variable-end.drop-before::before { top: -1px; }
 .variable-line.drop-after::after { bottom: -1px; }

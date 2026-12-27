@@ -38,6 +38,7 @@
 .studio-top > .worth { text-align: right; }
 .studio-line .studio-row { border-bottom: 1px solid var(--alloy-1); }
 .studio-line .studio-row:hover { background: var(--alloy-0); }
+.studio-line .studio-row.picked { background: var(--selected); }
 .studio-cell { position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; height: 28px; padding: 0 10px; cursor: default; scroll-margin: 32px 0 44px; }
 .studio-cell.name { padding-left: calc(14px + var(--in, 0) * 16px); font-weight: 500; }
 .studio-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
