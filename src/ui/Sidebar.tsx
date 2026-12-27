@@ -20,6 +20,7 @@ import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { exportFlatDxf } from '../files';
 import { Icon, iconForFeature } from './icons';
 import { setMassOpen } from './MassPanel';
+import { keysOf } from '../shortcuts';
 
 const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -85,8 +86,8 @@ function DefaultGeometry(props: { openMenu: (m: Menu) => void }) {
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: 'New sketch', keys: 'Shift S', command: 'menu.sketch', run: () => startSketch(p.plane) },
-        { label: 'Normal to plane', keys: 'N', run: () => normalTo(p.plane) },
+        { label: 'New sketch', keys: keysOf('sketch'), command: 'menu.sketch', run: () => startSketch(p.plane) },
+        { label: 'Normal to plane', keys: keysOf('view.normal'), run: () => normalTo(p.plane) },
         null,
         { label: geometryHidden().has(p.id) ? 'Show plane' : 'Hide plane', run: () => toggleGeometry(p.id) },
       ],
@@ -299,8 +300,8 @@ export function Features() {
     const frame = isPlaneFeature(f) ? planeFrame(f.id) : null;
     const planeItems: (MenuItem | null)[] = isPlaneFeature(f)
       ? [
-        { label: 'New sketch', keys: 'Shift S', disabled: !frame, run: () => startSketch(frame!, { on_plane: f.id }) },
-        { label: 'Normal to plane', keys: 'N', disabled: !frame, run: () => normalTo(frame!) },
+        { label: 'New sketch', keys: keysOf('sketch'), disabled: !frame, run: () => startSketch(frame!, { on_plane: f.id }) },
+        { label: 'Normal to plane', keys: keysOf('view.normal'), disabled: !frame, run: () => normalTo(frame!) },
         { label: hiddenPlanes().includes(f.id) ? 'Show plane' : 'Hide plane', run: () => setPlanesHidden([f.id], !hiddenPlanes().includes(f.id)) },
         null,
       ]

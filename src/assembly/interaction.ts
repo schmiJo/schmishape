@@ -14,6 +14,7 @@ import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standar
 import { standardOf } from '../standard/parts';
 import { isInner } from './sub';
 import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
+import { keysOf } from '../shortcuts';
 
 const ARROW = 62, ARC = 40, GRAB = 7;
 const LIGHT = { AXIS_COLOR: ['#D64B3A', '#2B9A4C', '#3566D6'], LIT: '#D97E00', INK: '#1C2227', PAPER: '#fff', FAILED: '#B5321A', IDLE: '#A5ACB2' };
@@ -315,12 +316,12 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
   const said = (what: Promise<string | null>) => void what.then((p) => { if (p) toast(p, 'error'); });
   const owner = ownerOfHit(hit);
   const paste = canPaste() ? [{ label: 'Paste', keys: 'Ctrl V', run: () => said(pasteInstances()) }] : [];
-  const hiddenOnes = asm().instances.some((i) => i.hidden) ? [{ label: 'Show all parts', keys: 'Shift Y', run: showAll }] : [];
+  const hiddenOnes = asm().instances.some((i) => i.hidden) ? [{ label: 'Show all parts', keys: keysOf('hide.none'), run: showAll }] : [];
   if (!owner) {
     return [
-      { label: 'Insert parts', keys: 'I', run: openInsert },
+      { label: 'Insert parts', keys: keysOf('asm.insert'), run: openInsert },
       ...paste,
-      { label: 'Mate', keys: 'M', disabled: asm().instances.length < 2, run: () => startMate('fastened') },
+      { label: 'Mate', keys: keysOf('asm.mate.fastened'), disabled: asm().instances.length < 2, run: () => startMate('fastened') },
       null,
       ...hiddenOnes,
       fit,
@@ -341,12 +342,12 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
     { label: 'Circular pattern', run: () => startPattern('circular') },
     { label: 'Replicate', disabled: asm().instances.length < 2, run: () => startReplicate() },
     null,
-    { label: 'Mate', keys: 'M', disabled: asm().instances.length < 2, run: () => startMate('fastened') },
+    { label: 'Mate', keys: keysOf('asm.mate.fastened'), disabled: asm().instances.length < 2, run: () => startMate('fastened') },
     { label: i.fixed ? 'Unfix' : 'Fix', run: () => setFixed(i.id, !i.fixed) },
     ...(several.length > 1 ? [{ label: `Group ${several.length} parts`, run: () => void groupInstances(several) }] : []),
     null,
-    { label: 'Hide', keys: 'Y', run: () => setHidden(i.id, true) },
-    { label: 'Hide other parts', keys: 'Shift I', disabled: several.length >= asm().instances.length, run: () => showOnly(several) },
+    { label: 'Hide', keys: keysOf('hide'), run: () => setHidden(i.id, true) },
+    { label: 'Hide other parts', keys: keysOf('hide.others'), disabled: several.length >= asm().instances.length, run: () => showOnly(several) },
     ...hiddenOnes,
     fit,
     null,
@@ -410,8 +411,8 @@ export function asmHint() {
     if (!draft.second) return 'Click a connector on the part it goes to. Hold Shift to stay on one face or edge.';
     return 'Flip or turn it if it’s the wrong way round, then press Enter.';
   }
-  if (!asm().instances.length) return 'Press I to insert a part from a Part Studio.';
-  return 'Click a part to select it, drag to move it. Right drag rotates, middle drag pans. M starts a mate.';
+  if (!asm().instances.length) return keysOf('asm.insert') ? `Press ${keysOf('asm.insert')} to insert a part from a Part Studio.` : 'Insert a part from a Part Studio.';
+  return `Click a part to select it, drag to move it. Right drag rotates, middle drag pans.${keysOf('asm.mate.fastened') ? ` ${keysOf('asm.mate.fastened')} starts a mate.` : ''}`;
 }
 
 // Drawing

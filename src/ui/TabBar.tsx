@@ -4,6 +4,7 @@ import { showTabs } from '../documents/level';
 import { documentsOpen } from '../store/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { Icon } from './icons';
+import { keysOf } from '../shortcuts';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 const [menu, setMenu] = createSignal<Menu | null>(null);
@@ -170,7 +171,7 @@ export function TabBar() {
   const shown = createMemo(() => childrenOf(openFolder()));
   return (
     <nav class="tabbar" aria-label="Document tabs" data-testid="tabbar">
-      <button class="tab-tool" classList={{ held: documentsOpen() === 'tabs' }} aria-label="Tabs of this document" aria-haspopup="dialog" data-tip="Tabs of this document" data-keys="Shift T" onClick={() => showTabs()} data-testid="tab-manager-toggle"><Icon name="tab-manager" /></button>
+      <button class="tab-tool" classList={{ held: documentsOpen() === 'tabs' }} aria-label="Tabs of this document" aria-haspopup="dialog" data-tip="Tabs of this document" data-keys={keysOf('tab.manager')} onClick={() => showTabs()} data-testid="tab-manager-toggle"><Icon name="tab-manager" /></button>
       <Show when={openFolder()}>
         <button class={`tab-tool ${levelClass(null)}`} aria-label="All tabs" data-tip="All tabs" data-tab-level="" onClick={() => setOpenFolder(null)} data-testid="all-tabs"><Icon name="all-tabs" /></button>
         <For each={folderPath(openFolder())}>

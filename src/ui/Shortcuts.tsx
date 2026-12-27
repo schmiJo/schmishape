@@ -1,119 +1,111 @@
 import { For, Show } from 'solid-js';
+import { command } from '../commands';
+import { allKeysOf, PLACES, shortcuts, type Shortcut } from '../shortcuts';
 import { closeOnEscape } from './ContextMenu';
 import { setShortcutsOpen, shortcutsOpen } from '../store/ui';
+import { Icon } from './icons';
 
-const GROUPS: { title: string; keys: [string, string][] }[] = [
+/**
+ * What the list says, in its order: a shortcut by its id, with other words where the list needs them, or keys that stay
+ * as they are and what they do. A shortcut that isn't here comes at the end of its group, if it has keys.
+ */
+type Entry = string | [id: string, words: string] | { keys: string; words: string };
+const fixed = (keys: string, words: string): Entry => ({ keys, words });
+const GROUPS: { title: string; places: string[]; all: Entry[] }[] = [
   {
     title: 'Part',
-    keys: [
-      ['Shift S', 'Sketch'],
-      ['Shift E', 'Extrude'],
-      ['Shift W', 'Revolve'],
-      ['Shift F', 'Fillet'],
-      ['Delete', 'Delete the selected feature, or the parts picked in the list'],
-      ['↑ ↓', 'Move the rollback bar a step, once it has focus'],
-      ['Enter', 'Accept the dialog. With Shift, open the same tool again'],
-      ['Space', 'Clear the selection'],
-      ['Esc', 'Cancel, then clear the selection'],
-      ['F2', 'Rename the feature selected in the list'],
+    places: ['Part Studio'],
+    all: [
+      'sketch', 'extrude', 'revolve', 'fillet',
+      fixed('Delete', 'Delete the selected feature, or the parts picked in the list'),
+      fixed('↑ ↓', 'Move the rollback bar a step, once it has focus'),
+      fixed('Enter', 'Accept the dialog. With Shift, open the same tool again'),
+      ['select.clear', 'Clear the selection'],
+      fixed('Esc', 'Cancel, then clear the selection'),
+      ['rename', 'Rename the feature selected in the list'],
+      'view.section',
     ],
   },
   {
     title: 'Assembly',
-    keys: [
-      ['I', 'Insert parts'],
-      ['Ctrl C, Ctrl V', 'Another of each part selected, with the mates between them'],
-      ['M', 'Mate'],
-      ['A', 'While mating, flip the primary axis'],
-      ['Q', 'While mating, reorient the secondary axis'],
-      ['Shift', 'While picking a connector, stay on this face or edge'],
-      ['Delete', 'Delete the selected instances or mate'],
+    places: ['Assembly'],
+    all: [
+      'asm.insert',
+      fixed('Ctrl C, Ctrl V', 'Another of each part selected, with the mates between them'),
+      ['asm.mate.fastened', 'Mate'],
+      ['mate.flip', 'While mating, flip the primary axis'],
+      ['mate.turn', 'While mating, reorient the secondary axis'],
+      fixed('Shift', 'While picking a connector, stay on this face or edge'),
+      fixed('Delete', 'Delete the selected instances or mate'),
     ],
   },
+  { title: 'Drawing', places: ['Drawing'], all: [] },
   {
     title: 'Sketch',
-    keys: [
-      ['L', 'Line'],
-      ['G', 'Corner rectangle'],
-      ['R', 'Center rectangle'],
-      ['C', 'Center circle'],
-      ['Shift C', '3-point circle'],
-      ['A', '3-point arc'],
-      ['Shift A', 'Tangent arc'],
-      ['S', 'Spline'],
-      ['Shift S', 'Point'],
-      ['Shift P', 'Inscribed polygon, with + and − for its sides'],
-      ['Shift F', 'Round a corner'],
-      ['M', 'Trim'],
-      ['X', 'Extend to the next curve'],
-      ['O', 'Offset curves'],
-      ['D', 'Dimension'],
-      ['Q', 'Construction lines: draw them, or switch the selection'],
-      ['U', 'Use a part’s edges'],
-      ['I', 'Coincident'],
-      ['H', 'Horizontal'],
-      ['V', 'Vertical'],
-      ['B', 'Parallel'],
-      ['Shift L', 'Perpendicular'],
-      ['T', 'Tangent'],
-      ['E', 'Equal'],
-      ['Shift O', 'Concentric'],
-      ['Shift M', 'Midpoint'],
-      ['Shift Q', 'Symmetric'],
-      ['Shift J', 'Fix in place'],
-      ['J', 'Snapping on or off'],
-      ['Hold Shift', 'Ignore snaps for a moment'],
-      ['Enter', 'Finish a spline'],
-      ['Delete', 'Delete the selection'],
-      ['0 to 9, Tab', 'Size what was just drawn, then its next size'],
-      ['Ctrl A', 'Select everything drawn'],
-      ['Ctrl C, Ctrl V', 'Copy the selection, and paste it at the pointer, in this sketch or another'],
-      ['Esc', 'Stop the tool and clear the selection, and leave an empty sketch'],
-      ['Ctrl Enter', 'Finish the sketch'],
-      ['Shift E, Shift W', 'Finish the sketch and extrude or revolve it'],
+    places: ['Sketch'],
+    all: [
+      'tool.line', 'tool.rect', 'tool.rect-center', 'tool.circle', 'tool.circle-3pt', 'tool.arc', 'tool.arc-tangent', 'tool.spline', 'tool.point',
+      ['tool.polygon', 'Inscribed polygon, with + and − for its sides'],
+      'tool.sketch-fillet', 'tool.trim', ['tool.extend', 'Extend to the next curve'], 'tool.offset', 'tool.dimension',
+      ['sketch.construction', 'Construction lines: draw them, or switch the selection'],
+      'sketch.use',
+      'constraint.coincident', 'constraint.horizontal', 'constraint.vertical', 'constraint.parallel', 'constraint.perpendicular', 'constraint.tangent', 'constraint.equal',
+      'constraint.concentric', 'constraint.midpoint', 'constraint.symmetric', 'constraint.fix',
+      'sketch.snaps',
+      fixed('Hold Shift', 'Ignore snaps for a moment'),
+      fixed('Enter', 'Finish a spline'),
+      fixed('Delete', 'Delete the selection'),
+      fixed('0 to 9, Tab', 'Size what was just drawn, then its next size'),
+      fixed('Ctrl A', 'Select everything drawn'),
+      fixed('Ctrl C, Ctrl V', 'Copy the selection, and paste it at the pointer, in this sketch or another'),
+      fixed('Esc', 'Stop the tool and clear the selection, and leave an empty sketch'),
+      'sketch.finish', 'sketch.extrude', 'sketch.revolve',
     ],
   },
   {
     title: 'View',
-    keys: [
-      ['F', 'Fit to window'],
-      ['N', 'Normal to the sketch, plane or flat face'],
-      ['P', 'Show or hide planes'],
-      ['Shift H', 'Show or hide sketches'],
-      ['Shift 1, 2', 'Front, back'],
-      ['Shift 3, 4', 'Left, right'],
-      ['Shift 5, 6', 'Top, bottom'],
-      ['Shift 7', 'Isometric'],
-      ['Arrows', 'Turn by 15°, with Ctrl by 5°, with Shift by 90°'],
-      ['Ctrl Shift arrows', 'Move the view'],
-      ['Z, Shift Z', 'Zoom out, zoom in'],
-      ['Shift X', 'Section view, outside a sketch'],
-      ['Y', 'Hide the selected parts'],
-      ['Shift I', 'Hide the other parts'],
-      ['Shift Y', 'Show all parts'],
+    places: ['3D view', 'Part Studio and assembly'],
+    all: [
+      'fit',
+      ['view.normal', 'Normal to the sketch, plane or flat face'],
+      'view.planes', 'view.sketches',
+      'view.front', 'view.back', 'view.left', 'view.right', 'view.top', 'view.bottom', 'view.iso',
+      fixed('Arrows', 'Turn by 15°, with Ctrl by 5°, with Shift by 90°'),
+      fixed('Ctrl Shift arrows', 'Move the view'),
+      'zoom.out', 'zoom.in', 'hide', 'hide.others', 'hide.none',
     ],
   },
   {
     title: 'App',
-    keys: [
-      ['Click, Shift click', 'In a list, select from one row to another'],
-      ['Ctrl click', 'In a list, add a row or take it away'],
-      ['Up, Down, Ctrl A', 'In a list, step through it, with Shift taking more along, or select all of it'],
-      ['Ctrl K, Alt C', 'Search commands'],
-      ['Ctrl Z', 'Undo'],
-      ['Ctrl Shift Z', 'Redo'],
-      ['Ctrl S', 'Save this Part Studio to a file'],
-      ['Ctrl Shift S', 'Save the whole document to a file'],
-      ['Shift D', 'Documents'],
-      ['Ctrl Space', 'Go to a tab by its name. Enter alone goes back to the last one'],
-      ['Alt T', 'Tabs of this document'],
-      ['Ctrl O', 'Open file'],
-      ['Ctrl ,', 'Settings'],
-      ['Mouse back, forward', 'Go back to the tab shown before, and forward again'],
-      ['?', 'This list'],
+    places: ['Outside a sketch', 'Everywhere'],
+    all: [
+      fixed('Click, Shift click', 'In a list, select from one row to another'),
+      fixed('Ctrl click', 'In a list, add a row or take it away'),
+      fixed('Up, Down, Ctrl A', 'In a list, step through it, with Shift taking more along, or select all of it'),
+      'palette', 'undo', 'redo', 'save', 'save.document', 'documents',
+      ['tab.find', 'Go to a tab by its name. Enter alone goes back to the last one'],
+      'tab.manager',
+      ['open', 'Open file'],
+      'settings',
+      fixed('Mouse back, forward', 'Go back to the tab shown before, and forward again'),
+      ['shortcuts', 'This list'],
     ],
   },
 ];
+
+const idOf = (e: Entry) => (typeof e === 'string' ? e : Array.isArray(e) ? e[0] : null);
+const LISTED = new Set(GROUPS.flatMap((g) => g.all.map(idOf)));
+const inGroup = (s: Shortcut, places: string[]) => PLACES.some((p) => p.in === s.in && places.includes(p.name));
+
+function lines(g: (typeof GROUPS)[number]): [string, string][] {
+  const said: [string, string][] = g.all.flatMap((e) => {
+    const id = idOf(e);
+    if (id === null) return [[(e as { keys: string }).keys, (e as { words: string }).words]];
+    const s = shortcuts().find((x) => x.id === id), keys = allKeysOf(id);
+    return s && keys.length ? [[keys.join(', '), Array.isArray(e) ? e[1] : s.name]] : [];
+  });
+  return [...said, ...shortcuts().filter((s) => !LISTED.has(s.id) && inGroup(s, g.places) && allKeysOf(s.id).length).map((s): [string, string] => [allKeysOf(s.id).join(', '), s.name])];
+}
 
 export function Shortcuts() {
   closeOnEscape(shortcutsOpen, () => setShortcutsOpen(false));
@@ -121,11 +113,16 @@ export function Shortcuts() {
     <Show when={shortcutsOpen()}>
       <div class="palette-scrim" onPointerDown={() => setShortcutsOpen(false)}>
         <div class="shortcuts" role="dialog" aria-label="Keyboard shortcuts" data-testid="shortcuts" onPointerDown={(e) => e.stopPropagation()}>
-          <For each={GROUPS}>
+          <header class="shortcuts-head">
+            <h2>Keyboard shortcuts</h2>
+            <button class="link" data-testid="shortcuts-change" onClick={() => { setShortcutsOpen(false); void command('settings.shortcuts').run(); }}>Change shortcuts</button>
+            <button class="mini" aria-label="Close" data-tip="Close" data-keys="Esc" onClick={() => setShortcutsOpen(false)}><Icon name="close" /></button>
+          </header>
+          <For each={GROUPS.map((g) => ({ title: g.title, all: lines(g) })).filter((g) => g.all.length)}>
             {(g) => (
               <div>
                 <h3>{g.title}</h3>
-                <For each={g.keys}>{([key, what]) => <div class="shortcut"><kbd>{key}</kbd><span>{what}</span></div>}</For>
+                <For each={g.all}>{([key, what]) => <div class="shortcut"><kbd>{key}</kbd><span>{what}</span></div>}</For>
               </div>
             )}
           </For>

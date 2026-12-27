@@ -23,6 +23,7 @@ import { sourceOf, tabName, wouldLoop } from './source';
 import type { Side } from './aftermath';
 import { anchors, bringUp, isInner, isUnder, partsUnder, topOf, withLimits } from './sub';
 import { canRelate, coupledValues, RELATION_NAMES, relationNumbers, relationProblem, relationRatio, relationRests, toSolverRelation, type RelationType } from './relations';
+import { keysOr } from '../shortcuts';
 
 const assemblyKey = (tab: string) => `schmishape.assembly.${tab}`;
 
@@ -1100,7 +1101,7 @@ export function deleteInstances(given: string[]) {
     data.explodes = data.explodes?.map((e) => ({ ...e, steps: e.steps.map((st) => ({ ...st, instances: st.instances.filter((x) => !ids.includes(x)) })).filter((st) => st.instances.length) }));
   });
   selectInstances([]);
-  if (gone) toast(`Its ${gone === 1 ? 'mate went' : `${gone} mates went`} with it. Ctrl Z brings them back.`);
+  if (gone) toast(`Its ${gone === 1 ? 'mate went' : `${gone} mates went`} with it. ${keysOr('undo', 'Undo')} brings them back.`);
 }
 
 // Dragging
@@ -1547,7 +1548,7 @@ export function deleteMate(id: string) {
     data.groups = data.groups?.filter((g) => g.id !== id);
     data.relations = data.relations?.filter((r) => r.id !== id && r.first !== id && r.second !== id);
   });
-  if (gone.length) toast(`${gone.map((r) => r.name).join(' and ')} went with it. Ctrl Z brings ${gone.length === 1 ? 'both' : 'them all'} back.`);
+  if (gone.length) toast(`${gone.map((r) => r.name).join(' and ')} went with it. ${keysOr('undo', 'Undo')} brings ${gone.length === 1 ? 'both' : 'them all'} back.`);
   if (selectedMate() === id) setSelectedMate(null);
 }
 

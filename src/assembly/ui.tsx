@@ -28,6 +28,7 @@ import type { ConnectorRef } from './model';
 import { MATE_DOF, MATE_LIMITS, MATE_OFFSETS, mateTypeName, tangentFreedom, type MateType, type Range } from './solver';
 import { fmtNum } from '../features/words';
 import { shapeOf } from './connectors';
+import { keysOf } from '../shortcuts';
 
 type Menu = { x: number; y: number; items: (MenuItem | null)[] };
 
@@ -654,8 +655,8 @@ function MateDialog() {
         <div class="field">
           <span class="field-label">Align</span>
           <div class="mate-actions">
-            <button class="mate-action" classList={{ on: d().flip }} disabled={!ready()} aria-label="Flip primary axis" aria-pressed={d().flip} data-tip="Flip primary axis (A)" data-testid="mate-flip" onClick={() => updateDraft({ flip: !d().flip })}><Icon name="mate-flip" /></button>
-            <button class="mate-action" disabled={!ready()} aria-label="Reorient secondary axis" data-tip="Reorient secondary axis (Q)" data-testid="mate-turn" onClick={() => updateDraft({ quarter: (d().quarter + 1) % 4 })}><Icon name="mate-turn" /></button>
+            <button class="mate-action" classList={{ on: d().flip }} disabled={!ready()} aria-label="Flip primary axis" aria-pressed={d().flip} data-tip="Flip primary axis" data-keys={keysOf('mate.flip')} data-testid="mate-flip" onClick={() => updateDraft({ flip: !d().flip })}><Icon name="mate-flip" /></button>
+            <button class="mate-action" disabled={!ready()} aria-label="Reorient secondary axis" data-tip="Reorient secondary axis" data-keys={keysOf('mate.turn')} data-testid="mate-turn" onClick={() => updateDraft({ quarter: (d().quarter + 1) % 4 })}><Icon name="mate-turn" /></button>
           </div>
         </div>
         <Show when={MATE_OFFSETS[d().type]}>
