@@ -255,6 +255,7 @@ work lands in the same history. `window.schmishape.engine.call(tool, args)` is t
 | `src/features/` | Each feature's fields and JSON, and the dialog with its live preview |
 | `src/sketch/` | The sketch session, its tools and snapping, the overlay that draws it, and each sketch's regions |
 | `src/viewport/` | Camera and the hand-written WebGL2 renderer, with GPU picking |
+| `src/viewport/refine.ts` | Keeps round edges round close by: once the view rests, bodies in it that are drawn more than half a pixel off get a finer mesh, one at a time. Only drawing and picking use it (`fine.ts`), and whatever measures goes by the body's own mesh. Parts in assemblies are left as they are |
 | `src/ui/DialogFrame.tsx` | The movable, resizable window around every dialog |
 | `desktop/` | The desktop app: its windows, the files the page may read and write, and `kernels.mjs`, which runs the native kernels. `src/desktop.ts` is the page's side |
 | `src/ui/` | The interface. `src/commands.ts` is the list behind the toolbar, palette and shortcuts. `theme.ts` says whether it's light or dark, and tells what paints on a canvas |

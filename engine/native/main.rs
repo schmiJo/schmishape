@@ -101,7 +101,7 @@ fn give(p: *const u8) {
 fn serve(what: u32, a: i32, b: i32, bytes: Vec<u8>) {
     match what {
         1 => ask(bytes, engine::sx_call),
-        2 => engine::with_mesh(a, b != 0, |parts| {
+        2 => engine::with_mesh(a, b, |parts| {
             // How long each is, and then all of them.
             let lengths: Vec<u8> = parts.iter().flat_map(|p| (p.len() as u64).to_le_bytes()).collect();
             let [a, b, c, d, e, f, g] = parts;
