@@ -1524,13 +1524,13 @@ const SPLIT_DEF: FeatureDef = {
 // ----- A fillet's own choices -----
 
 const byWidth = (v: Values) => v.measure === 'width';
-/** Two radii or a conic section, which go with neither a width, a piece of the edges nor a changing radius. */
-const shaped = (v: Values) => !!(v.uneven || v.conic);
+/** Two radii, another section or smooth corners, which go with neither a width, a piece of the edges nor a changing radius. */
+const shaped = (v: Values) => !!(v.uneven || v.smooth || v.section !== 'round');
 const plainFillet = (v: Values) => !v.variable && !v.partial && !byWidth(v);
-const EVEN = { uneven: false, radius1: '3', radius2: '6', flip: false, flipped: [], conic: false, rho: '0.5' };
+const EVEN = { uneven: false, radius1: '3', radius2: '6', flip: false, flipped: [], section: 'round', rho: '0.5', magnitude: '0.5', smooth: false };
 const evenRead = (f: any) => ({
   uneven: f.radius2 !== undefined, radius1: str(f.radius ?? 3), radius2: str(f.radius2 ?? 6), flip: !!f.flip, flipped: edgeList(f.flipped),
-  conic: f.rho !== undefined, rho: str(f.rho ?? 0.5),
+  section: f.rho !== undefined ? 'conic' : f.curvature !== undefined ? 'curved' : 'round', rho: str(f.rho ?? 0.5), magnitude: str(f.curvature ?? 0.5), smooth: !!f.smooth_corners,
 });
 const percent = (key: string, label: string): FieldDef => ({ key, label, kind: 'expr', unit: '%', scrub: 1 });
 /** The kernel's share from 0 to 1 is shown in percent, as an expression too. */
@@ -1774,8 +1774,13 @@ export const DEFS: FeatureDef[] = ([
         hint: 'What gives way where the fillet reaches past a neighbouring edge. Keep edges leaves that edge where it is and bends the fillet. Keep round lets the edge move.',
       },
       { key: 'uneven', label: 'Asymmetric', kind: 'check', when: plainFillet, hint: 'Reaches further along one of the two faces than along the other.' },
-      { key: 'conic', label: 'Conic', kind: 'check', when: plainFillet, hint: 'Flatter or sharper than a round.' },
-      { key: 'rho', label: 'Rho', kind: 'expr', scrub: 0.01, when: (v) => plainFillet(v) && v.conic, hint: 'From 0.05, nearly flat, to 0.95, nearly sharp. On a square edge 0.414 is the plain round.' },
+      {
+        key: 'section', label: 'Section', kind: 'segment', options: [{ value: 'round', label: 'Round' }, { value: 'conic', label: 'Conic' }, { value: 'curved', label: 'Curvature' }], when: plainFillet,
+        hint: 'Conic is flatter or sharper than a round. Curvature runs into the faces beside it as curved as they are, so reflections pass over without a kink.',
+      },
+      { key: 'magnitude', label: 'Magnitude', kind: 'expr', scrub: 0.01, when: (v) => plainFillet(v) && v.section === 'curved', hint: 'From 0, the flattest, to 0.999, the sharpest.' },
+      { key: 'rho', label: 'Rho', kind: 'expr', scrub: 0.01, when: (v) => plainFillet(v) && v.section === 'conic', hint: 'From 0.05, nearly flat, to 0.95, nearly sharp. On a square edge 0.414 is the plain round.' },
+      { key: 'smooth', label: 'Smooth corners', kind: 'check', when: plainFillet, hint: 'Fills a corner where every edge is rounded with one smooth surface in place of a ball. The fillets stop a little earlier to make room for it.' },
       {
         key: 'partial', label: 'Partial fillet', kind: 'group', checkable: true, when: (v) => !v.variable && !byWidth(v) && !shaped(v),
         fields: [
@@ -1802,7 +1807,7 @@ export const DEFS: FeatureDef[] = ([
       if (!v.edges.length) return null;
       if (plainFillet(v) && shaped(v)) {
         const sides = v.uneven ? { radius: num(v.radius1), radius2: num(v.radius2), ...(v.flip ? { flip: true } : {}), ...(v.flipped?.length ? { flipped: edgeField(v.flipped) } : {}) } : { radius: num(v.radius) };
-        return { type: 'fillet', edges: edgeField(v.edges), ...sides, ...(v.conic ? { rho: num(v.rho) } : {}), propagate: true };
+        return { type: 'fillet', edges: edgeField(v.edges), ...sides, ...(v.section === 'conic' ? { rho: num(v.rho) } : v.section === 'curved' ? { curvature: num(v.magnitude) } : {}), ...(v.smooth ? { smooth_corners: true } : {}), propagate: true };
       }
       if (!v.variable) {
         const size = byWidth(v) ? { width: num(v.width) } : { radius: num(v.radius), ...(plainFillet(v) && v.overflow ? { overflow: v.overflow } : {}) };
