@@ -95,3 +95,20 @@ What still builds everything, and what a later change could take on:
   27 December 2026.
 - **The other options of Onshape's fillet.** Asked for on 27 December 2026, in this order: two radii, full round, part of an edge, by width, conic and
   curvature, running over neighbouring edges, smooth corners.
+
+## Areas cut by other sketches in the same plane
+
+Agreed on 2026-12-27. The areas of a sketch are cut by its own curves and the face's edges. With another sketch on the same
+face, whose lines are seen crossing them, the pieces between can't be picked. Wanted: `sketch_arrangement` with other sketches
+that cut too, and features that can name such an area together with those sketches. Without them everything stays as it is.
+The app gets a setting for whether such pieces can be clicked.
+
+## A point on a spline
+
+Asked for on 2026-12-27, for a part's edge beside a fillet whose radius changes. In 4e5f146, waiting for its full check.
+After it: tangent where a line ends in the middle of a spline, normal, and the distance from a whole curve.
+
+## Thicken beside a rounded edge
+
+Found on 2026-12-27 on the trigger of the grip. Thickening a cylindrical face fails with "it folds over itself near u, v" as soon
+as one face beside it is a fillet, whatever the thickness. With sharp edges it works.

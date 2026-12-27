@@ -550,6 +550,7 @@ export function tidyError(text: string) {
 const place = (x: string, y: string) => `(${Number(Number(x).toFixed(3))}, ${Number(Number(y).toFixed(3))})`;
 /** What the kernel says in its own names, as a person would put it: no feature or entity numbers, no JSON, no radians. */
 const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
+  [/(?:(?:invalid input|unsupported): )?free-form surface: it folds over itself near u = [-\d.]+, v = [-\d.]+, which means a pole or a fold, and those aren't supported yet/i, 'a curved surface this needs can’t be made yet. If an edge next to it is rounded, try doing this before the fillet'],
   [/entity \d+ is projected from .*, and that picks 0 edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to isn’t there any more. Delete the dashed curve that followed it, and tie to another'],
   [/entity \d+ is projected from .*, and that picks \d+ edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to is in several pieces now, so it can’t tell which to follow. Delete the dashed curve that followed it, and tie to the piece you mean'],
   [/(?:on body [\w.]+: )?(?:invalid input: )?the wall where this edge ends, at \([^)]*\), crosses the blend's way before the edge gets there/i, 'it runs on along a smooth edge to a slight kink, and can’t end there. Usually a sketch line nearly touches a circle: select both and make them tangent (T), or turn off Tangent propagation'],
