@@ -27,7 +27,7 @@ const open = async () => {
 };
 let page = await open();
 const quiet = async (p = page) => {
-  await p.waitForFunction(() => window.schmishape?.engine && window.schmishape.booted?.() !== false && document.querySelector('[data-testid=file-menu]') && !window.schmishape.busy() && !document.querySelector('.spinner'), { timeout: 60000 });
+  await p.waitForFunction(() => window.schmishape?.engine && window.schmishape.booted?.() !== false && document.querySelector('[data-testid=file-menu]') && !window.schmishape.opens() && !window.schmishape.busy() && !document.querySelector('.spinner'), { timeout: 60000 });
   await wait(300);
 };
 const S = (f, ...a) => page.evaluate(f, ...a);
