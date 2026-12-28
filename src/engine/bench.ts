@@ -1,7 +1,7 @@
 import { Engine, EngineCrash } from './client';
 
 /** An engine at work on a document. `again` puts a new one in its place, after a crash. */
-export interface Place { engine: Engine; again: () => void }
+export interface Place { engine: Engine; again: () => void; /** The text it has open, once that's built. */ text?: string }
 interface Held extends Place { key: string | null; free: boolean; /** Last used for what someone waits for, so it's kept for the next of that. */ main: boolean; /** It's being broken off, and free in a moment. */ ending: boolean }
 export interface Use {
   /**
@@ -11,6 +11,8 @@ export interface Use {
   signal?: AbortSignal;
   /** Nobody is waiting for it: it lets others go first, and stays out of the engine they go on with. */
   side?: boolean;
+  /** For asking about this text rather than opening one: it goes to the engine that has it open, or else to any there is, which stays for what it was. */
+  text?: string;
 }
 
 /**
@@ -21,13 +23,11 @@ export class Bench {
   private places: Held[] = [];
   private waiting: { side: boolean; go: () => void }[] = [];
   private gone = false;
-  /** Jobs at work in engines of their own, which count as well. */
-  private guests = 0;
   constructor(private most: number) {}
 
   /** Runs `job` with an engine to itself. `key` says which document it is, whatever its values. */
-  async use<T>(key: string, job: (p: Place) => Promise<T>, { signal, side = false }: Use = {}): Promise<T> {
-    const place = await this.take(key, side, signal);
+  async use<T>(key: string, job: (p: Place) => Promise<T>, { signal, side = false, text }: Use = {}): Promise<T> {
+    const place = await this.take(key, side, signal, text);
     const end = () => {
       if (place.engine.native) {
         place.ending = true;
@@ -48,20 +48,6 @@ export class Bench {
       this.call();
     }
   }
-  /** Runs a job that brings an engine of its own once there's room for one more at work, and leaves those here with what they have built. */
-  async room<T>(job: () => Promise<T>, { signal, side = false }: Use = {}): Promise<T> {
-    while (this.full()) await this.turn(side, signal);
-    signal?.throwIfAborted();
-    if (this.gone) throw new EngineCrash('Stopped');
-    this.guests++;
-    try {
-      return await job();
-    } finally {
-      this.guests--;
-      this.call();
-    }
-  }
-  private full() { return !this.gone && this.places.filter((p) => !p.free).length + this.guests >= this.most; }
   private async turn(side: boolean, signal?: AbortSignal) {
     signal?.throwIfAborted();
     await new Promise<void>((go) => {
@@ -77,21 +63,22 @@ export class Bench {
     this.places = this.places.filter((p) => p !== place);
     place.engine.dispose();
   }
-  private async take(key: string, side: boolean, signal?: AbortSignal): Promise<Held> {
+  private async take(key: string, side: boolean, signal?: AbortSignal, text?: string): Promise<Held> {
     for (;;) {
       signal?.throwIfAborted();
       if (this.gone) throw new EngineCrash('Stopped');
-      const p = this.find(key, side);
+      const p = this.find(key, side, text);
       if (p) {
-        Object.assign(p, { free: false, key, main: !side });
+        Object.assign(p, text === undefined ? { free: false, key, main: !side } : { free: false });
         return p;
       }
       await this.turn(side, signal);
     }
   }
-  private find(key: string, side: boolean): Held | null {
-    if (this.full()) return null;
-    const free = this.places.filter((p) => p.free), same = free.find((x) => x.key === key), more = this.places.length < this.most;
+  private find(key: string, side: boolean, text?: string): Held | null {
+    const free = this.places.filter((p) => p.free);
+    if (text !== undefined && this.places.length) return free.find((p) => p.text === text) ?? free.find((p) => p.main !== side) ?? free[0] ?? null;
+    const same = free.find((x) => x.key === key), more = this.places.length < this.most;
     if (same) return same;
     if (!side) {
       // It's done in a moment, and has nearly all of it built.
@@ -102,7 +89,7 @@ export class Bench {
     return open.find((p) => p.key?.split(' ')[0] === tab) ?? (more ? this.make() : open[0] ?? (this.places.every((p) => p.main) ? free[0] : null) ?? null);
   }
   private make(): Held {
-    const made: Held = { engine: new Engine(), key: null, free: true, main: false, ending: false, again: () => { made.engine.dispose(); made.engine = new Engine(); } };
+    const made: Held = { engine: new Engine(), key: null, free: true, main: false, ending: false, again: () => { made.engine.dispose(); made.engine = new Engine(); made.text = undefined; } };
     this.places.push(made);
     return made;
   }

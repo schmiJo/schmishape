@@ -120,8 +120,11 @@ export class Kept {
     this.most = large ? 1 : most;
     return this.bench;
   }
-  /** For a job in an engine of its own, which counts as one of those at work. */
-  room<T>(job: () => Promise<T>, how: Use) { return this.bench ? this.bench.room(job, how) : job(); }
+  /** Asks about parts of these texts where the longest of them is open, so that nothing of it is built again. Only these stay built there. */
+  ask(args: { docs: string[] }, { signal, side }: Pick<Use, 'signal' | 'side'>) {
+    const text = args.docs.reduce((a, b) => (b.length > a.length ? b : a), '');
+    return (this.bench ?? this.of(args.docs)).use('checks', (p) => p.engine.assembly({ ...args, only: true }, !!signal), { signal, side, text });
+  }
   dispose() { this.bench?.dispose(); this.bench = null; this.most = 1; }
 }
 /** What a mate's, pattern's or replicate's place was found to be made of, for another copy of the same assembly. */
@@ -253,7 +256,9 @@ async function buildAll(jobs: { key: string; text: string; drawings: DrawingData
     await Promise.all([...jobs].sort((a, b) => b.text.length - a.text.length).map(async ({ key: of, text, drawings, placing, done }) => {
       try {
         done(await bench.use(of, async (p) => {
+          p.text = undefined;
           const seen: Seen = { text, built: await build(p.engine, text, false, placing, signal), drawn: new Map() };
+          p.text = text;
           for (const d of drawings) {
             const key = JSON.stringify(d);
             try {
@@ -363,7 +368,7 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   watch?.signal.addEventListener('abort', () => own?.dispose());
   try {
     const asked = () => (own ??= new Engine()), kept = watch?.kept;
-    return await whatWould(values, of, kept ? () => ({ assembly: (args) => kept.room(() => asked().assembly(args), watch!) }) : asked, watch);
+    return await whatWould(values, of, kept ? () => ({ assembly: (args) => kept.ask(args as { docs: string[] }, watch!) }) : asked, watch);
   } finally {
     (own as Engine | null)?.dispose();
   }
