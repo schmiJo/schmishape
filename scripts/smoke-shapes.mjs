@@ -268,7 +268,7 @@ console.log('Holes up to something, and on a round face');
   check('another click adds a hole', last(s).points.length === 2 && !s.failed, `${JSON.stringify(last(s))} ${await error()}`);
   await t.shot('hole-round-face');
   await row('0.along', '80');
-  check('a place off the end is refused in the kernel’s words', /off the end of the face/.test((await error()) ?? ''), `${await error()}`);
+  check('a place off the end is refused in plain words', /off the end of a face of Shaft/.test((await error()) ?? ''), `${await error()}`);
   await row('0.along', '20');
   await t.accept();
   await unchanged('holes on a round face');
