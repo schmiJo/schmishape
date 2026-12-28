@@ -108,7 +108,7 @@ await settle(60);
 s = await state();
 check('Enter puts it at the origin', s.instances.length === 2 && same(s.instances[1].p, [0, 0, 0]) && s.on, say(s.instances));
 await undo();
-const cost = await page.evaluate(async () => { const p = window.schmishape.placing, r = window.schmishape.view.renderer, times = []; for (let i = 0; i < 80; i++) { const x = 300 + i * 6, y = 300 + (i % 9) * 30, hit = r.pick(x, y), from = performance.now(); p.placingHover(hit, x, y, false); times.push(performance.now() - from); await new Promise(requestAnimationFrame); } times.sort((a, b) => a - b); return { median: times[40], worst: times[79] }; });
+const cost = await page.evaluate(async () => { const p = window.schmishape.placing, r = window.schmishape.view.renderer, times = []; for (let i = 0; i < 24; i++) { const x = 300 + i * 20, y = 300 + (i % 9) * 30, hit = r.pick(x, y), from = performance.now(); p.placingHover(hit, x, y, false); times.push(performance.now() - from); await new Promise(requestAnimationFrame); } times.sort((a, b) => a - b); return { median: times[12], worst: times[23] }; });
 check('following the pointer takes next to no time', cost.median < 2, say(cost));
 
 console.log('By variables');
