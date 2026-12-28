@@ -91,5 +91,8 @@ export async function pictureOf(s: Shown, r: Renderer | null): Promise<Omit<TabP
   if (!s.mesh.indices.length) return null;
   if (!r) throw new Error('This window can’t draw 3D.');
   const draw = (shades: typeof LIGHT) => r.drawn({ model: { mesh: s.mesh, colors: new Map<number, V3>(s.colors) }, points: s.mesh.positions, rot: r.camera.viewRot('iso'), size: SIZE, shades }).toDataURL('image/webp', 0.9);
-  return { light: draw(LIGHT), dark: draw(DARK) };
+  const light = draw(LIGHT);
+  // A large one takes a moment each, and the page goes on in between.
+  await new Promise((r) => setTimeout(r));
+  return { light, dark: draw(DARK) };
 }

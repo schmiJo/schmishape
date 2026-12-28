@@ -1,6 +1,6 @@
 // STL files in the app: choosing and dropping one, its unit, and working with the part it becomes. Usage: node scripts/smoke-stl.mjs [url] [outdir]
 import { box, last, open } from './harness.mjs';
-import { ascii, binary, box as block, grid, join, shifted, sphere, turned } from './stl-shapes.mjs';
+import { ascii, binary, box as block, drum, grid, join, shifted, sphere, turned } from './stl-shapes.mjs';
 
 const t = await open('stl');
 const { page, check, near, settle, state, mutate, wait } = t;
@@ -115,6 +115,89 @@ for (const [name, bytes, says] of [['short.stl', lies, /cut short/], ['empty.stl
 await drop('letter.docx', new Uint8Array(10));
 check('another kind of file isn’t taken', /can’t be dropped/.test(await page.evaluate(() => document.body.innerText)));
 
+console.log('messy');
+await t.fresh();
+await bring('overlap.stl', binary(join(block(10, 10, 10), shifted(block(10, 10, 10), [5, 3, 2]))));
+s = await state();
+check('two that overlap come in as two parts, and the card says so', s.parts.length === 2 && s.volume === 2000 && /2 parts overlap/.test(spoken), spoken);
+check('and stays to be read', (await wait(5500), await stage()) === 'done');
+await mutate('feature_add', { feature: { type: 'boolean', operation: 'union', bodies: [s.parts[0].name], tools: [s.parts[1].name] } }).catch(() => {});
+s = await state();
+check('Boolean joins them, as it says', s.parts.length === 1 && near(s.volume, 2000 - 5 * 7 * 8, 1e-6), JSON.stringify([s.volume, s.parts, s.steps.at(-1)]));
+await t.fresh();
+const round = sphere(12, 10);
+await bring('inside out.stl', binary({ p: round.p.map((q, i) => (i > 100 && i < 107 ? [q[0] * -1.3, q[1] * -1.3, q[2]] : q)), t: round.t }));
+s = await state();
+check('one that runs through itself is a surface, and the card says why', s.parts.length === 1 && s.parts[0].sheet && /sides run through each other, so it came in as a surface/.test(spoken), spoken);
+check('and so does the list', /as its sides run through each other/.test(await page.$eval(`[data-feature="${last(s).id}"]`, (e) => e.dataset.tip ?? '')));
+
+console.log('corners');
+await t.fresh();
+await bring('corner.stl', ascii(turned(grid(block(20, 30, 10), 2), [0.3, 0.7, 0.2])));
+s = await state();
+const face = await page.evaluate(async () => JSON.parse((await window.schmishape.engine.call('faces_list')).text).sort((a, b) => b.area - a.area)[0]);
+await mutate('feature_add', { name: 'On it', feature: { type: 'constrained_sketch', plane: { on_face: face.name }, sketch: { format: 'coreshape-sketch', version: 1, entities: [], constraints: [] } } });
+await t.edit(last(await state()).id);
+await page.waitForFunction(() => window.schmishape.session?.());
+await settle(600);
+/** The corners of the part in the sketch's plane, and where they're on the screen. */
+const seen = await page.evaluate(() => {
+  const s = window.schmishape.session(), b = document.querySelector('[data-testid=viewport]').getBoundingClientRect(), { origin: o, x, y } = s.plane;
+  const dot = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+  return s.part.corners.map(({ p: q }) => { const d = q.map((v, k) => v - o[k]), p = [dot(d, x), dot(d, y)]; return { p, off: Math.hypot(...d.map((v, k) => v - p[0] * x[k] - p[1] * y[k])) }; })
+    .filter((c) => c.off < 1e-6).map((c) => { const [h, v] = s.screen(c.p); return { ...c, at: [b.left + h, b.top + v] }; });
+});
+check('a sketch on a tilted side has the corners to snap to', seen.length === 4, JSON.stringify(seen.map((c) => c.p)));
+await page.keyboard.press('l');
+const press = async ([x, y]) => { await page.mouse.move(x - 9, y + 4); await page.mouse.move(x, y); await settle(60); await page.mouse.down(); await page.mouse.up(); await settle(200); };
+await press([seen[0].at[0] + 5, seen[0].at[1] - 4]);
+await press([seen[1].at[0] - 4, seen[1].at[1] + 5]);
+await page.keyboard.press('Escape');
+await settle(200);
+const drawnLine = await page.evaluate(() => window.schmishape.session().data.entities.filter((e) => e.type === 'line').at(-1));
+check('a line clicked a few pixels beside two of them runs exactly from one to the other', drawnLine && Math.max(...[0, 1].flatMap((k) => [Math.abs(drawnLine.start[k] - seen[0].p[k]), Math.abs(drawnLine.end[k] - seen[1].p[k])])) < 1e-6, JSON.stringify([drawnLine, seen.slice(0, 2).map((c) => c.p)]));
+await t.shot('corners');
+await page.evaluate(() => window.schmishape.finishSketch());
+await settle();
+check('and it’s held there', !(await state()).failed, JSON.stringify((await state()).steps));
+
+console.log('detailed');
+await t.fresh();
+await drop('fine.stl', binary(drum(160, 80, 20, 30)));
+await until('asking');
+await page.click('[data-testid=import-go]');
+await until('done', 'failed', 'detailed');
+check('one with few faces isn’t asked about, however many triangles', (await stage()) === 'done', await words());
+await settle();
+await t.fresh();
+const detail = () => page.$eval('[data-testid=import-detail]', (e) => e.textContent);
+await drop('fine.stl', binary(sphere(95, 20)));
+await until('asking');
+await page.click('[data-testid=import-go]');
+await until('detailed', 'failed');
+check('one with very many asks whether to make it simpler, and is as it is unless told', (await page.$eval('[data-off=null]', (e) => e.getAttribute('aria-checked'))) === 'true' && /as in the file/.test(await detail()) && (await state()).features.length === 0, await words());
+await t.shot('detailed');
+await page.click('[data-off="0.1"]');
+await page.waitForFunction(() => /off/.test(document.querySelector('[data-testid=import-detail]')?.textContent), { timeout: 100000 });
+const offered = await detail(), [, less, by] = /^([\d,]+) faces, nowhere more than ([\d.]+) mm off$/.exec(offered) ?? [];
+check('it says how many faces that makes, and how far off it is at most', Number(less?.replace(',', '')) < 8000 && Number(by) <= 0.1, offered);
+await t.shot('simpler');
+await page.click('[data-testid=import-build]');
+await until('done', 'failed');
+spoken = await words();
+await settle();
+s = await state();
+check('and that’s what comes in', near(s.volume, 33510, 0.01) && new RegExp(`${less} flat faces.*Made simpler, it’s nowhere more than ${by} mm off the file`).test(spoken), `${s.volume} ${spoken}`);
+check('the list says so too', /Made simpler, up to [\d.]+ mm off the file/.test(await page.$eval(`[data-feature="${last(s).id}"]`, (e) => e.dataset.tip ?? '')));
+await drop('fine.stl', binary(sphere(95, 20)));
+await until('asking');
+await page.click('[data-testid=import-go]');
+await until('detailed', 'failed');
+await page.click('[data-off="0.01"]');
+await page.evaluate(() => [...document.querySelectorAll('.import-card .btn')].find((b) => b.textContent === 'Cancel').click());
+await wait(300);
+check('Cancel while it’s being worked out adds nothing', (await stage()) === null && (await state()).features.length === 1);
+
 console.log('large');
 await t.fresh();
 await mutate('feature_add', { feature: box(5, 5, 5, [40, 0, 0]) });
@@ -157,4 +240,31 @@ await page.waitForFunction(() => window.schmishape.assembly.asm().instances.leng
 await settle(800);
 check('it goes into an assembly', (await page.evaluate(() => window.schmishape.mesh()?.parts.length)) === 1);
 await t.shot('assembly');
+const onIt = await page.evaluate(async () => { const m = window.schmishape.mesh(), n = m.segments.length / 3; let best = null; for (let i = 0; i < n; i++) { const p = [...m.segments.subarray(i * 3, i * 3 + 3)]; if (!best || p[2] - p[0] > best[2] - best[0]) best = p; } return best; });
+await tool('tab_new', { kind: 'part-studio', name: 'Pin' });
+await tool('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 1, height: 8, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+await settle();
+const pin = await page.evaluate(() => window.schmishape.tabs.activeTabId());
+await page.evaluate(() => window.schmishape.tabs.activateTab(window.schmishape.tabs.tabs().find((x) => x.name === 'Together').id));
+await page.waitForFunction(() => window.schmishape.assembly.asm()?.instances?.length === 1 && !window.schmishape.assembly.reading?.(), { timeout: 30000 });
+await settle(800);
+await page.keyboard.press('i');
+await page.waitForSelector('[data-testid=insert-dialog] .insert-row', { timeout: 8000 });
+await page.waitForFunction(() => [...document.querySelectorAll('.insert-group')].some((x) => /Pin/.test(x.textContent)), { timeout: 15000 });
+const row = await page.evaluateHandle(() => { const g = [...document.querySelectorAll('.insert-group')].find((x) => x.querySelector('.studio').textContent.trim() === 'Pin'); return g.querySelector('.part') ?? g.querySelector('.studio'); });
+const r = await row.asElement().boundingBox();
+await page.mouse.click(r.x + 40, r.y + r.height / 2);
+await page.waitForFunction(() => window.schmishape.placing.placing(), { timeout: 8000 });
+await settle(200);
+const [cx, cy] = await t.toScreen(...onIt);
+await page.mouse.move(cx - 40, cy + 30, { steps: 3 });
+await page.mouse.move(cx + 3, cy + 3, { steps: 3 });
+await settle(200);
+await page.mouse.down(); await page.mouse.up();
+await settle(400);
+const put = await page.evaluate(() => window.schmishape.assembly.asm().instances.at(-1).pose);
+/** The pin's own connectors are on its axis. */
+const axis = [0, 4, 8].map((h) => { const [x, y, z, w] = put.q; return [put.p[0] + 2 * (x * z + w * y) * h, put.p[1] + 2 * (y * z - w * x) * h, put.p[2] + (1 - 2 * (x * x + y * y)) * h]; });
+check('a part clicked down a few pixels beside its corner sits exactly on it', Math.min(...axis.map((q) => Math.hypot(...q.map((v, k) => v - onIt[k])))) < 1e-4, JSON.stringify([onIt, axis]));
+await t.shot('placed');
 await t.done();

@@ -3,6 +3,8 @@
  * closed. An STL file says none of that, it only lists corners three by three.
  */
 
+import { farFrom, Tree } from './tree';
+
 export interface Mesh {
   /** Corners, three numbers each. */
   p: Float64Array;
@@ -15,8 +17,12 @@ export interface Mesh {
   pieces: Piece[];
   size: number;
   dropped: { flat: number; double: number };
-  /** Gaps that were closed. */
+  /** Triangles put in to close gaps. */
   filled: number;
+  /** Corners that lay in the middle of a side and were made part of it. */
+  splits: number;
+  /** Pieces that are there twice, and left out. */
+  gone: Set<number>;
 }
 export interface Piece { triangles: number; /** Sides with nothing beside them. */ rims: number; volume: number; box: [number, number, number, number, number, number] }
 
@@ -121,6 +127,9 @@ function sameWay(t: Uint32Array, corners: number) {
   for (let f = 0; f < count; f++) if (turned[f]) { const b = t[f * 3 + 1]; t[f * 3 + 1] = t[f * 3 + 2]; t[f * 3 + 2] = b; }
 }
 
+/** Triangles at one edge that lie as good as on each other, in radians. */
+const SAME_WAY = 1e-5;
+
 /** Which side lies beside which. Where more than two meet at an edge, as two blocks touching there, each block keeps to itself. */
 function besides(p: Float64Array, t: Uint32Array) {
   const mate = new Int32Array(t.length).fill(-1), pairs = sidesByEdge(t, p.length / 3);
@@ -138,15 +147,26 @@ function besides(p: Float64Array, t: Uint32Array) {
       const o = t[beforeSide(h)], q = [0, 1, 2].map((k) => p[3 * o + k] - p[3 * a + k]);
       return { h, angle: Math.atan2(q[0] * v[0] + q[1] * v[1] + q[2] * v[2], q[0] * u[0] + q[1] * u[1] + q[2] * u[2]), up: t[h] === a };
     }).sort((x, y) => x.angle - y.angle);
+    // Two that lie on each other are the wall between two blocks: the one that ends a block comes before the one that begins the next.
+    const n = around.length, begin = Math.max(0, around.findIndex((x, i) => i > 0 && x.angle - around[i - 1].angle > SAME_WAY));
+    const turn = around.map((_, i) => around[(begin + i) % n]);
+    for (let i = 0, k; i < n; i = k) {
+      const from = turn[i].angle, off = (x: number) => { const d = Math.abs(x - from); return Math.min(d, 2 * Math.PI - d); };
+      for (k = i + 1; k < n && off(turn[k].angle) <= SAME_WAY;) k++;
+      if (k > i + 1) turn.splice(i, k - i, ...turn.slice(i, k).sort((x, y) => Number(y.up) - Number(x.up)));
+    }
     // Going round, a block is between one that goes down the edge and the next that goes up it.
-    const free = new Set(around.map((_, i) => i)), n = around.length;
-    for (let i = 0; i < n; i++) {
-      if (around[i].up || !free.has(i)) continue;
-      for (let k = 1; k < n; k++) {
-        const j = (i + k) % n;
-        if (!free.has(j)) continue;
-        if (around[j].up) { mate[around[i].h] = around[j].h; mate[around[j].h] = around[i].h; free.delete(i); free.delete(j); }
-        break;
+    const free = new Set(turn.map((_, i) => i));
+    for (let had = -1; had !== free.size;) {
+      had = free.size;
+      for (let i = 0; i < n; i++) {
+        if (turn[i].up || !free.has(i)) continue;
+        for (let k = 1; k < n; k++) {
+          const j = (i + k) % n;
+          if (!free.has(j)) continue;
+          if (turn[j].up) { mate[turn[i].h] = turn[j].h; mate[turn[j].h] = turn[i].h; free.delete(i); free.delete(j); }
+          break;
+        }
       }
     }
   });
@@ -176,6 +196,70 @@ function patches(t: Uint32Array, mate: Int32Array): number[][] {
   return out;
 }
 
+/**
+ * Triangles split where a corner of others lies in the middle of one of their sides, as many programs leave them: nothing is
+ * missing there, only the corner. Null if there are none, or so many that no part can be meant.
+ */
+function split(p: Float64Array, t: Uint32Array, mate: Int32Array, tol: number): { t: Uint32Array; corners: number } | null {
+  const rims: number[] = [];
+  for (let h = 0; h < t.length; h++) if (mate[h] < 0) rims.push(h);
+  // Each side as a triangle with no width.
+  const sides = new Uint32Array(rims.length * 3), corners = new Set<number>();
+  rims.forEach((h, i) => { sides[i * 3] = t[h]; sides[i * 3 + 1] = sides[i * 3 + 2] = t[nextSide(h)]; corners.add(t[h]).add(t[nextSide(h)]); });
+  const tree = new Tree(p, sides), on = new Map<number, { c: number; at: number }[]>(), most = t.length / 3 + 1000;
+  let looked = 0, count = 0;
+  for (const c of corners) {
+    const q = p.subarray(c * 3, c * 3 + 3);
+    tree.within(q, q, tol, (i) => {
+      if (++looked > most * 20) return true;
+      const a = sides[i * 3], b = sides[i * 3 + 1];
+      if (c === a || c === b || farFrom(p, sides, i, q[0], q[1], q[2]) > tol * tol) return;
+      const d = [0, 1, 2].map((k) => p[b * 3 + k] - p[a * 3 + k]), l = Math.hypot(...d), at = [0, 1, 2].reduce((n, k) => n + (q[k] - p[a * 3 + k]) * d[k], 0) / l;
+      if (at <= tol || at >= l - tol) return;
+      on.set(rims[i], [...(on.get(rims[i]) ?? []), { c, at }]);
+      count++;
+    });
+    if (looked > most * 20 || count > most) return null;
+  }
+  if (!on.size) return null;
+  const out: number[] = [], put = new Set<number>();
+  const cornersOn = (h: number) => (on.get(h) ?? []).sort((x, y) => x.at - y.at).map(({ c }) => { put.add(c); return c; });
+  for (let f = 0; f < t.length; f += 3) {
+    const todo = [{ of: [t[f], t[f + 1], t[f + 2]], on: [cornersOn(f), cornersOn(f + 1), cornersOn(f + 2)] }];
+    while (todo.length) {
+      const x = todo.pop()!, k = x.on.findIndex((l) => l.length);
+      if (k < 0) { out.push(...x.of); continue; }
+      // A fan from the corner across. The other two sides go with its first and its last triangle.
+      const a = x.of[k], b = x.of[(k + 1) % 3], c = x.of[(k + 2) % 3], line = [a, ...x.on[k], b];
+      for (let i = 0; i + 1 < line.length; i++) todo.push({ of: [line[i], line[i + 1], c], on: [[], i + 2 === line.length ? x.on[(k + 1) % 3] : [], i ? [] : x.on[(k + 2) % 3]] });
+    }
+  }
+  return { t: Uint32Array.from(out), corners: put.size };
+}
+
+/**
+ * Pieces that are in the file twice, each triangle on the same three corners as one of another piece, whichever way it
+ * faces. One of them is enough.
+ */
+function twice(t: Uint32Array, piece: Uint32Array, pieces: Piece[]): Set<number> {
+  const first = new Map<string, number>(), gone = new Set<number>(), shared = pieces.map(() => new Map<number, number>());
+  for (let f = 0; f < piece.length; f++) {
+    const k = [t[f * 3], t[f * 3 + 1], t[f * 3 + 2]].sort((a, b) => a - b).join(), g = first.get(k);
+    if (g === undefined) { first.set(k, f); continue; }
+    const a = piece[f], b = piece[g];
+    if (a === b) continue;
+    shared[a].set(b, (shared[a].get(b) ?? 0) + 1);
+    shared[b].set(a, (shared[b].get(a) ?? 0) + 1);
+  }
+  // Loose triangles on a whole piece first, and then of two that are the same the one that faces inward.
+  const order = pieces.map((_, i) => i).sort((a, b) => pieces[b].rims - pieces[a].rims || pieces[a].volume - pieces[b].volume);
+  for (const i of order) {
+    const there = [...shared[i]].filter(([j]) => !gone.has(j)), n = there.reduce((s, [, c]) => s + c, 0);
+    if (pieces[i].rims ? n >= pieces[i].triangles && there.every(([j]) => pieces[j].triangles >= pieces[i].triangles) : there.some(([j, c]) => c === pieces[i].triangles && pieces[j].triangles === c)) gone.add(i);
+  }
+  return gone;
+}
+
 function rimsOf(mate: Int32Array) { let n = 0; for (const m of mate) if (m < 0) n++; return n; }
 
 export function meshOf(at: Float64Array): Mesh {
@@ -195,7 +279,19 @@ export function meshOf(at: Float64Array): Mesh {
     const next = make(size * tol), left = rimsOf(next.mate);
     if (left < rims) { m = next; rims = left; }
   }
-  let filled = 0;
+  let filled = 0, splits = 0;
+  // Twice, as what's split can have a corner that lies on the next.
+  for (let round = 0; rims && round < 2; round++) {
+    const more = split(m.p, m.t, m.mate, Math.max(4e-6, far * 1e-6));
+    if (!more) break;
+    const { t, flat, double } = tidy(more.t);
+    sameWay(t, m.p.length / 3);
+    const mate = besides(m.p, t), left = rimsOf(mate);
+    if (left >= rims) break;
+    m = { p: m.p, t, mate, flat: m.flat + flat, double: m.double + double };
+    rims = left;
+    splits += more.corners;
+  }
   if (rims) {
     const more = patches(m.t, m.mate), t = new Uint32Array(m.t.length + more.length * 3);
     t.set(m.t);
@@ -222,24 +318,8 @@ export function meshOf(at: Float64Array): Mesh {
       }
     }
   }
-  return { p, t, mate, piece, pieces, size, dropped: { flat: m.flat, double: m.double }, filled };
-}
-
-/** Whether a point is inside a closed piece, by how often a ray from it goes through. */
-export function within(m: Mesh, piece: number, q: number[]): boolean {
-  // Askew to anything a drawing has, so that it hardly ever goes through an edge.
-  const d = [0.5377, 0.3812, 0.7521];
-  let odd = false;
-  for (let f = 0; f < m.piece.length; f++) {
-    if (m.piece[f] !== piece) continue;
-    const [a, b, c] = [0, 1, 2].map((k) => { const i = m.t[f * 3 + k] * 3; return [m.p[i], m.p[i + 1], m.p[i + 2]]; });
-    const e = b.map((x, k) => x - a[k]), g = c.map((x, k) => x - a[k]), h = [d[1] * g[2] - d[2] * g[1], d[2] * g[0] - d[0] * g[2], d[0] * g[1] - d[1] * g[0]], det = e[0] * h[0] + e[1] * h[1] + e[2] * h[2];
-    if (Math.abs(det) < 1e-300) continue;
-    const s = q.map((x, k) => x - a[k]), u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det;
-    if (u < 0 || u > 1) continue;
-    const r = [s[1] * e[2] - s[2] * e[1], s[2] * e[0] - s[0] * e[2], s[0] * e[1] - s[1] * e[0]], v = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / det;
-    if (v < 0 || u + v > 1) continue;
-    if ((g[0] * r[0] + g[1] * r[1] + g[2] * r[2]) / det > 0) odd = !odd;
-  }
-  return odd;
+  const gone = twice(t, piece, pieces);
+  let again = 0;
+  for (const i of gone) again += pieces[i].triangles;
+  return { p, t, mate, piece, pieces, size, dropped: { flat: m.flat, double: m.double + again }, filled, splits, gone };
 }
