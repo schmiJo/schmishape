@@ -18,10 +18,16 @@ export interface SketchLinks {
   /** Constraints out of sight. */
   hiddenCons: number[];
   ties: Tie[];
+  /**
+   * For a spline drawn through points, its parameter at each of them: the kernel keeps only control points. `pins` are
+   * the sketch's points that some of them are held on, by which one they hold.
+   */
+  splines: Record<string, Spots>;
 }
+export interface Spots { u: number[]; pins: Record<string, string> }
 
-export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [] });
-export const emptyLinks = (l: SketchLinks) => !Object.keys(l.helpers).length && !l.hiddenCons.length && !l.ties.length;
+export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [], splines: {} });
+export const emptyLinks = (l: SketchLinks) => !Object.keys(l.helpers).length && !l.hiddenCons.length && !l.ties.length && !Object.keys(l.splines).length;
 
 /** Reads what a document kept, taking only what has the right shape. */
 export function readLinks(v: unknown): SketchLinks {
@@ -42,6 +48,13 @@ export function readLinks(v: unknown): SketchLinks {
       }
     }
   }
+  if (o.splines && typeof o.splines === 'object') {
+    for (const [k, v] of Object.entries(o.splines as Record<string, any>)) {
+      if (!/^\d+$/.test(k) || !Array.isArray(v?.u) || !v.u.every((x: unknown) => typeof x === 'number')) continue;
+      const pins = Object.entries(v.pins ?? {}).filter((x): x is [string, string] => /^\d+$/.test(x[0]) && typeof x[1] === 'string');
+      l.splines[k] = { u: v.u, pins: Object.fromEntries(pins) };
+    }
+  }
   return l;
 }
 
@@ -56,6 +69,9 @@ export function scaled(v: number | string, times: number): number | string {
 
 const REF_KEYS = ['a', 'b', 'of', 'about', 'point', 'line', 'what'] as const;
 const entityOf = (r: unknown) => (typeof r === 'string' && /^\d+(\.\w+)?$/.test(r) ? Number(r.split('.')[0]) : null);
+
+/** Whether a constraint keeps this point on this curve. */
+export const holdsOn = (c: Con, point: string, curve: string) => c.type === 'coincident' && ((c.a === point && c.b === curve) || (c.b === point && c.a === curve));
 
 /** Sets each follower from its lead, as they stand in the sketch. */
 export function applyTies(d: SketchData, l: SketchLinks) {
@@ -92,6 +108,10 @@ export function tidyLinks(d: SketchData, l: SketchLinks) {
     const id = entityOf(c[k]);
     return id === null || ids.has(id);
   }));
+  for (const [k, at] of Object.entries(l.splines)) {
+    if (d.entities.find((e) => e.id === Number(k))?.type !== 'spline') delete l.splines[k];
+    else for (const [i, ref] of Object.entries(at.pins)) if (!d.constraints.some((c) => holdsOn(c, ref, k))) delete at.pins[i];
+  }
   const cons = new Set(d.constraints.map((c) => c.id));
   l.hiddenCons = l.hiddenCons.filter((id) => cons.has(id));
   const ties: Tie[] = [];

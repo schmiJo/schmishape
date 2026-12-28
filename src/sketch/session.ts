@@ -8,12 +8,13 @@ import { holesOf, runsThrough } from './rims';
 import { cornerOf, isPartCorner, isPartEdge, isPartRef, partIndex, type PartGeometry } from './parts';
 import { textOutlinesOf, type SketchText } from './text';
 import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dist2, drawn, isProjected, pointsOf, polyline, segPoints, toLocal, toWorld, type Con, type Ent, type Plane, type SketchData, type V2 } from './geometry';
-import { applyTies, conHidden, noLinks, tidyLinks, type SketchLinks } from './links';
+import { alongAxes, axesOf, chordSpots, curveOf, ellipseAt, ellipseParam, handleSpots, isElliptic, moveThrough, nearestOn, shapeOf, splineAt, type Hold, type Shape } from './curves';
+import { applyTies, conHidden, noLinks, tidyLinks, holdsOn, type SketchLinks, type Spots } from './links';
 import { chainsOf, offsetAt, offsetBuild, offsetChain, type Built, type Chain } from './offset';
 import { patternable, patternBuild, patternPreview, type PatternSetup } from './pattern';
 import { keysOf } from '../shortcuts';
 
-export type Tool = 'select' | 'line' | 'rect' | 'rect-center' | 'circle' | 'circle-3pt' | 'arc' | 'arc-center' | 'arc-tangent' | 'slot' | 'polygon' | 'spline' | 'point' | 'trim' | 'extend' | 'sketch-fillet' | 'offset' | 'mirror' | 'sketch-linear' | 'sketch-circular' | 'dimension' | 'text';
+export type Tool = 'select' | 'line' | 'rect' | 'rect-center' | 'circle' | 'circle-3pt' | 'arc' | 'arc-center' | 'arc-tangent' | 'slot' | 'polygon' | 'ellipse' | 'spline' | 'point' | 'trim' | 'extend' | 'sketch-fillet' | 'offset' | 'mirror' | 'sketch-linear' | 'sketch-circular' | 'dimension' | 'text';
 
 export interface Snap {
   p: V2;
@@ -52,12 +53,13 @@ type Draft =
   | { kind: 'arc-center'; c: V2; snap: Snap; s?: V2; sSnap?: Snap }
   | { kind: 'slot'; a: V2; snap: Snap; b?: V2; bSnap?: Snap }
   | { kind: 'polygon'; c: V2; snap: Snap }
+  | { kind: 'ellipse'; c: V2; snap: Snap; m?: V2; mSnap?: Snap }
   | { kind: 'spline'; pts: V2[]; snaps: Snap[] }
   | { kind: 'circle-3pt'; pts: V2[]; snaps: Snap[] }
   | { kind: 'arc-tangent'; start: V2; ref: string; off: Ent; tangent: V2 }
   | { kind: 'dim'; first: string; second?: string; pressed: [number, number] | null }
   | { kind: 'dimdrag'; id: number; press: [number, number]; moved: boolean; editOnClick: boolean; tapped?: () => void; pulled?: () => void }
-  | { kind: 'drag'; grab: string | { edge: number }; last: V2; press: [number, number]; moved: boolean; tapped: () => void; pulled: () => void; /** From the pointer to the center, for a circle held by its rim whose size is set. */ rim?: V2 }
+  | { kind: 'drag'; grab: string | { edge: number }; last: V2; press: [number, number]; moved: boolean; tapped: () => void; pulled: () => void; /** From the pointer to the center, for a circle held by its rim whose size is set. */ /** The sketch as it was when this was taken hold of. */ base?: string; /** Where round an ellipse it's held. */ at?: number; rim?: V2 }
   | { kind: 'box'; a: [number, number]; b: [number, number] }
   | { kind: 'offset'; chains: Chain[]; d: number };
 
@@ -80,7 +82,7 @@ export interface LabelRect { key: string; x: number; y: number; w: number; h: nu
 
 const POINT_HIT = 9;
 /** What was copied in a sketch, kept while the app is open so it can go into another sketch. */
-let sketchClipboard: { ents: Ent[]; cons: Con[]; texts: SketchText[]; middle?: V2 } | null = null;
+let sketchClipboard: { ents: Ent[]; cons: Con[]; texts: SketchText[]; middle?: V2; splines?: Record<string, Spots> } | null = null;
 /** How many picks a constraint tool takes before it knows they can't make that constraint. */
 const CONSTRAINT_PICKS: Record<string, number> = { symmetric: 3, fix: 1 };
 /** What each constraint tool takes, for when the picks don't fit. */
@@ -109,6 +111,9 @@ function niceHeight(h: number) {
   const p = 10 ** Math.floor(Math.log10(h));
   return [1, 2, 5, 10].map((k) => k * p).find((x) => x >= h * 0.7) ?? 10 * p;
 }
+
+/** An ellipse's numbers, in the order a fix takes them. */
+const fixedAt = (e: Ent): number[] => [...e.center!, ...(e.major as V2), e.minor as number, ...(e.start ? [...e.start, ...e.end!] : [])];
 
 /** Where a point named by its entity is, such as `3.end`. */
 export function pointIn(entity: (id: number) => Ent | undefined, ref: string): V2 | null {
@@ -265,7 +270,177 @@ export class SketchSession {
   }
 
   pointAt(ref: string): V2 | null {
+    const through = /^(\d+)\.t(\d+)$/.exec(ref);
+    if (through) {
+      const e = this.entity(Number(through[1])), s = e?.type === 'spline' ? shapeOf(e) : null, t = s && this.spots(e!)[Number(through[2])];
+      return s && t !== null && t !== undefined ? splineAt(s, t).p : null;
+    }
     return pointIn(this.entity, ref);
+  }
+
+  /** A spline's parameter at each of the points it goes through. */
+  private spots(e: Ent, links = this.links): number[] {
+    const s = shapeOf(e);
+    return s ? handleSpots(s, links.splines[e.id]?.u) : [];
+  }
+
+  /**
+   * An entity's points to see and take hold of. A spline's are those it goes through, such as `3.t1` for the second, and
+   * not its control points, which lie off it where nobody put them.
+   */
+  handles(e: Ent): { ref: string; p: V2 }[] {
+    const s = e.type === 'spline' ? shapeOf(e) : null;
+    if (!s) return pointsOf(e);
+    const u = this.spots(e);
+    return u.map((t, i) => (i === 0 ? { ref: `${e.id}.start`, p: s.points[0] } : i === u.length - 1 ? { ref: `${e.id}.end`, p: s.points[i] } : { ref: `${e.id}.t${i}`, p: splineAt(s, t).p }));
+  }
+  /** Whether a spline was drawn through its points, which then always show. */
+  drawnThrough = (id: number) => String(id) in this.links.splines;
+
+  /** The points of the sketch a spline is held on, by which of the points it goes through. */
+  private pinsOf(id: number, d = this.data): [number, string][] {
+    return Object.entries(this.links.splines[id]?.pins ?? {}).filter(([, ref]) => pointIn((x) => d.entities.find((e) => e.id === x), ref) && d.constraints.some((c) => holdsOn(c, ref, `${id}`))).map(([k, ref]) => [Number(k), ref]);
+  }
+  /** What else holds a spline somewhere along it: a tangent, a point on it, or anything on its control points. */
+  private heldAlong(id: number, d = this.data) {
+    const pins = this.pinsOf(id, d).map(([, ref]) => ref), inner = new RegExp(`^${id}\\.p\\d+$`);
+    const refs = (c: Con) => [c.a, c.b, c.of, c.about, c.point, c.line, c.what].filter((r): r is string => typeof r === 'string');
+    const cons = d.constraints.filter((c) => !pins.some((ref) => holdsOn(c, ref, `${id}`)));
+    return { along: cons.some((c) => refs(c).some((r) => r === `${id}` || inner.test(r))), inner: cons.some((c) => refs(c).some((r) => inner.test(r))) };
+  }
+
+  /**
+   * What holds a spline along it, as its own fit can keep to it: points on it, where they are, and tangents at its ends.
+   * Read from a sketch where all that is so. None if there's anything else.
+   */
+  private holdsOf(id: number, d: SketchData, s: Shape): Hold[] | null {
+    const curve = curveOf({ id, type: 'spline', ...s })!, pins = this.pinsOf(id, d).map(([, ref]) => ref), out: Hold[] = [];
+    const entity = (x: number) => d.entities.find((e) => e.id === x), n = s.points.length;
+    for (const c of d.constraints) {
+      if (![c.a, c.b, c.of, c.about, c.point, c.line, c.what].includes(`${id}`)) continue;
+      const other = c.a === `${id}` ? c.b : c.a;
+      if (other === undefined || c.a === c.b) return null;
+      if (c.type === 'coincident') {
+        if (pins.includes(other)) continue;
+        const p = pointIn(entity, other);
+        if (!p) return null;
+        out.push({ t: nearestOn(curve, p).t, at: p });
+      } else if (c.type === 'tangent') {
+        const o = entity(Number(other)), at = (p: V2) => { const q = o && closestOnEntity(o, p); return q ? dist2(q, p) : Infinity; };
+        const end = at(s.points[0]) < at(s.points[n - 1]) ? 'start' : 'end', [p, q] = end === 'start' ? [0, 1] : [n - 2, n - 1];
+        out.push({ end, way: [s.points[q][0] - s.points[p][0], s.points[q][1] - s.points[p][1]] });
+      } else return null;
+    }
+    return out;
+  }
+
+  /** The points of a spline that nothing may move: its ends, and those held on something. */
+  private firm = (id: number, n: number, d = this.data) => new Set([0, n - 1, ...this.pinsOf(id, d).map(([k]) => k)]);
+
+  /** This sketch without what keeps points on splines that go through them: the fit afterwards does that, and the solver would bend the whole curve for it. */
+  private unpinned(): SketchData {
+    const pins = Object.keys(this.links.splines).flatMap((k) => this.pinsOf(Number(k)).map(([, ref]) => [ref, k]));
+    return pins.length ? { ...this.data, constraints: this.data.constraints.filter((c) => !pins.some(([ref, k]) => holdsOn(c, ref, k))) } : this.data;
+  }
+  /** Takes where things are from a sketch solved without them. */
+  private takePlaces(d: SketchData) {
+    this.data = d.constraints.length === this.data.constraints.length ? d : { ...d, constraints: this.data.constraints.map((c) => d.constraints.find((x) => x.id === c.id) ?? c) };
+  }
+
+  /**
+   * After the solver has moved an end of a spline, or a point it's held on, takes the spline through the rest of its
+   * points as they were. The solver moves control points, so by itself it lets the curve leave the points it was drawn
+   * through. One that moved as a whole stays as it is, and so does `moved`, which was dragged along by itself.
+   */
+  private async keepThrough({ d: before, l }: { d: SketchData; l: SketchLinks }, moved?: number) {
+    let again = false;
+    const kept = JSON.stringify(this.data), links = JSON.stringify(this.links);
+    for (const key of Object.keys(this.links.splines)) {
+      const id = Number(key), was = before.entities.find((e) => e.id === id), e = this.data.entities.find((x) => x.id === id);
+      const from = was && shapeOf(was), now = e && shapeOf(e);
+      if (!was || !e || !from || !now || from.points.length !== now.points.length) continue;
+      const shift = now.points.map((p, i): V2 => [p[0] - from.points[i][0], p[1] - from.points[i][1]]);
+      const held = this.heldAlong(id);
+      if (held.inner) continue;
+      const u = handleSpots(from, (l.splines[key] ?? this.links.splines[key]).u), is = u.map((t) => splineAt(now, t).p);
+      // Moved as a whole, with the points it's held on, it's still as it was drawn.
+      if (shift.every((v) => dist2(v, shift[0]) < 1e-9) && this.pinsOf(id).every(([k, ref]) => !is[k] || dist2(is[k], this.pointAt(ref)!) < 1e-9)) continue;
+      const to = id === moved ? is.map((p) => [...p] as V2) : u.map((t) => splineAt(from, t).p);
+      to[0] = [...now.points[0]];
+      to[to.length - 1] = [...now.points[now.points.length - 1]];
+      for (const [k, ref] of this.pinsOf(id)) if (k > 0 && k < to.length - 1) to[k] = [...this.pointAt(ref)!] as V2;
+      if (to.every((p, i) => dist2(p, is[i]) < 1e-10)) continue;
+      const holds = held.along ? this.holdsOf(id, this.data, now) : [];
+      const next = (holds?.length && moveThrough(from, u, to, holds, this.firm(id, to.length))) || moveThrough(from, u, to);
+      if (!next) continue;
+      Object.assign(e, { points: next.shape.points, knots: next.shape.knots, degree: next.shape.degree });
+      this.links.splines[key].u = next.u;
+      if (held.along) again = true;
+    }
+    if (again && !(await this.solve()).ok) {
+      this.data = JSON.parse(kept);
+      this.links = JSON.parse(links);
+      await this.solve();
+    }
+  }
+
+  /**
+   * Drags a point a spline goes through: it's there, and the curve still goes through all the others. Always worked out
+   * from how it was when it was taken hold of, so dragging back brings back the same curve.
+   */
+  private async dragThrough(d: Dragging, id: number, k: number, to: V2) {
+    d.base ??= this.snapshot();
+    const base = JSON.parse(d.base) as { d: SketchData; l: SketchLinks }, e = base.d.entities.find((x) => x.id === id), s = e && shapeOf(e);
+    if (!e || !s) return;
+    const u = this.spots(e, base.l), at = u.map((t) => splineAt(s, t).p);
+    at[k] = [...to];
+    const held = this.heldAlong(id, base.d), holds = held.along && !held.inner ? this.holdsOf(id, base.d, s) : null;
+    const fitted = holds?.length ? moveThrough(s, u, at, holds, this.firm(id, at.length, base.d).add(k)) : null;
+    const next = fitted ?? moveThrough(s, u, at);
+    if (!next) return;
+    Object.assign(e, { points: next.shape.points, knots: next.shape.knots, degree: next.shape.degree });
+    const spots: Spots = { u: next.u, pins: base.l.splines[id]?.pins ?? {} };
+    let found: SketchData | null = fitted ? await this.solvedWith(base.d, [], []) : base.d;
+    if (!found || (held.along && !fitted)) {
+      const T = 2_000_000_000, on = { ent: { id: T, type: 'point', at: [...to] } as Ent, cons: [{ id: T, type: 'fix', what: `${T}`, at: [...to] }, { id: T + 1, type: 'coincident', a: `${T}`, b: `${id}` }] as Con[] };
+      const whole = pointsOf(e).map(({ ref, p }, i) => ({ id: T + 2 + i, type: 'fix', what: ref, at: [...p] }) as Con);
+      // What hangs on its control points follows, as a pattern's copies do. Otherwise what else holds it has its say, with
+      // the curve going through the pointer if it can.
+      found = (held.inner && (await this.solvedWith(base.d, [], whole))) || (await this.solvedWith(base.d, [on.ent], on.cons)) || (await this.solvedWith(base.d, [], []));
+      const now = found?.entities.find((x) => x.id === id), c = now && curveOf(now);
+      if (c) {
+        const near = nearestOn(c, to);
+        if (dist2(near.p, to) < 1e-6 && near.t > spots.u[k - 1] && near.t < spots.u[k + 1]) spots.u = spots.u.map((x, i) => (i === k ? near.t : x));
+      }
+    }
+    if (!found) return;
+    this.data = found;
+    this.links.splines[id] = spots;
+  }
+
+  /** The sketch solved with some more in it for the moment, or null if that can't be. */
+  private async solvedWith(d: SketchData, ents: Ent[], cons: Con[]): Promise<SketchData | null> {
+    const r = await engine.call('sketch_solve', { sketch: { ...d, entities: [...d.entities, ...ents], constraints: [...d.constraints, ...cons] }, parameters: namedValues(), ...this.where() });
+    if (!r.ok) return null;
+    const out = JSON.parse(r.text).sketch as SketchData, gone = new Set([...ents, ...cons].map((x) => x.id));
+    out.entities = out.entities.filter((e) => !gone.has(e.id));
+    out.constraints = out.constraints.filter((c) => !gone.has(c.id));
+    for (const key of ['next_entity', 'next_constraint']) if (key in d) out[key] = d[key];
+    return out;
+  }
+
+  /** A point a spline goes through, as a point of the sketch on it that a constraint can name. */
+  private pinTo(ref: string, d: SketchData): string | null {
+    const [id, k] = [Number(ref.split('.')[0]), Number(ref.split('.t')[1])], p = this.pointAt(ref), e = d.entities.find((x) => x.id === id);
+    if (!p || !e) return null;
+    const spots = (this.links.splines[id] ??= { u: this.spots(e), pins: {} });
+    const have = this.pinsOf(id, d).find(([i]) => i === k);
+    if (have) return have[1];
+    const pin = `${this.nextEntity++}`;
+    d.entities.push({ id: Number(pin), type: 'point', at: [...p] });
+    d.constraints.push({ id: this.nextConstraint++, type: 'coincident', a: pin, b: `${id}` });
+    spots.pins[k] = pin;
+    return pin;
   }
 
   private async solve(): Promise<{ ok: boolean; message?: string; clash?: number[] }> {
@@ -427,6 +602,7 @@ export class SketchSession {
       if (e.type === 'line') fix(`${id}`, [...e.start!, ...e.end!]);
       else if (e.type === 'circle') fix(`${id}`, [...e.center!, e.radius!]);
       else if (e.type === 'arc') fix(`${id}`, [...e.center!, e.radius!, ...e.start!, ...e.end!]);
+      else if (isElliptic(e)) fix(`${id}`, fixedAt(e));
       else if (e.type === 'point') fix(`${id}`, [...e.at!]);
       else for (const { ref, p } of pointsOf(e)) fix(ref, [...p]);
     }
@@ -452,6 +628,7 @@ export class SketchSession {
         const v = c[k];
         // An edge itself, or the center of a round one.
         const [ref, spot] = typeof v === 'string' ? v.split('.') : [''];
+        if (spot && /^t\d+$/.test(spot)) { const pin = this.pinTo(v as string, d); if (pin) (c as any)[k] = pin; }
         if (isPartRef(ref)) { const id = this.linkTo(ref, d); if (id) (c as any)[k] = spot ? `${id}.${spot}` : id; }
       }
     }
@@ -489,6 +666,14 @@ export class SketchSession {
       this.resolveLinks(this.data);
       this.stampIds();
       if (opts.hold?.length) await this.solveHolding(opts.hold);
+      const loose = this.unpinned();
+      if (loose !== this.data) {
+        const first = await this.solvedWith(loose, [], []);
+        if (first) {
+          this.takePlaces(first);
+          await this.keepThrough(JSON.parse(before));
+        }
+      }
       const res = await this.solve();
       const extra = res.ok && opts.refuseRedundant && heldTwice(this.analysis[0]()).length > redundantBefore ? heldTwice(this.analysis[0]()).at(-1)! : null;
       const clash = this.clashOf(res.clash ?? (extra ? [extra.constraint, ...extra.with] : []), JSON.parse(before).d, !!extra);
@@ -503,6 +688,7 @@ export class SketchSession {
         return false;
       }
       this.clash[1](null);
+      await this.keepThrough(JSON.parse(before));
       this.remember(before);
       await this.bringRims();
       this.invalidate();
@@ -538,6 +724,7 @@ export class SketchSession {
           await this.solve();
         }
       }
+      await this.keepThrough(JSON.parse(before));
       this.remember(before);
       await this.bringRims();
       this.invalidate();
@@ -612,7 +799,7 @@ export class SketchSession {
       if (d < bestD) { bestD = d; best = { p, ref }; }
     };
     consider('origin', [0, 0]);
-    for (const e of this.shown()) for (const { ref, p } of pointsOf(e)) consider(ref, p);
+    for (const e of this.shown()) for (const { ref, p } of this.handles(e)) consider(ref, p);
     if (best) return best;
 
     // A part's corner, as Onshape snaps to it: what's drawn there stays on it, wherever the part goes.
@@ -651,7 +838,7 @@ export class SketchSession {
     const orPoint = (hit: Snap): Snap => {
       let near = POINT_HIT, at: Snap | null = null;
       const h = this.screen(hit.p);
-      for (const e of this.shown()) for (const { ref, p } of pointsOf(e)) {
+      for (const e of this.shown()) for (const { ref, p } of this.handles(e)) {
         if (ref === ignore) continue;
         const q = this.screen(p), d = Math.hypot(q[0] - h[0], q[1] - h[1]);
         if (d < near) { near = d; at = { p, ref }; }
@@ -730,7 +917,7 @@ export class SketchSession {
     if (side && away(side) < POINT_HIT) return { p: side, edge: corner! };
 
     const others: { ref: string; p: V2 }[] = [{ ref: 'origin', p: [0, 0] }];
-    for (const e of this.shown()) if (!skip(e)) others.push(...pointsOf(e).filter((q) => q.ref !== ignore));
+    for (const e of this.shown()) if (!skip(e)) others.push(...this.handles(e).filter((q) => q.ref !== ignore));
     const align = 6 * px;
     if (from) {
       const lateral = (dir: V2) => {
@@ -899,7 +1086,7 @@ export class SketchSession {
       const d = Math.hypot(s[0] - sx, s[1] - sy);
       if (d < bestD) { bestD = d; best = ref; }
     };
-    for (const e of this.shown()) for (const { ref, p } of pointsOf(e)) consider(ref, p);
+    for (const e of this.shown()) for (const { ref, p } of this.handles(e)) consider(ref, p);
     consider('origin', [0, 0]);
     if (best) return best;
     // The sketch's own points come first, then a part's corners, then the sketch's curves, then a part's edges.
@@ -1043,6 +1230,7 @@ export class SketchSession {
       case 'rect-center': return this.commitRectCenter(this.makeSnap(sx, sy));
       case 'polygon': return this.commitPolygon(this.makeSnap(sx, sy));
       case 'arc': return d.b && this.commitArc(this.makeSnap(sx, sy).p);
+      case 'ellipse': return d.m && this.commitEllipse(this.makeSnap(sx, sy));
       case 'arc-center': return d.s && this.commitArcCenter(this.makeSnap(sx, sy));
       case 'slot': return d.b && this.commitSlot(this.makeSnap(sx, sy).p);
     }
@@ -1288,13 +1476,23 @@ export class SketchSession {
         sym(`${e.id}.center`, `${c.id}.center`);
         sym(`${e.id}.start`, `${c.id}.end`);
         sym(`${e.id}.end`, `${c.id}.start`);
+      } else if (isElliptic(e)) {
+        const ends = e.type === 'ellipse' ? {} : { start: flip(e.end), end: flip(e.start) };
+        c = { ...this.newEnt({ type: e.type, center: flip(e.center), major: flip(e.major), minor: e.minor, ...ends } as any), ...keep };
+        sym(`${e.id}.center`, `${c.id}.center`);
+        sym(`${e.id}.major`, `${c.id}.major`);
+        hard.push({ type: 'equal', a: `${e.id}`, b: `${c.id}` });
+        if (e.start) {
+          sym(`${e.id}.start`, `${c.id}.end`);
+          sym(`${e.id}.end`, `${c.id}.start`);
+        }
       } else if (e.type === 'point') {
         c = { ...this.newEnt({ type: 'point', at: flip(e.at) } as any), ...keep };
         sym(`${e.id}`, `${c.id}`);
       } else skipped++;
       if (c) ents.push(c);
     }
-    if (skipped) toast(`${skipped === 1 ? 'One curve' : `${skipped} curves`} couldn’t be mirrored: only lines, arcs, circles and points can be, for now.`);
+    if (skipped) toast(`${skipped === 1 ? 'One curve' : `${skipped} curves`} couldn’t be mirrored: only lines, arcs, circles, ellipses and points can be, for now.`);
     if (ents.length) return this.addDrawn(ents, hard, []);
   }
 
@@ -1396,7 +1594,36 @@ export class SketchSession {
     if (d?.kind !== 'spline' || d.pts.length < 2) return;
     const e = this.newEnt({ type: 'spline', through: d.pts.map((p) => [...p] as V2) });
     const soft = [...this.snapCons(`${e.id}.start`, d.snaps[0]), ...this.snapCons(`${e.id}.end`, d.snaps[d.snaps.length - 1])];
-    void this.addDrawn([e], [], soft);
+    void this.editWithHints((data) => {
+      data.entities.push(e);
+      this.links.splines[e.id] = { u: chordSpots(d.pts), pins: {} };
+    }, soft);
+  }
+
+  /** An ellipse's second radius, for a third click here: how far that is from the first one's line. One on something goes just through it. */
+  ellipseMinor(c: V2, m: V2, end: Snap): { minor: number; on: boolean } {
+    const e = { id: -1, type: 'ellipse', center: c, major: m, minor: 1 } as Ent, a = dist2(c, m), [x, y] = alongAxes(e, end.p);
+    const on = !!(end.ref || end.edge || end.mid) && Math.abs(x) < a * 0.98;
+    return { minor: Math.abs(y) / (on ? Math.sqrt(1 - (x / a) ** 2) : 1), on };
+  }
+
+  private commitEllipse(end: Snap) {
+    const d = this.draft;
+    if (d?.kind !== 'ellipse' || !d.m) return;
+    const { minor, on } = this.ellipseMinor(d.c, d.m, end);
+    if (minor < 1e-6) return;
+    const e = this.newEnt({ type: 'ellipse', center: [...d.c] as V2, major: [...d.m] as V2, minor });
+    const soft = [...this.snapCons(`${e.id}.center`, d.snap), ...this.snapCons(`${e.id}.major`, d.mSnap!)];
+    // Its first radius level or upright, as it was drawn.
+    if (d.mSnap!.h) soft.push({ type: 'horizontal', a: `${e.id}.center`, b: `${e.id}.major` });
+    if (d.mSnap!.v) soft.push({ type: 'vertical', a: `${e.id}.center`, b: `${e.id}.major` });
+    if (on && end.ref) soft.push({ type: 'coincident', a: end.ref, b: `${e.id}` });
+    const { a, u } = axesOf(e), side = alongAxes(e, end.p)[1] < 0 ? -1 : 1, up: V2 = [-u[1] * side, u[0] * side];
+    this.offerSizes(this.addDrawn([e], [], soft), `${e.id}.center`, [
+      { con: { type: 'major_radius', of: `${e.id}` }, label: 'First radius', now: a, at: [...d.m] as V2, out: u },
+      { con: { type: 'minor_radius', of: `${e.id}` }, label: 'Second radius', now: minor, at: [d.c[0] + up[0] * minor, d.c[1] + up[1] * minor], out: up },
+    ]);
+    this.draft = null;
   }
 
   /** Enter finishes whatever takes open-ended clicks. */
@@ -1454,6 +1681,18 @@ export class SketchSession {
       const a0 = before ? angleOf(center, before.p) : base, a1 = after ? angleOf(center, after.p) : angleOf(center, e.end!);
       return { e, before, after, polyline: arcPoints(center, e.radius!, a0, a1) };
     }
+    if (isElliptic(e)) {
+      const whole = curveOf(e)!, param = (p: V2) => whole.t0 + ccw(whole.t0, ellipseParam(e, p));
+      const ts = cuts.map((k) => ({ ...k, t: param(k.p) })).filter((k) => e.type === 'ellipse' || (k.t > whole.t0 + 1e-6 && k.t < whole.t1 - 1e-6)).sort((a, b) => a.t - b.t);
+      const at = param(c), before = [...ts].reverse().find((k) => k.t < at), after = ts.find((k) => k.t > at);
+      const piece = (from: V2, to: V2) => polyline({ ...e, type: 'elliptical_arc', start: from, end: to });
+      if (e.type === 'ellipse') {
+        if (ts.length < 2) return { e, before: undefined, after: undefined, polyline: polyline(e), keep: ts.length === 1 };
+        const lo = before ?? ts[ts.length - 1], hi = after ?? ts[0];
+        return { e, before: lo, after: hi, polyline: piece(lo.p, hi.p) };
+      }
+      return { e, before, after, polyline: piece(before?.p ?? e.start!, after?.p ?? e.end!) };
+    }
     return { e, before: undefined, after: undefined, polyline: polyline(e) };
   }
 
@@ -1468,7 +1707,7 @@ export class SketchSession {
       if (before || after) return toast('Splines can only be trimmed away whole for now.');
     }
     if (!before && !after) {
-      if ((piece as { keep?: boolean }).keep) return toast('A circle needs crossing in two places to trim it.');
+      if ((piece as { keep?: boolean }).keep) return toast(`${e.type === 'ellipse' ? 'An ellipse' : 'A circle'} needs crossing in two places to trim it.`);
       void this.change((d) => {
         d.entities = d.entities.filter((x) => x.id !== e.id);
         d.constraints = d.constraints.filter((c) => !touches(c, id));
@@ -1476,11 +1715,11 @@ export class SketchSession {
       return;
     }
     const soft: Omit<Con, 'id'>[] = [];
-    if (e.type === 'circle') {
+    if (e.type === 'circle' || e.type === 'ellipse') {
       soft.push({ type: 'coincident', a: `${id}.start`, b: after!.by }, { type: 'coincident', a: `${id}.end`, b: before!.by });
       void this.editWithHints((d) => {
         const x = d.entities.find((v) => v.id === e.id)!;
-        x.type = 'arc';
+        x.type = e.type === 'circle' ? 'arc' : 'elliptical_arc';
         x.start = [...after!.p] as V2;
         x.end = [...before!.p] as V2;
       }, soft);
@@ -1493,6 +1732,11 @@ export class SketchSession {
       soft.push({ type: 'coincident', a: `${id}.end`, b: before.by }, { type: 'coincident', a: `${twin.id}.start`, b: after.by });
       if (e.type === 'line') soft.push({ type: 'coincident', a: `${twin.id}.start`, b: id }, { type: 'coincident', a: `${twin.id}.end`, b: id });
       else soft.push({ type: 'concentric', a: `${twin.id}`, b: id }, { type: 'equal', a: `${twin.id}`, b: id });
+      if (isElliptic(e)) {
+        // The two lie the same way too: with the rest, one of across and up says so.
+        const { u } = axesOf(e);
+        soft.push({ type: Math.abs(u[0]) > Math.abs(u[1]) ? 'horizontal' : 'vertical', a: `${twin.id}.major`, b: `${id}.major` });
+      }
       void this.editWithHints((d) => {
         const x = d.entities.find((v) => v.id === e.id)!;
         x.end = [...before.p] as V2;
@@ -1945,6 +2189,14 @@ export class SketchSession {
         else this.commitPolygon(s);
         break;
       }
+      case 'ellipse': {
+        const d = this.draft;
+        const s = this.makeSnap(sx, sy, d?.kind === 'ellipse' && !d.m ? d.c : undefined);
+        if (d?.kind !== 'ellipse') this.draft = { kind: 'ellipse', c: s.p, snap: s };
+        else if (!d.m) { if (dist2(d.c, s.p) > this.camera.worldPerPixel * 3) { d.m = s.p; d.mSnap = s; } }
+        else this.commitEllipse(s);
+        break;
+      }
       case 'spline': {
         const d = this.draft;
         const s = this.makeSnap(sx, sy, undefined);
@@ -2033,7 +2285,7 @@ export class SketchSession {
       const h = this.hit(sx, sy);
       this.hover = h && (this.pickingCenter[0]() ? h === 'origin' || isPointRef(h) || this.entity(Number(h))?.type === 'point' : /^\d+$/.test(h)) ? h : null;
     } else {
-      const from = d?.kind === 'line' ? d.start : d?.kind === 'slot' && !d.b ? d.a : undefined;
+      const from = d?.kind === 'line' ? d.start : d?.kind === 'slot' && !d.b ? d.a : d?.kind === 'ellipse' && !d.m ? d.c : undefined;
       this.snap = this.makeSnap(sx, sy, from);
       this.hover = null;
     }
@@ -2080,13 +2332,62 @@ export class SketchSession {
     else this.dragging = this.drag(d, to);
   }
 
+  /**
+   * Drags an ellipse by its rim, which sets its radii so that the rim is at the pointer: near the end of an axis only that
+   * one, elsewhere both. False once they're all set, and then `rim` says how far its center is, for it to be moved by that.
+   */
+  private async dragOval(d: Dragging, id: number, to: V2): Promise<boolean> {
+    d.base ??= this.snapshot();
+    const data = (JSON.parse(d.base) as { d: SketchData }).d, e = data.entities.find((x) => x.id === id)!;
+    const { c, a, b, u } = axesOf(e), held = d.last, t = (d.at ??= ellipseParam(e, held)), co = Math.cos(t), si = Math.sin(t);
+    const [x, y] = alongAxes(e, to), least = 1e-3 * Math.min(a, b);
+    // The two ends of an elliptical arc stay where they are around it.
+    const ends = e.type === 'ellipse' ? [] : [e.start!, e.end!].map((p) => ellipseParam(e, p));
+    const sized = async (na: number, nb: number, fixed: boolean) => {
+      const n: Ent = { ...e, major: [c[0] + u[0] * na, c[1] + u[1] * na], minor: nb };
+      if (ends.length) { n.start = ellipseAt(n, ends[0]).p; n.end = ellipseAt(n, ends[1]).p; }
+      const out = await this.solvedWith({ ...data, entities: data.entities.map((q) => (q.id === id ? n : q)) }, [], fixed ? [{ id: 2_000_000_000, type: 'fix', what: `${id}`, at: fixedAt(n) }] : []);
+      const got = out?.entities.find((q) => q.id === id), now = got && axesOf(got);
+      if (!out || !now || Math.abs(now.a - na) + Math.abs(now.b - nb) > 1e-6 * (na + nb)) return false;
+      this.data = out;
+      this.invalidate();
+      return true;
+    };
+    const na = Math.abs(co) < 0.35 ? a : Math.max(least, x / co), nb = Math.abs(si) < 0.35 ? b : Math.max(least, y / si);
+    // With one of them set, the other goes on by itself.
+    const only = (free: 'a' | 'b') => {
+      const cos = Math.min(0.94, Math.abs(x / a)), sin = Math.min(0.94, Math.abs(y / b));
+      return free === 'b' ? sized(a, Math.max(least, Math.abs(y) / Math.sqrt(1 - cos * cos)), true) : sized(Math.max(least, Math.abs(x) / Math.sqrt(1 - sin * sin)), b, true);
+    };
+    if ((await sized(na, nb, true)) || (await sized(na, nb, false))) return true;
+    const first = Math.abs(co) > Math.abs(si) ? 'a' : 'b';
+    if ((await only(first)) || (await only(first === 'a' ? 'b' : 'a'))) return true;
+    d.rim ??= [c[0] - held[0], c[1] - held[1]];
+    return false;
+  }
+
   private async drag(d: Dragging, to: V2): Promise<void> {
     this.dragBusy = true;
-    const ask = (grab: unknown, to: V2) => engine.call('sketch_drag', { sketch: this.data, grab, to, parameters: namedValues(), ...this.where() });
+    const ask = (grab: unknown, to: V2, sketch = this.data) => engine.call('sketch_drag', { sketch, grab, to, parameters: namedValues(), ...this.where() });
     const byCenter = (edge: number, [x, y]: V2) => ask(`${edge}.center`, [to[0] + x, to[1] + y]);
     try {
       let r: Awaited<ReturnType<typeof ask>> | null;
-      if (typeof d.grab === 'string') r = await ask(d.grab, to);
+      // One held on a point of the sketch goes by that.
+      const pinned = typeof d.grab === 'string' && /\.t\d+$/.test(d.grab) ? this.pinsOf(Number(d.grab.split('.')[0])).find(([k]) => d.grab === `${(d.grab as string).split('.')[0]}.t${k}`) : undefined;
+      if (pinned) d.grab = pinned[1];
+      const before = { d: this.data, l: JSON.parse(JSON.stringify(this.links)) as SketchLinks }, through = typeof d.grab === 'string' ? /^(\d+)\.t(\d+)$/.exec(d.grab) : null;
+      const oval = typeof d.grab === 'string' || d.rim ? undefined : this.data.entities.find((e) => e.id === (d.grab as { edge: number }).edge && isElliptic(e));
+      if (through) {
+        await this.dragThrough(d, Number(through[1]), Number(through[2]), to);
+        r = null;
+        d.last = to;
+        this.invalidate();
+      } else if (oval) {
+        const got = await this.dragOval(d, oval.id, to);
+        r = got ? null : await byCenter(oval.id, d.rim!);
+      } else if (typeof d.grab === 'string') {
+        r = await ask(d.grab, to, this.unpinned());
+      }
       else if (d.rim) r = await byCenter(d.grab.edge, d.rim);
       else {
         const edge = d.grab.edge, round = (this.data.entities.find((e) => e.id === edge) ?? {}) as { center?: V2; radius?: number };
@@ -2105,7 +2406,8 @@ export class SketchSession {
         }
       }
       if (r?.ok) {
-        this.data = JSON.parse(r.text).sketch;
+        this.takePlaces(JSON.parse(r.text).sketch);
+        await this.keepThrough(before, typeof d.grab === 'string' ? undefined : d.grab.edge);
         d.last = to;
         this.invalidate();
       }
@@ -2296,7 +2598,7 @@ export class SketchSession {
     const shown = [...ents.flatMap((e) => pointsOf(e).map((p) => p.p)), ...texts.flatMap((t) => (this.textOutlines.get(t.id) ?? []).flat())];
     const xs = shown.map((p) => p[0]), ys = shown.map((p) => p[1]);
     const middle: V2 = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-    sketchClipboard = JSON.parse(JSON.stringify({ ents, cons, texts, middle }));
+    sketchClipboard = JSON.parse(JSON.stringify({ ents, cons, texts, middle, splines: Object.fromEntries(Object.entries(this.links.splines).filter(([k]) => kept.has(Number(k)))) }));
     const placing = new Set(texts.flatMap((t) => [t.at, t.up]));
     const curves = ents.filter((e) => !placing.has(e.id)).length;
     const what = [curves ? (curves === 1 ? 'one curve' : `${curves} curves`) : '', texts.length ? (texts.length === 1 ? 'one text' : `${texts.length} texts`) : ''].filter(Boolean).join(' and ');
@@ -2319,7 +2621,7 @@ export class SketchSession {
     const ents = clip.ents.map((e) => {
       const copy: any = { ...JSON.parse(JSON.stringify(e)), id: this.nextEntity++ };
       ids.set(e.id, copy.id);
-      for (const k of ['start', 'end', 'center', 'at']) if (k in copy) copy[k] = move(copy[k]);
+      for (const k of ['start', 'end', 'center', 'major', 'at']) if (k in copy) copy[k] = move(copy[k]);
       if (Array.isArray(copy.points)) copy.points = copy.points.map(move);
       return copy as Ent;
     });
@@ -2339,6 +2641,7 @@ export class SketchSession {
       d.entities.push(...ents);
       d.constraints.push(...cons);
       if (texts.length) d.texts = [...((d.texts ?? []) as SketchText[]), ...texts];
+      for (const [k, v] of Object.entries(clip.splines ?? {})) this.links.splines[ids.get(Number(k))!] = { u: v.u, pins: Object.fromEntries(Object.entries(v.pins).map(([i, ref]) => [i, String(remap(ref))])) };
     }).then(() => this.selection[1]([...ents.filter((e) => !placing.has(e.id)).map((e) => String(e.id)), ...texts.map((t) => String(t.id))]));
     return true;
   }
@@ -2366,7 +2669,7 @@ export class SketchSession {
     const points = keys.filter((k) => isPointRef(k) || isPartCorner(k) || this.entity(Number(k))?.type === 'point');
     const edges = keys.filter((k) => !points.includes(k));
     const lines = edges.filter((k) => k === 'x_axis' || k === 'y_axis' || this.entity(Number(k))?.type === 'line');
-    const curves = edges.filter((k) => ['circle', 'arc'].includes(this.entity(Number(k))?.type ?? ''));
+    const curves = edges.filter((k) => ['circle', 'arc', 'ellipse', 'elliptical_arc'].includes(this.entity(Number(k))?.type ?? ''));
     return { points, lines, curves, edges, count: keys.length };
   }
 
@@ -2418,6 +2721,7 @@ export class SketchSession {
         if (e?.type === 'line') return [{ type, what: k, at: [...e.start!, ...e.end!] }];
         if (e?.type === 'circle') return [{ type, what: k, at: [...e.center!, e.radius!] }];
         if (e?.type === 'arc') return [{ type, what: k, at: [...e.center!, e.radius!, ...e.start!, ...e.end!] }];
+        if (e && isElliptic(e)) return [{ type, what: k, at: fixedAt(e) }];
         return null;
       }
     }
@@ -2538,6 +2842,11 @@ export class SketchSession {
       }
       if (e.type === 'circle') return { type: 'diameter', of: a, value: e.radius! * 2 };
       if (e.type === 'arc') return { type: 'radius', of: a, value: e.radius! };
+      if (isElliptic(e)) {
+        // The radius that the dimension is pulled out along.
+        const { a: major, b: minor } = axesOf(e), [x, y] = cursor ? alongAxes(e, cursor) : [1, 0];
+        return Math.abs(x) / major >= Math.abs(y) / minor ? { type: 'major_radius', of: a, value: major } : { type: 'minor_radius', of: a, value: minor };
+      }
       return null;
     }
     if (isPoint(a) && isPoint(b)) {

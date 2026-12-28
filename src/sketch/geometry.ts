@@ -1,4 +1,5 @@
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
+import { curveOf, nearestOn, shapeOf } from './curves';
 
 export type V2 = [number, number];
 export interface Plane { origin: V3; x: V3; y: V3; z: V3 }
@@ -113,19 +114,15 @@ export function polyline(e: Ent): V2[] {
       return arcPoints(e.center!, e.radius!, 0, Math.PI * 2);
     case 'arc':
       return arcPoints(e.center!, e.radius!, angleOf(e.center!, e.start!), angleOf(e.center!, e.end!));
-    case 'ellipse': {
-      const c = e.center!, m: V2 = e.major;
-      const dx = m[0] - c[0], dy = m[1] - c[1];
-      const k = (e.minor as number) / Math.hypot(dx, dy);
-      const out: V2[] = [];
-      for (let i = 0; i <= 72; i++) {
-        const t = (i / 72) * Math.PI * 2;
-        out.push([c[0] + dx * Math.cos(t) - dy * k * Math.sin(t), c[1] + dy * Math.cos(t) + dx * k * Math.sin(t)]);
-      }
-      return out;
+    case 'ellipse':
+    case 'elliptical_arc': {
+      const c = curveOf(e)!;
+      return Array.from({ length: c.steps + 1 }, (_, i) => c.at(c.t0 + ((c.t1 - c.t0) * i) / c.steps).p);
     }
-    case 'spline':
-      return splinePoints(e.points ?? e.through ?? [], e.degree, e.knots, e.weights);
+    case 'spline': {
+      const s = shapeOf(e);
+      return s ? splinePoints(s.points, s.degree, s.knots, s.weights) : e.points ?? [];
+    }
     default:
       return [];
   }
@@ -144,7 +141,8 @@ export function splinePoints(points: V2[], degree = 3, knots?: number[], weights
   const w = weights ?? points.map(() => 1);
   const lo = t0 ?? k[p], hi = t1 ?? k[n];
   const spans = Math.max(1, new Set(k.filter((x) => x > lo && x < hi)).size + 1);
-  const steps = spans * perSpan;
+  // Even one piece can turn right round, so it's never drawn with corners to see.
+  const steps = Math.max(48, spans * perSpan);
   const out: V2[] = [];
   for (let s = 0; s <= steps; s++) {
     const t = lo + ((hi - lo) * s) / steps;
@@ -210,10 +208,39 @@ function onArc(e: Ent, p: V2, tol = 1e-7) {
   return ccw(a0, a) <= ccw(a0, a1) + tol;
 }
 
-/** Where two curves cross, with each counted only within its own ends. Splines count as their sampled shape. */
+/** Which way a curve goes at a point on it. */
+export function headingAt(e: Ent, p: V2): V2 | null {
+  if (e.type === 'line') return [e.end![0] - e.start![0], e.end![1] - e.start![1]];
+  if (e.type === 'circle' || e.type === 'arc') return [e.center![1] - p[1], p[0] - e.center![0]];
+  const c = curveOf(e);
+  return c && c.at(nearestOn(c, p).t).d;
+}
+
+/** Where two curves cross, with each counted only within its own ends. */
 export function crossings(a: Ent, b: Ent): V2[] {
   a = drawn(a);
   b = drawn(b);
+  const found = sampledCrossings(a, b);
+  if (!curveOf(a) && !curveOf(b)) return found;
+  // Found on their sampled shapes, so each is followed to where the curves themselves meet: where their straight
+  // continuations from here do, again and again.
+  const out: V2[] = [];
+  for (let p of found) {
+    for (let i = 0; i < 12; i++) {
+      const pa = closestOnEntity(a, p), pb = closestOnEntity(b, p);
+      if (!pa || !pb || dist2(pa, pb) < 1e-13) { p = pa ?? p; break; }
+      const u = headingAt(a, pa), v = headingAt(b, pb), det = u && v ? u[0] * v[1] - u[1] * v[0] : 0;
+      if (!u || !v || Math.abs(det) < 1e-9 * Math.hypot(...u) * Math.hypot(...v)) break;
+      const t = ((pb[0] - pa[0]) * v[1] - (pb[1] - pa[1]) * v[0]) / det;
+      p = [pa[0] + u[0] * t, pa[1] + u[1] * t];
+    }
+    const pa = closestOnEntity(a, p), pb = closestOnEntity(b, p);
+    if (pa && pb && dist2(pa, pb) < 1e-7 && !out.some((q) => dist2(q, pa) < 1e-7)) out.push(pa);
+  }
+  return out;
+}
+
+function sampledCrossings(a: Ent, b: Ent): V2[] {
   const isRound = (e: Ent) => e.type === 'circle' || e.type === 'arc';
   const segs = (e: Ent): [V2, V2][] => {
     const pts = polyline(e);
@@ -272,6 +299,9 @@ export function pointsOf(e: Ent): { ref: string; p: V2 }[] {
       return [{ ref: `${e.id}.center`, p: e.center! }];
     case 'arc':
       return [{ ref: `${e.id}.center`, p: e.center! }, { ref: `${e.id}.start`, p: e.start! }, { ref: `${e.id}.end`, p: e.end! }];
+    case 'ellipse':
+    case 'elliptical_arc':
+      return ['center', 'major', ...(e.type === 'ellipse' ? [] : ['start', 'end'])].map((part) => ({ ref: `${e.id}.${part}`, p: e[part] as V2 }));
     case 'point':
       return [{ ref: `${e.id}`, p: e.at! }];
     case 'spline': {
@@ -303,16 +333,7 @@ export function closestOnEntity(e: Ent, p: V2): V2 | null {
     }
     return [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)];
   }
-  if (e.type === 'spline') {
-    const pts = polyline(e);
-    let best: V2 | null = null;
-    let bestD = Infinity;
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const q = closestOnSegment(p, pts[i], pts[i + 1]);
-      const d = dist2(p, q);
-      if (d < bestD) { bestD = d; best = q; }
-    }
-    return best;
-  }
+  const curve = curveOf(e);
+  if (curve) return nearestOn(curve, p).p;
   return null;
 }

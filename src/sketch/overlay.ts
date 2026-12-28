@@ -1,4 +1,5 @@
 import { angleOf, arcPoints, circleThrough, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, type Con, type Ent, type V2 } from './geometry';
+import { ellipseAt, isElliptic, splineThrough } from './curves';
 import { FONT } from '../viewport/font';
 import { createEffect, createRoot, on } from 'solid-js';
 import { namedValues } from '../store/doc';
@@ -71,7 +72,7 @@ function drawRegions(ctx: CanvasRenderingContext2D, s: SketchSession) {
   }
 }
 
-const entityFree = (e: Ent, free: Set<string>) => pointsOf(e).some((q) => free.has(q.ref)) || free.has(`${e.id}.radius`);
+const entityFree = (e: Ent, free: Set<string>) => pointsOf(e).some((q) => free.has(q.ref)) || free.has(`${e.id}.radius`) || (isElliptic(e) && free.has(`${e.id}`));
 
 function strokeEntity(ctx: CanvasRenderingContext2D, s: SketchSession, e: Ent, free: Set<string>, selected: Set<string>) {
   const key = String(e.id);
@@ -295,19 +296,6 @@ function readout(ctx: CanvasRenderingContext2D, x: number, y: number, text: stri
   ctx.fillText(text, x, y + 0.5);
 }
 
-function catmullRom(p: V2[]): V2[] {
-  const out: V2[] = [];
-  for (let i = 0; i + 1 < p.length; i++) {
-    const a = p[Math.max(0, i - 1)], b = p[i], c = p[i + 1], d = p[Math.min(p.length - 1, i + 2)];
-    for (let k = 0; k <= 12; k++) {
-      const t = k / 12, t2 = t * t, t3 = t2 * t;
-      const f = (j: 0 | 1) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t2 + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t3);
-      out.push([f(0), f(1)]);
-    }
-  }
-  return out;
-}
-
 const DOTTED = [4, 3];
 
 function drawDraft(ctx: CanvasRenderingContext2D, s: SketchSession) {
@@ -344,7 +332,8 @@ function drawDraftShape(ctx: CanvasRenderingContext2D, s: SketchSession) {
     readout(ctx, (b[0] + e[0]) / 2 + 26, (b[1] + e[1]) / 2, fmt(h * 2));
   } else if (d.kind === 'spline') {
     const pts = [...d.pts, end];
-    const curve = pts.length > 2 ? catmullRom(pts) : pts;
+    // Just as it will be, whatever is clicked next. A last point still on the one before it isn't one yet.
+    const made = splineThrough(pts) ?? splineThrough(d.pts), curve = made ? splinePoints(made.points, made.degree, made.knots) : d.pts;
     path(ctx, s, curve);
     ctx.stroke();
     for (const p of d.pts) {
@@ -357,6 +346,27 @@ function drawDraftShape(ctx: CanvasRenderingContext2D, s: SketchSession) {
     ctx.stroke();
     const a = s.screen(end);
     readout(ctx, a[0] + 26, a[1] - 14, `Ø${fmt(r * 2)}`);
+  } else if (d.kind === 'ellipse') {
+    if (!d.m) {
+      path(ctx, s, [d.c, end]);
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const a = s.screen(end);
+      readout(ctx, a[0] + 26, a[1] - 14, `R${fmt(dist2(d.c, end))}`);
+    } else {
+      const { minor } = s.ellipseMinor(d.c, d.m, s.snap ?? { p: s.cursor }), e = { id: -1, type: 'ellipse', center: d.c, major: d.m, minor } as Ent;
+      if (minor > 1e-9) {
+        path(ctx, s, polyline(e));
+        ctx.stroke();
+      }
+      ctx.setLineDash([4, 4]);
+      path(ctx, s, [d.m, d.c, minor > 1e-9 ? ellipseAt(e, Math.PI / 2).p : d.c]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const a = s.screen(end);
+      readout(ctx, a[0] + 26, a[1] - 14, `R${fmt(minor)}`);
+    }
   } else if (d.kind === 'circle-3pt') {
     const circle = d.pts.length === 2 ? circleThrough(d.pts[0], d.pts[1], end) : null;
     if (circle) {
@@ -675,12 +685,12 @@ export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
     s.labels.push({ key: `c${c.id}`, x: x + 8, y: y - 21, w: 15, h: 15 });
   }
   for (const e of shown) {
-    for (const { ref, p } of pointsOf(e)) {
-      if (/\.p\d+$/.test(ref) && !selected.has(String(e.id)) && !selected.has(ref) && s.hover !== String(e.id) && s.hover !== ref) continue;
+    for (const { ref, p } of s.handles(e)) {
+      if (/\.[pt]\d+$/.test(ref) && !s.drawnThrough(e.id) && !selected.has(String(e.id)) && !selected.has(ref) && s.hover !== String(e.id) && s.hover !== ref) continue;
       const [x, y] = s.screen(p);
       const on = selected.has(ref), over = s.hover === ref;
       const isCenter = ref.endsWith('.center');
-      dot(ctx, x, y, on || over ? 3.2 : isCenter ? 1.6 : 2.1, on ? MARKER : over ? MARKER_SOFT : isProjected(e) ? LINKED : free.has(ref) ? LOOSE : INK);
+      dot(ctx, x, y, on || over ? 3.2 : isCenter ? 1.6 : 2.1, on ? MARKER : over ? MARKER_SOFT : isProjected(e) ? LINKED : free.has(ref) || (/\.t\d+$/.test(ref) && entityFree(e, free)) ? LOOSE : INK);
     }
   }
   drawLooseEnds(ctx, s);

@@ -49,6 +49,7 @@ const DRAW_TOOLS: SketchTool[] = [
   { tool: 'arc-tangent', icon: 'arc-tangent', label: 'Tangent arc' },
   { tool: 'slot', icon: 'slot', label: 'Straight slot' },
   { tool: 'polygon', icon: 'polygon', label: 'Inscribed polygon' },
+  { tool: 'ellipse', icon: 'ellipse', label: 'Ellipse' },
   { tool: 'spline', icon: 'spline', label: 'Spline' },
   { tool: 'point', icon: 'point', label: 'Point' },
   { tool: 'text', icon: 'text', label: 'Text' },
