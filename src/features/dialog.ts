@@ -8,6 +8,7 @@ import type { MeshData } from '../engine/client';
 import { chosenFeature, clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
 import { lastSketchId, failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { asksIn, setAnswers } from './asked';
 import { copiesFeatures } from './copies';
 import { asPart, bodiesOf, madeBy, piece } from './apart';
 import { oneEdge, canonical, isSketchPath, type SketchPath } from './refs';
@@ -565,11 +566,12 @@ export async function openDialog(defId: string, editId: number | null = null, pr
     let read!: () => void;
     const mine = (reading = new Promise<void>((r) => { read = r; }));
     try {
-      const snap = await snapshotAt(position - 1);
+      const snap = await snapshotAt(position - 1, existing ? asksIn(existing) : []);
       if (activeDef() !== def) return;
       if (regionField(def)) setPreviewBase(snap.mesh);
       if (takesModelPicks(def)) view.renderer?.setPickMesh(snap.mesh);
       if (takesModelPicks(def) || def.needsModel) {
+        setAnswers(snap, snap.answers, canonical);
         setPickBase({ faces: snap.faces, edges: snap.edges, mesh: snap.mesh });
         applyPickMask();
       }

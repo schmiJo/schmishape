@@ -8,6 +8,8 @@ import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, liste
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { OwnMass } from '../features/mass';
+import { faultText } from '../text/query';
+import { Names } from '../text/names';
 import type { V3 } from '../viewport/math';
 import type { LastShape } from './last';
 import { importRunning, updateImport } from './imports';
@@ -19,6 +21,8 @@ import { eachExpression, FOLDERS_KEY, foldersAfter, isAside, NOTES_KEY, notesAft
 
 export interface Step {
   id: number; name: string; type: string; state: string; error?: string; notes?: string[];
+  /** What a pick that's a question found, where that won't do. */
+  query_fault?: any;
   /** It left the parts as they were, such as a cut into the air, and this says so. */
   idle?: string;
 }
@@ -516,6 +520,13 @@ const GONE_REGION = 'A sketch region this used is gone, because its sketch chang
 /** The kernel names a region that's gone by its id, which means nothing on screen. */
 function plainRegionErrors(features: any[], summary: any) {
   for (const step of summary?.features ?? []) {
+    if (step.query_fault && step.error) {
+      // It says the question in JSON. In the text's words it can be read, and they're what an agent wrote.
+      const said = faultText(step.query_fault, step.error, new Names(features));
+      const f = features.find((x) => x.id === step.id), was = step.error;
+      if (said) { step.error = said; if (f && String(summary.failed ?? '').includes(was)) summary.failed = `${f.name}: ${said}`; }
+      continue;
+    }
     if (!/picked region \S+ isn't in sketch/.test(step.error ?? '')) continue;
     step.error = GONE_REGION;
     const f = features.find((x) => x.id === step.id);
@@ -1866,14 +1877,21 @@ export const refreshRegions = (place?: number) => serial(async () => {
 });
 
 /** The model as it stood at one point in the history, to pick from. */
-export function snapshotAt(upto: number | null) {
+export function snapshotAt(upto: number | null, asks: any[] = []) {
   return serial(async () => {
     await engine.call('rebuild', upto !== null ? { upto } : {});
     const faces = await engine.call('faces_list');
     const edges = await engine.call('edges_list');
+    // What the picks that are questions find there. One that finds nothing says why when the feature is built.
+    const answers: { ask: any; picks: unknown[] }[] = [];
+    for (const ask of asks) {
+      const r = await engine.call('find', 'faces' in ask ? { faces: ask.faces } : { edges: ask.query });
+      if (r.ok) answers.push({ ask, picks: JSON.parse(r.text).map((x: any) => x.key ?? x.select) });
+    }
     const m = await engine.mesh(upto);
     await engine.call('rebuild', rollbackArgs());
     return {
+      answers,
       faces: (faces.ok ? JSON.parse(faces.text) : []) as FaceInfo[],
       edges: (edges.ok ? JSON.parse(edges.text) : []) as EdgeInfo[],
       mesh: m,

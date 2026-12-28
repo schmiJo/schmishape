@@ -1,6 +1,6 @@
 // What the fields of features hold, for writing them short and for finding mistakes in them. The names are the kernel's own,
 // so its guide to them is the guide to the text too. A field or a feature that isn't here goes through as it is.
-import { direction, isSelection, selectionText } from './query';
+import { askText, direction, isAsk, isSelection, selectionText } from './query';
 import { type Names } from './names';
 import { isNumber } from './expression';
 import { sum } from './scan';
@@ -21,7 +21,7 @@ export const CURVE = new Set(['line', 'point', 'points', 'curves']);
 /** The kernel's types under other names here: nearly every sketch is a constrained one. */
 export const typeWord = (t: string) => (t === 'constrained_sketch' ? 'sketch' : t === 'sketch' ? 'shapes' : t);
 export const typeOf = (w: string) => (w === 'sketch' ? 'constrained_sketch' : w === 'shapes' ? 'sketch' : w);
-export const TYPES = ['sketch', 'shapes', 'plane', 'extrude', 'revolve', 'loft', 'sweep', 'helix', 'solid', 'pattern', 'mirror', 'fillet', 'chamfer', 'fillet_radii', 'import_step', 'import_step_parts', 'transform',
+export const TYPES = ['sketch', 'shapes', 'plane', 'extrude', 'revolve', 'loft', 'sweep', 'helix', 'solid', 'pattern', 'mirror', 'fillet', 'chamfer', 'fillet_radii', 'full_round', 'import_step', 'import_step_parts', 'transform',
   'delete_bodies', 'boolean', 'delete_face', 'thicken', 'fill', 'copy_faces', 'sew', 'rib', 'hole', 'gear', 'split', 'trim', 'extend', 'mutual_trim', 'offset', 'shell', 'draft', 'sheet_metal', 'flange', 'hem', 'tab', 'bend', 'convert', 'join', 'rip'];
 
 const MODES = ['add', 'remove', 'intersect', 'new_body', 'surface'];
@@ -97,6 +97,7 @@ export function valueText(v: any, key: string, names: Names, sketch: number | nu
     return scalar(v);
   }
   if (Array.isArray(v)) return (DIRECTION.has(key) && direction(v)) || `[${v.map((x) => valueText(x, key, names, sketch)).join(', ')}]`;
+  if (isAsk(v) && ('query' in v || FACES.has(key))) { const t = askText(v, names); if (t !== null) return t; }
   if (isSelection(v) && (SELECTION.has(key) || !('radius' in v || 'parallel' in v))) return selectionText(v, names);
   const plane = PLACE.has(key) ? planeName(v) : null;
   if (plane) return plane;

@@ -41,12 +41,12 @@ export function merged(base: any, mine: any, theirs: any): Merged {
   for (const name of vb) if (!parameters.some((p) => p.name === name)) delete variableNotes[name];
 
   // Features. What the app keeps with one, such as where its dimensions stand, isn't in the text and no reason to clash.
-  const curves: NonNullable<Kept['curves']> = {}, queries: NonNullable<Kept['queries']> = {}, features = new Map<number, any>();
+  const curves: NonNullable<Kept['curves']> = {}, features = new Map<number, any>();
   const feature = (d: any, k: Kept, id: number) => {
     const f = (d.features ?? []).find((x: any) => x.id === id);
     if (!f) return null;
     const { app, ...f1 } = f;
-    return { is: { f: f1, said: said(k, `f${id}`), curves: k.curves?.[id] ?? null, queries: k.queries?.[id] ?? null }, app, whole: f };
+    return { is: { f: f1, said: said(k, `f${id}`), curves: k.curves?.[id] ?? null }, app, whole: f };
   };
   for (const id of new Set([...ids(base), ...ids(theirs), ...ids(mine)])) {
     const [b, m, t] = [feature(base, kb, id), feature(mine, km, id), feature(theirs, kt, id)], is = pick(`f${id}`, b?.is, m?.is, t?.is);
@@ -55,7 +55,6 @@ export function merged(base: any, mine: any, theirs: any): Merged {
     features.set(id, same ? same.whole : { ...is.f, ...(app ? { app } : {}) });
     Object.assign(notes, is.said);
     if (is.curves) curves[id] = is.curves;
-    if (is.queries) queries[id] = is.queries;
   }
   // The order of whoever changed it, with what only the other has after what it came after there.
   const [ob, om, ot] = [ids(base), ids(mine), ids(theirs)], moved = both(om, ob) !== both(ob, om);
@@ -77,7 +76,6 @@ export function merged(base: any, mine: any, theirs: any): Merged {
   if (clashes.length) return { doc: null, clashes };
 
   if (some(curves)) text.curves = curves;
-  if (some(queries)) text.queries = queries;
   if (some(notes)) text.notes = notes;
   const { text: _t, parts: _p, shared: _s, variable_notes: _n, ...rest } = theirs.app ?? {};
   const app = { ...rest, ...(some(parts) ? { parts } : {}), ...(shared.length ? { shared } : {}), ...(some(variableNotes) ? { variable_notes: variableNotes } : {}), ...(some(text) ? { text } : {}) };

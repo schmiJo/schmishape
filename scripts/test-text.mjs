@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { wasmKernel } from './kernel-sides.mjs';
 
 registerHooks({ resolve: (s, c, next) => next(/^\.\.?\//.test(s) && !/\.\w+$/.test(s) ? `${s}.ts` : s, c) });
-const { writeText, readText, changes, reordered, told, lookUp, merged, withNumbers } = await import('../src/text/index.ts');
+const { writeText, readText, changes, reordered, told, merged, asKernel, askText, readQuery, faultText, Names, withNumbers } = await import('../src/text/index.ts');
 const { standardText } = await import('../src/standard/document.ts');
 const { KINDS, sizesOf, lengthsOf } = await import('../src/standard/tables.ts');
 
@@ -197,37 +197,38 @@ if (doing(4)) {
   const place = LID.replace('Hollow:rim, z +z', '{origin: [0, 0, height], z: +z}');
   let r = readText(place);
   check('it reads', !!r.doc, JSON.stringify(r.problems));
-  check('four steps have to be looked up', r.asks.length === 4, r.asks.join());
-  let l = await lookUp(r.doc, spare.call);
-  check('and all are found', !l.missed.length, JSON.stringify(l.missed));
-  const lid = l.doc, built = await build(lid);
+  const lid = r.doc, built = await build(lid);
   check('it builds', !built.failed && !built.error && built.bodies.length === 2, JSON.stringify(built));
   const t = writeText(lid);
   check('the queries, comments and names of lines are in the text that comes back', ['parallel(+z) and part(Box) count 4', 'faces(topmost(facing(+z)))', 'on(hole(M3)) and on(Lid:end) count 4', '// Starts at the corner', '// as everywhere else', 'line bottom #1: origin', '// from the corner, to'].every((s) => t.includes(s)), t);
-  check('and that text is the same model', JSON.stringify(readText(t, lid).doc) === JSON.stringify(lid) && !readText(t, lid).asks.length);
+  check('and that text is the same model', JSON.stringify(readText(t, lid).doc) === JSON.stringify(lid));
 
   const small = readText(t.replace('var height = 20', 'var height = 12').replace('var width = 60', 'var width = 90').replace('var depth = 40', 'var depth = 55'), lid);
-  l = await lookUp(small.doc, spare.call);
-  const grown = await build(l.doc);
-  check('another size of the box still finds them all', !l.missed.length && !grown.failed && grown.bodies.length === 2, JSON.stringify([l.missed, grown.failed]));
+  const grown = await build(small.doc);
+  check('another size of the box still finds them all', !grown.failed && !grown.error && grown.bodies.length === 2, JSON.stringify(grown));
 
   // A new hole of another size, and one more of the same: “all M3 holes” is one more.
   const more = readText(t.replace('[screw, depth - screw]]', '[screw, depth - screw], [width / 2, depth / 2]]'), lid);
-  l = await lookUp({ ...more.doc }, spare.call);
-  check('one hole more isn’t what count says, and it’s said in words', l.missed[0]?.message === 'on(hole(M3)) and on(Lid:end) finds 5 edges, where count says 4: ' + l.missed[0]?.message.split(': ').slice(1).join(': '), JSON.stringify(l.missed));
+  const five1 = JSON.parse((await spare.call('document_open', { text: JSON.stringify(more.doc) })).replace(/^[^{]*/, '')).features.find((f) => f.state === 'failed');
+  const words = five1?.query_fault && faultText(five1.query_fault, five1.error, new Names(more.doc.features, more.doc.app.text.curves));
+  check('one hole more isn’t what count says, and it’s said in words', /^the query on\(hole\(M3\)\) and on\(Lid:end\) finds 5 edges, where count says 4: between\(/.test(words ?? '') && !/f\d+:/.test(words), JSON.stringify([words, five1]));
   const five = readText(t.replace('[screw, depth - screw]]', '[screw, depth - screw], [width / 2, depth / 2]]').replace('on(Lid:end) count 4', 'on(Lid:end)'), lid);
-  l = await lookUp(five.doc, spare.call);
-  const picked = l.doc.features.find((f) => f.name === 'Hole edges').edges;
-  check('without a count the fifth is taken too', !l.missed.length && picked.any?.length === 5 && !(await build(l.doc)).failed, JSON.stringify([l.missed, picked]));
+  const wrongs = [['on(hole(M3)) and on(Lid:end) count 4', 'on(hole(M4))'], ['on(hole(M3)) and on(Lid:end) count 4', 'ellipse and on(Lid:end)']];
+  const told2 = [];
+  for (const [a, b] of wrongs) { const d = readText(t.replace(a, b), lid).doc, f = JSON.parse((await spare.call('document_open', { text: JSON.stringify(d) })).replace(/^[^{]*/, '')).features.find((x) => x.state === 'failed'); told2.push(f?.query_fault ? faultText(f.query_fault, f.error, new Names(d.features, d.app.text.curves)) : f?.error); }
+  console.log('      ', told2.join('\n       '));
+  check('one that finds nothing says so without the kernel’s own writing', told2.every((s) => /finds no edge/.test(s) && !/[{}]|f\d/.test(s)), JSON.stringify(told2));
+  const fifth = await build(five.doc, spare), rims = JSON.parse(await spare.call('find', { edges: five.doc.features.find((f) => f.name === 'Hole edges').edges.query, before: five.doc.features.find((f) => f.name === 'Hole edges').id }));
+  check('without a count the fifth is taken too', !fifth.failed && !fifth.error && rims.length === 5, JSON.stringify([fifth.failed, rims.length]));
 
   // The model drawn over: the outline's lines all go, and come again with other numbers. Names are lost with them, meanings aren't.
   const redrawn = structuredClone(lid), o = redrawn.features[0].sketch, by = { 1: 11, 2: 12, 3: 13, 4: 14 };
   for (const e of o.entities) e.id = by[e.id];
   for (const c of o.constraints) for (const f of ['a', 'b']) if (typeof c[f] === 'string') c[f] = c[f].replace(/^\d+/, (n) => by[n]);
-  const again = await lookUp(redrawn, spare.call), whole = await build(again.doc), names = structuredClone(redrawn);
-  delete names.app.text.queries;
+  const whole = await build(redrawn), names = structuredClone(redrawn);
+  names.features.find((f) => f.name === 'Corners').edges = { any: [1, 2, 3, 4].map((n) => ({ between: [`f2:side.${n}`, `f2:side.${n % 4 + 1}`] })) };
   const byName = await build(names);
-  check('an outline drawn anew: picked by meaning it builds, and by names it doesn’t', !again.missed.length && !whole.failed && !whole.error && !!(byName.failed || byName.error), JSON.stringify([again.missed, whole.failed, byName.failed]));
+  check('an outline drawn anew: picked by meaning it builds, and by names it doesn’t', !whole.failed && !whole.error && !!(byName.failed || byName.error), JSON.stringify([whole.failed, byName.failed]));
 
   // What the text leaves out of a placement stays when only a name in it changes.
   const lying = document([{ ...box(10), name: 'Block' }, { name: 'On it', type: 'constrained_sketch', plane: { origin: [0, 0, 10], z: [0, 0, 1], x: [1, 0, 0], on_face: 'f1:end' }, sketch: outline([[1, 1], [5, 1], [5, 5]]) }]);
@@ -245,7 +246,6 @@ if (doing(4)) {
   repicked.features.find((f) => f.name === 'Corners').edges = { between: ['f2:side.1', 'f2:side.2'] };
   const shown = writeText(repicked);
   check('edges picked anew with the mouse take the place of the query', shown.includes('fillet Corners #3 { edges: between(Box:side.bottom, Box:side.right), radius: 3 }'), shown.split('\n').find((x) => x.includes('Corners')));
-  check('and nothing of it is left once it’s read again', !readText(shown, repicked).doc.app.text.queries[3]);
 }
 
 if (doing(4)) {
@@ -296,7 +296,7 @@ if (doing(4)) {
 // ---- What the app adds: notes on variables, shared ones, holes that keep their numbers, and two edits at once
 if (doing(5)) {
   console.log('in the app');
-  const defs = JSON.parse(readFileSync(new URL('../src/ai/tools.json', import.meta.url), 'utf8')), example = /```\n([^]*?)```/.exec(defs.kernel.text)[1], app = { queries: false, fold: true, shared: [{ name: 'clear', value: 0.2, note: 'Between two parts\nthat slide' }, { name: 'long', value: 80 }] };
+  const defs = JSON.parse(readFileSync(new URL('../src/ai/tools.json', import.meta.url), 'utf8')), example = /```\n([^]*?)```/.exec(defs.kernel.text)[1], app = { fold: true, shared: [{ name: 'clear', value: 0.2, note: 'Between two parts\nthat slide' }, { name: 'long', value: 80 }] };
   const plate = readText(example, null, app), made = plate.doc && (await build(plate.doc));
   check('the example in the guide for agents reads, builds, and is written the way it stands there', !!made && !made.failed && !made.error && writeText(plate.doc) === example, JSON.stringify([plate.problems, made]) + (plate.doc ? writeText(plate.doc) : ''));
   const base = JSON.parse((await k.call('document_open', { text: JSON.stringify(plate.doc) }), await k.call('document_show'))), text = writeText(base, app);
@@ -312,8 +312,27 @@ if (doing(5)) {
   const copied = { ...uses, parameters: [...uses.parameters, { name: 'clear', value: 0.2 }], app: { ...uses.app, shared: ['clear'] } }, shown = writeText(copied, app);
   check('and is listed with its note, which isn’t changed here', shown.includes('shared clear = 0.2  // Between two parts that slide\n') && JSON.stringify(readText(shown, copied, app).doc) === JSON.stringify(copied) && /shared variables/.test(edit('that slide', 'that turn', copied).problems[0]?.message) && /isn’t changed here/.test(edit('clear = 0.2', 'clear = 0.3', copied).problems[0]?.message));
   check('one there isn’t is said', /no shared variable cleer/.test(edit('var hole', 'shared cleer = 1\nvar hole').problems[0]?.message));
-  const asks = [edit('between(Plate:side.bottom, Plate:side.right) or parallel(+z)', 'on(topmost(plane))'), edit('parallel(+z)', 'line')], byNumber = edit(/edges: .*?, radius/, 'edges: parallel(+z) count 4, radius');
-  check('what only a later kernel can look up is refused, with its place', [...asks, byNumber].every((r) => !r.doc && /can’t be looked up yet/.test(r.problems[0].message) && r.problems[0].line === 14), JSON.stringify([...asks, byNumber].map((r) => r.problems)));
+  // Every way to pick, against the kernel: it takes it, and it's written the way it was.
+  await spare.call('document_open', { text: JSON.stringify(readText(LID.replace('Hollow:rim, z +z', '{origin: [0, 0, height], z: +z}')).doc) });
+  const on = JSON.parse(await spare.call('document_show')), called = new Names(on.features, on.app.text.curves), vars = new Map(on.parameters.map((p) => [p.name, p.value]));
+  const edges = ['line', 'circle', 'ellipse', 'traced', 'spline', 'convex', 'concave', 'radius(1.5)', 'radius(wall)', 'length(height)', 'length(20) and not part(Lid)', 'parallel(+z) and part(Box)', 'parallel([1, 1, 0]) or circle', 'on(Lid:end)', 'on(topmost(plane))', 'on(plane or cylinder)',
+    'between(Lid:end, cylinder)', 'between(plane, cylinder)', 'between(Box:side.bottom, Box:side.right)', 'topmost(all)', 'bottommost(line)', 'leftmost(line and part(Lid))', 'rightmost(all)', 'frontmost(all)', 'backmost(all)', 'longest(line)', 'shortest(on(Lid:end))',
+    'tangent_to(near([0, 0, 0], 5))', 'furthest([1, 1, 0], line)', 'made_by(Hollow)', 'made_by(Lid) and not circle', 'near([30, 0, 0], 2) and line', 'box([0, 0, 0], [10, 10, wall]) and line', '(line or circle) and on(all)', 'not (line or circle)', 'on(hole(M3)) count 1..8', 'any(line)'];
+  const faces = ['all', 'plane', 'cylinder', 'cone', 'sphere', 'torus', 'extrusion', 'revolution', 'free_form', 'radius(wall)', 'facing(-z)', 'facing([1, 1, 0]) and part(Box)', 'hole(M3)', 'hole("M2.5")', 'hole(wall + 1)', 'made_by(Hollow)', 'touching(Lid:end)', 'topmost(facing(+z))', 'furthest([1, 1, 0], plane)',
+    'largest(plane)', 'smallest(plane and not part(Lid))', 'Lid:end or Lid:start', 'not (plane or cylinder) or Lid:end', 'cylinder count 1..99'];
+  const odd = [];
+  for (const [list, face] of [[edges, false], [faces, true]]) for (const q of list) {
+    const asked = asKernel(readQuery(q, 0, called, vars, face), face), again = askText(asked, called), want = face ? `faces(${q.replace(/ count .*/, '')})${/ count .*/.exec(q)?.[0] ?? ''}` : q;
+    let refused = null;
+    try { await spare.call('find', face ? { faces: asked.faces } : { edges: asked.query }); } catch (e) { refused = e.message; }
+    if (again !== want || refused) odd.push([q, again, refused]);
+  }
+  check(`${edges.length} ways to pick edges and ${faces.length} for faces: the kernel takes each, and it’s written the way it was`, !odd.length, JSON.stringify(odd));
+  const refusals = [['diameter(3)', /^radius\(1\.5\)$/], ['line(3)', /line stands by itself/], ['on()', /on takes one thing in its brackets, not 0/], ['between(Lid:end)', /between takes two faces/], ['furthest(line, line)', /A direction belongs here/], ['part(Lid:end)', /is a face. A part goes by/], ['near(3)', /A place belongs here/], ['topmost', /topmost needs brackets/], ['circle count none', /A count is a number/]];
+  const said = refusals.map(([q]) => { try { const a = readQuery(q, 0, called, vars); return askText(asKernel(a, false), called); } catch (e) { return e.message; } });
+  check('and what’s wrong in one is said in words', said.every((s, i) => refusals[i][1].test(s)), JSON.stringify(said));
+  const asks = [edit('between(Plate:side.bottom, Plate:side.right) or parallel(+z)', 'on(topmost(plane))'), edit('parallel(+z)', 'line'), edit(/edges: .*?, radius/, 'edges: parallel(+z) count 4, radius')];
+  check('edges asked for by what they are go to the kernel as they are', asks.every((r) => r.doc?.features.some((f) => f.edges?.query)), JSON.stringify(asks.map((r) => r.problems)));
 
   const step = `ISO-10303-21;\n${'#1 = POINT("a", 1);\n'.repeat(200)}`, imported = document([{ name: 'Bought', type: 'import_step', text: step, mode: 'new_body' }, { ...box(10), name: 'Block' }]), folded = writeText(imported, app);
   const heavy = document([{ name: 'Bought', type: 'import_step', text: { bytes: 5, sha256: '12ab' }, mode: 'new_body' }]);

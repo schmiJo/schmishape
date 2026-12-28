@@ -2,7 +2,6 @@
 // comments and empty lines kept in the document's own `app.text`.
 import { FIELDS, isDefault, planeName, typeWord, usualX, valueText, quotedKey } from './fields';
 import { Names, quoted, type CurveNames } from './names';
-import { queryText, readQuery } from './query';
 import { sketchLines, sorted } from './sketch';
 
 export const WIDE = 110;
@@ -12,16 +11,12 @@ export interface Note { before?: string[]; after?: string; open?: string }
 export interface Kept {
   /** Names of curves, by sketch and curve. */
   curves?: CurveNames;
-  /** Queries by feature and field, each with what it came to last. */
-  queries?: Record<string, Record<string, { q: string; got: unknown }>>;
   notes?: Record<string, Note>;
 }
 /** What there is around a Part Studio that its text goes by. */
 export interface Around {
   /** The variables of the whole document, as they are now, with what's written about them. */
   shared?: { name: string; value: number; note?: string }[];
-  /** Whether what only a lookup of the app's own can find may be asked for. It may, if nothing's said. */
-  queries?: boolean;
   /** Writes long texts, such as an imported file, as their length and a sum. They can only be read back with the document. */
   fold?: boolean;
 }
@@ -29,22 +24,11 @@ export const keptIn = (doc: any): Kept => doc.app?.text ?? {};
 /** The lines before a statement if nobody said otherwise: an empty one, but between variables, or between parts. */
 export const usual = (kind: string, last: string) => (!last || (kind === last && kind !== 'feature') ? [] : ['']);
 
-export const at = (v: any, path: string) => path.split('.').reduce((x, k) => x?.[k], v);
-
 /** A feature's fields as text, without those that go without saying. */
-export function fieldTexts(f: any, names: Names, kept: Kept): [string, string][] {
-  const queries = kept.queries?.[f.id] ?? {}, any = { has: () => true, keys: () => [] };
-  const asked = (key: string, v: any): string => {
-    const own = Object.entries(queries).filter(([path, x]) => path.split('.')[0] === key && JSON.stringify(at(f, path)) === JSON.stringify(x.got));
-    const say = (x: { q: string }) => { const faces = x.q.startsWith('faces('); return faces ? `faces(${again(x.q.slice(6, x.q.lastIndexOf(')')), true)})${x.q.slice(x.q.lastIndexOf(')') + 1)}` : again(x.q, false); };
-    const again = (q: string, faces: boolean) => queryText(readQuery(q, 0, new Names(names.known()), any, faces), names);
-    if (own.length && own[0][0] === key) return say(own[0][1]);
-    if (own.length) return `[${v.map((s: any, i: number) => { const q = queries[`${key}.${i}.edges`]; return q && own.some(([p]) => p === `${key}.${i}.edges`) ? `{edges: ${say(q)}${Object.keys(s).filter((k) => k !== 'edges').map((k) => `, ${k}: ${valueText(s[k], k, names)}`).join('')}}` : valueText(s, key, names); }).join(', ')}]`;
-    return valueText(v, key, names, typeof f.sketch === 'number' ? f.sketch : null);
-  };
+export function fieldTexts(f: any, names: Names): [string, string][] {
   const order = FIELDS[f.type] ? Object.keys(FIELDS[f.type]) : [], place = (k: string) => (order.includes(k) ? order.indexOf(k) : 99);
   return Object.keys(f).filter((k) => f[k] !== undefined && !['id', 'name', 'type', 'suppressed', 'app'].includes(k) && !isDefault(f.type, k, f[k]))
-    .sort((a, b) => place(a) - place(b)).map((k) => [k, asked(k, f[k])]);
+    .sort((a, b) => place(a) - place(b)).map((k) => [k, valueText(f[k], k, names, typeof f.sketch === 'number' ? f.sketch : null)]);
 }
 
 /** Where a sketch lies, as in `top`, `Plate:end` or `Plate:end, z -y`. */
@@ -70,9 +54,9 @@ const behind = (...said: (string | undefined)[]) => said.map((s) => (s ? `  ${s}
 const headText = (f: any, names: Names) => `${f.suppressed ? 'suppressed ' : ''}${typeWord(f.type)} ${quoted(f.name)} #${f.id}${f.type === 'constrained_sketch' ? ` on ${placeText(f.plane, names)}` : ''}`;
 
 /** What a feature says, without its comments: two features that say the same are the same. */
-export const saying = (f: any, names: Names, kept: Kept) => JSON.stringify(f.type === 'constrained_sketch'
-  ? [headText(f, names), sketchLines(f.sketch, f.id, names, WIDE).map((l) => l.text).sort(), fieldTexts({ ...f, sketch: undefined, plane: undefined }, names, kept)]
-  : [headText(f, names), fieldTexts(f, names, kept)]);
+export const saying = (f: any, names: Names) => JSON.stringify(f.type === 'constrained_sketch'
+  ? [headText(f, names), sketchLines(f.sketch, f.id, names, WIDE).map((l) => l.text).sort(), fieldTexts({ ...f, sketch: undefined, plane: undefined }, names)]
+  : [headText(f, names), fieldTexts(f, names)]);
 
 /** What's written about a variable, as the comment behind it. */
 export const noteLine = (note: unknown) => (typeof note === 'string' && note.trim() ? `// ${note.trim().replace(/\s*\n\s*/g, ' ')}` : undefined);
@@ -110,7 +94,7 @@ export function writeBlocks(doc: any, around: Around = {}): { text: string; bloc
   for (const f of features) {
     const key = `f${f.id}`, inner = Object.keys(notes).some((k) => k.startsWith(`${key}/`)), head = headText(f, names);
     const sketch = f.type === 'constrained_sketch';
-    const fields = fieldTexts(sketch ? Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'sketch' && k !== 'plane')) : f, names, kept);
+    const fields = fieldTexts(sketch ? Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'sketch' && k !== 'plane')) : f, names);
     const body = [...fields.map(([k, v]) => ({ key: k, text: `${sketch ? 'with ' : ''}${quotedKey(k)}: ${v}` })), ...(sketch ? sketchLines(f.sketch, f.id, names, WIDE) : [])];
     const short = `${head} { ${body.map((b) => b.text).join(', ')} }`;
     if (!sketch && !inner && short.length <= WIDE) { line(key, body.length ? short : `${head} {}`, '', 'feature'); continue; }

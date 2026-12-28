@@ -5,5 +5,6 @@ export { changes, reordered, told, type Change } from './changes';
 export { merged } from './merge';
 export { withNumbers } from './holes';
 export { sum } from './scan';
-export { lookUp, readModel, type Call, type Missed } from './lookup';
+export { asKernel, asSelection, askText, faultText, isAsk, readQuery } from './query';
+export { Names } from './names';
 export type { Problem } from './scan';

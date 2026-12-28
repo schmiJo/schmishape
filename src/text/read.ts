@@ -3,7 +3,7 @@
 import { BODY, CURVE, DIRECTION, FACES, FEATURE, FIELDS, SELECTION, isDefault, isFolded, TYPES, UP_TO, typeOf, typeWord } from './fields';
 import { evaluateAll, expression, isNumber, type Values } from './expression';
 import { Names, type CurveNames } from './names';
-import { asSelection, DIRECTIONS, queryText, readQuery } from './query';
+import { asKernel, asSelection, DIRECTIONS, readQuery } from './query';
 import { a as an, closing, meant, pieces, quoteEnd, Source, unquote, Wrong, type Piece, type Problem } from './scan';
 import { readSketch, sorted } from './sketch';
 import { keptIn, noteLine, saying, usual, type Around, type Block, type Kept, type Note } from './write';
@@ -12,8 +12,6 @@ export interface Read {
   /** The document the text says, or null if anything in it is wrong. */
   doc: any | null;
   problems: Problem[];
-  /** Features with a query that has to be looked up before they can be built. */
-  asks: number[];
   /** The line each feature starts in, for saying where one that can't be built is. */
   lines: Map<number, number>;
   /** Each statement as it stands in the text, by its key. */
@@ -34,7 +32,7 @@ export function readText(text: string, base: any | null = null, around: Around =
   const { list, rest, wrong: torn } = pieces(src, 0, t.length, '\n', (p) => !/^part\s/.test(t.slice(p.at, p.end)));
   wrong.push(...torn);
 
-  const was = base ? keptIn(base) : {}, notes: Record<string, Note> = {}, curves: CurveNames = {}, queries: NonNullable<Kept['queries']> = {};
+  const was = base ? keptIn(base) : {}, notes: Record<string, Note> = {}, curves: CurveNames = {};
   const note = (key: string, p: Piece, normal: string[]) => {
     const n: Note = {};
     if (JSON.stringify(p.before) !== JSON.stringify(normal)) n.before = p.before;
@@ -70,7 +68,7 @@ export function readText(text: string, base: any | null = null, around: Around =
     if (/^part\s/.test(s)) { looks.push(p); return; }
     const h = new RegExp(`^(suppressed\\s+)?(${WORD})`, 'u').exec(s);
     const word = h?.[2] ?? '';
-    if (!TYPES.includes(word)) throw new Wrong(word ? `“${word}” isn’t a feature.${meant(word, [...TYPES, 'var', 'shared', 'part', 'suppressed'])}` : 'A feature, a variable (var) or a part belongs here.', p.at + (h?.[1]?.length ?? 0));
+    if (!TYPES.includes(word) && !baseFeatures.some((f) => f.type === word)) throw new Wrong(word ? `“${word}” isn’t a feature.${meant(word, [...TYPES, 'var', 'shared', 'part', 'suppressed'])}` : 'A feature, a variable (var) or a part belongs here.', p.at + (h?.[1]?.length ?? 0));
     let i = p.at + h![0].length;
     const space = () => { while (t[i] === ' ') i++; };
     space();
@@ -128,33 +126,29 @@ export function readText(text: string, base: any | null = null, around: Around =
   if (roundAt && !wrong.length) wrong.push(new Wrong(`${round.name} doesn’t come to a number: it depends on itself, or divides by nothing.`, roundAt.at));
 
   // Features, from the top, each knowing the names above it.
-  const names = Object.assign(new Names([], curves), { fold: true }), features: any[] = [], asks: number[] = [], lines = new Map<number, number>();
+  const names = Object.assign(new Names([], curves), { fold: true }), features: any[] = [], lines = new Map<number, number>();
   for (const s of statements) names.later.add(s.name);
 
-  /** Reads a value. `asked` takes a query the kernel has no selection for, with where in the feature it is. */
-  const value = (a: number, b: number, key: string, path: string, asked: ((path: string, q: string, at: number) => any) | null): any => {
+  /** Reads a value. */
+  const value = (a: number, b: number, key: string, path: string): any => {
     while (a < b && /\s/.test(t[a])) a++;
     while (b > a && /\s/.test(t[b - 1])) b--;
     const s = t.slice(a, b);
     if (!s) throw new Wrong(`A value for ${key} is missing.`, a);
-    if (s[0] === '[' && closing(t, a) === b) return cut(a + 1, b - 1, ',\n').list.map((p, i) => { const v = value(p.at, p.end, key, `${path}.${i}`, asked); return typeof v === 'string' && NUMBERS.has(key) && t[p.at] !== '"' ? expression(v, p.at, variables) : v; });
-    if (s[0] === '{' && closing(t, a) === b) return object(a + 1, b - 1, path, asked);
+    if (s[0] === '[' && closing(t, a) === b) return cut(a + 1, b - 1, ',\n').list.map((p, i) => { const v = value(p.at, p.end, key, `${path}.${i}`); return typeof v === 'string' && NUMBERS.has(key) && t[p.at] !== '"' ? expression(v, p.at, variables) : v; });
+    if (s[0] === '{' && closing(t, a) === b) return object(a + 1, b - 1, path);
     if (/^corner\(/.test(s)) throw new Wrong('A corner is written {faces: […], near: […]} outside a sketch.', a);
     if (SELECTION.has(key) || OWN_CALL.test(s)) {
-      const q = readQuery(s, a, names, variables), sel = asSelection(q);
-      if (sel) return sel;
-      if (!asked) throw new Wrong('This place takes only what the kernel can look up: between, on, near, box, parallel, radius, and, or.', a);
-      return asked(path, queryText(q, new Names(names.known(), {}, true)), a);
+      const q = readQuery(s, a, names, variables);
+      return asSelection(q) ?? asKernel(q, false);
     }
     if (FACES.has(key) && /^faces\(/.test(s)) {
-      const open = a + 5, close = closing(t, open), count = t.slice(close, b);
-      const q = readQuery(t.slice(open + 1, close - 1) + count, open + 1, names, variables, true);
-      if (!asked) throw new Wrong('A query can’t stand here.', a);
-      const say = queryText({ query: q.query }, new Names(names.known(), {}, true));
-      return asked(path, `faces(${say})${q.count ? queryText(q, new Names([], {}, true)).slice(queryText({ query: q.query }, new Names([], {}, true)).length) : ''}`, a);
+      const open = a + 5, close = closing(t, open);
+      if (t.slice(close, b).trim() && !/^\s+count\s/.test(t.slice(close, b))) throw new Wrong(`Only count can stand behind faces(…), as in faces(topmost(plane)) count 1.`, close);
+      return asKernel(readQuery(t.slice(open + 1, close - 1) + t.slice(close, b), open + 1, names, variables, true), true);
     }
     const upTo = key === 'end' && /^(\w+)\(/.exec(s);
-    if (upTo && UP_TO[upTo[1]] && closing(t, a + upTo[0].length - 1) === b) return { type: upTo[1], [UP_TO[upTo[1]]]: value(a + upTo[0].length, b - 1, UP_TO[upTo[1]], path, asked) };
+    if (upTo && UP_TO[upTo[1]] && closing(t, a + upTo[0].length - 1) === b) return { type: upTo[1], [UP_TO[upTo[1]]]: value(a + upTo[0].length, b - 1, UP_TO[upTo[1]], path) };
     if (s === 'true' || s === 'false') return s === 'true';
     if (s === 'null') return null;
     if (DIRECTION.has(key) && DIRECTIONS[s]) return [...DIRECTIONS[s]];
@@ -184,10 +178,10 @@ export function readText(text: string, base: any | null = null, around: Around =
     });
     return r;
   };
-  const object = (a: number, b: number, path: string, asked: any): any => {
+  const object = (a: number, b: number, path: string): any => {
     const out: any = {}, late: [string, number, number][] = [];
-    pairs(a, b, (key, from, to) => { if (CURVE.has(key)) { out[key] = null; late.push([key, from, to]); } else out[key] = value(from, to, key, path ? `${path}.${key}` : key, asked); });
-    for (const [key, from, to] of late) attempt(() => { out[key] = typeof out.sketch === 'number' ? curveValue(from, to, key, out.sketch) : value(from, to, key, `${path}.${key}`, asked); });
+    pairs(a, b, (key, from, to) => { if (CURVE.has(key)) { out[key] = null; late.push([key, from, to]); } else out[key] = value(from, to, key, path ? `${path}.${key}` : key); });
+    for (const [key, from, to] of late) attempt(() => { out[key] = typeof out.sketch === 'number' ? curveValue(from, to, key, out.sketch) : value(from, to, key, `${path}.${key}`); });
     return out;
   };
   /** Curves and points of a sketch by their names. */
@@ -196,7 +190,7 @@ export function readText(text: string, base: any | null = null, around: Around =
     const s = t.slice(a, b).trim();
     if (s[0] === '[') return cut(a + 1, a + s.length - 1, ',\n').list.map((p) => curveValue(p.at, p.end, key, sketch));
     const m = new RegExp(`^(${WORD}|\\d+)((?:\\.\\w+)?)$`, 'u').exec(s);
-    if (!m) return value(a, b, key, key, null);
+    if (!m) return value(a, b, key, key);
     const n = names.readCurve(sketch, m[1], a);
     return key === 'line' || key === 'curves' ? n : `${n}${m[2]}`;
   };
@@ -233,8 +227,8 @@ export function readText(text: string, base: any | null = null, around: Around =
         if (bad.length) throw bad[0];
         inside(body, left);
         const withs = body.filter((p) => /^with\s/.test(t.slice(p.at, p.end))), drawn = body.filter((p) => !withs.includes(p));
-        for (const p of withs) { const m = /^with\s+(\w+)\s*:/.exec(t.slice(p.at, p.end)); if (m) { f[m[1]] = value(p.at + m[0].length, p.end, m[1], m[1], null); note(`${key}/${m[1]}`, p, []); } }
-        const r = readSketch(drawn, { src, names, variables, values, wrong, value: (a, b, k) => value(a, b, k, k, null) }, old?.sketch ?? null, was.curves?.[s.id] ?? {});
+        for (const p of withs) { const m = /^with\s+(\w+)\s*:/.exec(t.slice(p.at, p.end)); if (m) { f[m[1]] = value(p.at + m[0].length, p.end, m[1], m[1]); note(`${key}/${m[1]}`, p, []); } }
+        const r = readSketch(drawn, { src, names, variables, values, wrong, value: (a, b, k) => value(a, b, k, k) }, old?.sketch ?? null, was.curves?.[s.id] ?? {});
         f.sketch = r.sketch;
         if (Object.keys(r.curves).length) curves[s.id] = r.curves;
         if (wrong.length === mark) drawn.forEach((p, i) => note(`${key}/${r.keys[i]}`, p, []));
@@ -242,13 +236,6 @@ export function readText(text: string, base: any | null = null, around: Around =
       } else {
         if (head.trim()) throw new Wrong(`“${head.trim()}” doesn’t belong before “{”.`, s.body + head.search(/\S/));
         const kinds = FIELDS[s.kind], late: [string, number, number][] = [];
-        const asked = (path: string, q: string, at: number) => {
-          const before = was.queries?.[s.id]?.[path], got = before?.q === q ? before.got : null;
-          if (got === null && around.queries === false) throw new Wrong(q.startsWith('faces(') ? 'Faces can’t be asked for by what they are yet. Name them, as in [Plate:end]; faces_list has their names.' : 'This can’t be looked up yet. Edges can be asked for by between, on with a face’s name, near, box, parallel, radius, and, or, and without a count. edges_list has each edge’s select.', at);
-          if (got === null && !asks.includes(s.id)) asks.push(s.id);
-          (queries[s.id] ??= {})[path] = { q, got };
-          return got;
-        };
         const left = pairs(open + 1, close - 1, (k, from, to, p) => {
           const kind = kinds?.[k], raw = t.slice(from, to).trim(), start = from + t.slice(from, to).search(/\S/);
           if (kinds && !(k in kinds)) { const m = meant(k, Object.keys(kinds)); if (m) throw new Wrong(`${typeWord(s.kind)} has no “${k}”.${m}`, p.at); }
@@ -256,11 +243,11 @@ export function readText(text: string, base: any | null = null, around: Around =
           if (kind === true) f[k] = expression(raw, raw ? start : from, variables);
           else if (Array.isArray(kind) && raw[0] !== '{' && !(k === 'end' && /^up_to_\w+\(/.test(raw))) { if (!kind.includes(raw)) throw new Wrong(`${k} is ${kind.slice(0, -1).join(', ')} or ${kind[kind.length - 1]}, not “${raw}”.${meant(raw, kind)}`, start); f[k] = raw; }
           else if (CURVE.has(k)) { f[k] = null; late.push([k, from, to]); }
-          else f[k] = value(from, to, k, k, asked);
+          else f[k] = value(from, to, k, k);
         }, inside);
         // Where the kernel wants a whole placement, not only a plane.
         for (const k of PLACED[s.kind] ?? []) if (typeof f[k] === 'string') f[k] = { on_plane: f[k] };
-        for (const [k, from, to] of late) attempt(() => { f[k] = typeof f.sketch === 'number' ? curveValue(from, to, k, f.sketch) : value(from, to, k, k, asked); });
+        for (const [k, from, to] of late) attempt(() => { f[k] = typeof f.sketch === 'number' ? curveValue(from, to, k, f.sketch) : value(from, to, k, k); });
         if (left.length) notes[`${key}/end`] = { before: left };
         for (const [k, need] of Object.entries(NEEDS[s.kind] ?? {})) if (wrong.length === mark && !need.some((n) => n in f)) throw new Wrong(`The ${typeWord(s.kind)} ${s.name} needs ${k}.`, s.p.at);
       }
@@ -274,14 +261,14 @@ export function readText(text: string, base: any | null = null, around: Around =
   function placement(a: number, b: number): any {
     const [first, ...more] = cut(a, b, ',').list;
     if (!first) throw new Wrong('What the sketch is on is missing.', a);
-    const v = value(first.at, first.end, 'on_plane', '', null);
+    const v = value(first.at, first.end, 'on_plane', '');
     if (v && typeof v === 'object') return v;
     if (!more.length) return { on_plane: v };
     const out: any = { origin: [0, 0, 0] };
     for (const p of more) {
       const m = /^(z|x|origin)\s+/.exec(t.slice(p.at, p.end));
       if (!m) throw new Wrong('Only z, x and origin can stand here, as in on Plate:end, z +y.', p.at);
-      out[m[1]] = value(p.at + m[0].length, p.end, m[1], '', null);
+      out[m[1]] = value(p.at + m[0].length, p.end, m[1], '');
     }
     if (typeof v !== 'string' || !v.includes(':')) throw new Wrong('z, x and origin go with a face. A plane has its own.', more[0].at);
     return { ...out, z: out.z ?? [0, 0, 1], on_face: v };
@@ -290,9 +277,8 @@ export function readText(text: string, base: any | null = null, around: Around =
   /** The feature as the document had it, wherever it says the same as before. Both by the names there are now, so that one that's only renamed is no change to what uses it. */
   function settled(f: any, old: any | null): any {
     if (!old) return f;
-    const nowKept = { queries } as Kept, oldKept = { queries: was.queries } as Kept;
-    if (saying(f, names, nowKept) === saying(old, names, oldKept) && !(f.type === 'constrained_sketch' && JSON.stringify(sorted(f.sketch)) !== JSON.stringify(sorted(old.sketch)))) return old;
-    const one = (x: any, k: string, n: Names, q: Kept) => JSON.stringify(JSON.parse(saying({ id: 0, name: '', type: k === 'plane' && x.type === 'constrained_sketch' ? 'constrained_sketch' : 'x', ...(k === 'plane' && x.type === 'constrained_sketch' ? { sketch: {} } : {}), [k]: x[k], ...(k === 'points' ? { sketch: x.sketch } : {}) }, n, q)));
+    if (saying(f, names) === saying(old, names) && !(f.type === 'constrained_sketch' && JSON.stringify(sorted(f.sketch)) !== JSON.stringify(sorted(old.sketch)))) return old;
+    const one = (x: any, k: string, n: Names) => JSON.stringify(JSON.parse(saying({ id: 0, name: '', type: k === 'plane' && x.type === 'constrained_sketch' ? 'constrained_sketch' : 'x', ...(k === 'plane' && x.type === 'constrained_sketch' ? { sketch: {} } : {}), [k]: x[k], ...(k === 'points' ? { sketch: x.sketch } : {}) }, n)));
     const out: any = {};
     for (const k of Object.keys(old)) {
       if (k === 'id' || k === 'type') out[k] = old[k];
@@ -300,7 +286,7 @@ export function readText(text: string, base: any | null = null, around: Around =
       else if (k === 'suppressed') { if (f.suppressed) out.suppressed = true; }
       else if (k === 'app') out.app = old.app;
       else if (!(k in f)) { if (isDefault(old.type, k, old[k])) out[k] = old[k]; }
-      else out[k] = k === 'sketch' && typeof f.sketch === 'object' ? (JSON.stringify(sorted(f.sketch)) === JSON.stringify(sorted(old.sketch)) ? old.sketch : f.sketch) : one(f, k, names, nowKept) === one(old, k, names, oldKept) && f[k] !== null ? old[k] : f[k];
+      else out[k] = k === 'sketch' && typeof f.sketch === 'object' ? (JSON.stringify(sorted(f.sketch)) === JSON.stringify(sorted(old.sketch)) ? old.sketch : f.sketch) : one(f, k, names) === one(old, k, names) && f[k] !== null ? old[k] : f[k];
     }
     for (const k of Object.keys(f)) if (!(k in out)) out[k] = f[k];
     // The numbers of a hole's holes go with its points, and the kernel gives new ones.
@@ -316,7 +302,7 @@ export function readText(text: string, base: any | null = null, around: Around =
     const open = t.indexOf('{', p.at), name = t.slice(p.at + 4, open < 0 || open > p.end ? p.end : open).trim();
     if (open < 0 || open > p.end) throw new Wrong('How a part looks belongs in braces: part Plate { name: "Base plate", color: "#5b6f82" }.', p.end);
     const body = names.readKey(name, t.indexOf(name, p.at + 4)), look: any = {};
-    pairs(open + 1, closing(t, open) - 1, (k, from, to) => { const raw = t.slice(from, to).trim(), start = from + t.slice(from, to).search(/\S/); look[k] = raw[0] === '"' ? unquote(raw, start) : value(from, to, k, k, null); });
+    pairs(open + 1, closing(t, open) - 1, (k, from, to) => { const raw = t.slice(from, to).trim(), start = from + t.slice(from, to).search(/\S/); look[k] = raw[0] === '"' ? unquote(raw, start) : value(from, to, k, k); });
     parts[body] = look;
     order.push({ kind: 'part', key: `p:${body}`, p });
   });
@@ -346,10 +332,10 @@ export function readText(text: string, base: any | null = null, around: Around =
 
   if (wrong.length) {
     const once = new Map(wrong.map((w) => [`${w.at} ${w.message}`, w]));
-    return { doc: null, problems: [...once.values()].sort((a, b) => a.at - b.at).map((w) => src.problem(w)), asks: [], lines, blocks };
+    return { doc: null, problems: [...once.values()].sort((a, b) => a.at - b.at).map((w) => src.problem(w)), lines, blocks };
   }
   const { text: _t, parts: _p, shared: _s, variable_notes: oldNotes = {}, ...app } = base?.app ?? {};
-  const text1: Kept = { ...(Object.keys(curves).length ? { curves } : {}), ...(Object.keys(queries).length ? { queries } : {}), ...(Object.keys(notes).length ? { notes } : {}) };
+  const text1: Kept = { ...(Object.keys(curves).length ? { curves } : {}), ...(Object.keys(notes).length ? { notes } : {}) };
   // A look of a part no feature makes isn't shown in the text, so it's not taken for deleted.
   for (const [k, v] of Object.entries(base?.app?.parts ?? {})) if (!baseById.has(Number(/^f(\d+)/.exec(k)?.[1]))) parts[k] = v;
   if (Object.keys(parts).length) app.parts = JSON.stringify(sorted(parts)) === JSON.stringify(sorted(base?.app?.parts)) ? base.app.parts : parts;
@@ -363,7 +349,7 @@ export function readText(text: string, base: any | null = null, around: Around =
   const kept = Object.fromEntries([...Object.keys(base?.app ?? {}), ...Object.keys(app)].filter((k) => k in app).map((k) => [k, app[k]]));
   const doc: any = { ...whole, next_id: next, parameters: params, features, app: kept };
   if (!Object.keys(kept).length) delete doc.app;
-  return { doc, problems: [], asks, lines, blocks };
+  return { doc, problems: [], lines, blocks };
 }
 
 const PLACED: Record<string, string[]> = { sketch: ['plane'], solid: ['at'], transform: ['from', 'to'] };

@@ -12,7 +12,7 @@ interface Kept { stamp: string; text: string; doc: any; around: Around }
 const kept = new Map<string, Kept[]>();
 const KEPT = 30;
 
-const around = (): Around => ({ shared: shared().map((v) => ({ name: v.name, value: v.now, note: sharedNotes()[v.name] })), queries: false, fold: true });
+const around = (): Around => ({ shared: shared().map((v) => ({ name: v.name, value: v.now, note: sharedNotes()[v.name] })), fold: true });
 const parsed = (text: string | null) => (text ? JSON.parse(text) : { format: 'coreshape-document', version: 1, units: 'mm', parameters: [], features: [] });
 
 /** A Part Studio's text now, with a stamp that's the same as long as the text is. */
