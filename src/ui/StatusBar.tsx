@@ -1,6 +1,8 @@
 import { joining } from '../features/dialog';
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import { busy, doc, lastTime, opens, stopEngine, volumeError, waiting, work } from '../store/doc';
+import { reportBusy } from '../assembly/report';
+import { travelling } from '../assembly/travel';
 import { importRunning, progressWords } from '../store/imports';
 import { glProblem, hoverText, mode } from '../store/ui';
 import { session } from '../sketch/controller';
@@ -88,6 +90,8 @@ export function Readout() {
     const t = setTimeout(() => setSlow(true), 700);
     onCleanup(() => clearTimeout(t));
   });
+  /** The kernel builds the parts for itself before it can compare them, which is no rebuild of the document. */
+  const checkingParts = () => !opens() && (reportBusy() || travelling() !== null);
   const size = () => {
     const s = doc.solid;
     if (!s) return '';
@@ -106,8 +110,8 @@ export function Readout() {
         {/* A long rebuild says what it's on, as opening a document with a large import in it does. The import card says it for an import. */}
         <Show when={!importRunning() && (progressWords(work()) || lastTime())}>
           <span class="status-work" data-testid="status-work">
-            <span class="status-work-bar"><span style={{ width: `${work() && work()!.total > 0 ? (100 * work()!.done) / work()!.total : 0}%` }} /></span>
-            {[opens() ? 'Opening' : '', progressWords(work())].filter(Boolean).join(' · ')}
+            <Show when={!checkingParts()}><span class="status-work-bar"><span style={{ width: `${work() && work()!.total > 0 ? (100 * work()!.done) / work()!.total : 0}%` }} /></span></Show>
+            {[opens() ? 'Opening' : '', checkingParts() ? 'Checking whether parts run into each other' : progressWords(work())].filter(Boolean).join(' · ')}
           </span>
         </Show>
         {/* Clicks made meanwhile aren't lost: they wait their turn, and this says so. */}
@@ -118,7 +122,7 @@ export function Readout() {
         <Show when={slow() && !opens() && going() && going() !== activeTabId()}>
           <span class="status-waiting" data-testid="status-going">Then {tabById(going()!)?.name} opens</span>
         </Show>
-          <button class="btn stop" disabled={!busy()} onClick={() => stopEngine()}><Icon name="stop" size={11} />Stop rebuild</button>
+          <button class="btn stop" disabled={!busy()} onClick={() => stopEngine()}><Icon name="stop" size={11} />{checkingParts() ? 'Stop' : 'Stop rebuild'}</button>
         </div>
       </Show>
       <span class="status-left">{hoverText() || hint()}</span>

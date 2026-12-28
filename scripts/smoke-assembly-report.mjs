@@ -63,7 +63,7 @@ await page.evaluate(() => { window.schmishape.engine.assembly = async () => ({ o
 await page.$eval('[data-testid=check-again]', (e) => e.click());
 await t.settle(300);
 const unsure = await page.$eval('[data-testid=report-panel]', (e) => e.innerText);
-check('a pair that couldn’t be checked says so', /One pair couldn’t be checked, so it may run into each other/.test(unsure) && /Not checked/.test(unsure) && !/No parts run/.test(unsure), unsure.replace(/\n/g, ' | '));
+check('a pair that couldn’t be checked says so', /\S+ <1> and \S+ <\d> couldn’t be checked, and may run into each other\. Some of their faces lie too nearly in line/.test(unsure) && !/degenerate/.test(unsure) && /Not checked/.test(unsure) && !/No parts run/.test(unsure), unsure.replace(/\n/g, ' | '));
 await t.shot('interference-unsure');
 await page.evaluate(() => { delete window.schmishape.engine.assembly; });
 

@@ -1,21 +1,24 @@
 import { onTheme } from '../ui/theme';
 import { activateTab, tabById } from '../store/tabs';
+import { setSection } from '../store/section';
 import { setHoverText, toast } from '../store/ui';
 import { view } from '../viewport/instance';
-import { add, cross, dot, normalize, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type V3 } from '../viewport/math';
+import { add, cross, dot, normalize, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
 import type { MenuItem } from '../ui/ContextMenu';
 import { edgeSpots, faceSpots, pointedAt, type Spot } from './connectors';
 import type { InstanceData } from './model';
+import type { PartMesh } from './parts';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMates, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
   updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectedMates, selectInstances, setFixed, setHidden, setInsertOpen, insertingStandard, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
+  offsetAt,
 } from './store';
 import { openResize } from '../standard/picker';
 import { drawExploded, explodeClick, explodeDown, explodeHint, explodeHover, explodeMove, explodeUp, exploding, onShow, removeStep } from './exploding';
 import { standardOf } from '../standard/parts';
 import { isInner } from './sub';
 import { canHoldElse, flipPlacing, nextHold, placeAtOrigin, placing, placingClick, placingHover, placingMarks, stopPlacing, turnPlacing } from './placing';
-import { adjustedFrame, apply, IDENTITY, type DragGoal, type Frame } from './solver';
+import { adjustedFrame, apply, IDENTITY, MATE_OFFSETS, type DragGoal, type Frame, type Pose } from './solver';
 import { keysOf } from '../shortcuts';
 
 export const ARROW = 62, GRAB = 7;
@@ -112,6 +115,35 @@ function queue(goal: DragGoal) {
   requestAnimationFrame(flush);
 }
 
+/**
+ * The spot of a part that's seen under the pointer, in the part's own coordinates. It's what's taken hold of, so it's what
+ * has to stay under the pointer when the part turns. Beside the faces, on an edge's line, it's as deep as the nearest corner.
+ */
+function underPointer(part: PartMesh, pose: Pose, x: number, y: number): V3 {
+  const [qx, qy, qz, w] = pose.q, back: Quat = [-qx, -qy, -qz, w], cut = view.renderer!.section;
+  const o = quatRotate(back, sub(cam().unproject(x, y), pose.p)), toward = quatRotate(back, cam().back());
+  const u = normalize(cross(Math.abs(toward[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], toward)), v = cross(toward, u);
+  const { positions: p, indices } = part, n = p.length / 3, flat = new Float64Array(n * 3);
+  let corner = 0, least = Infinity;
+  for (let i = 0; i < n; i++) {
+    const at: V3 = [p[i * 3] - o[0], p[i * 3 + 1] - o[1], p[i * 3 + 2] - o[2]], a = dot(at, u), b = dot(at, v);
+    flat[i * 3] = a; flat[i * 3 + 1] = b; flat[i * 3 + 2] = dot(at, toward);
+    if (a * a + b * b < least) { least = a * a + b * b; corner = i; }
+  }
+  let best = -Infinity;
+  for (let t = 0; t < indices.length; t += 3) {
+    const i = indices[t] * 3, j = indices[t + 1] * 3, k = indices[t + 2] * 3;
+    const a = flat[j] * flat[k + 1] - flat[k] * flat[j + 1], b = flat[k] * flat[i + 1] - flat[i] * flat[k + 1], c = flat[i] * flat[j + 1] - flat[j] * flat[i + 1], all = a + b + c;
+    if (Math.abs(all) < 1e-12 || (a < 0 || b < 0 || c < 0) && (a > 0 || b > 0 || c > 0)) continue;
+    const depth = (a * flat[i + 2] + b * flat[j + 2] + c * flat[k + 2]) / all;
+    if (depth <= best) continue;
+    // What a section view takes away isn't what was grabbed.
+    if (cut && dot(apply(pose, add(o, scale(toward, depth))), cut.normal) > cut.offset) continue;
+    best = depth;
+  }
+  return add(o, scale(toward, Number.isFinite(best) ? best : flat[corner * 3 + 2]));
+}
+
 /** A left press in an assembly. A manipulator's handle or a part takes it, and empty space leaves it to the selection box. */
 export function asmDown(renderer: { pick(x: number, y: number): { kind: string; id: number } | null }, x: number, y: number, shift: boolean) {
   if (mateDraft()) return false;
@@ -131,10 +163,7 @@ export function asmDown(renderer: { pick(x: number, y: number): { kind: string; 
   }
   const owner = ownerOfHit(renderer.pick(x, y));
   if (!owner) return false;
-  const center = apply(owner.instance.pose, owner.part.center);
-  const world = cam().onPlane(x, y, center, cam().back()) ?? center;
-  const q = owner.instance.pose.q;
-  const local = quatRotate([-q[0], -q[1], -q[2], q[3]], sub(world, owner.instance.pose.p));
+  const local = underPointer(owner.part, owner.instance.pose, x, y), world = apply(owner.instance.pose, local);
   drag = { kind: 'free', id: owner.instance.id, local, world, x, y, moved: false, before: dragSnapshot(), shift, warned: false };
   return true;
 }
@@ -156,7 +185,7 @@ export function asmMove(x: number, y: number) {
       return;
     }
     const target = cam().onPlane(x, y, drag.world, cam().back());
-    if (target) queue({ kind: 'point', body: drag.id, local: drag.local, target });
+    if (target) queue({ kind: 'point', body: drag.id, local: drag.local, target, along: cam().back() });
     return;
   }
   if (drag.kind === 'move') {
@@ -199,6 +228,11 @@ let spots: { instance: string; list: Spot[]; label: string } | null = null;
 let nearest: Spot | null = null;
 let shiftHeld = false;
 export const noteAsmShift = (held: boolean) => { shiftHeld = held; };
+
+/** Once nothing asks for a connector any more, none is offered. */
+export function clearSpots() {
+  if (!mateDraft() && !extraDraft()?.picking) spots = nearest = null;
+}
 
 const spotScreen = (instance: string, s: Spot) => {
   const i = instanceById(instance);
@@ -328,6 +362,7 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
   const i = owner.instance;
   if (!selectedInstances().includes(i.id)) selectInstances([i.id]);
   const several = selectedInstances();
+  const face = hit?.kind === 'face' ? owner.part.faces[owner.local] : undefined;
   return [
     ...(tabById(i.tab) && !standardOf(i.tab) ? [{ label: `Edit in ${tabById(i.tab)!.name}`, run: () => void activateTab(i.tab) }] : []),
     ...(standardOf(i.tab) ? [{ label: 'Change size', run: () => openResize(i.id) }] : []),
@@ -346,6 +381,7 @@ export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem,
     { label: 'Hide', keys: keysOf('hide'), run: () => setHidden(i.id, true) },
     { label: 'Hide other parts', keys: keysOf('hide.others'), disabled: several.length >= asm().instances.length, run: () => showOnly(several) },
     ...hiddenOnes,
+    ...(face?.surface === 'plane' ? [{ label: 'Section view here', run: () => setSection({ by: 'face', point: apply(i.pose, face.center), normal: normalize(quatRotate(i.pose.q, face.normal)), offset: 0, flip: false, faceName: `A face of ${instanceName(i)}` }) }] : []),
     fit,
     null,
     { label: several.length > 1 ? `Delete ${several.length} parts` : 'Delete', keys: 'Delete', danger: true, run: () => deleteInstances(several) },
@@ -483,6 +519,27 @@ function drawConnectors(ctx: CanvasRenderingContext2D) {
     if (!picked) continue;
     const i = instanceById(picked.instance);
     if (i) drawFrame(ctx, apply(i.pose, picked.connector.frame.o), picked === draft.second ? adjustedFrame(picked.connector.frame, draft.flip, draft.quarter) : picked.connector.frame, i.pose, true, 22);
+  }
+  drawOffsets(ctx, draft);
+}
+
+/** Which way each offset takes the first part: along the second connector's axes, as far as Flip and Reorient turned them. */
+function drawOffsets(ctx: CanvasRenderingContext2D, { type, first, second, flip, quarter, inner }: NonNullable<ReturnType<typeof mateDraft>>) {
+  const i = second && instanceById(second.instance);
+  if (!first || !i || inner) return;
+  const f = adjustedFrame(second.connector.frame, flip, quarter), o = apply(i.pose, f.o), c = cam().project(o);
+  for (const k of MATE_OFFSETS[type] ?? []) {
+    if (k === 'turn') continue;
+    const n = 'xyz'.indexOf(k), way = quatRotate(i.pose.q, [f.x, cross(f.z, f.x), f.z][n]), tip = cam().project(add(o, scale(way, cam().worldPerPixel * 44)));
+    drawAxisArrow(ctx, c, tip, n, offsetAt() === k);
+    const l = Math.hypot(tip[0] - c[0], tip[1] - c[1]);
+    // Straight at you or away there's no arrow to see.
+    if (l < 8) continue;
+    ctx.fillStyle = offsetAt() === k ? LIT : AXIS_COLOR[n];
+    ctx.font = '500 11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`+${k.toUpperCase()}`, tip[0] + ((tip[0] - c[0]) / l) * 17, tip[1] + ((tip[1] - c[1]) / l) * 17);
   }
 }
 

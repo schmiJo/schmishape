@@ -5,6 +5,7 @@ import { base64Bytes, saveBlob } from '../files';
 import { activeTabId, tabById } from '../store/tabs';
 import { toast } from '../store/ui';
 import { placedParts, type Placed } from './placed';
+import { askShared } from './nudged';
 import { rowsOf, type PartsRow } from './rows';
 import { asm, assemblyRead } from './store';
 import { besidesThreads } from '../standard/thread';
@@ -83,7 +84,7 @@ async function checkNow(): Promise<string | null> {
   const tab = activeTabId();
   try {
     const placed = await placedParts(asm());
-    const r = placed.uses.length > 1 ? await ask('interference', placed) : { found: [], unknown: [] };
+    const r = placed.uses.length > 1 ? await askShared(ask, placed) : { found: [], unknown: [] };
     const pair = (x: { a: number; b: number }) => ({ a: placed.uses[x.a].name, b: placed.uses[x.b].name, instances: [placed.uses[x.a].instance, placed.uses[x.b].instance] });
     // A screw in its thread shares the thread with what it's in. Whatever else it runs into still counts.
     const all = [...r.found!, ...r.unknown!], besides = await besidesThreads(placed, all.map((x) => ({ a: placed.uses[x.a], b: placed.uses[x.b] })), ask);

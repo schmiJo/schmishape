@@ -1,3 +1,4 @@
+import { askShared } from '../assembly/nudged';
 import type { Placed } from '../assembly/placed';
 import { poseFrom } from '../assembly/solver';
 import { wholeText } from '../engine/blobs';
@@ -34,7 +35,7 @@ export interface Shares { found: { a: Use; b: Use; volume: number; off_by?: numb
 export async function overlaps(w: World, uses: Use[]): Promise<Shares> {
   const out: Shares = { found: [], unknown: [], threaded: 0 };
   if (uses.length < 2) return out;
-  const p = await placed(w, uses), ask = asker(w), r = await ask('interference', p), all = [...r.found!, ...r.unknown!];
+  const p = await placed(w, uses), ask = asker(w), r = await askShared(ask, p), all = [...r.found!, ...r.unknown!];
   const besides = await besidesThreads(p, all.map((x) => ({ a: p.uses[x.a], b: p.uses[x.b] })), ask);
   all.forEach((x, i) => {
     const pair = { a: uses[x.a], b: uses[x.b] }, rest = besides[i] ?? x;
@@ -53,7 +54,7 @@ export async function pairsShare(w: Asker, pairs: [Use, Use][]): Promise<Map<num
     const from = poseFrom(a.pose, b.pose), o: V3 = [(n - (pairs.length - 1) / 2) * wide - a.mesh.center[0], -a.mesh.center[1], -a.mesh.center[2]];
     return [{ ...a, pose: { p: o, q: [0, 0, 0, 1] } }, { ...b, pose: { p: [from.p[0] + o[0], from.p[1] + o[1], from.p[2] + o[2]], q: from.q } }];
   });
-  const p = await placed(w, uses), ask = asker(w), r = await ask('interference', p), all = [...r.found!, ...r.unknown!];
+  const p = await placed(w, uses), ask = asker(w), r = await askShared(ask, p), all = [...r.found!, ...r.unknown!];
   const besides = await besidesThreads(p, all.map((x) => ({ a: p.uses[x.a], b: p.uses[x.b] })), ask);
   return new Map(all.map((x, i): [number, Shared] => [x.a >> 1, besides[i] ?? x]));
 }

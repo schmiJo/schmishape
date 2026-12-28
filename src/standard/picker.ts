@@ -32,7 +32,7 @@ export const [over, setOver] = createSignal<{ words: string; takes: string | nul
 
 let last: StandardSpec = { kind: 'iso4762', size: 'M5', length: 16 };
 /** What's been asked for, apart from what a hole makes of it. The kernel may still be making it. */
-let wanted: StandardSpec = last, lastThread = 'M5', kindPicked = false, lengthPicked = false;
+let wanted: StandardSpec = last, lastThread = 'M5', lastLength = 16, kindPicked = false, lengthPicked = false;
 let place: Place | null = null;
 let turn = 0, making: Promise<boolean> | null = null;
 
@@ -101,10 +101,13 @@ function whole({ kind, size, length }: StandardSpec, by: Record<string, string> 
   let words: string | null = null;
   if (!lengths.length) length = undefined;
   else {
-    if (length === undefined || !lengths.includes(length)) length = lengths.reduce((a, b) => (Math.abs(b - (length ?? 16)) < Math.abs(a - (length ?? 16)) ? b : a));
+    // After a nut, which has none, it's the one before.
+    const like = length ?? lastLength;
+    length = lengths.reduce((a, b) => (Math.abs(b - like) < Math.abs(a - like) ? b : a));
     // Suggested for as long as nobody has picked one.
     const found = at && !lengthPicked && !by?.length ? lengthAt(at, { kind, size, length }) : null;
     if (found) ({ length, words } = found);
+    lastLength = length;
   }
   const pick: StandardSpec = { kind, size, ...(length === undefined ? {} : { length }) }, fit = by && Object.keys(by).length ? sizeFor(pick, wants) : { spec: pick };
   return { spec: 'spec' in fit ? fit.spec : pick, trouble: 'spec' in fit ? null : `${fitWords(fit)}.`, words };
@@ -196,6 +199,8 @@ function choose() {
     });
   } else setOver(null);
   setLengthWords(words);
+  // What it was picked for stays picked past the hole, as on the way to the dialog for another kind.
+  if (words && spec.length !== undefined) wanted = { ...wanted, length: spec.length };
   const shown = placing()?.what.own ? item : null;
   if (shown?.tab && sameSpec(shown.spec, spec)) {
     making = null;
@@ -268,7 +273,7 @@ function placeAt(hit: Parameters<typeof ownerOfHit>[0], x: number, y: number): P
   return best;
 }
 
-/** On a screw or a pin: against what's on it already, its head, or level with its end, whichever is nearest to the pointer. */
+/** On a screw or a pin: against what's on it already or its head, whichever is nearest to the pointer, or with nothing on it level with its end. */
 function onPost(at: NonNullable<ReturnType<typeof mouthAt>>, face: string, spec: StandardSpec, x: number, y: number): Seat | null {
   const d = THREADS[spec.size].d, nut = spec.kind === 'iso4032', thick = nut ? TABLES.iso4032[spec.size].m : TABLES.iso7089[spec.size].h, hole = nut ? d : TABLES.iso7089[spec.size].d1;
   const { chain } = at.mouth, list = chain.segments, n = list.findIndex((s) => s.surface === 'cylinder' && 2 * s.r[0] < hole + 0.02 && 2 * s.r[0] > d - 0.1), post = list[n];
@@ -287,7 +292,8 @@ function onPost(at: NonNullable<ReturnType<typeof mouthAt>>, face: string, spec:
       return [side > 0 ? [along + c.from, along + c.to] : [along - c.to, along - c.from]];
     });
   });
-  const free = [...(below || above ? [0] : []), ...through.map((t) => t[1]), long - thick].filter((u) => u > -EPS && u < long - EPS && !through.some(([a, b]) => a < u + thick - EPS && b > u + EPS));
+  // Level with its end is for one with nothing on it. Otherwise a nut held to the tip runs up to what the screw holds.
+  const free = [...(below || above ? [0] : []), ...through.map((t) => t[1]), ...(through.some(([a, b]) => b > EPS && a < long - EPS) ? [] : [long - thick])].filter((u) => u > -EPS && u < long - EPS && !through.some(([a, b]) => a < u + thick - EPS && b > u + EPS));
   if (!free.length) return null;
   const away = (u: number) => { const p = cam().project(add(o, scale(axis, u + thick / 2))); return Math.hypot(p[0] - x, p[1] - y); };
   const u = Math.max(0, free.reduce((a, b) => (away(b) < away(a) ? b : a)));

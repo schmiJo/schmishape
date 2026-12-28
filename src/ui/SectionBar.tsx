@@ -1,6 +1,7 @@
-import { createEffect, createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, For, on, Show, untrack } from 'solid-js';
 import { fmtNum } from '../features/words';
 import { mesh, numberOr } from '../store/doc';
+import { activeTabId } from '../store/tabs';
 import { clipPlane, section, setSection, throughMiddle } from '../store/section';
 import { view } from '../viewport/instance';
 import { Icon } from './icons';
@@ -29,6 +30,14 @@ export function SectionBar() {
     r.section = s ? clipPlane(s) : null;
     r.invalidate();
   });
+  // Each tab has its own, as a face of one model means nothing in another.
+  const others = new Map<string, NonNullable<ReturnType<typeof section>>>();
+  createEffect(on(activeTabId, (now, before) => {
+    if (!before || now === before) return;
+    const was = untrack(section);
+    if (was) others.set(before, was); else others.delete(before);
+    setSection(others.get(now) ?? null);
+  }));
   const set = (patch: Partial<NonNullable<ReturnType<typeof section>>>) => {
     const s = section();
     if (s) setSection({ ...s, ...patch });

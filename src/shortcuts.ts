@@ -94,7 +94,7 @@ export const does: Record<string, (e: KeyboardEvent) => void> = {};
 /** Where a command works, by its group, and the ones that differ from their group. */
 const GROUPS: Record<string, Place[]> = { Model: P, 'Sheet metal': P, Surface: P, Assembly: A, File: OUTSIDE, Edit: ALL, Inspect: MODEL, View: VIEW };
 const APART: Record<string, Place[]> = {
-  save: P, import: P, 'export.dxf': P, 'export.step': MODEL, 'export.stl': MODEL, 'export.3mf': MODEL, 'export.urdf': A, mass: P, 'view.section': P,
+  save: P, import: P, 'export.dxf': P, 'export.step': MODEL, 'export.stl': MODEL, 'export.3mf': MODEL, 'export.urdf': A, mass: P, 'view.section': MODEL,
   'window.new': ALL, claude: ALL, settings: ALL, 'settings.shortcuts': ALL, shortcuts: ALL, palette: ALL, 'tab.find': ALL, 'tab.manager': ALL,
 };
 /** Other keys commands have by default, beside the one that's shown. */

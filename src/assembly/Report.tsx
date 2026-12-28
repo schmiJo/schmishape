@@ -51,17 +51,24 @@ function PartsList() {
   );
 }
 
+/** Which pairs couldn't be told about, and why as far as that's of use to anyone. */
+function unsureWords(pairs: { a: string; b: string; why?: string }[], everywhere = false) {
+  const named = pairs.slice(0, 3).map((x) => `${x.a} and ${x.b}`).join(', '), more = pairs.length - 3;
+  return `${named}${more > 0 ? ` and ${more} more pairs` : ''} couldn’t be checked${everywhere ? ' everywhere' : ''}, and may run into each other. ${pairs.every((x) => /degenerate|tangent/.test(x.why ?? '')) ? 'Some of their faces lie too nearly in line to tell where they cross. Moving one part a little usually helps.' : 'What they share couldn’t be worked out where they are now.'}`;
+}
+
 function Interference() {
   return (
     <div class="mass-body">
       <Show when={!reportBusy()} fallback={<p class="report-note">Checking every pair of parts…</p>}>
         <Show when={clashes()}>
           {(c) => (
-            <>
+            <div classList={{ outdated: clashesStale() }}>
+              <Show when={clashesStale()}><p class="report-warn" role="status" data-testid="clashes-stale">Parts have moved since this was checked.</p></Show>
               <Show when={unchecked().length}>
-                <p class="report-warn" role="status" data-testid="unchecked">{unchecked().length === 1 ? 'One pair couldn’t be checked, so it may run into each other.' : `${unchecked().length} pairs couldn’t be checked, so they may run into each other.`}</p>
+                <p class="report-warn" role="status" data-testid="unchecked">{unsureWords(unchecked())}</p>
               </Show>
-              <Show when={c().list.length} fallback={<p class="report-note" data-testid="no-clashes">No parts run into each other.</p>}>
+              <Show when={c().list.length} fallback={<p class="report-note" data-testid="no-clashes">{clashesStale() ? 'No parts ran into each other then.' : 'No parts run into each other.'}</p>}>
                 <table class="report-table" data-testid="clashes">
                   <thead><tr><th scope="col">Parts</th><th scope="col">Shared</th></tr></thead>
                   <tbody>
@@ -69,7 +76,7 @@ function Interference() {
                       {(x) => (
                         <tr>
                           <td><button class="report-pair" onClick={() => selectInstances([...new Set(x.instances)])}>{x.a}<br />{x.b}</button></td>
-                          <td data-tip={x.why}>{x.volume === null ? 'Not checked' : `${fmtNum(x.volume)} mm³`}</td>
+                          <td data-tip={x.volume === null ? unsureWords([x]) : undefined}>{x.volume === null ? 'Not checked' : `${fmtNum(x.volume)} mm³`}</td>
                         </tr>
                       )}
                     </For>
@@ -80,8 +87,7 @@ function Interference() {
                 <p class="report-note" data-testid="threaded" data-tip={c().threaded.map((x) => `${x.a} in ${x.b}`).join(', ')}>{c().threaded.length === 1 ? 'One screw in its thread, which isn’t counted.' : `${c().threaded.length} screws in their threads, which aren’t counted.`}</p>
               </Show>
               <Show when={asm().instances.some((i) => i.hidden)}><p class="report-note">Hidden parts aren’t checked.</p></Show>
-              <Show when={clashesStale()}><p class="report-note">Parts have moved since this was checked.</p></Show>
-            </>
+            </div>
           )}
         </Show>
         <button class="btn" data-testid="check-again" onClick={() => void checkInterference()}>{clashes() ? 'Check again' : 'Check'}</button>
@@ -186,11 +192,12 @@ function TravelCheck() {
         </Show>
         <Show when={travelling() === null && travel()}>
           {(t) => (
-            <div data-testid="travel-found">
+            <div data-testid="travel-found" classList={{ outdated: travelStale() }}>
+              <Show when={travelStale()}><p class="report-warn" role="status" data-testid="travel-stale">This was found before the parts were changed or moved. Check the travel again.</p></Show>
               <p class="report-note">{t().way.what}, {t().checked < t().way.places.length ? `stopped after ${t().checked} of ${t().way.places.length} places` : `${t().checked} places`}{t().only.parts || t().only.pairs ? `, ${t().pairs === 1 ? 'one pair' : `${t().pairs} pairs`} only` : ''}.</p>
               <Show when={canGoOn()}><button class="btn" data-testid="travel-go-on" data-tip="Check the places that are left" onClick={() => void more()}>Go on</button></Show>
-              <Show when={t().unsure.length}><p class="report-warn" role="status">{t().unsure.length === 1 ? 'One pair' : `${t().unsure.length} pairs`} couldn’t be checked everywhere, so {t().unsure.length === 1 ? 'it' : 'they'} may run into each other.</p></Show>
-              <Show when={t().clashes.length || t().unsure.length} fallback={<p class="report-note" data-testid="travel-clear">{t().checked ? 'No parts run into each other at the places checked.' : 'Nothing was checked.'}</p>}>
+              <Show when={t().unsure.length}><p class="report-warn" role="status">{unsureWords(t().unsure, true)}</p></Show>
+              <Show when={t().clashes.length || t().unsure.length} fallback={<p class="report-note" data-testid="travel-clear">{t().checked ? (travelStale() ? 'No parts ran into each other then.' : 'No parts run into each other at the places checked.') : 'Nothing was checked.'}</p>}>
                 <table class="report-table" data-testid="travel-clashes">
                   <thead><tr><th scope="col">Parts</th><th scope="col">Worst</th></tr></thead>
                   <tbody>
@@ -198,7 +205,7 @@ function TravelCheck() {
                       {(x) => (
                         <tr>
                           <td><button class="report-pair" data-tip={`Take the parts there. ${keysOr('undo', 'Undo')} brings them back.`} onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
-                          <td data-tip={'why' in x ? x.why : `At ${x.places} of the places`}>{'why' in x ? 'Not checked' : `${fmtNum(x.volume)} mm³`}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
+                          <td data-tip={'why' in x ? unsureWords([x]) : `At ${x.places} of the places`}>{'why' in x ? 'Not checked' : `${fmtNum(x.volume)} mm³`}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
                         </tr>
                       )}
                     </For>
@@ -222,11 +229,10 @@ function TravelCheck() {
                 </table>
               </Show>
               <Show when={t().inPlace.length}><p class="report-note" data-testid="travel-in-place" data-tip={t().inPlace.map((x) => `${x.a} in ${x.b}`).join(', ')}>{t().inPlace.length === 1 ? 'One close pair turns' : `${t().inPlace.length} close pairs turn`} in place with the same gap all the way, as a pin in its bearing does.</p></Show>
-              <Show when={travelStale()}><p class="report-note">The assembly has changed since this was checked.</p></Show>
             </div>
           )}
         </Show>
-        <p class="report-note">Parts that keep still against each other aren’t in it. Nothing on show moves.</p>
+        <p class="report-note">Only pairs that move against each other are checked. The parts in the view stay where they are meanwhile.</p>
       </section>
     </Show>
   );

@@ -183,3 +183,18 @@ Found while taking it on, and still wanted:
 Found by the kernel session on 2026-12-28 and confirmed here with e7a50a8: a 60 x 30 x 8 foot with an 8 x 30 x 50 upright on it, the
 foot's top opened, wall 2. The upright's wall ends at z 10 instead of 8, so 104 mm³ are missing (12568 instead of 12672). The user
 agreed the same day that it's corrected; that existing parts of this kind change doesn't matter to them.
+
+## Overlap of rounded parts that lie in the same planes
+
+Asked for on 28 December 2026. Two bars of the same thickness, each a slot shape with rounded ends and its outline
+filleted by 1, lie across each other with their flat sides in the same planes, as an arm and a lamp's neck folded over it.
+`interference` can't tell about them in 59 of 90 places tried ("near-degenerate input: torus and cylinder are tangent at a
+point on their intersection", "a region of the torus crosses the other body but was not cut there"). The smallest:
+
+- Bar A: on the plane with z = (0, -1, 0) and x = (1, 0, 0) the slot from (0, 0) to (0, 60) with radius 10, extruded from
+  -4 by 8, and a fillet of 1 on `{"between": ["f2:end", "f2:side.1"]}` with `propagate`.
+- Bar B: the same from (0, 0) to (0, 40) with radius 9, and both its outlines filleted by 1.
+- B at (0, 0, 30), turned by 20° about Y.
+
+Until it can, the app asks again with one of them 0.01 mm to either side, skew to everything, and takes the middle of the
+two answers (`src/assembly/nudged.ts`). That told all 59, but costs two more questions for each such pair.

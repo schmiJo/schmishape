@@ -270,30 +270,42 @@ export function alongLine(part: PartMesh, threads: Thread[], size: string, from:
   });
 }
 
+/** How many of its own diameters a screw goes on over nothing, to the next hole. As far as from one side of a fork to the other, and not from one wall of a box to the opposite one. */
+const ACROSS = 5;
 /**
  * The length for a screw: the shortest that's a whole diameter in its thread and no longer than the thread is, or that
- * reaches through everything and a nut, with a turn of thread to spare. Null where neither can be told, as where the hole
- * ends at solid material, which `blocked` tells.
+ * reaches through everything and a nut, with a turn of thread to spare. Everything is what has a hole on its line, over
+ * the gaps between them too, as from one side of a fork through what's in it to the other. Null where neither can be told,
+ * as where the hole ends at solid material, which `blocked` tells.
  */
 export function lengthFor(lengths: number[], size: string, along: Along[], blocked: (at: number) => boolean): { length: number; words: string } | null {
-  const { d, pitch } = THREADS[size];
-  let reach = 0;
-  const left = [...along].sort((a, b) => a.from - b.from);
+  const { d, pitch } = THREADS[size], left = [...along].sort((a, b) => a.from - b.from);
+  const through = (reach: number) => {
+    if (!(reach > 0) || blocked(reach + 0.05)) return null;
+    const nut = TABLES.iso4032[size].m, length = lengths.find((l) => l >= reach + nut + pitch - EPS);
+    return length === undefined ? null : { length, words: `through ${mm(reach)} mm, and a nut` };
+  };
+  /** Whether nothing solid is on the line from one place to another. */
+  const clear = (from: number, to: number) => { for (let t = from + 0.05; t < to; t += 0.5) if (blocked(t)) return false; return true; };
+  let reach = 0, near: ReturnType<typeof through> = null;
   while (left.length) {
     const next = left.shift()!;
     if (next.to <= reach + EPS && !next.thread) continue;
-    if (next.from > reach + 0.1) break;
+    if (next.from > reach + 0.1) {
+      // What's on this side of the gap can be all there is to it, if it can't go on past it.
+      const far = !(reach > 0) || next.from - reach > ACROSS * d || !clear(reach, next.from);
+      near = through(reach) ?? near;
+      if (far) return near;
+    }
     if (next.thread) {
       const { from, to } = next.thread, blind = !next.open;
       const length = lengths.find((l) => l >= from + d - EPS && (!blind || l <= to + EPS));
-      return length === undefined ? null : { length, words: `${mm(Math.min(length, to) - Math.max(0, from))} mm of it in the ${size} thread` };
+      return length === undefined ? near : { length, words: `${mm(Math.min(length, to) - Math.max(0, from))} mm of it in the ${size} thread` };
     }
-    if (!next.open) return null;
+    if (!next.open) return near;
     reach = Math.max(reach, next.to);
   }
-  if (!(reach > 0) || blocked(reach + 0.05)) return null;
-  const nut = TABLES.iso4032[size].m, length = lengths.find((l) => l >= reach + nut + pitch - EPS);
-  return length === undefined ? null : { length, words: `through ${mm(reach)} mm, and a nut` };
+  return through(reach) ?? near;
 }
 
 /** Whether a point is in a part's material, by how often a line from it goes through its mesh. */

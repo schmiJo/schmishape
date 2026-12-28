@@ -1,6 +1,7 @@
 import { batch, createSignal } from 'solid-js';
 import { mesh } from '../store/doc';
 import { setHoverText, toast } from '../store/ui';
+import { fmtNum } from '../features/words';
 import { ALLOY } from '../features/tints';
 import { view } from '../viewport/instance';
 import { dot, quatRotate, scale, sub, type V3 } from '../viewport/math';
@@ -337,8 +338,16 @@ function settleAt(hold: Hold, frame: Frame, base: Pose, flip: boolean, z: number
   view.renderer?.moveCarried({ ...pose, lit: !!now.onto });
 }
 function say(place: string) {
-  const words = placing()!.what.own?.words(place) ?? place;
-  setHoverText(words && now!.onto && fastenToo() && now!.hold.spot ? `${words}  Fastened` : words);
+  const p = placing()!, words = p.what.own?.words(place) ?? place;
+  setHoverText([words, p.held === null ? '' : `Held by ${holdWords(now!.hold)} (${holds.indexOf(now!.hold) + 1} of ${holds.length})`, words && now!.onto && fastenToo() && now!.hold.spot ? 'Fastened' : ''].filter(Boolean).join('  '));
+}
+/** Which of its connectors it's held by, once Tab steps through them: what the connector is, and the side it's on as it stands in its own coordinates. */
+function holdWords({ spot, frame, item }: Hold) {
+  if (!spot) return 'the middle of its underside';
+  const z = quatRotate(placing()!.what.items[item].pose.q, frame.z), k = [0, 1, 2].reduce((a, b) => (Math.abs(z[b]) > Math.abs(z[a]) ? b : a), 0);
+  const side = Math.abs(z[k]) > 0.99 ? [['right', 'left'], ['back', 'front'], ['top', 'bottom']][k][z[k] > 0 ? 0 : 1] : null;
+  const circle = spot.circles?.length ? ` ${fmtNum(2 * Math.max(...spot.circles))} mm circle’s center` : '';
+  return `${circle ? `the${circle}` : `the ${wordFor(spot)}`}${side ? `, ${side} side` : ''}`;
 }
 
 const WORDS: Record<string, string> = { centroid: 'middle of the face', vertex: 'corner', 'edge-mid': 'middle of the edge', mid: 'middle of the edge', end: 'end of the edge', 'axis-mid': 'middle of the axis', 'axis-start': 'end of the axis', 'axis-end': 'end of the axis' };
