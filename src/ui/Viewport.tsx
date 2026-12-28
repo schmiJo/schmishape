@@ -15,6 +15,8 @@ import { drawLitDimensions, litDimensions } from '../sketch/lit';
 import { facesOf } from '../assembly/store';
 import { dimWorked, gapText } from '../sketch/dimension';
 import { drawSketch } from '../sketch/overlay';
+import { cornersOf } from '../sketch/pictures';
+import type { SketchPicture } from '../sketch/links';
 import { workedOut } from '../store/worked';
 import { SizeClash, SizeFields } from './SizeFields';
 import { measureLine } from './Measure';
@@ -32,7 +34,7 @@ import { madeBy as bodyOf } from '../features/apart';
 import { type PlaneInfo, deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { placingLeft } from '../assembly/placing';
-import { inAssembly } from '../store/tabs';
+import { inAssembly, inDrawing } from '../store/tabs';
 import { answered } from '../ai/bridge';
 import { madeBy } from '../features/made';
 import { selectedCurve, selectedParts, setSelectedCurve, toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
@@ -1045,6 +1047,18 @@ export function Viewport() {
       renderer.setSketchLines(sketchSegments());
     });
 
+    // The pictures behind the sketches on show, and behind the one being drawn in.
+    createEffect(() => {
+      const s = session(), out: Parameters<typeof renderer.setPictures>[0] = [];
+      const put = (plane: Plane, list: SketchPicture[]) => { for (const p of list) if (!p.hidden) out.push({ hash: p.picture_sha256, corners: cornersOf(p).map((c) => toWorld(plane, c)), opacity: p.opacity }); };
+      if (!inAssembly() && !inDrawing()) for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) if (f.id !== s?.featureId) {
+        const { pictures } = sketchLinksOf(f.id);
+        if (pictures.length) put(sketchPlane(f), pictures);
+      }
+      if (s) put(s.plane, s.pictures.list());
+      renderer.setPictures(out);
+    });
+
     // A revolve's axis, drawn long and on top, and the sketch line under the pointer while the axis box takes clicks.
     createEffect(() => {
       const seg: number[] = [];
@@ -1948,7 +1962,7 @@ export function Viewport() {
     if (s) {
       s.pointerMove(x, y, e.shiftKey);
       const tool = s.tool[0]();
-      setCursor(tool === 'select' ? (s.hover ? 'pointer' : '') : 'crosshair');
+      setCursor(tool === 'picture' && !s.pictures.scaling[0]() ? (s.pictures.over === null ? '' : s.pictures.over === 'move' ? 'move' : s.pictures.over === 'turn' ? 'grab' : 'pointer') : tool === 'select' ? (s.hover ? 'pointer' : '') : 'crosshair');
       return;
     }
     if (previewOpen()) return;

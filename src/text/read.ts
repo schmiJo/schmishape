@@ -344,6 +344,12 @@ export function readText(text: string, base: any | null = null, around: Around =
   const gone = new Set([...baseParameters.map((p) => p.name), ...own.map((v) => v.name)]), noted = { ...Object.fromEntries(Object.entries(oldNotes).filter(([n]) => !gone.has(n))), ...variableNotes };
   if (Object.keys(noted).length) app.variable_notes = JSON.stringify(sorted(noted)) === JSON.stringify(sorted(oldNotes)) ? oldNotes : noted;
   if (Object.keys(text1).length) app.text = JSON.stringify(sorted(text1)) === JSON.stringify(sorted(base?.app?.text)) ? base.app.text : text1;
+  // A picture behind a sketch isn't in the text. It stays with its sketch, and goes with it.
+  const linked = base?.app?.sketch_links, left = new Set(features.map((f) => String(f.id)));
+  if (linked && Object.keys(linked).some((k) => baseById.has(Number(k)) && !left.has(k))) {
+    app.sketch_links = Object.fromEntries(Object.entries(linked).filter(([k]) => !baseById.has(Number(k)) || left.has(k)));
+    if (!Object.keys(app.sketch_links).length) delete app.sketch_links;
+  }
   const whole = base ?? { format: 'coreshape-document', version: 1, units: 'mm' };
   // In the order the document had them, so that one that's the same is the same to the letter.
   const kept = Object.fromEntries([...Object.keys(base?.app ?? {}), ...Object.keys(app)].filter((k) => k in app).map((k) => [k, app[k]]));

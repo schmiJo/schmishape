@@ -24,7 +24,7 @@ const jobs = Number(option('jobs', Math.max(1, Math.min(3, Math.floor(cpus().len
 const out = resolve(option('out', mkdtempSync(join(tmpdir(), 'schmishape-test-'))));
 const noBuild = flag('no-build');
 /** What an update always has to pass: nothing lost, undone wrongly or built twice, one of each kind of document made from start to end, and all that takes only seconds. */
-const SHORT = ['opening', 'preview-placed', 'preview-cores', 'upto', 'tabs', 'versions', 'merge', 'merge-claude', 'perf', 'claude', 'assembly', 'sketch-tools', 'scope', 'started-from', 'joining', 'gear', 'checks', 'kernel', 'standard-parts', 'mechanism', 'gap', 'assembly-solver', 'torques', 'search', 'drive', 'sub', 'range-search', 'placing', 'stl', 'stl-solids', 'spline-drag', 'ellipse', 'curve-edits', 'notes', 'text-tools', 'standard-placing', 'standard-rings'];
+const SHORT = ['opening', 'preview-placed', 'preview-cores', 'upto', 'tabs', 'versions', 'merge', 'merge-claude', 'perf', 'claude', 'assembly', 'sketch-tools', 'scope', 'started-from', 'joining', 'gear', 'checks', 'kernel', 'standard-parts', 'mechanism', 'gap', 'assembly-solver', 'torques', 'search', 'drive', 'sub', 'range-search', 'placing', 'stl', 'stl-solids', 'spline-drag', 'ellipse', 'curve-edits', 'notes', 'text-tools', 'standard-placing', 'standard-rings', 'picture'];
 if (flag('short')) args.push(...SHORT);
 mkdirSync(out, { recursive: true });
 

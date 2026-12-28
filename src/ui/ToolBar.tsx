@@ -53,6 +53,7 @@ const DRAW_TOOLS: SketchTool[] = [
   { tool: 'spline', icon: 'spline', label: 'Spline' },
   { tool: 'point', icon: 'point', label: 'Point' },
   { tool: 'text', icon: 'text', label: 'Text' },
+  { tool: 'picture', icon: 'picture', label: 'Picture to draw over' },
 ];
 const EDIT_TOOLS: SketchTool[] = [
   { tool: 'trim', icon: 'trim', label: 'Trim' },

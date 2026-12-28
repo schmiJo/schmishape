@@ -12,9 +12,10 @@ import { alongAxes, axesOf, chordSpots, closedBy, curveOf, ellipseAt, ellipsePar
 import { applyTies, conHidden, fixesOf, letGo, noLinks, tidyLinks, holdsOn, type SketchLinks, type Spots } from './links';
 import { acrossOf, chainsOf, heldBy, isFree, offsetAt, offsetBuild, offsetChain, turnOf, type Built, type Chain } from './offset';
 import { patternable, patternBuild, patternPreview, type PatternSetup } from './pattern';
+import { PictureTool } from './pictures';
 import { keysOf } from '../shortcuts';
 
-export type Tool = 'select' | 'line' | 'rect' | 'rect-center' | 'circle' | 'circle-3pt' | 'arc' | 'arc-center' | 'arc-tangent' | 'slot' | 'polygon' | 'ellipse' | 'spline' | 'point' | 'trim' | 'extend' | 'sketch-fillet' | 'offset' | 'mirror' | 'sketch-linear' | 'sketch-circular' | 'dimension' | 'text';
+export type Tool = 'select' | 'picture' | 'line' | 'rect' | 'rect-center' | 'circle' | 'circle-3pt' | 'arc' | 'arc-center' | 'arc-tangent' | 'slot' | 'polygon' | 'ellipse' | 'spline' | 'point' | 'trim' | 'extend' | 'sketch-fillet' | 'offset' | 'mirror' | 'sketch-linear' | 'sketch-circular' | 'dimension' | 'text';
 
 export interface Snap {
   p: V2;
@@ -87,6 +88,10 @@ export interface LabelRect { key: string; x: number; y: number; w: number; h: nu
 const POINT_HIT = 9;
 /** What was copied in a sketch, kept while the app is open so it can go into another sketch. */
 let sketchClipboard: { ents: Ent[]; cons: Con[]; texts: SketchText[]; middle?: V2; splines?: Record<string, Spots>; copies?: SketchLinks['copies'] } | null = null;
+/** Nothing else can have been copied since, as the window wasn't left. */
+let copiedLast = false;
+if (typeof window !== 'undefined') window.addEventListener('blur', () => { copiedLast = false; });
+export const copiedHere = () => copiedLast;
 /** How many picks a constraint tool takes before it knows they can't make that constraint. */
 const CONSTRAINT_PICKS: Record<string, number> = { symmetric: 3, fix: 1 };
 /** What each constraint tool takes, for when the picks don't fit. */
@@ -209,6 +214,8 @@ export class SketchSession {
   links: SketchLinks = noLinks();
   /** A pattern being set up: what it copies, how many and how far apart. */
   readonly pattern = createSignal<PatternSetup | null>(null);
+  /** The pictures behind it, to draw over. */
+  readonly pictures = new PictureTool(this);
   /** The curves the offset tool would take, under the pointer. */
   offsetHover: number[] = [];
   /** Where the extend tool would take a curve's end, under the pointer. */
@@ -242,6 +249,13 @@ export class SketchSession {
     this.queue = run.catch(() => {});
     return run;
   }
+
+  /** Whether anything drawn is other than it was when the sketch was opened, and not only the pictures behind it. */
+  drawnAnew() {
+    return !this.history.length || JSON.stringify(JSON.parse(this.history[0]).d) !== JSON.stringify(this.data);
+  }
+
+  redraw() { this.invalidate(); }
 
   /** The variables have other values now, and what goes by them moves. That's no step of the sketch's own. */
   follow() {
@@ -747,13 +761,14 @@ export class SketchSession {
   }
 
   /** The sketch and its links, as one step to go back to. */
-  private snapshot() {
+  snapshot() {
     return JSON.stringify({ d: this.data, l: this.links });
   }
   private restore(text: string) {
     const v = JSON.parse(text);
     this.data = v.d;
     this.links = v.l;
+    this.pictures.changed();
   }
 
   /** Whether an entity is a helper, kept out of sight. */
@@ -765,7 +780,7 @@ export class SketchSession {
     return this.data.entities.filter((e) => !this.hidden(e.id));
   }
 
-  private remember(before: string) {
+  remember(before: string) {
     this.history.push(before);
     this.future = [];
     this.canUndo[1](true);
@@ -2481,6 +2496,9 @@ export class SketchSession {
     const tool = this.tool[0]();
     this.free = shift && tool !== 'select';
     switch (tool) {
+      case 'picture':
+        this.pictures.down(sx, sy);
+        break;
       case 'select': {
         const h = this.hit(sx, sy);
         if (!h) {
@@ -2682,6 +2700,8 @@ export class SketchSession {
       if (d.moved) this.places.set(d.id, [...this.cursor] as V2);
     } else if (d?.kind === 'box') {
       d.b = [sx, sy];
+    } else if (tool === 'picture') {
+      this.pictures.move(sx, sy);
     } else if (tool === 'select' || tool === 'dimension' || tool === 'sketch-fillet') {
       this.hover = this.hit(sx, sy);
     } else if (tool === 'mirror') {
@@ -2710,6 +2730,7 @@ export class SketchSession {
   }
 
   pointerUp(sx: number, sy: number) {
+    this.pictures.up();
     const d = this.draft;
     if (!d) return;
     if (d.kind === 'drag') {
@@ -2900,7 +2921,9 @@ export class SketchSession {
       this.pattern[1](this.patternFor(t === 'sketch-linear' ? 'linear' : 'circular', ids, null));
       this.selection[1](ids.map(String));
     } else this.pattern[1](null);
+    if (this.tool[0]() === 'picture') this.pictures.end();
     this.tool[1](t);
+    if (t === 'picture') { this.selection[1]([]); this.pictures.begin(); }
     // Offset takes what's selected, and goes straight to how far.
     if (t === 'offset') this.offsetSelection();
     this.invalidate();
@@ -2922,6 +2945,7 @@ export class SketchSession {
     }
     this.snap = null;
     this.invalidate();
+    if (this.pictures.stop()) return true;
     if (this.tool[0]() === 'mirror' && this.mirrorLine[0]() !== null) {
       this.mirrorLine[1](null);
       this.selection[1]([]);
@@ -2982,6 +3006,7 @@ export class SketchSession {
   }
 
   deleteSelection() {
+    if (this.tool[0]() === 'picture') return this.pictures.remove();
     const keys = this.selection[0]();
     if (!keys.length) return;
     const cons = new Set(keys.filter(isConstraintKey).map(conIdOf));
@@ -3032,6 +3057,7 @@ export class SketchSession {
     const placing = new Set(texts.flatMap((t) => [t.at, t.up]));
     const curves = ents.filter((e) => !placing.has(e.id)).length;
     const what = [curves ? (curves === 1 ? 'one curve' : `${curves} curves`) : '', texts.length ? (texts.length === 1 ? 'one text' : `${texts.length} texts`) : ''].filter(Boolean).join(' and ');
+    copiedLast = true;
     toast(`Copied ${what}. Ctrl V pastes ${curves + texts.length === 1 ? 'it' : 'them'} at the pointer.`);
     return true;
   }

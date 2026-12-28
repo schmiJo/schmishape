@@ -8,6 +8,7 @@ import { claudeOpen, setClaudeOpen } from './ai/bridge';
 import { onshapeOpen, setOnshapeOpen } from './onshape/open';
 import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch } from './sketch/controller';
 import { PLANES, type Plane } from './sketch/geometry';
+import { copiedHere } from './sketch/session';
 import { showDocuments, showTabs } from './documents/level';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
@@ -83,6 +84,7 @@ export function fitView() {
   const m = mesh();
   if (!r) return;
   if (m && m.indices.length) r.camera.fitBox(m.min, m.max);
+  else if (r.pictures.box()) r.camera.fitBox(...r.pictures.box()!);
   else r.camera.animateTo({ target: [0, 0, 0], halfH: 70 });
 }
 
@@ -407,7 +409,8 @@ export function handleKey(e: KeyboardEvent) {
   if (arrowKey(e)) return e.preventDefault();
   if (s) {
     if (ctrl && key === 'c' && s.copySelection()) return e.preventDefault();
-    if (ctrl && key === 'v' && s.pasteClipboard()) return e.preventDefault();
+    // What was copied in another program comes with the paste event that follows: files.ts.
+    if (ctrl && key === 'v' && copiedHere() && s.pasteClipboard()) return e.preventDefault();
     if (ctrl || e.altKey) return;
     if (key === 'tab' && !e.shiftKey && s.sizing[0]() && !buttonHas(e.target)) {
       e.preventDefault();
@@ -420,7 +423,7 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'enter') return s.enterKey();
     if (key === 'escape') {
       // As in Onshape, Esc never closes a sketch with something in it: once too often pressed, it would be gone from view.
-      if (!s.escape() && !s.data.entities.length) void finishSketch();
+      if (!s.escape() && !s.data.entities.length && !s.links.pictures.length) void finishSketch();
       return;
     }
     if (key === 'delete' || key === 'backspace') {

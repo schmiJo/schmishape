@@ -39,6 +39,11 @@ function hint() {
       case 'ellipse': return 'Click the center, then the end of its first radius, then how far its second one goes. Type a number to set the radii.';
       case 'spline': return 'Click points for the curve to pass through. Click the first point again to close it, or press Enter to finish.';
       case 'point': return 'Click to place a point.';
+      case 'picture': {
+        const t = s.pictures, marks = t.scaling[0]();
+        if (marks) return marks.length < 2 ? 'Click two points in the picture whose real distance you know, the further apart the better. The wheel zooms in on them.' : 'Type how far apart the two points really are. Click again to pick others.';
+        return t.list().length ? 'Drag the picture to move it, a corner to size it, the round handle to turn it. Esc, then draw over it.' : 'Choose a PNG, JPG or WebP picture, drop one on the view, or paste one.';
+      }
       case 'text': return 'Click where the text starts, then type it. Shift Enter starts a new line; its height is a dimension.';
       case 'trim': return 'Click a piece of a curve to remove it, up to where it crosses something.';
       case 'sketch-fillet': return 'Click the corner where two lines meet, then type the radius.';

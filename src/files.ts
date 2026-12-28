@@ -11,6 +11,8 @@ import { StlFile } from './stl/open';
 import { UNITS } from './stl/prepare';
 import { MOST_READ } from './stl/read';
 import { session } from './sketch/controller';
+import { withoutPictures } from './sketch/picture-file';
+import { view } from './viewport/instance';
 import { toast } from './store/ui';
 import { documentFile, isDocumentFile, markSaved, markStudioSaved, openDocumentFile, untouched } from './store/versions';
 
@@ -68,6 +70,21 @@ function pickFile(accept: string, types: { description: string; accept: Record<s
     input.onchange = () => resolve(input.files?.[0] ?? null);
     input.click();
   });
+}
+
+const PICTURE = /\.(png|jpe?g|webp)$/i;
+const isPicture = (f: File) => PICTURE.test(f.name) || /^image\/(png|jpeg|webp)$/.test(f.type);
+/** Asks for a picture to put behind a sketch. */
+export const pickPicture = () => pickFile('.png,.jpg,.jpeg,.webp', [{ description: 'PNG, JPG or WebP picture', accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.webp'] } }]);
+
+/** A picture pasted into a sketch, or else what was last copied in one. */
+export function takePasted(e: ClipboardEvent) {
+  const s = session(), at = e.target as HTMLElement | null;
+  if (!s || at?.closest?.('input, textarea, [contenteditable]')) return;
+  const f = [...(e.clipboardData?.files ?? [])].find(isPicture);
+  if (f) void s.pictures.add(/^image\.\w+$/.test(f.name) ? new File([f], 'Pasted picture', { type: f.type }) : f);
+  else if (!s.pasteClipboard()) return;
+  e.preventDefault();
 }
 
 export async function saveDocument() {
@@ -166,7 +183,7 @@ export async function openGiven(f: File, handle: any, from?: string, here = fals
       if (desktop) await desktop.setDocument(handle.id);
       return;
     }
-    await openInTab(text, f.name.replace(/\.[^.]+$/, ''));
+    await openInTab(await withoutPictures(text), f.name.replace(/\.[^.]+$/, ''));
     if (handle) {
       handles.set(activeTabId(), handle);
       markStudioSaved(activeTabId());
@@ -248,6 +265,12 @@ export function takeDropped(e: DragEvent) {
   if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
   if (e.type !== 'drop') { e.dataTransfer.dropEffect = 'copy'; return; }
+  const s = session(), picture = [...e.dataTransfer.files].find(isPicture);
+  if (picture) {
+    if (!s) return toast(`Open a sketch first, then drop ${picture.name} on it to draw over it.`);
+    const b = view.renderer && document.querySelector('[data-testid=viewport]')?.getBoundingClientRect();
+    return void s.pictures.add(picture, b ? [e.clientX - b.left, e.clientY - b.top] : undefined);
+  }
   const files = [...e.dataTransfer.files], f = files.find((x) => IMPORTED.test(x.name));
   if (!f) return toast(files.length ? `${files[0].name} can’t be dropped here. STEP and STL files can.` : 'Only files can be dropped here.');
   if (files.length > 1) toast(`One file at a time: only ${f.name} is imported.`);

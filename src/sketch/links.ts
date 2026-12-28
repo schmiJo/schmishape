@@ -30,14 +30,19 @@ export interface SketchLinks {
   copies: Record<string, { of: number; about?: number }>;
   /** For an offset with a spline or an ellipse in it, by the constraint that is its distance: what the app makes it from. */
   offsets: Record<string, Following>;
+  /** Pictures behind it, to draw over: src/sketch/pictures.ts. */
+  pictures: SketchPicture[];
 }
 /** One more parameter than it has points goes with a closed spline: its first point's again, at the end. */
 export interface Spots { u: number[]; pins: Record<string, string> }
 /** An offset the app keeps true: the hidden line that measures it, which side it's on, and what each copy is of. */
 export interface Following { line: number; side: 1 | -1; closed: boolean; links: { of: number; rev: boolean; copy: number }[] }
 
-export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [], splines: {}, copies: {}, offsets: {} });
-export const emptyLinks = (l: SketchLinks) => ![l.helpers, l.splines, l.copies, l.offsets].some((x) => Object.keys(x).length) && !l.hiddenCons.length && !l.ties.length;
+/** Its pixels are kept apart, by the hash. In the sketch it lies around `at`, turned by `angle` degrees, a pixel `scale` mm wide. */
+export interface SketchPicture { id: string; name: string; picture_sha256: string; w: number; h: number; at: [number, number]; angle: number; scale: number; /** From 0 to 1. */ opacity: number; hidden?: true }
+
+export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [], splines: {}, copies: {}, offsets: {}, pictures: [] });
+export const emptyLinks = (l: SketchLinks) => ![l.helpers, l.splines, l.copies, l.offsets].some((x) => Object.keys(x).length) && !l.hiddenCons.length && !l.ties.length && !l.pictures.length;
 
 /** Reads what a document kept, taking only what has the right shape. */
 export function readLinks(v: unknown): SketchLinks {
@@ -73,7 +78,12 @@ export function readLinks(v: unknown): SketchLinks {
     if (!/^\d+$/.test(k) || !id(v?.line) || !Array.isArray(v.links) || !v.links.length || !v.links.every((x: any) => id(x?.of) && id(x?.copy))) continue;
     l.offsets[k] = { line: v.line, side: v.side === -1 ? -1 : 1, closed: !!v.closed, links: v.links.map((x: any) => ({ of: x.of, rev: !!x.rev, copy: x.copy })) };
   }
+  if (Array.isArray(o.pictures)) l.pictures = o.pictures.filter(isPicture).map(({ id, name, picture_sha256, w, h, at, angle, scale, opacity, hidden }) => ({ id, name, picture_sha256, w, h, at, angle, scale, opacity: Math.min(1, Math.max(0, opacity)), ...(hidden ? { hidden: true as const } : {}) }));
   return l;
+}
+function isPicture(p: any): p is SketchPicture {
+  const numbers = [p?.w, p?.h, p?.scale, p?.angle, p?.opacity, p?.at?.[0], p?.at?.[1]];
+  return numbers.every((x) => typeof x === 'number' && Number.isFinite(x)) && p.w > 0 && p.h > 0 && p.scale > 0 && typeof p.id === 'string' && typeof p.name === 'string' && /^[0-9a-f]{64}$/.test(p.picture_sha256);
 }
 
 /** A value `times` over: a number multiplied out, an expression wrapped. */

@@ -144,7 +144,7 @@ export async function finishSketch() {
   const feature = { type: 'constrained_sketch', plane: s.placement ?? placementOf(s.plane), sketch: data };
   try {
     if (s.featureId === null) {
-      if (!data.entities.length) return leave();
+      if (!data.entities.length && !s.links.pictures.length) return leave();
       const r = await mutate('feature_add', { feature, name: s.name, position: insertPosition() });
       const id = Number(/\(id (\d+)\)/.exec(r.text)?.[1]);
       if (id) {
@@ -152,7 +152,8 @@ export async function finishSketch() {
         savePlaces(id, s.places);
         await saveLinks(id, s.links);
       }
-    } else if (s.canUndo[0]()) {
+    } else if (s.canUndo[0]() && s.drawnAnew()) {
+      // Moving a picture is no reason to build everything after it again.
       await mutate('feature_edit', { id: s.featureId, feature });
     }
     if (s.featureId !== null) {
@@ -165,7 +166,7 @@ export async function finishSketch() {
     const step = doc.steps.find((x) => x.id === (s.featureId ?? selectedFeature()));
     // Said at once, rather than by whatever is made from it next.
     if (step?.state === 'failed') toast(`${s.name} can’t be used as it is. ${tidyError(step.error ?? '')}`, 'error');
-    else if (s.featureId === null && !s.regions.length) {
+    else if (s.featureId === null && !s.regions.length && data.entities.length) {
       const [open] = nearlyClosed(data.entities);
       toast(open ? `This sketch isn’t closed. ${gapText(open.gaps)}.` : 'This sketch has no closed area. It’ll do for a path, a rib or a surface, but not for a solid extrude.');
     }
