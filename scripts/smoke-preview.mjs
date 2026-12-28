@@ -36,12 +36,12 @@ const camera = () => page.evaluate(() => { const c = window.schmishape.view.rend
 const state = () => page.evaluate(() => {
   const p = window.schmishape.preview, plain = (v) => JSON.parse(JSON.stringify(v ?? null));
   return {
-    open: p.previewOpen(), stale: p.stale(), tried: plain(p.tried()), working: plain(p.working()?.values), shown: plain(p.shown()?.values), result: plain(p.shown()?.result), error: p.shown()?.error,
+    open: p.previewOpen(), stale: p.stale(), pending: !!p.shown()?.pending, tried: plain(p.tried()), working: plain(p.working()?.values), shown: plain(p.shown()?.values), result: plain(p.shown()?.result), error: p.shown()?.error,
     drawn: window.schmishape.view.renderer.previewing,
     rows: p.rows().map((r) => ({ ...plain(r), left: p.rangeOf(r).left, points: p.rangeOf(r).points.map((x) => ({ at: x.at, bad: x.bad })) })),
   };
 });
-const done = async () => { await page.waitForFunction(() => !window.schmishape.preview.stale(), { timeout: 180000 }); await wait(350); return state(); };
+const done = async () => { await page.waitForFunction(() => !window.schmishape.preview.unfinished(), { timeout: 180000 }); await wait(350); return state(); };
 const ranged = async () => { await page.waitForFunction(() => window.schmishape.preview.rows().every((r) => !window.schmishape.preview.rangeOf(r).left), { timeout: 400000, polling: 200 }); await wait(100); return state(); };
 const type = async (name, value) => {
   await page.$eval(`[aria-label="Value to try for ${name}"]`, (e) => { e.focus(); e.select(); });

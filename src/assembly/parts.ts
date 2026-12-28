@@ -124,22 +124,41 @@ export function splitParts(m: MeshData, faces: FaceData[], edges: EdgeData[], lo
   return out;
 }
 
-/** The parts of the document an engine has open, whose text this is. */
-export async function readStudio(from: Engine, text: string, signal?: AbortSignal): Promise<StudioParts> {
+/**
+ * The parts of the document an engine has open, whose text this is. With `shaped` it hears of them before they're measured,
+ * which can take longer than all the rest, and their volumes come into the same object after that.
+ */
+export async function readStudio(from: Engine, text: string, signal?: AbortSignal, shaped?: (s: StudioParts) => void | Promise<void>): Promise<StudioParts> {
   // Volumes are only worked out for whoever asks for them, which is a note the kernel has on them too.
-  const measured = asked.boxes || /"checks"\s*:/.test(text), built = await from.call('rebuild', { mass: measured });
-  if (!built.ok) throw new Error(built.text);
+  const measured = asked.boxes || /"checks"\s*:/.test(text), first = await from.call('rebuild', { mass: measured && !shaped });
+  if (!first.ok) throw new Error(first.text);
   const faces = await from.call('faces_list');
   const edges = await from.call('edges_list');
   const planes = await from.call('planes_list');
   const holes = /"type"\s*:\s*"hole"/.test(text) ? await from.call('holes_list') : null;
-  const summary = built.text.includes('{') ? JSON.parse(built.text.slice(built.text.indexOf('{'))) : {};
-  const bodies = measured ? await from.call('bodies_list') : null;
-  const rough = (summary.notes ?? []).map((n: string) => /^the volume is only good to within ([\d.eE+-]+)/.exec(n)?.[1]).find(Boolean);
+  const summaryOf = (t: string) => (t.includes('{') ? JSON.parse(t.slice(t.indexOf('{'))) : {});
+  const measures = async (built: string) => {
+    const bodies = measured ? await from.call('bodies_list') : null;
+    const rough = (summaryOf(built).notes ?? []).map((n: string) => /^the volume is only good to within ([\d.eE+-]+)/.exec(n)?.[1]).find(Boolean);
+    return {
+      ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}),
+      ...(bodies?.ok && asked.boxes ? { boxes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, [b.box_min, b.box_max]])) } : {}),
+      ...(rough ? { roughly: Number(rough) } : {}),
+    };
+  };
+  const known = shaped ? {} : await measures(first.text);
   signal?.throwIfAborted();
   const mesh = soften(await from.mesh(null), /"stl"/.test(text) ? fromStl(JSON.parse(text).features ?? []) : new Set());
   signal?.throwIfAborted();
-  return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(summary.failed ? { failed: String(summary.failed) } : {}), ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}), ...(bodies?.ok && asked.boxes ? { boxes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, [b.box_min, b.box_max]])) } : {}), ...(rough ? { roughly: Number(rough) } : {}) };
+  const { failed } = summaryOf(first.text);
+  const out: StudioParts = { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(failed ? { failed: String(failed) } : {}), ...known };
+  if (!shaped) return out;
+  await shaped(out);
+  signal?.throwIfAborted();
+  const again = measured ? await from.call('rebuild', { mass: true }, !!signal) : first;
+  signal?.throwIfAborted();
+  if (!again.ok) throw new Error(again.text);
+  return Object.assign(out, await measures(again.text));
 }
 
 // Kernels of their own: the main one holds whichever document is open, and reading a part mustn't disturb that. A few side

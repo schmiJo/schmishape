@@ -29,6 +29,8 @@ export interface World {
   studio(tab: string): Promise<StudioParts>;
   shared: Shared[];
   over(): boolean;
+  /** Says so at once, for what can be ended in the middle. */
+  signal?: AbortSignal;
   /** An engine to ask about assemblies, whose own document doesn't matter. */
   kernel(): Pick<Engine, 'assembly'>;
   /** Not as it is, so nothing can be moved along its way. */
@@ -408,7 +410,7 @@ export const KINDS: Record<CheckKind, Kind> = {
       const least = limit(c.least)!, parts = partsFor(await solidStudio(w, tab), c);
       let v: Verdict | null = null, span = 0;
       for (const p of parts) {
-        const t = await thinnestOf(p, least), who = parts.length > 1 ? `${p.label}’s thinnest wall` : 'The thinnest wall';
+        const t = await thinnestOf(p, least, w.signal), who = parts.length > 1 ? `${p.label}’s thinnest wall` : 'The thinnest wall';
         goOn(w);
         if (!t.at || !Number.isFinite(t.most)) throw new Unsure(`${p.label} has no wall that could be measured.`);
         span = Math.max(span, t.span);

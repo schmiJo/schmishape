@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { checks } from '../checks/store';
 import { numberOr } from '../store/doc';
 import { activeTab } from '../store/tabs';
 import { Icon } from '../ui/icons';
@@ -6,9 +7,9 @@ import { covered } from '../ui/layout';
 import { frame, view } from '../viewport/instance';
 import { AddVariable } from './add';
 import { place, type P2, type Placed, type Rect } from './place';
-import { cornersOf, drawingOf } from './scene';
+import { cornersOf, drawnOf, meshOf, type Seen } from './scene';
 import { stretches } from './range';
-import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, numberFor, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, stopRange, timeLeft, touched, tried, typeValue, usualTime, wanted, working, type Mark, type Range, type Row } from './store';
+import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, numberFor, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, stopRange, timeLeft, touched, tried, typeValue, unfinished, usualTime, wanted, working, type Mark, type Range, type Row } from './store';
 import { closeFinding, finding, setFinding, slidersHidden } from '../variants/store';
 import { VariantsPart } from '../variants/ui';
 import { breaksWords, lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
@@ -146,13 +147,23 @@ function Waiting() {
   );
 }
 
+/** The checks of what's shown are still going on, for how long already if that's worth saying. */
+function Checking() {
+  const [now, setNow] = createSignal(performance.now());
+  const clock = setInterval(() => setNow(performance.now()), 500);
+  onCleanup(() => clearInterval(clock));
+  const spent = () => { const w = working(); return w?.key === wanted() ? now() - w.since : 0; };
+  return <span class="preview-soft" data-testid="preview-checking">{[...(shown()?.result ? [] : ['Changes …']), ...(checks().length ? ['Checks …'] : [])].join(' ')}<Show when={spent() > 4000}>{' '}{lasting(spent())}<Show when={usualTime() > 3000}> of about {lasting(usualTime())}</Show></Show></span>;
+}
+
 function Told() {
+  const pending = () => !!shown()?.pending;
   const r = () => shown()?.result;
   const broken = () => notes().filter((n) => n.tone === 'bad'), stays = createMemo(() => staysOf(r()));
   const count = () => shown()?.breaks.length ?? 0;
   const elsewhere = () => broken().filter((n) => !n.spots.length || leftOver().includes(n));
   const changes = () => notes().filter((n) => n.tone === 'plain');
-  const not = () => unseenOf(r()), open = createMemo(() => openChecks(r()));
+  const not = () => (pending() ? [] : unseenOf(r())), open = createMemo(() => openChecks(r()));
   const holds = () => (lookedAt(r()) ? `Nothing breaks in the ${lookedAt(r())} looked at.` : r()?.checks ? 'No check that was looked at breaks.' : not().length || open().length ? 'Nothing could be looked at.' : 'Nothing uses what would change.');
   const here = () => activeTab()?.name ?? '';
   const unseen = () => (shown()?.scene ? '' : not().some((x) => x.startsWith(`${here()}, as not all its parts`)) ? `${here()} is drawn as it is, as not all its parts could be built.` : `Nothing in ${here()} looks different.`);
@@ -164,8 +175,10 @@ function Told() {
   return (
     <>
       <div class="preview-says" data-testid="preview-says">
-        <Show when={count()} fallback={<span>{holds()}</span>}>
-          <b class="preview-count">{count()} {count() === 1 ? 'thing breaks' : 'things break'}</b>
+        <Show when={!pending()} fallback={<Checking />}>
+          <Show when={count()} fallback={<span>{holds()}</span>}>
+            <b class="preview-count">{count()} {count() === 1 ? 'thing breaks' : 'things break'}</b>
+          </Show>
         </Show>
         <Show when={open().length}><span class="preview-open">{open().length} {open().length === 1 ? 'check isn’t' : 'checks aren’t'} known to hold.</span></Show>
         <Show when={lookedAt(r()) && unseen()}><span class="preview-soft">{unseen()}</span></Show>
@@ -199,7 +212,7 @@ export function PreviewPanel() {
           <button class="mini preview-eye" classList={{ on: labelsOn() }} aria-pressed={labelsOn()} aria-label="Labels for what changes" data-tip={labelsOn() ? 'Only label what breaks' : 'Label what changes too'} onClick={() => setLabelsOn(!labelsOn())}><Icon name={labelsOn() ? 'eye' : 'eye-off'} /></button>
           <button class="mini preview-eye" classList={{ on: finding() }} aria-pressed={finding()} aria-label="Find variants" data-tip={finding() ? 'Put the search for variants away' : 'Find variants: values that make something least or most while the checks hold'} data-testid="variants-toggle" disabled={searching()} onClick={() => (finding() ? closeFinding() : setFinding(true))}><Icon name="variants" /></button>
           <button class="btn" data-testid="preview-discard" disabled={applying()} onClick={closePreview}>Discard</button>
-          <button class="btn primary" data-testid="preview-apply" disabled={applying() || searching() || nothing() || refused()} data-tip={stale() ? 'Not worked out yet. It can be undone.' : undefined} onClick={() => void applyTried()}>Apply</button>
+          <button class="btn primary" data-testid="preview-apply" disabled={applying() || searching() || nothing() || refused()} data-tip={stale() ? 'Not worked out yet. It can be undone.' : unfinished() ? 'Not checked yet. It can be undone.' : undefined} onClick={() => void applyTried()}>Apply</button>
         </header>
         <div class="preview-body">
           <Show when={!slidersHidden()}>
@@ -229,11 +242,10 @@ export function PreviewPanel() {
 export function PreviewMarks() {
   const scene = () => (previewOpen() ? shown()?.scene ?? null : null);
   const hidden = createMemo(hiddenHere);
-  createEffect(() => {
-    const s = scene();
-    const of = hidden();
-    view.renderer?.setOther(s ? drawingOf(s, of) : null);
-  });
+  // What's measured and checked comes in later, and leaves the parts as they are.
+  const alike = (a: Seen[] | null, b: Seen[] | null) => a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x.part === b[i].part && x.pose === b[i].pose));
+  const drawn = createMemo(() => { const s = scene(); return s && drawnOf(s, hidden()); }, null, { equals: alike });
+  createEffect(() => { const parts = drawn(); view.renderer?.setOther(parts && meshOf(parts)); });
   const told = createMemo(() => (scene() ? notes().filter((n) => n.spots.length && (labelsOn() || n.tone === 'bad')) : []));
   const chosen = createMemo(() => told().slice(0, MOST));
   const [laid, setLaid] = createSignal<{ at: (Placed | null)[]; more: Placed | null } | null>(null);

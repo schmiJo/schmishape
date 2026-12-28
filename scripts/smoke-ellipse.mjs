@@ -249,7 +249,7 @@ await section('another value previewed', async () => {
   await page.evaluate(() => window.schmishape.preview.openPreview('r')); await settle(400);
   await page.$eval('[aria-label="Value to try for r"]', (el) => { el.focus(); el.select(); });
   await page.keyboard.type('33'); await page.keyboard.press('Enter');
-  await page.waitForFunction(() => !window.schmishape.preview.stale(), { timeout: 60000 }); await settle(500);
+  await page.waitForFunction(() => !window.schmishape.preview.unfinished(), { timeout: 60000 }); await settle(500);
   const max = await page.evaluate(() => window.schmishape.view.renderer.other?.now?.data?.max ?? null);
   check('trying another shows the part so', !!max && Math.abs(max[0] - 33) < 0.05 && Math.abs(max[1] - 8) < 0.05, JSON.stringify(max));
   await t.shot('09-preview');

@@ -5,7 +5,6 @@ import type { AssemblyData, InstanceData } from '../assembly/model';
 import { knownStudio, type PartMesh, type SolvedSketch } from '../assembly/parts';
 import { asm } from '../assembly/store';
 import { apply, type Pose } from '../assembly/solver';
-import type { MeshData } from '../engine/client';
 import type { HoleInfo, PlaneInfo } from '../store/doc';
 import type { Tab } from '../store/tabs';
 import type { V3 } from '../viewport/math';
@@ -23,8 +22,9 @@ const HERE: Pose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
 export function sceneOf(t: Tab, w: Watch): Scene | null {
   const holes = (tab: string) => [w.now.get(tab), w.was.get(tab) ?? knownStudio(tab)].flatMap((p) => p?.holes ?? []);
   if (t.kind === 'part-studio') {
-    const was = w.was.get(t.id)?.parts, now = w.now.get(t.id)?.parts;
-    if (!was || !now) return null;
+    // The shape can be there before how it is has been worked out here too. Then it's what the page knows of it.
+    const now = w.now.get(t.id)?.parts, was = (w.was.get(t.id) ?? knownStudio(t.id))?.parts ?? [];
+    if (!now) return null;
     const names = [...new Set([...was, ...now].map((p) => p.kernel))];
     const seen = (list: PartMesh[], name: string) => { const part = list.find((p) => p.kernel === name); return part && { part, pose: HERE }; };
     return { items: names.map((n) => ({ id: n, tab: t.id, kernel: n, was: seen(was, n), now: seen(now, n) })), assembly: null, holes, placed: { planes: w.now.get(t.id)?.planes ?? [], sketches: w.now.get(t.id)?.sketches ?? [] } };
@@ -59,6 +59,6 @@ export function meshOf(parts: Seen[]) {
   return { mesh, colors };
 }
 /** What the renderer draws for it, without the parts that are hidden: only how it would be, in its own colors. */
-export const drawingOf = (s: Scene, hidden: (i: Item) => boolean): { mesh: MeshData; colors: Map<number, V3> } => meshOf(s.items.filter((i) => i.now && !hidden(i)).map((i) => i.now!));
+export const drawnOf = (s: Scene, hidden: (i: Item) => boolean): Seen[] => s.items.filter((i) => i.now && !hidden(i)).map((i) => i.now!);
 /** The eight corners of a part's box where it is. */
 export const cornersOf = ({ part: { min, max }, pose }: Seen): V3[] => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => apply(pose, [k & 1 ? max[0] : min[0], k & 2 ? max[1] : min[1], k & 4 ? max[2] : min[2]]));

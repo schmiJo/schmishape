@@ -20,7 +20,7 @@ const kept = () => page.evaluate(() => { const s = window.schmishape; return JSO
 const now = () => page.evaluate(() => { const s = window.schmishape; return { ...Object.fromEntries(s.variables.shared().map((v) => [v.name, v.now])), ribs: s.doc.env.ribs }; });
 const found = () => page.evaluate(() => { const f = window.schmishape.variants.found(); return f && JSON.parse(JSON.stringify({ picks: f.picks, now: f.now, tried: f.tried, holding: f.holding, failing: f.failing, ended: f.ended, blocks: f.blocks, spent: f.spent })); });
 const searched = async () => { await page.waitForFunction(() => !window.schmishape.preview.searching(), { timeout: 300000, polling: 100 }); await wait(100); return found(); };
-const shown = async () => { await page.waitForFunction(() => !window.schmishape.preview.stale(), { timeout: 180000 }); await wait(300); return page.evaluate(() => { const p = window.schmishape.preview; return { tried: { ...p.tried() }, drawn: window.schmishape.view.renderer.previewing, result: p.shown()?.result }; }); };
+const shown = async () => { await page.waitForFunction(() => !window.schmishape.preview.unfinished(), { timeout: 180000 }); await wait(300); return page.evaluate(() => { const p = window.schmishape.preview; return { tried: { ...p.tried() }, drawn: window.schmishape.view.renderer.previewing, result: p.shown()?.result }; }); };
 const range = async (name, end, v) => {
   if (await page.$('[data-testid=variants-ranges][aria-expanded=false]')) await click('[data-testid=variants-ranges]');
   await page.$eval(`[aria-label="${end} for the ${name} slider"]`, (e) => { e.focus(); e.select(); });

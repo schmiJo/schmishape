@@ -1183,14 +1183,14 @@ async function buildingAhead() {
     await s.mutate('document_open', { text: JSON.stringify(d) }); await t.quiet();
     proto.send = function (op, extra, ...rest) { const got = send.call(this, op, extra, ...rest); if (this !== own && !this.measures && op === 'call' && extra.message.includes('"document_open"')) { const x = { on: this, from: performance.now() }; w.opens.push(x); const end = () => { x.ms = performance.now() - x.from; }; got.then(end, end); } return got; };
     proto.dispose = function () { if (this !== own && !this.measures) w.gone++; return dispose.call(this); };
-    const shows = async (v) => { const from = performance.now(); p.slideTo('thick', v); await t.until(() => p.shown()?.values.thick === v, `${v}`); return performance.now() - from; };
+    const shows = async (v) => { const from = performance.now(); p.slideTo('thick', v); await t.until(() => p.shown()?.values.thick === v && !p.shown().pending, `${v}`); return performance.now() - from; };
     p.openPreview('thick');
     const cold = await shows(12), was = w.opens.at(-1);
     // The one that measures the open model's volume isn't one of them.
     // Half way through one value the slider goes on to the next.
     p.slideTo('thick', 14); await t.until(() => w.opens.at(-1) !== was && w.opens.at(-1).from < performance.now() - 80, 'the next'); const left = w.opens.at(-1), at = performance.now();
     p.slideTo('thick', 15); await t.until(() => left.ms !== undefined, 'its end'); const ended = performance.now() - at;
-    await t.until(() => p.shown()?.values.thick === 15, '15'); const next = w.opens.filter((x) => x.from > at && x.ms !== undefined)[0];
+    await t.until(() => p.shown()?.values.thick === 15 && !p.shown().pending, '15'); const next = w.opens.filter((x) => x.from > at && x.ms !== undefined)[0];
     const res = { cold, whole: left.ms - ended, ended, gone: w.gone, same: next.on === left.on };
     const row = () => p.rows()[0]; await t.until(() => !p.rangeOf(row()).left, 'the range');
     const g = p.rangeOf(row()), most = Math.max(...w.opens.map((x) => w.opens.filter((y) => y.from <= x.from && y.from + y.ms > x.from).length));

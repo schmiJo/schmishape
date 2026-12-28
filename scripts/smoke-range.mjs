@@ -87,7 +87,7 @@ await page.evaluate(() => {
 });
 await slider('wall');
 await page.evaluate(() => { window.schmishape.preview.typeValue('wall', 5); const id = setInterval(() => { if (window.schmishape.preview.working()) { window.__late += 40_000; clearInterval(id); } }, 1); });
-await page.waitForFunction(() => window.schmishape.preview.shown()?.values.wall === 5, { timeout: 60000 });
+await page.waitForFunction(() => window.schmishape.preview.shown()?.values.wall === 5 && !window.schmishape.preview.shown().pending, { timeout: 60000 });
 await wait(600);
 g = await row('wall');
 check('where one value takes long, the range waits to be asked for', g.waits === 'slow' && !(await page.evaluate(() => window.schmishape.preview.working())) && g.points.length === 2, JSON.stringify(g));

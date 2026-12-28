@@ -109,35 +109,68 @@ export function upFor(t: Pick<Target, 'faces' | 'body' | 'shape'>, said: string 
 }
 
 let worker: Worker | null = null, next = 1, sent = '';
-const waiting = new Map<number, { done: (r: any) => void; failed: (e: Error) => void }>();
-function ask<T>(what: CheckAsk | WallAsk | MfAsk): Promise<T> {
-  if (!worker) {
-    worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    sent = '';
-    worker.onmessage = ({ data }) => { const w = waiting.get(data.id); waiting.delete(data.id); if (data.error) { sent = ''; w?.failed(new Error(data.error)); } else w?.done(data.result); };
-    worker.onerror = (e) => { worker?.terminate(); worker = null; sent = ''; for (const w of waiting.values()) w.failed(new Error(e.message || 'it stopped')); waiting.clear(); };
+/** What's asked, in turn. Only the first is with the worker, so one that isn't wanted any more can go without the others. */
+interface Asked { id: number; what: CheckAsk | WallAsk | MfAsk; done: (r: any) => void; failed: (e: Error) => void }
+let line: Asked[] = [];
+function post() {
+  const a = line[0];
+  if (!a) return;
+  worker ??= started();
+  // A part goes over once, not with each change of a setting.
+  const what = a.what.do !== '3mf' && a.what.key === sent ? { ...a.what, shape: undefined } : a.what;
+  if (what.do !== '3mf') sent = what.key;
+  worker.postMessage({ id: a.id, ask: what });
+}
+function started() {
+  const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  sent = '';
+  w.onmessage = ({ data }) => {
+    if (line[0]?.id !== data.id) return;
+    const a = line.shift()!;
+    if (data.error) { sent = ''; a.failed(new Error(data.error)); } else a.done(data.result);
+    post();
+  };
+  w.onerror = (e) => { w.terminate(); worker = null; sent = ''; for (const a of line.splice(0)) a.failed(new Error(e.message || 'it stopped')); };
+  return w;
+}
+/** Lets go of something asked. The worker hears nothing while it's at work, so if it's at this it's ended, and a new one goes on with the rest. */
+function letGo(id: number) {
+  const at = line.findIndex((a) => a.id === id);
+  if (at < 0) return;
+  const [a] = line.splice(at, 1);
+  if (!at) {
+    worker?.terminate();
+    worker = null;
+    post();
   }
-  return new Promise((done, failed) => { const id = next++; waiting.set(id, { done, failed }); worker!.postMessage({ id, ask: what }); });
+  a.failed(new Error('It isn’t wanted any more.'));
+}
+function ask<T>(what: CheckAsk | WallAsk | MfAsk, id = next++): Promise<T> {
+  return new Promise((done, failed) => { if (line.push({ id, what, done, failed }) === 1) post(); });
 }
 
 export function checkPart(t: Target, set: PrintSettings, up: V3): Promise<Checked> {
-  // The part goes over once, not with each change of a setting.
-  const shape = sent === t.key ? undefined : t.shape;
-  const run = ask<Checked>({ do: 'check', key: t.key, shape, wall: set.wall, lay: { overhang: set.overhang, bridge: set.bridge, bed: [...set.bed] as V3 }, up });
-  sent = t.key;
-  return run;
+  return ask<Checked>({ do: 'check', key: t.key, shape: t.shape, wall: set.wall, lay: { overhang: set.overhang, bridge: set.bridge, bed: [...set.bed] as V3 }, up });
 }
 
-const known = new WeakMap<PartMesh, { wall: number; found: Promise<Thinnest> }>();
-/** How thin a part gets, for a check. It's worked out once for each mesh and limit. */
-export function thinnestOf(part: PartMesh, wall: number): Promise<Thinnest> {
-  const was = known.get(part);
-  if (was?.wall === wall) return was.found;
-  const { key, shape } = cutOut(part, part.body), found = ask<Thinnest>({ do: 'wall', key, shape: sent === key ? undefined : shape, wall });
-  sent = key;
-  known.set(part, { wall, found });
-  found.catch(() => known.delete(part));
-  return found;
+const known = new WeakMap<PartMesh, { wall: number; found: Promise<Thinnest>; id: number; wanted: number }>();
+/** How thin a part gets, for a check. It's worked out once for each mesh and limit, and ended when nobody who asked wants it any more. */
+export function thinnestOf(part: PartMesh, wall: number, signal?: AbortSignal): Promise<Thinnest> {
+  signal?.throwIfAborted();
+  let is = known.get(part);
+  if (is?.wall !== wall) {
+    const { key, shape } = cutOut(part, part.body), id = next++, made = { wall, id, wanted: 0, found: ask<Thinnest>({ do: 'wall', key, shape, wall }, id) };
+    known.set(part, (is = made));
+    made.found.catch(() => { if (known.get(part) === made) known.delete(part); });
+  }
+  const one = is!;
+  one.wanted++;
+  signal?.addEventListener('abort', () => {
+    if (--one.wanted) return;
+    if (known.get(part) === one) known.delete(part);
+    letGo(one.id);
+  }, { once: true });
+  return one.found;
 }
 
 /** Walls alike in thickness are one line of the list, as the teeth of a gear: the first is shown first, and then the rest. */

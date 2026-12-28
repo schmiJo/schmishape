@@ -27,7 +27,7 @@ const type = async (name, value) => {
   await page.$eval(`[aria-label="Value to try for ${name}"]`, (e) => { e.focus(); e.select(); });
   await page.keyboard.type(value);
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => !window.schmishape.preview.stale(), { timeout: 120000 });
+  await page.waitForFunction(() => !window.schmishape.preview.unfinished(), { timeout: 120000 });
   await wait(350);
 };
 const like = (a, b) => a.length === b.length && a.every((x, i) => near(x, b[i], 1e-3));

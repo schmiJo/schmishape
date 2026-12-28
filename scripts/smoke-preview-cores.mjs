@@ -66,15 +66,15 @@ await cores(4);
 await reach();
 await page.waitForFunction(() => window.t.most() > 1, { timeout: 60000, polling: 20 });
 await S(() => window.schmishape.preview.slideTo('wall', 7.3));
-await page.waitForFunction(() => window.schmishape.preview.shown()?.values.wall === 7.3, { timeout: 60000, polling: 20 });
+await page.waitForFunction(() => window.schmishape.preview.shown()?.values.wall === 7.3 && !window.schmishape.preview.shown().pending, { timeout: 60000, polling: 20 });
 const early = await S(() => window.t.points('wall').left);
 check('what’s on it comes before the rest of the range', early > 0, `${early} left`);
 for (const v of [8.1, 9.2, 5.5]) { await S((v) => window.schmishape.preview.slideTo('wall', v), v); await wait(60); }
-await page.waitForFunction(() => window.schmishape.preview.shown()?.values.wall === 5.5, { timeout: 60000, polling: 20 });
+await page.waitForFunction(() => window.schmishape.preview.shown()?.values.wall === 5.5 && !window.schmishape.preview.shown().pending, { timeout: 60000, polling: 20 });
 await done('wall');
 const after = await S(() => window.t.points('wall')), were = new Map(after.points.map((p) => [p[0], p[1]]));
 check('and the range comes out as before', after.low === alone.g.low && after.high === alone.g.high && alone.g.points.every((p) => were.get(p[0]) === p[1]), `${after.points.length} values, ${after.low} … ${after.high}`);
-const engine = await S(() => { const w = window.t; w.open.length = 0; w.gone = 0; window.schmishape.preview.slideTo('wall', 6.6); return new Promise((r) => { const i = setInterval(() => { if (window.schmishape.preview.shown()?.values.wall === 6.6) { clearInterval(i); const a = w.open[0].engine; window.schmishape.preview.slideTo('wall', 6.7); const j = setInterval(() => { if (window.schmishape.preview.shown()?.values.wall === 6.7) { clearInterval(j); r({ same: w.open.at(-1).engine === a, gone: w.gone }); } }, 20); } }, 20); }); });
+const engine = await S(() => { const w = window.t; w.open.length = 0; w.gone = 0; window.schmishape.preview.slideTo('wall', 6.6); return new Promise((r) => { const i = setInterval(() => { if (window.schmishape.preview.shown()?.values.wall === 6.6 && !window.schmishape.preview.shown().pending) { clearInterval(i); const a = w.open[0].engine; window.schmishape.preview.slideTo('wall', 6.7); const j = setInterval(() => { if (window.schmishape.preview.shown()?.values.wall === 6.7 && !window.schmishape.preview.shown().pending) { clearInterval(j); r({ same: w.open.at(-1).engine === a, gone: w.gone }); } }, 20); } }, 20); }); });
 check('one value after another goes to the same engine', engine.same && engine.gone === 0, JSON.stringify(engine));
 
 console.log('with a check on an assembly');

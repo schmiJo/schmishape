@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
-import { Kept, whatIf, type Watch } from '../ai/whatif';
+import { Kept, whatIf, type Watch, type WhatIf } from '../ai/whatif';
 import type { AssemblyData } from '../assembly/model';
 import { simulating } from '../assembly/motion';
 import { asm, extraDraft, mateDraft } from '../assembly/store';
@@ -25,8 +25,12 @@ import { breaksOf, judge, openChecks, unseenOf, type Broken, type Judged } from 
 /** A variable being tried: how it is in the document, and how far its slider goes. */
 /** `whole` is one that counts something. */
 export interface Row { name: string; own: boolean; value: Value; now: number; lo: number; hi: number; step: number; whole?: boolean }
-/** What came out for some values. `scene` is what there is to draw, if anything. With many points the older ones' is `dropped` again. */
-export interface Point { key: string; values: Record<string, Value>; result: any; breaks: Broken[]; /** Checks that can't be said to hold. */ open: number; scene: Scene | null; dropped?: boolean; error?: string }
+/**
+ * What came out for some values. `scene` is what there is to draw, if anything. With many points the older ones' is `dropped`
+ * again. A `pending` one is shown as soon as its shape is there: its result is missing or has no checks yet, so it says
+ * nothing of whether the values work, and it's never among those known.
+ */
+export interface Point { pending?: true;  key: string; values: Record<string, Value>; result: any; breaks: Broken[]; /** Checks that can't be said to hold. */ open: number; scene: Scene | null; dropped?: boolean; error?: string }
 
 export const [rows, setRows] = createSignal<Row[]>([]);
 /** What's being tried, for each row. */
@@ -55,6 +59,8 @@ const keyOf = (values: Record<string, Value>) => JSON.stringify(Object.entries(v
 export const changed = createRoot(() => createMemo(() => Object.fromEntries(rows().filter((r) => tried()[r.name] !== r.value).map((r) => [r.name, tried()[r.name]]))));
 export const wanted = () => keyOf(changed());
 export const stale = () => previewOpen() && (shown()?.key ?? keyOf({})) !== wanted();
+/** What's shown isn't all there is to say of where the sliders stand, or isn't of that at all. */
+export const unfinished = () => stale() || (previewOpen() && !!shown()?.pending);
 
 export const numberFor = (r: Row, v: Value = tried()[r.name]): number | null => (typeof v === 'number' ? v : v === r.value ? r.now : worked().get(v) ?? null);
 
@@ -246,7 +252,7 @@ export function setReach(name: string, end: 'lo' | 'hi', v: number) {
 
 let held = false;
 /** `row` is the variable whose range it's for, and `line` the values of the others with it, if nobody is waiting for it in the view. */
-interface Run { key: string; values: Record<string, Value>; stop: AbortController; row?: string; line?: string; since: number; /** Another went on beside it, so its time isn't what one takes. */ shared: boolean; watch: Watch }
+interface Run { key: string; values: Record<string, Value>; stop: AbortController; row?: string; line?: string; since: number; /** Another went on beside it, so its time isn't what one takes. */ shared: boolean; watch: Watch; /** What's there of it before it's done. */ half?: Point }
 /** One for what's on the sliders, or as many as there may be for the ranges. */
 let runs: Run[] = [];
 /** The engines go on from one value to the next, so that only what's different is built. */
@@ -304,6 +310,7 @@ function moved() {
   const key = wanted(), at = known.get(key);
   if (key === keyOf({})) setShown(null);
   else if (at && !at.dropped) setShown(at);
+  else if (runs.some((r) => r.key === key && r.half)) setShown(runs.find((r) => r.key === key)!.half!);
   else if (held) setShown(nearest());
   // Those for a range that's still looked for may go on, unless something else has to be worked out or the slider is held.
   const lines = new Set(rows().map(lineOf)), other = held || (!at && key !== keyOf({}));
@@ -344,6 +351,15 @@ async function start(values: Record<string, Value>, row?: Row) {
   const since = performance.now(), key = keyOf(values), halt = new AbortController(), of = activeTab()!;
   const watch: Watch = { signal: halt.signal, was: new Map(), now: new Map(), assemblies: new Map(), kept, side: key !== wanted(), placing: { tab: of.id, sketches: visibleSketches().map((f) => f.id as number) } };
   const mine: Run = { key, values, stop: halt, since, shared: runs.length > 0, watch, ...(row ? { row: row.name, line: lineOf(row) } : {}) };
+  // The part shows as soon as it's there, and what's measured and checked is filled in. In a range it's only kept for if a
+  // slider comes to it: its marks go by the checks, and so does which value is looked at next.
+  const show = (scene: Scene | null, result: WhatIf | null) => {
+    if (!runs.includes(mine) || signature !== signed()) return;
+    mine.half = { key, values, result, breaks: result ? breaksOf(result) : [], open: 0, scene, pending: true };
+    if (key === wanted()) setShown(mine.half);
+  };
+  watch.shaped = (tab) => { if (tab === of.id) show(sceneOf(of, watch), null); };
+  watch.told = (result) => show(sceneOf(of, watch), result);
   for (const r of runs) r.shared = true;
   runs.push(mine);
   if (mine.line && !spending.has(mine.line)) spending.set(mine.line, since);

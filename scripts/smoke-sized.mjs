@@ -200,7 +200,7 @@ await settle(500);
 for (const n of ['axle', 'seat_d']) await page.evaluate((x) => window.schmishape.preview.openPreview(x), n);
 await wait(400);
 const tryOut = async (name, value) => { await page.$eval(`[aria-label="Value to try for ${name}"]`, (e) => { e.focus(); e.select(); }); await page.keyboard.type(String(value)); await page.keyboard.press('Enter'); await wait(150); };
-const done = async () => { await page.waitForFunction(() => !window.schmishape.preview.stale(), { timeout: 120000 }); await wait(400); };
+const done = async () => { await page.waitForFunction(() => !window.schmishape.preview.unfinished(), { timeout: 120000 }); await wait(400); };
 await tryOut('axle', 10);
 await tryOut('seat_d', 26);
 await done();
