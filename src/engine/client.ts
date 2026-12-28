@@ -606,8 +606,10 @@ export class Engine {
   }
 
   /** An assembly's STEP or STL, which of its parts run into each other, or their exact volumes, or the open Part Studio's STEP. See `sx_assembly` in the engine. */
-  async assembly(args: object): Promise<AssemblyResult> {
-    return JSON.parse(await this.send<string>('assembly', { message: JSON.stringify(args) }));
+  async assembly(args: object, breakable = false): Promise<AssemblyResult> {
+    const r = JSON.parse(await this.send<string>('assembly', { message: JSON.stringify(args) }, [], false, breakable));
+    if (r.broken_off) throw new BrokenOff('It was broken off.');
+    return r;
   }
 
   stl(): Promise<Uint8Array> {

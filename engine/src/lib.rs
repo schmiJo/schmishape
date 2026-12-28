@@ -5,12 +5,12 @@
 //! Meshes come from the session's own rebuild, so nothing is built twice.
 
 use coreshape::export::step::{write_step_assembly_parts, write_step_parts, StepPart};
-use coreshape::{export, tessellate, v3, Aabb, Body, Frame, Mesh, TessParams, Vec3};
+use coreshape::{breaking, export, tessellate, v3, Aabb, Body, Frame, Mesh, TessParams, Vec3};
 use coreshape_document::json::{self, Value};
 use coreshape_document::Outcome;
 use coreshape::measuring::{depends_on_measuring, measured, Measuring};
 use coreshape::saved::{self, SavedError};
-use coreshape_document::{FeatureId, FlatEdge, FlatPattern};
+use coreshape_document::{Document, FeatureId, FlatEdge, FlatPattern};
 use coreshape_drawing::{find_on, Found, Thing};
 use coreshape_mcp::{ImportSource, Server, Session};
 use std::cell::{Cell, RefCell};
@@ -651,7 +651,13 @@ pub fn name_build(name: &str) {
 
 /// The flag by which another thread breaks off the call that's running. Only the desktop app's program has one.
 pub fn break_off_by(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    BREAKING.with(|f| *f.borrow_mut() = Some(flag.clone()));
     ENGINE.with(|e| e.borrow_mut().session.set_break_off(Some(flag)));
+}
+
+thread_local! {
+    /// The same flag, for what's asked of an assembly.
+    static BREAKING: RefCell<Option<breaking::Flag>> = const { RefCell::new(None) };
 }
 
 /// Each step that's built: `[{"feature": 3, "key", "ms", "bytes", "from": "saved" | "built" | "no", "why"}]`.
@@ -937,27 +943,57 @@ const STUDIOS_TEXT: usize = 8 << 20;
 
 // Part Studios an assembly drawing reads its parts from, by their file's text, rebuilt once and kept while it's the same.
 thread_local! {
-    static STUDIOS: RefCell<Vec<(String, coreshape_document::Document)>> = const { RefCell::new(Vec::new()) };
+    static STUDIOS: RefCell<Vec<(String, Document)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Runs `f` on the Part Studio saved as `text`, opened once and kept while it's the same, so a drawing of it rebuilds only
-/// what changed.
-fn with_studio<T>(text: &str, f: impl FnOnce(&mut coreshape_document::Document) -> Result<T, String>) -> Result<T, String> {
+/// How many features a document has in common with another, by their ids: what one built can only fit the other where they're
+/// alike. Features whose variables have other values count as well, so it only says which of several is worth asking.
+fn in_common(a: &Document, b: &Document) -> usize {
+    let there: HashMap<FeatureId, &coreshape_document::Op> = b.features().iter().map(|f| (f.id, &f.op)).collect();
+    a.features().iter().filter(|f| there.get(&f.id).is_some_and(|op| **op == f.op)).count()
+}
+
+/// Hands a document that was just read what the two most like it have built, the one open in the session (`own`) or those kept
+/// here, as `document_open` does with the one before it. The kernel checks each result's key, which covers everything the
+/// step depends on, so what comes out is what building it from nothing gives.
+fn take_from_others(doc: &mut Document, own: &Document, kept: &[(String, Document)]) {
+    // Of those alike to the same degree the open one goes first, and then the one used last.
+    let mut others: Vec<(usize, &Document)> = std::iter::once(own).chain(kept.iter().rev().map(|(_, d)| d)).map(|d| (in_common(doc, d), d)).filter(|(n, _)| *n > 0).collect();
+    others.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    doc.set_earlier_limit(coreshape_document::EARLIER_LIMIT);
+    for (_, other) in others.into_iter().take(2) {
+        doc.keep_built_from(other.clone());
+    }
+}
+
+/// Runs `f` on the Part Studio saved as `text`, opened once and kept while it's the same. One that isn't kept yet builds only
+/// what differs from the document open in the session, or from another state of it that's kept.
+fn with_studio<T>(text: &str, own: &Document, f: impl FnOnce(&mut Document) -> Result<T, String>) -> Result<T, String> {
     STUDIOS.with(|s| {
         let mut s = s.borrow_mut();
         // The one asked for goes last, so what goes first is what wasn't asked for longest.
         match s.iter().position(|(t, _)| t == text) {
             Some(i) => s[i..].rotate_left(1),
             None => {
-                let doc = coreshape_document::Document::load_text(text).map_err(|x| x.to_string())?;
+                let mut doc = Document::load_text(text).map_err(|x| x.to_string())?;
+                take_from_others(&mut doc, own, &s);
                 while s.len() >= STUDIOS_KEPT && (s.len() >= 6 * STUDIOS_KEPT || text.len() + s.iter().map(|(t, _)| t.len()).sum::<usize>() > STUDIOS_TEXT) {
                     s.remove(0);
                 }
                 s.push((text.to_string(), doc));
             }
         }
-        f(&mut s.last_mut().expect("it was just put there").1)
+        let doc = &mut s.last_mut().expect("it was just put there").1;
+        let made = f(doc);
+        // It's built, so what it took over and had no use for can go. Another state of it is kept by itself.
+        doc.set_earlier_limit(0);
+        made
     })
+}
+
+/// Lets go of every Part Studio but these, for whoever goes from one state of a document to the next and never back.
+fn keep_only(texts: &[Value]) {
+    STUDIOS.with(|s| s.borrow_mut().retain(|(t, _)| texts.iter().any(|x| x.as_str() == Some(t))));
 }
 
 /// A part where it stands: which text it's from, by its number in `PAIRS`, its name there, and its place to the last bit.
@@ -1004,9 +1040,9 @@ fn frame_of(at: Option<&Value>) -> Result<Frame, String> {
 }
 
 /// One part of the Part Studio saved as `text`, by the kernel's name for it.
-fn studio_body(text: &str, name: &str) -> Result<Arc<Body>, String> {
+fn studio_body(text: &str, own: &Document, name: &str) -> Result<Arc<Body>, String> {
     let id = coreshape_document::BodyId::parse(name).map_err(|x| x.to_string())?;
-    with_studio(text, |doc| {
+    with_studio(text, own, |doc| {
         let outcome = doc.rebuild(None);
         Ok(outcome.find_body(id).ok_or_else(|| format!("part {name} isn't there now"))?.body.clone())
     })
@@ -1047,7 +1083,10 @@ fn studio_step(e: &mut Engine, args: &Value) -> Result<Value, String> {
 /// "f2", "name", "color": "#rrggbb"}], "uses": [{"part": 0, "name", "at": {"origin", "x", "y", "z"}}]}`. Answers `{"ok": true}` with `data`
 /// (STEP text, or the STL in base64), `found` and `unknown` pairs of uses, or `parts`; or `{"ok": false, "error"}`. A pair found
 /// has `off_by` if its volume could be off by that much, as where the parts are within rounding of only touching.
-fn assembly(args: &Value) -> Result<Value, String> {
+///
+/// With `"only": true` no other Part Studio stays built afterwards than those in `docs`. `own` is the session's document, whose
+/// steps are used where they fit. It can be broken off, and then what was finished is kept for the next time.
+fn assembly(args: &Value, own: &Document) -> Result<Value, String> {
     let list = |key: &str| args.get(key).and_then(Value::as_array).ok_or_else(|| format!("\"{key}\" is needed"));
     let word = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     let index = |v: &Value, key: &str, len: usize| {
@@ -1057,7 +1096,7 @@ fn assembly(args: &Value) -> Result<Value, String> {
     let mut parts = Vec::new();
     for p in list("parts")? {
         let text = docs[index(p, "doc", docs.len())?].as_str().ok_or("a doc is text")?;
-        parts.push((word(p, "name"), studio_body(text, &word(p, "body"))?));
+        parts.push((word(p, "name"), studio_body(text, own, &word(p, "body"))?));
     }
     let mut uses = Vec::new();
     for u in list("uses")? {
@@ -1096,7 +1135,7 @@ fn assembly(args: &Value) -> Result<Value, String> {
                         continue;
                     }
                     let met = PAIRS.with(|p| p.borrow().1.get(&(keys[i].clone(), keys[j].clone())).cloned()).unwrap_or_else(|| {
-                        let met = coreshape_assembly::overlap::overlap(&moved[i], &moved[j]).map(|o| o.map(|o| (o.volume, o.off_by)));
+                        let met = breaking::allowed(|| coreshape_assembly::overlap::overlap(&moved[i], &moved[j])).map(|o| o.map(|o| (o.volume, o.off_by)));
                         PAIRS.with(|p| p.borrow_mut().1.insert((keys[i].clone(), keys[j].clone()), met.clone()));
                         met
                     });
@@ -1129,7 +1168,8 @@ fn assembly(args: &Value) -> Result<Value, String> {
             for pair in list("pairs")? {
                 let [a, b] = pair.as_array().unwrap_or(&[]) else { return Err("a pair is two places in \"uses\"".into()) };
                 let of = |v: &Value| v.as_f64().and_then(|n| uses.get(n as usize)).map(|(p, _, at)| parts[*p].1.transformed(at)).ok_or("a pair is two places in \"uses\"");
-                rows.push(match coreshape::distance::nearest(&of(a)?, &of(b)?, None) {
+                let (a, b) = (of(a)?, of(b)?);
+                rows.push(match breaking::allowed(|| coreshape::distance::nearest(&a, &b, None)) {
                     Ok(Some(n)) => Value::obj(vec![("distance", Value::Num(n.distance)), ("from", point(n.a)), ("to", point(n.b)), ("exact", Value::Bool(n.exact)), ("at_least", Value::Num(n.at_least))]),
                     Ok(None) => Value::obj(vec![("why", Value::str("nothing was found between them"))]),
                     Err(why) => Value::obj(vec![("why", Value::str(why.to_string()))]),
@@ -1153,7 +1193,14 @@ pub unsafe extern "C" fn sx_assembly(p: *mut u8, n: usize) -> *const u8 {
         let mut e = e.borrow_mut();
         let result = json::parse(&text).map_err(|w| format!("not valid JSON: {w}")).and_then(|args| match args.get("do").and_then(Value::as_str) {
             Some("studio") => studio_step(&mut e, &args),
-            _ => assembly(&args),
+            _ => {
+                let flag = BREAKING.with(|f| f.borrow().clone());
+                let made = breaking::watched(flag.as_ref(), || assembly(&args, e.session.document()));
+                if args.get("only").and_then(Value::as_bool) == Some(true) && made.is_ok() {
+                    keep_only(args.get("docs").and_then(Value::as_array).unwrap_or(&[]));
+                }
+                made.unwrap_or_else(|_| Ok(Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str("broken off")), ("broken_off", Value::Bool(true))])))
+            }
         });
         let value = result.unwrap_or_else(|why| Value::obj(vec![("ok", Value::Bool(false)), ("error", Value::str(why))]));
         answer(&mut e, value.to_text().into_bytes())
@@ -1243,7 +1290,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
             let part = Drawn {
                 instance: Some(p.get("instance").and_then(Value::as_f64).unwrap_or(n as f64)),
                 doc: Some(text.to_string()),
-                outcome: with_studio(text, |doc| Ok(doc.rebuild(None)))?,
+                outcome: with_studio(text, &own.borrow(), |doc| Ok(doc.rebuild(None)))?,
                 part: Some(body_id(name)?),
                 at: frame_of(p.get("at"))?,
                 first,
@@ -1258,7 +1305,7 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
     } else {
         let doc = args.get("doc").and_then(Value::as_str).map(str::to_string);
         let outcome = match &doc {
-            Some(text) => with_studio(text, |doc| Ok(doc.rebuild(None)))?,
+            Some(text) => with_studio(text, &own.borrow(), |doc| Ok(doc.rebuild(None)))?,
             None => own.borrow_mut().rebuild(None),
         };
         let part = args.get("body").and_then(Value::as_str).map(body_id).transpose()?;
@@ -1282,11 +1329,11 @@ fn drawing(e: &mut Engine, args: &Value) -> Result<Value, String> {
         .flatten()
         .collect();
     // Asks a part's Part Studio something, whichever that is.
-    fn ask<T>(p: &Drawn, own: &RefCell<coreshape_document::Document>, f: impl FnOnce(&mut coreshape_document::Document) -> coreshape::Result<T>) -> coreshape::Result<T> {
+    fn ask<T>(p: &Drawn, own: &RefCell<Document>, f: impl FnOnce(&mut Document) -> coreshape::Result<T>) -> coreshape::Result<T> {
         match &p.doc {
             Some(text) => {
                 let mut said = None;
-                with_studio(text, |doc| {
+                with_studio(text, &own.borrow(), |doc| {
                     said = Some(f(doc));
                     Ok(())
                 })
