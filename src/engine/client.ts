@@ -257,15 +257,38 @@ export class Engine {
     if (this.native) this.send('break-off', { feature: id }, [], true).catch(() => {});
   }
 
+  /** It's building something nobody has asked for yet, and gives way to whatever comes. */
+  private ahead = false;
+  /**
+   * Builds up to a step before that's asked for, and goes `back` to where it was, all without a word. The steps it finished
+   * are kept, also if something else came and it was broken off. Then it's false. Building up to a step rather than the whole
+   * history never pushes out what the kernel keeps of the document as it was, which is what Cancel goes back to.
+   */
+  async buildAhead(upto: number, back: { upto?: number }): Promise<boolean> {
+    const built = this.call('rebuild', { upto }, true).then(() => true, (e) => { if (e instanceof BrokenOff) return false; throw e; });
+    // Right behind it, so that nothing asked meanwhile is answered from there.
+    const returned = this.call('rebuild', back);
+    this.ahead = true;
+    try {
+      const [whole] = await Promise.all([built, returned]);
+      return whole;
+    } finally {
+      this.ahead = false;
+    }
+  }
+
   /** `aside` is for what it does of its own accord. */
   private send<T>(op: string, extra: object = {}, transfer: Transferable[] = [], aside = false, breakable = false): Promise<T> {
     if (!aside) this.turn++;
+    // Told now, as the two calls of building ahead come before it's set.
+    const first = this.ahead && op !== 'break-off';
     return this.ready.then(
       () =>
         new Promise<T>((resolve, reject) => {
           // Its worker is gone, and would never answer.
           if (this.gone) return reject(new EngineCrash('Stopped'));
           this.tellMeasuring();
+          if (first) for (const id of this.breakable) this.breakOff(id);
           const id = this.next++;
           if (aside) this.aside.add(id);
           else if (!this.busy) this.onBusyChange?.(true);

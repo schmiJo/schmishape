@@ -169,6 +169,9 @@ export const volumeNow = async () => (volumeWanted() ? serial(async () => {
 }) : doc.solid?.volume);
 /** How long the open document's volume took last, in ms. */
 let volumeTook: number | null = null;
+/** It took long to build once, so that it's quick now, with most of it there already, says nothing of its volume. */
+let slowToBuild = false;
+const SLOW_BUILD = 1000;
 /** What's measured this fast is measured with the change itself, so that it doesn't come in afterwards. */
 const AT_ONCE = 30;
 
@@ -183,10 +186,12 @@ export const [booted, setBooted] = createSignal(false);
 /** What the kernel last said it was on, during a long call: a STEP import, or opening a document with one in it. */
 export const [work, setWork] = createSignal<Progress | null>(null);
 const onBusy = (b: boolean) => {
-  setBusy(b);
+  // What's built ahead isn't anything to wait for.
+  setBusy(b && !(making?.ahead && !line.length));
   if (!b) setWork(null);
 };
 const onProgress = (p: Progress) => {
+  if (making?.ahead && !busy()) return;
   setWork(p);
   dropOutdated();
   if (importRunning()) updateImport({ kernel: p });
@@ -223,7 +228,7 @@ let edgesCache: EdgeInfo[] | null = null;
 let saveTimer = 0;
 /** Where the open document autosaves, which depends on the tab. An assembly has no document to keep. */
 let saveKey: string | null = null;
-export const setAutosaveKey = (key: string | null) => { if (key !== saveKey) volumeTook = null; saveKey = key; };
+export const setAutosaveKey = (key: string | null) => { if (key !== saveKey) { volumeTook = null; slowToBuild = false; } saveKey = key; };
 
 export const documentText = () => lastGood;
 /**
@@ -317,6 +322,7 @@ const line: (Touch | null)[] = [];
 function queue<T>(touch: Touch | null, fn: () => Promise<T>): Promise<T> {
   setWaiting((n) => n + 1);
   line.push(touch);
+  if (making?.ahead) setBusy(true);
   const go = () => {
     setWaiting((n) => n - 1);
     line.shift();
@@ -334,9 +340,11 @@ function queue<T>(touch: Touch | null, fn: () => Promise<T>): Promise<T> {
  */
 type Touch = () => number;
 const ALL: Touch = () => -1, NOTHING: Touch = () => Infinity;
+/** The bar goes back to the end, which wants just what's being built ahead. */
+const TO_END: Touch = () => Infinity;
 interface Kind { touch?: Touch; /** Whether it can be broken off when the next makes its work outdated. */ breakable?: boolean }
 /** The change being made. `at` is where a feature it adds goes, which isn't in the list yet. */
-let making: { breakable: boolean; at: number; since: number } | null = null;
+let making: { breakable: boolean; at: number; since: number; /** Nobody has asked for it yet. */ ahead?: boolean } | null = null;
 /** What the page shows is of an earlier document: changes since were broken off, and are built with the next. */
 let behind = false;
 /** The kernel is empty after a crash or a stop, until the document has been opened in it again. */
@@ -353,6 +361,10 @@ const LEAST = 500;
 /** Breaks off the change being made, if what the kernel is working on will be built again by the next one anyway. */
 function dropOutdated() {
   if (!making?.breakable) return;
+  if (making.ahead) {
+    if (coming || line.some((t) => t !== TO_END)) engine.setUnwanted(true);
+    return;
+  }
   const next = coming ?? line[0], on = work()?.feature;
   if (!next || on === undefined) return;
   const i = doc.features.findIndex((f) => f.id === on);
@@ -375,6 +387,31 @@ export function changeComing(from: number, atOnce = false) {
 export function caughtUp(): Promise<void> {
   coming = null;
   return behind ? serial(async () => {}) : Promise.resolve();
+}
+
+/**
+ * Builds what comes after the bar while a dialog holds it up, so that closing the dialog finds it there, up to where the bar
+ * was `held` before. False if something else came first and there's more to build. Only the desktop app's kernel can be
+ * broken off, so elsewhere nothing is built ahead: whoever goes on changing a value would have to wait for it.
+ */
+export function buildAhead(held: number | null): Promise<boolean> {
+  if (!engine.native) return Promise.resolve(true);
+  return queue(null, async () => {
+    if (doc.rollback === null || opens() || lost || shapeOnly) return true;
+    // The last step is left for later: with it, it would be the whole history. See `Engine.buildAhead`.
+    const upto = Math.min(held ?? Infinity, doc.features.length - 2);
+    if (upto <= doc.rollback) return true;
+    if (behind || coming || line.length) return false;
+    engine.setUnwanted(false);
+    making = { breakable: true, at: -1, since: performance.now(), ahead: true };
+    try {
+      return await engine.buildAhead(upto, rollbackArgs());
+    } finally {
+      if (performance.now() - making.since > SLOW_BUILD) slowToBuild = true;
+      making = null;
+      engine.setUnwanted(false);
+    }
+  });
 }
 
 /** The same for what changes the document, which is refused while one is being opened: it was meant for what's on show. */
@@ -629,12 +666,14 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
       return;
     }
   }
-  const solid = summary?.solid;
-  // Not measured yet, a part that was built quickly is measured quickly too.
+  const solid = summary?.solid, building = performance.now() - t0;
+  if (building > SLOW_BUILD) slowToBuild = true;
+  // Not measured yet, a part that was built quickly is measured quickly too, unless it was only quick this time.
   // What only stands apart until it's joined isn't measured: that a new shape was quick says nothing of the parts beside it.
-  if (solid && !shapeOnly && solid.volume === undefined && !heavyText(shown.text) && (volumeTook === null ? performance.now() - t0 < 150 : volumeTook < AT_ONCE)) {
+  if (solid && !shapeOnly && solid.volume === undefined && !heavyText(shown.text) && (volumeTook === null ? !slowToBuild && building < 150 : volumeTook < AT_ONCE)) {
     const from = performance.now(), m = await volumeOf(engine);
-    volumeTook = performance.now() - from;
+    // Up to the bar it may be a plain block, and the whole a hundred times that.
+    if (rollback === null || volumeTook !== null || performance.now() - from >= AT_ONCE) volumeTook = performance.now() - from;
     if (m) {
       Object.assign(solid, { volume: m.volume, area: m.area });
       summary.notes = [...(summary.notes ?? []), ...(m.notes ?? [])];
@@ -1730,7 +1769,7 @@ export const returnBar = (held: HeldBar) => change(() => {
   if (held.index === null) return rollTo(null);
   const at = doc.features.findIndex((f) => f.id === held.feature);
   return rollTo(at >= 0 ? at : held.index);
-}, { breakable: true });
+}, { touch: held.index === null ? TO_END : NOTHING, breakable: true });
 
 /**
  * Stops the kernel. The feature it was on is then suppressed, as it would only take as long again, unless it was a change

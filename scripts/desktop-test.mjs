@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : null;
+const only = process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -985,6 +985,88 @@ async function joining() {
   await a.stop();
 }
 
+/** What comes after a feature is built while its dialog rests, gives way to whatever comes, and changes nothing. */
+async function buildingAhead() {
+  console.log('building ahead of a dialog');
+  rmSync(join(dir, 'profile'), { recursive: true, force: true });
+  const a = await start(), page = a.page;
+  await page.evaluate(() => localStorage.setItem('schmishape.cores', '1'));
+  await page.reload();
+  await up(page);
+  const text = await page.evaluate(async () => {
+    const s = window.schmishape, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    s.view.renderer.invalidate = () => {};
+    const holes = Array.from({ length: 1700 }, (_, i) => ({ outer: { type: 'circle', cx: 10 + (i % 60) * 20, cy: 10 + Math.floor(i / 60) * 20, r: 4 } }));
+    const text = JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 6, features: [
+      { type: 'sketch', regions: [{ outer: { type: 'rect', w: 1200, h: 1000 } }] }, { type: 'extrude', sketch: 1, length: 10 }, { type: 'sketch', regions: holes }, { type: 'extrude', sketch: 3, length: 30, start: -1, mode: 'remove' },
+      { type: 'solid', shape: 'box', dx: 5, dy: 5, dz: 3, at: { origin: [-50, 0, 0] }, mode: 'new_body' },
+    ].map((f, i) => ({ id: i + 1, name: `F${i + 1}`, ...f })) });
+    const e = s.engine, call = e.call, sum = (x) => { let n = 7; for (const b of new Uint8Array(x.buffer, x.byteOffset, x.byteLength)) n = (Math.imul(n, 31) + b) | 0; return n; };
+    const w = window.t = { wait, calls: [], aheads: [],
+      quiet: async () => { for (let calm = 0; calm < 4; calm = s.busy() || s.engine.busy ? 0 : calm + 1) await wait(50); },
+      until: async (is, what) => { for (const from = Date.now(); !is(); await wait(5)) if (Date.now() - from > 30000) throw new Error(`never came: ${what}`); },
+      now: () => { const m = s.mesh(); return JSON.stringify([[m.positions, m.indices, m.faceIds].map(sum), m.parts.map((p) => p.name), s.doc.steps.map((x) => [x.id, x.state === 'failed'])]); } };
+    const ahead = e.buildAhead;
+    e.buildAhead = function (upto, back) { const x = { upto, from: performance.now() }; w.aheads.push(x); const p = ahead.call(this, upto, back); p.then((whole) => { x.whole = whole; x.ms = performance.now() - x.from; }); return p; };
+    e.call = function (tool, args, ...rest) { const x = { tool, upto: args?.upto, from: performance.now() }; w.calls.push(x); const p = call.call(this, tool, args, ...rest); p.then(() => { x.ms = performance.now() - x.from; }, () => {}); return p; };
+    await s.mutate('document_open', { text });
+    await w.quiet();
+    return text;
+  });
+  /** Opens the second of five, gives it a length, and waits for what's asked. */
+  const first = await page.evaluate(async () => {
+    const s = window.schmishape, was = t.now();
+    await s.openDialog('extrude', 2); await t.quiet(); await t.wait(900);
+    const untouched = t.aheads.length;
+    s.dialogSetValue('length', '11');
+    await t.until(() => t.aheads.length === 1, 'building ahead'); await t.wait(30);
+    const shown = { busy: s.busy(), steps: s.doc.steps.map((x) => x.state) };
+    await t.until(() => t.aheads[0].ms !== undefined, 'its end');
+    t.calls.length = 0; const from = performance.now(); await s.acceptDialog(); const took = performance.now() - from; await t.quiet();
+    return { calls: t.calls.map((c) => ({ tool: c.tool, upto: c.upto, ms: Math.round(c.ms) })), states: s.doc.steps.map((x) => x.state), was, untouched, shown, ahead: t.aheads[0], took, now: t.now() };
+  });
+  check('a dialog that was only opened builds nothing ahead', first.untouched === 0);
+  check('one that rests builds all but the last step, without a word', first.ahead.whole && first.ahead.upto === 3 && !first.shown.busy && first.shown.steps.slice(2).every((x) => x === 'rolledback'), JSON.stringify(first.shown));
+  // How long reading its many faces and drawing them takes is the same either way, so it's the kernel's building that counts.
+  const rest = first.calls.filter((c) => c.tool === 'rebuild');
+  check('closing it then builds next to nothing', rest.length === 1 && rest[0].upto === undefined && rest[0].ms < 0.2 * first.ahead.ms && first.states.length === 5 && first.states.every((x) => x === 'reused'), `${rest[0]?.ms} ms, ahead ${Math.round(first.ahead.ms)} ms`);
+  check('and doesn’t take that for a part that’s measured quickly', !first.calls.some((c) => c.tool === 'mass_properties'), first.calls.map((c) => c.tool).join(' '));
+
+  const second = await page.evaluate(async () => {
+    const s = window.schmishape, was = t.now(); t.aheads.length = 0;
+    await s.openDialog('extrude', 2); await t.quiet();
+    s.dialogSetValue('length', '12');
+    await t.until(() => t.aheads.length === 1, 'building ahead'); await t.wait(60); t.calls.length = 0;
+    const from = performance.now(); s.dialogSetValue('length', '13');
+    await t.until(() => t.calls.find((c) => c.tool === 'feature_edit')?.ms !== undefined, 'the next value');
+    const next = performance.now() - from;
+    await t.until(() => t.aheads[1], 'building ahead again'); await t.wait(60);
+    const at = performance.now(), faces = JSON.parse((await s.engine.call('faces_list')).text).length, asked = performance.now() - at;
+    await t.until(() => t.aheads[2]?.ms !== undefined || t.aheads[1].whole, 'going on');
+    const gone = t.aheads.map((x) => x.whole);
+    t.calls.length = 0; const back = performance.now(); await s.cancelDialog(); const cancel = performance.now() - back; await t.quiet();
+    return { was, next, faces, asked, gone, cancel, now: t.now(), ahead: Math.max(...t.aheads.map((x) => x.ms)) };
+  });
+  check('another value breaks it off at once', second.gone[0] === false && second.next < 500, `${Math.round(second.next)} ms`);
+  check('something that asks is answered for the model on show, and soon', second.faces === 6 && second.asked < 500, `${second.faces} faces after ${Math.round(second.asked)} ms`);
+  check('it goes on after that', second.gone.length >= 3 && second.gone[1] === false && second.gone.at(-1) === true, JSON.stringify(second.gone));
+  check('Cancel finds everything as it was, without building it again', second.now === second.was && second.cancel < 0.6 * second.ahead, `${Math.round(second.cancel)} ms, ahead ${Math.round(second.ahead)} ms`);
+
+  const third = await page.evaluate(async () => {
+    const s = window.schmishape; t.aheads.length = 0;
+    await s.openDialog('extrude', 2); await t.quiet();
+    s.dialogSetValue('length', '14');
+    await t.until(() => t.aheads.length === 1, 'building ahead'); await t.wait(60);
+    await s.acceptDialog(); await t.quiet(); const whole = t.aheads[0].whole, now = t.now();
+    const text = (await s.engine.call('document_show')).text; await s.mutate('document_new', {}); await s.mutate('document_open', { text }); await t.quiet();
+    return { whole, now, anew: t.now() };
+  });
+  check('closed while it’s at it, it’s let finish', third.whole === true);
+  check('and what comes out is what building it anew gives', third.now === third.anew);
+  if (!text) check('it had a document', false);
+  await a.stop();
+}
+
 try {
   if ((!only || only === 'joining') && !packaged) await joining();
   if ((!only || only === 'merge') && !packaged) await merging();
@@ -995,6 +1077,7 @@ try {
   if (!only || only === 'kernel') await theKernel();
   if (!only || only === 'breaking') await breakingOff(false);
   if (!only || only === 'breaking-dialog') await breakingOff(true);
+  if (!only || only === 'ahead') await buildingAhead();
 } catch (e) {
   check('it ran to the end', false, e.message);
   // What it broke off in is still open.

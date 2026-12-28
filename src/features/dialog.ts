@@ -3,7 +3,7 @@ import type { Ent } from '../sketch/geometry';
 import { batch, createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
-import { caughtUp, changeComing, doc, documentText, dropUndo, edgeList, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { buildAhead, caughtUp, changeComing, doc, documentText, dropUndo, edgeList, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { chosenFeature, clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -407,6 +407,18 @@ async function applyOnce() {
   await findMerged(json);
 }
 
+/** After this long without a change, in ms, what comes after the feature is built too, for when the dialog closes. */
+const PAUSED = 500;
+let aheadTimer: ReturnType<typeof setTimeout> | undefined;
+function aheadSoon(ms: number) {
+  clearTimeout(aheadTimer);
+  aheadTimer = setTimeout(async () => {
+    if (!activeDef() || working || reading || leaving || !touched || dialogError() || dialogMissing()) return;
+    // Something came in between, such as a finer mesh for the view. What was finished by then is kept.
+    if (!(await buildAhead(heldBar.index).catch(() => true)) && activeDef() && !working) aheadSoon(2 * PAUSED);
+  }, ms);
+}
+
 /** What went wrong once the dialog was closed. */
 let lost: unknown = null;
 /** Builds the feature as it stands, for a live preview. Changes made meanwhile collapse into one more run. */
@@ -441,6 +453,7 @@ export function applyPreview() {
     setShapeOnly(false);
     setDialogBusy(false);
     tell();
+    aheadSoon(PAUSED);
   })();
   return settle;
 }
@@ -464,6 +477,7 @@ export function setValueAt(key: string, index: number, field: string, value: unk
 }
 
 function close() {
+  clearTimeout(aheadTimer);
   if (held) clearTimeout(held.timer);
   held = null;
   setFieldProblem(null);
