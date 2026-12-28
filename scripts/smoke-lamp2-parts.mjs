@@ -441,19 +441,28 @@ await part('Print check on a rounded rim', async () => {
 });
 
 await part('A full round on a plain ear', async () => {
-  await t.fresh();
-  // Its round just touches the end, which a rounding error in the last digit takes for a miss.
-  await add('Sketch 1', sketch([[0, 2.3, 8, 2.3], [8, 2.3, 8, 9.9], [8, 9.9, 0, 9.9], [0, 9.9, 0, 2.3]].map((l, i) => ({ id: i + 1, type: 'line', start: l.slice(0, 2), end: l.slice(2) }))));
-  await add('Bar', { type: 'extrude', sketch: 1, length: 44, mode: 'new_body' });
-  await t.settle(300);
-  await t.fit();
-  await t.command('full-round');
-  for (const [k, face] of [['side1', 'f2:side.1'], ['middle', 'f2:end'], ['side2', 'f2:side.3']]) await S((k, f) => window.schmishape.dialogSetValue(k, [f]), k, face);
-  await t.settle(600);
-  const why = await text('dialog-error'), works = (await t.state()).steps.at(-1).state !== 'failed' && (await t.state()).features.length === 3;
-  check('it’s round, though it only just touches the end', works, why);
-  await t.shot('full-round');
-  await cancel();
+  const lines = (l) => l.map((p, i) => ({ id: i + 1, type: 'line', start: p, end: l[(i + 1) % l.length] }));
+  const FRONT = { origin: [0, 0, 0], z: [0, -1, 0], x: [1, 0, 0] };
+  // Its round just touches the end, which a rounding error in the last digit took for a miss: the lamp's ear, 8 thick and
+  // 16 high with its end at x 44, as drawn and with such an error, and a bar with its own.
+  for (const [name, outline, plane, length, picks, most] of [
+    ['the ear', [[0, 54], [44, 54], [44, 70], [0, 70]], FRONT, 8, ['side.1', 'side.2', 'side.3'], 44 * 16 * 8],
+    ['the ear, a hair off', [[0, 54 - 7e-15], [44, 54 - 7e-15], [44, 70], [0, 70]], FRONT, 8, ['side.1', 'side.2', 'side.3'], 44 * 16 * 8],
+    ['a bar', [[0, 2.3], [8, 2.3], [8, 9.9], [0, 9.9]], undefined, 44, ['side.1', 'end', 'side.3'], 44 * 8 * 7.6],
+  ]) {
+    await t.fresh();
+    await add('Sketch 1', sketch(lines(outline), plane));
+    await add('Ear', { type: 'extrude', sketch: 1, length, mode: 'new_body' });
+    await t.settle(300);
+    await t.fit();
+    await t.command('full-round');
+    for (const [k, face] of [['side1', picks[0]], ['middle', picks[1]], ['side2', picks[2]]]) await S((k, f) => window.schmishape.dialogSetValue(k, [f]), k, `f2:${face}`);
+    await t.settle(600);
+    const s = await t.state(), high = name === 'a bar' ? 7.6 : 16, wide = 8;
+    const round = most - (high * high / 2 - Math.PI * high * high / 8) * wide;
+    check(`${name} is round, though that only just touches the end`, s.features.length === 3 && !s.failed && near(s.volume, round, 1e-4), `${s.volume} for ${round} ${await text('dialog-error')}`);
+    await cancel();
+  }
 });
 
 await part('A sketch of points', async () => {
