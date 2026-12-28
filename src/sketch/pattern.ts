@@ -144,6 +144,7 @@ export function patternBuild(ents: Ent[], s: PatternSetup, ids: Ids): Built | st
         delete copy.through;
       }
       out.ents.push(copy);
+      if (copy.type === 'spline') (out.copies ??= []).push([copy.id, e.id]);
       if (e.type === 'circle' || e.type === 'ellipse' || e.type === 'elliptical_arc') con({ type: 'equal', a: `${e.id}`, b: `${copy.id}` });
       for (const pin of pinsOf(e)) {
         const p = pointOf(e, pin);

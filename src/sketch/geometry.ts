@@ -289,6 +289,28 @@ function sampledCrossings(a: Ent, b: Ent): V2[] {
   return out;
 }
 
+/** Whether curves that run on from one to the next cross each other or themselves anywhere, but for where they join. */
+export function crossesItself(run: { e: Ent; rev: boolean }[], closed: boolean): boolean {
+  const pts: V2[] = [];
+  for (const { e, rev } of run) {
+    const own = e.type === 'spline' && e.points ? splinePoints(e.points, e.degree, e.knots, e.weights, undefined, undefined, 5) : polyline(e);
+    pts.push(...(rev ? own.reverse() : own).slice(pts.length ? 1 : 0));
+  }
+  const n = pts.length - 1;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], q = pts[i + 1], x0 = Math.min(p[0], q[0]), x1 = Math.max(p[0], q[0]), ux = q[0] - p[0], uy = q[1] - p[1];
+    for (let j = i + 2; j < n; j++) {
+      const r = pts[j], s = pts[j + 1];
+      if ((r[0] < x0 && s[0] < x0) || (r[0] > x1 && s[0] > x1) || (closed && i === 0 && j === n - 1)) continue;
+      const vx = s[0] - r[0], vy = s[1] - r[1], det = ux * vy - uy * vx;
+      if (Math.abs(det) < 1e-12) continue;
+      const t = ((r[0] - p[0]) * vy - (r[1] - p[1]) * vx) / det, w = ((r[0] - p[0]) * uy - (r[1] - p[1]) * ux) / det;
+      if (t > 1e-9 && t < 1 - 1e-9 && w > 1e-9 && w < 1 - 1e-9) return true;
+    }
+  }
+  return false;
+}
+
 /** The points of an entity with their references. */
 export function pointsOf(e: Ent): { ref: string; p: V2 }[] {
   e = drawn(e);

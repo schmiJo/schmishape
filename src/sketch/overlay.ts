@@ -1,5 +1,5 @@
 import { angleOf, arcPoints, circleThrough, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, type Con, type Ent, type V2 } from './geometry';
-import { ellipseAt, isElliptic, splineThrough } from './curves';
+import { ellipseAt, isElliptic, splineRound, splineThrough } from './curves';
 import { FONT } from '../viewport/font';
 import { createEffect, createRoot, on } from 'solid-js';
 import { namedValues } from '../store/doc';
@@ -333,12 +333,12 @@ function drawDraftShape(ctx: CanvasRenderingContext2D, s: SketchSession) {
   } else if (d.kind === 'spline') {
     const pts = [...d.pts, end];
     // Just as it will be, whatever is clicked next. A last point still on the one before it isn't one yet.
-    const made = splineThrough(pts) ?? splineThrough(d.pts), curve = made ? splinePoints(made.points, made.degree, made.knots) : d.pts;
+    const made = (s.snap?.closes && splineRound(d.pts)?.shape) || (splineThrough(pts) ?? splineThrough(d.pts)), curve = made ? splinePoints(made.points, made.degree, made.knots) : d.pts;
     path(ctx, s, curve);
     ctx.stroke();
     for (const p of d.pts) {
       const [x, y] = s.screen(p);
-      dot(ctx, x, y, 2.4, MARKER);
+      dot(ctx, x, y, s.snap?.closes && p === d.pts[0] ? 4 : 2.4, MARKER);
     }
   } else if (d.kind === 'circle') {
     const r = dist2(d.c, end);
