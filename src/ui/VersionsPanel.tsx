@@ -9,6 +9,7 @@ import { createVersion, deleteVersion, loadVersions, nextVersionName, restoreVer
 import { branches, branchOff, going, openBranch, openThe, removeBranch, renameBranch, whatGoes, whyStay, wrongName } from '../versions/branches';
 import { countOf, summaryOf, type Change, type Group } from '../versions/changes';
 import { allVersions, isMain, parentOf, tipOf, versionsOn, type Branch } from '../versions/graph';
+import { openMerge } from '../store/merging';
 import { changesLeft, changesNow, changesOf, lookAtNow } from '../versions/worked';
 import { Icon } from './icons';
 
@@ -75,6 +76,8 @@ export function VersionsPanel() {
   const Lanes = (p: { row: Row }) => {
     const i = createMemo(() => rows().findIndex((r) => r.key === p.row.key));
     const own = () => lanes().of.find((l) => l.id === p.row.branch.id);
+    // What was merged into this version came from that lane.
+    const mergedLane = () => { const from = p.row.version?.merged && allVersions().find((v) => v.id === p.row.version!.merged); return own() && from ? lanes().of.find((l) => l.id === from.branch) : undefined; };
     // The open one's lane is drawn last, over the others.
     const list = () => [...lanes().of].sort((a, b) => Number(a.open) - Number(b.open));
     return (
@@ -88,6 +91,7 @@ export function VersionsPanel() {
             </g>
           )}
         </For>
+        <Show when={mergedLane()}>{(l) => <path class="merged" d={`M${own()!.x} ${DOT} C${own()!.x} ${DOT + 14} ${l().x} ${DOT + 8} ${l().x} ${DOT + 24}`} />}</Show>
         <Show when={own()}>
           {(o) => <circle cx={o().x} cy={DOT} r={p.row.version?.auto ? 2.5 : 4} classList={{ now: !p.row.version && o().open, left: !p.row.version && !o().open, auto: !!p.row.version?.auto, open: o().open }} />}
         </Show>
@@ -116,6 +120,7 @@ export function VersionsPanel() {
   };
   /** The version it's told against, in words. */
   const since = (r: Row) => (r.version ? parentOf(r.version) : tipOf(r.branch))?.name;
+  const mergedFrom = (v: VersionInfo) => { const x = v.merged && allVersions().find((y) => y.id === v.merged); return x ? branches().find((b) => b.id === x.branch)?.name : undefined; };
   const summary = (r: Row) => {
     const g = done(r);
     if (!g) return ' ';
@@ -208,7 +213,7 @@ export function VersionsPanel() {
           <Show when={!v && !isOpen()}><button class="btn version-switch" disabled={busy()} data-action="switch" data-tip={`Open ${b().name}. ${openBranch()?.name} stays as it is.`} onClick={() => void attempt(() => openThe(b().id))}>Open</button></Show>
           <Show when={v?.description}><p class="version-description">{v!.description}</p></Show>
           <Show when={unfolded()}>
-            <Show when={v}><p class="version-when">{whole(v!.created)}{many() ? ` on ${b().name}` : ''}{since(row()) ? `, since ${since(row())}` : ''}</p></Show>
+            <Show when={v}><p class="version-when">{whole(v!.created)}{many() ? ` on ${b().name}` : ''}{since(row()) ? `, since ${since(row())}` : ''}{mergedFrom(v!) ? `, with ${mergedFrom(v!)} merged` : ''}</p></Show>
             <Show when={!v}><p class="version-when">{since(row()) ? `Since ${since(row())}` : 'Since it was new'}</p></Show>
             <Show when={done(row())} fallback={<p class="version-when">Comparing…</p>}>
               {(groups) => (
@@ -237,6 +242,7 @@ export function VersionsPanel() {
                 <Action does="save" run={() => void saveWholeDocument(v!)}>Save to file</Action>
                 <Action does="delete" run={() => void ask(row(), 'delete')}>Delete</Action>
               </Show>
+              <Show when={!v && !isOpen()}><Action does="merge" tip={`See what ${b().name} would bring to ${openBranch()?.name}, and choose. Nothing changes before you accept it`} run={() => void attempt(() => openMerge(b().id))}>Merge into {openBranch()?.name}</Action></Show>
               <Show when={!v && many()}>
                 <Action does="rename" run={() => void ask(row(), 'rename')}>Rename</Action>
                 <Show when={!isMain(b())}><Action does="remove" off={whyStay(b())} run={() => void ask(row(), 'remove')}>Delete</Action></Show>

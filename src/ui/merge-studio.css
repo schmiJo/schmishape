@@ -1,0 +1,45 @@
+/* Merging, in the same card as the variables: what to take on the left, how it would be on the right. */
+.merge-studio .studio-head h2 { min-width: 0; overflow: hidden; margin: 0; font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.merge-studio .studio-head h2 b { font-weight: 600; }
+.merge-count { margin-left: auto; color: var(--text-2); white-space: nowrap; }
+.merge-body { flex: 1; display: grid; grid-template-columns: minmax(250px, 340px) minmax(0, 1fr); min-height: 0; }
+.merge-list { min-height: 0; overflow: auto; border-right: 1px solid var(--alloy-2); }
+.merge-part { position: sticky; z-index: 1; top: 0; display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--alloy-2); }
+.merge-part h3 { flex: 1; min-width: 0; overflow: hidden; margin: 0; color: var(--text-2); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.merge-part .link { flex: none; max-width: 90px; overflow: hidden; margin: 0; color: var(--text-2); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.merge-part .link:hover { color: var(--text); }
+.merge-tab { padding: 4px 0 6px; border-bottom: 1px solid var(--alloy-1); }
+.merge-tab h4 { margin: 0; font-size: 12px; font-weight: 600; }
+.merge-tab h4 button { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 12px; font-weight: inherit; text-align: left; }
+.merge-tab h4 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-tab h4 svg { flex: none; color: var(--text-2); }
+.merge-tab h4 button:hover:not(:disabled), .merge-tab.on h4 button { background: var(--alloy-1); }
+.merge-tab ul { list-style: none; margin: 0; padding: 2px 12px 0; }
+.merge-line { line-height: 17px; }
+.merge-line label { display: grid; grid-template-columns: 14px 8px minmax(0, 1fr); gap: 5px; padding: 3px 0; cursor: pointer; overflow-wrap: anywhere; }
+.merge-line input { width: 13px; height: 13px; margin: 2px 0 0; accent-color: var(--text-2); }
+.merge-line p { margin: -2px 0 3px 32px; color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; }
+.merge-line.out span { color: var(--text-2); text-decoration: line-through; }
+.merge-sign { color: var(--text-2); font-style: normal; text-align: center; }
+.merge-clash { overflow: hidden; margin: 3px 0 5px; border: 1px solid var(--alloy-3); border-radius: var(--radius); }
+.merge-clash.open { border-color: var(--marker); }
+.merge-clash button { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 0 7px; width: 100%; padding: 5px 8px; text-align: left; line-height: 17px; cursor: pointer; overflow-wrap: anywhere; }
+.merge-clash button + button { border-top: 1px solid var(--alloy-2); }
+.merge-clash button:hover { background: var(--alloy-1); }
+.merge-clash button[aria-checked=true] { background: var(--selected); }
+.merge-clash b { overflow: hidden; color: var(--text-2); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.merge-clash span { grid-column: 2; }
+.merge-dot { width: 11px; height: 11px; margin-top: 3px; border: 1px solid var(--line-strong); border-radius: 50%; }
+.merge-clash [aria-checked=true] .merge-dot { border: 3.5px solid var(--text); }
+.merge-note { margin: 0; padding: 8px 12px; white-space: pre-wrap; background: var(--alloy-1); border-bottom: 1px solid var(--alloy-2); overflow-wrap: anywhere; user-select: text; }
+.merge-note b { display: block; color: var(--text-2); font-size: 11px; }
+.merge-foot { margin: 0; padding: 8px 12px; color: var(--text-2); font-size: 11px; }
+.merge-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.merge-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 36px; padding: 0 8px 0 12px; }
+.merge-name { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.merge-stage { position: relative; flex: 1; min-height: 0; background: var(--alloy-1); }
+.merge-broken { flex: none; list-style: none; max-height: 96px; overflow: auto; margin: 0; padding: 4px 0; border-top: 1px solid var(--alloy-2); }
+.merge-broken button { display: block; width: 100%; padding: 3px 12px; line-height: 17px; text-align: left; overflow-wrap: anywhere; user-select: text; }
+.merge-broken button:hover { background: var(--alloy-1); }
+.merge-broken b { margin-right: 6px; color: var(--oxide); font-weight: 600; }
+@container (max-width: 640px) { .merge-body { grid-template-columns: minmax(190px, 1fr) minmax(0, 1fr); } }

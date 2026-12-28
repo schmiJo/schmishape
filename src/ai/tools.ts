@@ -41,11 +41,13 @@ import { usesOf, worth } from '../store/uses';
 import { asOneStep, itemsOf, putInFolders, type Scope } from '../store/varfolders';
 import { allWorkedOut } from '../store/worked';
 import { sharedByName, assemblies, copiesIn, shared, studios, variablesUsing } from '../store/variables';
+import { afterAnswer } from './bridge';
 import { createVersion, documentFile, loadVersions, versionEntries, versions } from '../store/versions';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatFromBasis, quatRotate, type V3 } from '../viewport/math';
 import { checkNow, checksFor, deleteCheck } from '../checks/store';
 import { findCheck, listChecks, newsOfChecks, setFrom } from '../checks/tool';
+import { allVersions, versionsOn } from '../versions/graph';
 import { checkDraft } from '../checks/ui';
 import { runBatch, wrongSteps } from './batch';
 import { difference } from './diff';
@@ -64,6 +66,8 @@ export interface Answer {
   content: { type: string; text?: string; data?: string; mimeType?: string }[];
   isError?: boolean;
   file?: { text?: string; base64?: string };
+  /** The app opens anew after this answer. */
+  leaves?: boolean;
 }
 
 /** Something wrong with what was asked, in words for the AI that asked. */
@@ -1102,6 +1106,18 @@ async function putAway(folders: Record<string, string>) {
   for (const scope of ['own', 'shared'] as const) if (Object.keys(by[scope]).length) await putInFolders(scope, by[scope]);
 }
 
+/** The document's branches. Loaded when they're asked for, as going from one to another builds on what's here. */
+async function branchesNow() {
+  const [b] = await Promise.all([import('../versions/branches'), loadVersions()]), open = b.openBranch(), all = b.branches();
+  if (!open) throw new Refused('This browser has no room for versions here.');
+  const find = (ref: unknown) => {
+    const x = all.find((y) => y.name.toLowerCase() === String(ref ?? '').trim().toLowerCase());
+    if (!x) throw new Refused(`There's no branch ${ref}. They are ${all.map((y) => y.name).join(', ')}.`);
+    return x;
+  };
+  return { ...b, all, open, find };
+}
+
 async function runApp(name: string, a: any): Promise<Answer> {
   switch (name) {
     case 'tabs_list': {
@@ -1233,6 +1249,46 @@ async function runApp(name: string, a: any): Promise<Answer> {
       const name = String(a.name ?? '').trim();
       if (name && versions().some((v) => v.name === name)) throw new Refused(`There's a version ${name} already.`);
       return say({ version: (await createVersion(name, String(a.description ?? ''))).name });
+    }
+    case 'branches_list': {
+      const b = await branchesNow(), told = [];
+      for (const x of b.all) {
+        const list = versionsOn(x.id), off = x.from && allVersions().find((v) => v.id === x.from), open = x.id === b.open.id;
+        const goes = open ? null : await b.whatGoes(x);
+        told.push({ name: x.name, ...(open ? { open: true } : {}), ...(off ? { goes_off: `${off.name} of ${b.all.find((y) => y.id === off.branch)?.name ?? 'a branch that’s gone'}` } : {}), versions: list.map((v) => v.name), ...(goes?.loose ? { changed_since_the_last: true } : {}) });
+      }
+      return say({ branches: told });
+    }
+    case 'branch_new': {
+      const b = await branchesNow(), word = String(a.name ?? '').trim(), wrong = b.wrongName(word);
+      if (wrong) throw new Refused(wrong);
+      if (a.from === undefined) {
+        await b.branchOff(null, word);
+        return say(`${word} is open, as the document is now. ${b.open.name} stays as it is.`);
+      }
+      const from = versions().find((v) => v.name === a.from) ?? versions().find((v) => v.name.toLowerCase() === String(a.from).toLowerCase());
+      if (!from) throw new Refused(`There's no version ${a.from}. branches_list has them.`);
+      afterAnswer(() => b.branchOff(from, word));
+      return { ...say(`${word} is being opened, as it was in ${from.name}. The app opens anew for it, so what can be undone begins there. ${b.open.name} stays as it is.`), leaves: true };
+    }
+    case 'branch_open': {
+      const b = await branchesNow(), to = b.find(a.branch);
+      if (to.id === b.open.id) return say(`${to.name} is open already.`);
+      afterAnswer(() => b.openThe(to.id));
+      return { ...say(`${to.name} is being opened. The app opens anew for it, so what can be undone begins there. ${b.open.name} stays as it is.`), leaves: true };
+    }
+    case 'merge_prepare': {
+      const b = await branchesNow(), from = b.find(a.branch), { gaps, prepare, resultOf, undecided, NothingNew } = await import('../versions/joining');
+      if (a.show) { const busy = inTheWay(); if (busy) throw new Refused(busy); }
+      let p;
+      try { p = await prepare(from.id); } catch (e) { if (e instanceof NothingNew) return say(e.message); throw e; }
+      const given = Object.entries(a.choices ?? {}) as [string, unknown][], no = given.find(([id, side]) => !p.lines.some((l) => l.id === id) || !['here', 'there'].includes(side as string));
+      if (no) throw new Refused(p.lines.some((l) => l.id === no[0]) ? `${no[0]} takes here or there, not ${no[1]}.` : `There's no change ${no[0]}. They are listed without choices.`);
+      const choices = new Map(given.map(([id, side]) => [id, side === 'here' ? 'ours' as const : 'theirs' as const])), left = undecided(p, choices);
+      const told = p.groups.map((g) => ({ ...(g.tab ? { tab: g.tab, name: g.name } : { name: 'the document' }), changes: g.lines.map((l) => ({ id: l.id, there: l.theirs, ...(l.ours ? { here: l.ours } : {}), ...(l.clash ? { conflict: true } : {}), takes: { ours: 'here', theirs: 'there', open: 'undecided' }[choices.get(l.id) ?? (l.clash ? 'open' : 'theirs')] })) }));
+      const result = await resultOf(p, choices), missing = gaps(p, result).map((x) => x.text), does = left.length || missing.length ? null : await difference(p.merge.ours, result);
+      if (a.show) (await import('../store/merging')).showMerge(p, { choices, note: a.note ? String(a.note) : null });
+      return say({ into: p.into.name, from: p.from.name, in_common: p.since, tabs: told, ...(missing.length ? { not_possible_so: missing } : {}), ...(left.length ? { undecided: left.map((l) => l.id) } : {}), ...(does ? { would_change: does } : {}), ...(a.show ? { shown: 'The person has it on the screen and accepts it there, or not.' } : { next: 'With show, the person sees it and can accept it.' }) });
     }
     case 'diff': {
       await loadVersions();
@@ -1438,7 +1494,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'branches_list', 'merge_prepare', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);

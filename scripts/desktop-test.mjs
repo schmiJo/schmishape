@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : null;
+const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -870,7 +870,51 @@ async function ownTools() {
   await a.stop();
 }
 
+/** Two branches of a document in a file are merged, and the file has what came of it. MERGE_FILE takes a copy of another document. */
+async function merging() {
+  console.log('Merging');
+  const file = join(dir, 'merged.schmishape'), own = process.env.MERGE_FILE;
+  if (own) writeFileSync(file, readFileSync(own));
+  const a = await start(...(own ? [file] : [])), S = (f, ...x) => a.page.evaluate(f, ...x);
+  const add = (name, height) => S((n, h) => window.schmishape.mutate('feature_add', { name: n, feature: { type: 'solid', shape: 'cylinder', radius: 5, height: h, mode: 'new_body' } }).then(() => {}), name, height);
+  const names = () => S(() => window.schmishape.doc.features.map((f) => f.name));
+  const still = () => a.page.waitForFunction(() => window.schmishape?.booted?.() !== false && window.schmishape?.engine && !window.schmishape.opens() && !window.schmishape.busy() && document.querySelector('[data-testid=versions-button]'), { timeout: 200_000 });
+  const again = async (f) => { await Promise.all([a.page.waitForNavigation({ waitUntil: 'load', timeout: 60000 }), f()]); await still(); await wait(500); };
+  await still();
+  if (!own) { await add('Base', 10); await S((f) => window.schmishape.saveWholeDocument?.(f).catch(() => {}), file); }
+  await S(() => window.schmishape.branches.branchOff(null, 'trial'));
+  // A document may open on its assembly: the parts are changed in the first Part Studio, and it's merged from where it was.
+  const list = await S(() => window.schmishape.runTool('tabs_list', {}).then((r) => JSON.parse(r.content[0].text).tabs)), first = list.find((x) => x.kind === 'part-studio').id, at = (list.find((x) => x.open || x.active) ?? list.find((x) => x.kind === 'assembly')).id;
+  const go = async (id) => { await S((t) => window.schmishape.runTool('tab_open', { tab: t }).then(() => {}), id); await still(); };
+  await go(first);
+  await add('Peg A', 40);
+  await again(() => S(() => { const b = window.schmishape.branches; void b.openThe(b.branches().find((x) => x.name === 'main').id); }));
+  await go(first);
+  await add('Peg B', 20);
+  const before = (await names()).length;
+  await go(at);
+  if (!(await a.page.$('[data-testid=version-now]'))) await a.page.click('[data-testid=versions-button]');
+  await a.page.waitForSelector('[data-branch=trial] [data-action=merge]', { timeout: 20000 });
+  const t = Date.now();
+  await a.page.$eval('[data-branch=trial] [data-action=merge]', (e) => e.click());
+  await a.page.waitForSelector('[data-testid=merge-studio]', { timeout: 20000 }).catch(async (e) => { throw new Error(`${e.message}: ${await S(() => [...document.querySelectorAll('.toasts, [role=status], [role=alert]')].map((x) => x.textContent).join(' | '))} ${await names()}`); });
+  const listed = Date.now() - t;
+  await wait(400);
+  await a.page.waitForFunction(() => { const s = document.querySelector('[data-testid=merge-studio]'); return !s.dataset.busy && !s.querySelector('.spinner'); }, { timeout: 200_000 });
+  check('what the other branch has is there, and drawn', (await a.page.$$('[data-testid=merge-line]')).length === 1 && !(await a.page.$('.merge-stage .documents-says')), `listed after ${listed} ms, drawn after ${Date.now() - t} ms, ${await S(() => [...document.querySelectorAll('[data-testid=merge-line], .documents-says, .merge-broken')].map((e) => e.textContent).join(' | '))}`);
+  await again(() => a.page.click('[data-testid=merge-accept]'));
+  await go(first);
+  const all = await names();
+  check('both are in it', all.length === before + 1 && all.includes('Peg A') && all.includes('Peg B'), `${all.length} features`);
+  if (own) {
+    const saved = () => { try { return /Peg A/.test(readFileSync(file, 'utf8')) && /Peg B/.test(readFileSync(file, 'utf8')); } catch { return false; } };
+    check('and in the file', await until(saved, 20000));
+  }
+  await a.stop();
+}
+
 try {
+  if ((!only || only === 'merge') && !packaged) await merging();
   if ((!only || only === 'windows') && !packaged) await manyWindows();
   if ((!only || only === 'outside') && !packaged) await outsideChanges();
   if (!only || only === 'rest') await theRest();

@@ -190,6 +190,31 @@
       "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "V1, V2 and so on, if left out." }, "description": { "type": "string" } } }
     },
     {
+      "name": "branches_list",
+      "description": "The document's branches, each with its versions, which one is open, and what it goes off. Each has a present state of its own. Nothing changes.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "branch_new",
+      "description": "Makes a branch and opens it, so that what's done next is on it and the branch before stays as it is. Good for a try or a change that reaches far: the person looks at it with merge_prepare and takes what they want.",
+      "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "from": { "type": "string", "description": "The version it begins with, by name. The document as it is now, if left out. With one, the app opens anew." } } }
+    },
+    {
+      "name": "branch_open",
+      "description": "Opens another branch, as Open in the app's Versions panel does. The one before is kept as it is, with everything done on it. The app opens anew, which takes a few seconds.",
+      "inputSchema": { "type": "object", "required": ["branch"], "properties": { "branch": { "type": "string", "description": "Its name, from branches_list." } } }
+    },
+    {
+      "name": "merge_prepare",
+      "description": "What merging a branch into the open one would bring: by tab, what was done there, and as a conflict what was changed on both. Open the branch it should go into first. Once every conflict is decided, would_change has what the document would be like then, as diff gives it, and breaks in it is what couldn't be built. Nothing is merged by this: with show, the person sees it with your choices in the merge view, can change them, and accepts it there.",
+      "inputSchema": { "type": "object", "required": ["branch"], "properties": {
+        "branch": { "type": "string", "description": "The branch to merge into the open one, by name." },
+        "choices": { "type": "object", "additionalProperties": { "enum": ["here", "there"] }, "description": "For a change's id, whether to keep what's here or take what's there. A conflict needs one, and there takes everything else, if left out." },
+        "show": { "type": "boolean", "description": "Shows it to the person." },
+        "note": { "type": "string", "description": "What to tell them about it, in a sentence or two, such as why a conflict is decided as it is." }
+      } }
+    },
+    {
       "name": "diff",
       "description": "What's different between a version and now, or between two versions, as a list. Without from, it lists the versions there are. Each change is [then, now], with null for what isn't there. It has the tabs, the shared variables and their folders, and by tab: a Part Studio's variables and their folders, features, checks, part looks, and its parts' volumes and sizes; an assembly's instances, where they are, mates, relations, patterns, named positions, exploded views and checks; and what was edited in a drawing and what its dimensions measure. breaks is what can't be built or can't hold now and could before. Nothing changes.",
       "inputSchema": { "type": "object", "properties": { "from": { "type": "string", "description": "The earlier version's name." }, "to": { "type": "string", "description": "The later version's name. The document as it is now, if left out." } } }

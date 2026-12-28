@@ -8,11 +8,12 @@ import type { Shown } from './frame';
 import { setStage, stage } from './store';
 
 /** The model, turned, moved and zoomed as in the main view, and only looked at. Left turns it too, as there's nothing to select. */
-export function ModelView(props: { shown: Shown | undefined }) {
+export function ModelView(props: { shown: Shown | undefined; /** As long as this is the same, another shape is seen from where the last one was. */ of?: string }) {
   let canvas!: HTMLCanvasElement, host!: HTMLDivElement;
   const [wrong, setWrong] = createSignal(false);
   const mesh = () => (props.shown?.kind === 'model' && props.shown.mesh.indices.length ? props.shown.mesh : null);
   const fit = () => { const r = stage(), m = mesh(); if (r && m) { r.camera.fitPoints(m.positions, r.camera.viewRot('iso')); r.invalidate(); } };
+  let seen: string | undefined;
   let drag: { button: number; x: number; y: number; ctrl: boolean; alt: boolean; pivot: V3 } | null = null;
   onMount(() => {
     let r: Renderer;
@@ -47,7 +48,7 @@ export function ModelView(props: { shown: Shown | undefined }) {
     if (!r) return;
     if (props.shown?.kind === 'model') r.setFaceColors(new Map(props.shown.colors));
     r.setMesh(m);
-    fit();
+    if (m && (props.of === undefined || props.of !== seen)) { fit(); seen = props.of; } else r.invalidate();
   }));
   const at = (e: PointerEvent) => { const b = host.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top] as const; };
   const down = (e: PointerEvent) => {

@@ -19,7 +19,7 @@ export const branches = () => { const p = place(); return p ? branchesOf(p.doc) 
 export const [going, setGoing] = createSignal(false);
 
 /** One at a time, and only when nothing is half done. */
-async function alone<T>(f: () => Promise<T>): Promise<T> {
+export async function alone<T>(f: () => Promise<T>): Promise<T> {
   if (going() || replaced) throw new Error('Another branch is being opened. Try again in a moment.');
   setGoing(true);
   try {

@@ -10,6 +10,7 @@ import { dimName } from '../sketch/dimension';
 import { sameItems, readItems } from '../store/folders';
 import type { Tab } from '../store/tabs';
 import { FOLDERS_KEY, NOTES_KEY, notesFrom, readFolders, readNotes, readShared, SHARED_KEY, type Notes } from '../store/variables';
+import { alike } from './plain';
 import { differences, movedInstances, orderIn, ownVariables, partsOf, plain, tabsIn, type Entries } from './compare';
 
 /** What a change is of, to go to it. */
@@ -127,9 +128,6 @@ function settings(a: any, b: any, name: (id: unknown) => string): string[] {
 }
 
 const hidden = (f: any) => String(f.name ?? '').startsWith('~');
-/** The same step of the history, and not another one that was given the number of one that's gone. */
-const alike = (a: any, b: any) => a.type === b.type || (isSketch(a) && isSketch(b)) || a.name === b.name || [a.type, b.type].every((t) => /^fillet/.test(t));
-
 function featureChanges(a: any, b: any, followed: Set<string>): Change[] {
   const out: Change[] = [], [then, now]: any[][] = [a, b].map((d) => (d.features ?? []).filter((f: any) => !hidden(f)));
   const { added, gone, both } = partsOf<any>(then, now), word = (f: any) => f.name || `Feature ${f.id}`;
@@ -325,8 +323,23 @@ function drawingChanges(a: DrawingData, b: DrawingData, tabs: Tab[]): Change[] {
   return out;
 }
 
-const KIND: Record<string, string> = { 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing' };
+export const KIND: Record<string, string> = { folder: 'Folder', 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing' };
 const json = (text: string | undefined) => { try { return JSON.parse(text ?? '{}') ?? {}; } catch { return {}; } };
+
+/** What was done in one tab, or with `document`, in what's outside of them: `shared`, `notes`, `folders` and `tabs`. */
+export function changesIn(kind: string, a: any, b: any, e: Entries): Change[] {
+  const tabs = tabsIn(e);
+  if (kind === 'part-studio') return studioChanges(a, b, new Set());
+  if (kind === 'assembly') return assemblyChanges(parseAssembly(JSON.stringify(a)), parseAssembly(JSON.stringify(b)), e, tabs);
+  if (kind === 'drawing') { const [x, y] = [a, b].map((d) => parseDrawing(JSON.stringify(d))); return x && y ? drawingChanges(x, y, tabs) : []; }
+  const out = [...variableChanges(a.shared, b.shared, 'Shared variable').changes, ...noteChanges(notesFrom(a.notes), notesFrom(b.notes), () => true)];
+  if (!same(a.folders, b.folders)) out.push({ text: 'Shared variables arranged in folders', how: 'changed' });
+  for (const [x, y] of partsOf<Tab>(a.tabs, b.tabs).both) {
+    if (x.name !== y.name) out.push({ text: `${x.name} renamed ${y.name}`, how: 'changed' });
+    if ((x.parent ?? null) !== (y.parent ?? null)) out.push({ text: `${y.name} put ${y.parent ? `in ${b.tabs.find((t: Tab) => t.id === y.parent)?.name ?? 'a folder'}` : 'outside any folder'}`, how: 'changed' });
+  }
+  return out;
+}
 
 /** Lets what's on the screen go first. */
 const pause = () => new Promise<void>((r) => { if ('requestIdleCallback' in window) requestIdleCallback(() => r(), { timeout: 300 }); else setTimeout(r, 0); });

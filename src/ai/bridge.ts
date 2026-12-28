@@ -2,6 +2,7 @@
 // only, and the app connects to it when the person turns that on. Tool calls come in and their results go back.
 import { createSignal } from 'solid-js';
 import { storage } from '../store/doc';
+import { toast } from '../store/ui';
 import { runTool } from './tools';
 
 const KEY = 'schmishape.claude';
@@ -35,6 +36,9 @@ let me = '';
 let tail: Promise<unknown> = Promise.resolve();
 /** Waits for the calls that have come to be answered, so that the page doesn't go away in the middle of one. */
 export const answered = () => tail;
+/** Does something that opens the page anew, once the call that's being answered is. The bridge gives it no more calls then, until it's back, or connects again as it couldn't be done. */
+export const afterAnswer = (f: () => Promise<unknown>) => { next = f; };
+let next: (() => Promise<unknown>) | null = null;
 
 async function answer(call: { id: number; name: string; args: unknown }, to: string) {
   const deed: Deed = { id: call.id, tool: call.name, about: about(call.args), state: 'running' };
@@ -58,7 +62,7 @@ function connect() {
     const to = me, call = JSON.parse(e.data);
     // What it's to stop is what the others are waiting for.
     if (call.name === 'rebuild_stop') return void answer(call, to);
-    tail = tail.then(() => answer(call, to));
+    tail = tail.then(() => answer(call, to)).then(async () => { const f = next; next = null; await f?.().catch((e: Error) => { toast(e.message, 'error'); connect(); }); });
   });
   s.onerror = () => {
     if (s !== source) return;

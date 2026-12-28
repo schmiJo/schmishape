@@ -57,7 +57,7 @@ const row = (part: PartMesh, tab: string, name: string): ShownPart => {
   return { name, count: 1, size: span(box), color: part.color ?? part.tint, ...(exact ? {} : { about: true }) };
 };
 
-export const studioShown = (tab: string, s: StudioParts): Shown => model(s.parts.map((part) => ({ part, pose: HERE, tab })), s.parts.map((p) => row(p, tab, p.label)), s.failed ? [BROKEN] : []);
+export const studioShown = (tab: string, s: StudioParts): Shown => ({ ...model(s.parts.map((part) => ({ part, pose: HERE, tab })), s.parts.map((p) => row(p, tab, p.label)), s.failed ? [BROKEN] : []), ...(s.failed ? { failed: s.failed } : {}) });
 
 /** The Part Studios an assembly has parts of, and still has. */
 export const studiosIn = (tab: string) => [...new Set(assemblyOf(tab).instances.map((i) => i.tab))].filter((x) => tabById(x));

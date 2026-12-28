@@ -116,10 +116,10 @@ export function nextVersionName() {
 }
 
 /** Keeps a version on the branch that's open, or on another one. */
-export async function createVersion(name: string, description = '', auto = false, entries = snapshot(), on?: { doc: string; branch: string }): Promise<VersionInfo> {
+export async function createVersion(name: string, description = '', auto = false, entries = snapshot(), on?: { doc: string; branch: string }, merged: { merged?: string; names?: string } = {}): Promise<VersionInfo> {
   await loadVersions();
   const at = on ?? (await ensurePlace()), branch = branchById(at.branch, at.doc), last = branch && tipOf(branch);
-  const info: VersionInfo = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: name.trim() || nextVersionName(), description: description.trim(), created: Math.max(Date.now(), (last?.created ?? 0) + 1), auto, doc: at.doc, branch: at.branch };
+  const info: VersionInfo = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: name.trim() || nextVersionName(), description: description.trim(), created: Math.max(Date.now(), (last?.created ?? 0) + 1), auto, doc: at.doc, branch: at.branch, ...merged };
   await request('readwrite', (s) => s.put({ ...info, entries }));
   await keepInfo(info, entries);
   // A branch that came with a file from another computer is one here from now on.

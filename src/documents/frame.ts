@@ -6,7 +6,7 @@ import type { V3 } from '../viewport/math';
 export interface ShownPart { name: string; count: number; size: V3; color?: string; /** Its size is its mesh's, which for a round part is a little less. */ about?: boolean }
 /** What a tab shows. */
 export type Shown =
-  | { kind: 'model'; mesh: MeshData; colors: [number, V3][]; parts: ShownPart[]; notes: string[]; /** How large all of it is, `about` if only the mesh of some part tells. */ size: V3 | null; about: boolean }
+  | { kind: 'model'; mesh: MeshData; colors: [number, V3][]; parts: ShownPart[]; notes: string[]; /** Why a feature in it can't be built, as the kernel says it. */ failed?: string; /** How large all of it is, `about` if only the mesh of some part tells. */ size: V3 | null; about: boolean }
   | { kind: 'sheet'; svg: string; width: number; height: number; scale: string };
 
 export interface Start { entries: Record<string, string>; blobs: Record<string, string>; /** Null when it runs in a program of the desktop app. */ kernel: WebAssembly.Module | null }

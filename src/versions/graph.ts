@@ -6,8 +6,14 @@ import { createSignal } from 'solid-js';
 import { storage } from '../store/doc';
 import type { Entries } from './compare';
 import type { Group } from './changes';
+import { composed, noRenames, reversed, unpacked, type Renames } from './merge';
 
-export interface VersionInfo { id: string; name: string; description: string; created: number; auto: boolean; doc: string; branch: string }
+export interface VersionInfo {
+  id: string; name: string; description: string; created: number; auto: boolean; doc: string; branch: string;
+  /** The version of another branch that was merged into this one, and what its numbers became (`packed` of merge.ts). */
+  merged?: string;
+  names?: string;
+}
 /** `from` is the version it goes off, and `left` says how it was when another branch was opened in its place. */
 export interface Branch { id: string; doc: string; name: string; from: string | null; created: number; left?: { stamp: string; at: number } }
 /** Where the window is: the document, the branch of it that's open, and what its file has in it. */
@@ -188,6 +194,23 @@ export function parentOf(v: VersionInfo): VersionInfo | null {
   const from = branchById(v.branch, v.doc)?.from;
   return allVersions().find((x) => x.id === from) ?? null;
 }
+/** Every version one goes back to, itself too, each with what its numbers have become here since. */
+function before(v: VersionInfo): Map<string, Renames> {
+  const out = new Map<string, Renames>(), next: [VersionInfo | null | undefined, Renames][] = [[v, noRenames()]];
+  while (next.length) {
+    const [x, names] = next.shift()!;
+    if (!x || out.has(x.id)) continue;
+    out.set(x.id, names);
+    next.push([parentOf(x), names]);
+    if (x.merged) next.push([allVersions().find((y) => y.id === x.merged), composed(unpacked(x.names), names)]);
+  }
+  return out;
+}
+/** The last version two have in common, and by which numbers it, and the other one, go in the first. */
+export function commonOf(ours: VersionInfo, theirs: VersionInfo): { version: VersionInfo; ways: { base: Renames; theirs: Renames } } | null {
+  const [a, b] = [before(ours), before(theirs)], version = allVersions().filter((v) => a.has(v.id) && b.has(v.id)).sort((x, y) => y.created - x.created)[0];
+  return version ? { version, ways: { base: a.get(version.id)!, theirs: composed(reversed(b.get(version.id)!), a.get(version.id)!) } } : null;
+}
 /** Those that go off a branch. */
 export const offshoots = (b: Branch) => { const own = new Set(versionsOn(b.id).map((v) => v.id)); return branchesOf(b.doc).filter((x) => x.from && own.has(x.from)); };
 
@@ -213,8 +236,12 @@ export async function leftTexts(): Promise<string[]> {
 }
 /** Forgets a version. What went off it goes off the one before it from then on. */
 export async function dropInfo(v: VersionInfo) {
-  const before = parentOf(v), off = allBranches().filter((b) => b.from === v.id);
-  await all('readwrite', ['infos', 'branches'], (s) => { s('infos').delete(v.id); for (const b of off) s('branches').put({ ...b, from: before?.id ?? null }); });
+  const last = parentOf(v), off = allBranches().filter((b) => b.from === v.id), into = allVersions().filter((x) => x.merged === v.id);
+  await all('readwrite', ['infos', 'branches'], (s) => {
+    s('infos').delete(v.id);
+    for (const b of off) s('branches').put({ ...b, from: last?.id ?? null });
+    for (const { merged: _, ...x } of into) s('infos').put({ ...x, ...(last ? { merged: last.id } : {}), sign: signs.get(x.id)! });
+  });
 }
 export async function dropBranch(b: Branch) {
   const own = versionsOn(b.id);

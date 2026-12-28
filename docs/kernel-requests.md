@@ -128,3 +128,13 @@ earliest step that's out of date, with the same result to the last bit as withou
 from a second thread as the next request comes in. In the browser a worker hears nothing while it computes, so it isn't used there.
 
 Done in the kernel's 7d5c332, and used by the desktop app since. On the grip a break takes 21 to 38 ms.
+
+## Building only up to one feature after a change
+
+Asked for on 2026-12-27, for previews in dialogs: `upto` on `feature_add`, `feature_edit` and `feature_delete`, so that a change
+builds only as far as the feature the dialog is of, and the rest follows with the next call without it. Built there, not on master yet.
+
+## Joining to a large free-form part
+
+Asked for on 2026-12-28. A plain 10 mm extrude on the grip takes 0.05 s as a part of its own, 0.5 s added to the one shell it's
+on, and 6.8 s added to both shells, though it's far from most of their faces.

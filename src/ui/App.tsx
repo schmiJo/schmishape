@@ -44,6 +44,8 @@ import { TabFinder } from './TabFinder';
 import { Palette } from './Palette';
 import { UsesPanel } from './UsesPanel';
 import { VariableStudio } from './VariableStudio';
+import { MergeStudio } from './MergeStudio';
+import { mergeShown } from '../store/merging';
 import { Panels, Sections, SideEdge } from './sections';
 import { AssemblyPanels, Features, Parts, SharedVariables, Variables } from './Sidebar';
 import { Settings, watchSettingsKeys } from './Settings';
@@ -102,7 +104,7 @@ export function App() {
       <Viewport />
       <Show when={inDrawing()}><DrawingSheet /></Show>
       <PreviewMarks />
-      <div class="ui" classList={{ drawing: inDrawing(), studied: !!studioShown() }}>
+      <div class="ui" classList={{ drawing: inDrawing(), studied: !!studioShown() || !!mergeShown() }}>
         <TopBar />
         <div class="left">
           <div class="left-panel" classList={{ away: !panelOpen() }}>
@@ -128,6 +130,7 @@ export function App() {
           <PatternBar />
         </div>
         <VariableStudio />
+        <MergeStudio />
         <div class="over-tools">
           <Show when={!documentsOpen()}><Toasts /></Show>
           <Show when={booted() && !opens() && !notStudio() && doc.features.length === 0 && mode() === 'part' && !glProblem()}>

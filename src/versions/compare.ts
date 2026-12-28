@@ -2,21 +2,19 @@ import type { AssemblyData, InstanceData } from '../assembly/model';
 import { namesUnder, pathTo, type Item } from '../store/folders';
 import type { Tab } from '../store/tabs';
 import { copiesIn } from '../store/variables';
+import { isObject, OURS, plain, type Entries } from './plain';
+
+export { isObject, plain, type Entries };
 
 /**
  * How two states of a document are told apart by what's kept of them, without building anything. Both the AI's `diff`
  * (src/ai/diff.ts), which gives it as data, and Versions (changes.ts), which puts it in words, go by this.
  */
-export type Entries = Record<string, string>;
-/** Not worth telling: where the app remembers something was, or what's worked out from the rest. */
-const OURS = new Set(['made', 'frame', 'phase', 'loose', 'turned', 'next', 'next_id', 'next_entity', 'next_constraint', 'pose', 'poses', 'ends']);
-export const plain = (v: unknown): string => JSON.stringify(v, (k, x) => (OURS.has(k) ? undefined : typeof x === 'number' ? Number(x.toFixed(6)) + 0 : x)) ?? 'null';
-export const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const withIds = (v: unknown): v is { id: unknown }[] => Array.isArray(v) && v.length > 0 && v.every((x) => isObject(x) && x.id !== undefined);
 
 /** Where two things differ, by the way there, such as `sketch.constraints.3.value`. */
 export function differences(a: any, b: any, at = '', out: Record<string, unknown> = {}): Record<string, unknown> {
-  if (plain(a) === plain(b)) return out;
+  if (a === b || plain(a) === plain(b)) return out;
   // A sketch's geometry goes along with its dimensions, so where it is now says little.
   if (at === 'sketch.entities') out['sketch.entities'] = 'changed';
   else if (withIds(a) && withIds(b)) differences(Object.fromEntries(a.map((x) => [x.id, x])), Object.fromEntries(b.map((x) => [x.id, x])), at, out);
