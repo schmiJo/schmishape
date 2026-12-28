@@ -1,5 +1,6 @@
 // What was done between two states of a document, in words for the Versions panel. It goes by what's kept of them alone, as
 // compare.ts tells them apart, so nothing is built: sizes and volumes that follow from a change aren't told.
+import { readLinks } from '../sketch/links';
 import type { AssemblyData, InstanceData } from '../assembly/model';
 import { parseAssembly } from '../assembly/model';
 import { knownStudio } from '../assembly/parts';
@@ -19,7 +20,7 @@ export interface Change { text: string; how: 'added' | 'gone' | 'changed'; on?: 
 /** One tab's changes, or with no tab, those of the whole document. */
 export interface Group { tab: string | null; name: string; kind: Tab['kind'] | 'document'; changes: Change[] }
 /** Goes up when the words get better, as what's been worked out is kept. */
-export const WORDS = 2;
+export const WORDS = 3;
 
 const lower = (s: string) => (/^[A-Z][a-z]|^[A-Z] [a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 /** A value as it was typed, with a long number cut to what matters. */
@@ -252,6 +253,16 @@ const checkWord = (c: any) => `Check ${c.name || c.kind}`;
 function noteChanges(a: Notes, b: Notes, both: (name: string) => boolean): Change[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((n) => a[n] !== b[n] && both(n)).map((n) => ({ text: b[n] ? `Note on ${n}: ${b[n]}` : `Note on ${n} removed`, how: b[n] ? 'changed' as const : 'gone' as const }));
 }
+/** Pictures behind the sketches that are in both, or came with one. */
+function pictureChanges(a: any, b: any): Change[] {
+  const of = (d: any, id: number) => readLinks(d.app?.sketch_links?.[id]).pictures;
+  return (b.features ?? []).flatMap((f: any): Change[] => {
+    const [was, is] = [of(a, f.id), of(b, f.id)], say = (what: string, how: Change['how']): Change => ({ text: `${f.name || 'Sketch'}: ${what}`, how, on: { feature: f.id } });
+    if (!was.length && !is.length) return [];
+    const { added, gone, both } = partsOf<any>(was, is);
+    return [...added.map((p) => say(`picture ${p.name} added`, 'added')), ...gone.map((p) => say(`picture ${p.name} removed`, 'gone')), ...both.filter(([x, y]) => !same(x, y)).map(([x, y]) => say(`picture ${y.name} ${!!x.hidden !== !!y.hidden ? (y.hidden ? 'hidden' : 'shown') : 'changed'}`, 'changed'))];
+  });
+}
 function studioChanges(a: any, b: any, shared: Set<string>): Change[] {
   const vars = variableChanges(ownVariables(a), ownVariables(b), 'Variable'), at = [a, b].map((d) => d.app ?? {});
   return [
@@ -259,6 +270,7 @@ function studioChanges(a: any, b: any, shared: Set<string>): Change[] {
     ...(sameItems(readItems(at[0].variable_folders), readItems(at[1].variable_folders)) ? [] : [{ text: 'Variables arranged in folders', how: 'changed' as const }]),
     ...noteChanges(notesFrom(at[0].variable_notes), notesFrom(at[1].variable_notes), (n) => [a, b].every((d) => ownVariables(d).some((v) => v.name === n))),
     ...looksChanges(at[0].parts ?? {}, at[1].parts ?? {}),
+    ...pictureChanges(a, b),
     ...namedChanges(checksIn(a), checksIn(b), checkWord),
     ...namedChanges(...(at.map((x) => (Array.isArray(x.configurations) ? x.configurations.map((c: any) => ({ ...c, id: c.name })) : [])) as [any[], any[]]), (c) => `Configuration ${c.name}`),
   ];

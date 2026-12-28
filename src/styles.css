@@ -782,6 +782,8 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .pattern-label { color: var(--text-2); }
 .pattern-field input { flex: 1; width: 0; height: 100%; padding: 0 2px; text-align: right; background: none; border: 0; outline: none; }
 .pattern-center.on { color: var(--accent); }
+.picture-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.picture-name.on { color: var(--accent); }
 
 /* Versions: a line for a new one, and below it how each came from which, with what was done in it. */
 .version-new { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--alloy-2); }

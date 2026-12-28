@@ -62,7 +62,7 @@ export async function storeBlob(hash: string, t: string): Promise<boolean> {
   return done !== undefined;
 }
 
-async function text(hash: string): Promise<string | undefined> {
+export async function storedText(hash: string): Promise<string | undefined> {
   const found = kept.get(hash);
   if (found !== undefined) return found;
   const read = await request<string>('readonly', (s) => s.get(hash));
@@ -73,8 +73,13 @@ async function text(hash: string): Promise<string | undefined> {
   return read;
 }
 
-const HASH = /"sha256"\s*:\s*"([0-9a-f]{64})"/g;
-export const blobHashes = (doc: string) => [...new Set([...doc.matchAll(HASH)].map((m) => m[1]))];
+const HASH = /"(?:picture_)?sha256"\s*:\s*"([0-9a-f]{64})"/g;
+const TEXT_HASH = /"sha256"\s*:\s*"([0-9a-f]{64})"/g;
+const hashesIn = (doc: string, by: RegExp) => [...new Set([...doc.matchAll(by)].map((m) => m[1]))];
+/** Everything a document has kept apart: its imports' texts, and the pictures behind its sketches. */
+export const blobHashes = (doc: string) => hashesIn(doc, HASH);
+/** Only the texts, which the kernel wants back. It never hears of the pictures. */
+export const textHashes = (doc: string) => hashesIn(doc, TEXT_HASH);
 
 /** The hashes of the imports a document still has whole, as a `.coreshape` file does, if they're at least this long. */
 export async function wholeHashes(doc: string, least: number): Promise<string[]> {
@@ -105,7 +110,7 @@ export function expectBlob(t: string | null) {
  */
 export async function learnBlobs(small: string, whole: () => Promise<string>) {
   const unknown: string[] = [];
-  for (const h of blobHashes(small)) if (!kept.has(h) && (await text(h)) === undefined) unknown.push(h);
+  for (const h of textHashes(small)) if (!kept.has(h) && (await storedText(h)) === undefined) unknown.push(h);
   const sent = pending;
   pending = null;
   if (!unknown.length) return;
@@ -117,13 +122,12 @@ export async function learnBlobs(small: string, whole: () => Promise<string>) {
   walk(JSON.parse(small), JSON.parse(await whole()));
 }
 
-/** The texts a small document needs to open, by hash. Those that can't be found are left for the kernel to name. */
-export async function blobsFor(doc: string): Promise<Record<string, string> | null> {
-  const hashes = blobHashes(doc);
+/** What a small document has kept apart, by hash, or only the texts it needs to open. Those that can't be found are left for the kernel to name. */
+export async function blobsFor(doc: string, hashes = blobHashes(doc)): Promise<Record<string, string> | null> {
   if (!hashes.length) return null;
   const out: Record<string, string> = {};
   for (const h of hashes) {
-    const t = await text(h);
+    const t = await storedText(h);
     if (t !== undefined) out[h] = t;
   }
   return out;
@@ -136,7 +140,10 @@ export async function wholeText(doc: string): Promise<string> {
   const fill = (v: any): any => {
     if (isRef(v)) return blobs[v.sha256] ?? v;
     if (Array.isArray(v)) return v.map(fill);
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)]));
+    if (v && typeof v === 'object') {
+      const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])), picture = blobs[v.picture_sha256];
+      return picture ? { ...out, data: picture } : out;
+    }
     return v;
   };
   return JSON.stringify(fill(JSON.parse(doc)), null, 2);

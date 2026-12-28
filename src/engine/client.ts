@@ -1,6 +1,6 @@
 import type { PlacedView } from '../drawing/place';
 import type { V3 } from '../viewport/math';
-import { BIG_TEXT, blobHashes, blobsFor, wholeHashes } from './blobs';
+import { BIG_TEXT, blobsFor, textHashes, wholeHashes } from './blobs';
 import { dropBuilt, findBuilt, keepBuilt } from './built';
 import { coresToTell, onCores } from './cores';
 import { fasterVolumes } from './measuring';
@@ -321,12 +321,12 @@ export class Engine {
     // A document the page keeps small names its large texts by hash, and they go back in with it.
     const a = args as { text?: unknown; blobs?: unknown };
     if (name === 'document_open' && typeof a.text === 'string' && !a.blobs) {
-      const blobs = await blobsFor(a.text);
+      const blobs = await blobsFor(a.text, textHashes(a.text));
       // The kernel keeps what this instance built for each feature that comes back the same, so opening it here,
       // rather than in a fresh instance, builds only what changed.
       if (blobs) args = { ...args, blobs };
     }
-    const opened = name === 'document_open' && typeof a.text === 'string' ? [...blobHashes(a.text), ...(await wholeHashes(a.text, WORTH_KEEPING))] : null;
+    const opened = name === 'document_open' && typeof a.text === 'string' ? [...textHashes(a.text), ...(await wholeHashes(a.text, WORTH_KEEPING))] : null;
     const offered = opened ? await this.offer(opened.filter((h) => !this.holds.has(h))) : [];
     const steps = opened ? await this.offerSteps(a.text as string) : null;
     let raw: string;

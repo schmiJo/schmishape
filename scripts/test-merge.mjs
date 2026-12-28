@@ -135,5 +135,12 @@ const asm = (instances, mates = [], next = 9) => ({ format: 'schmishape-assembly
   ok('the same the other way', there(g) === 'Sketch 1:,Extrude 2:5,Fillet 1:,Theirs:50,Later 5:5,Later 6:6,Mine:30,New here:7' || there(g) === 'Sketch 1:,Extrude 2:5,Fillet 1:,Mine:30,Theirs:50,Later 5:5,Later 6:6,New here:7', there(g));
   ok('what is there keeps its numbers', l.find((x) => x.name === 'Theirs').id === 4 && new Set(l.map((x) => x.id)).size === 8 && w.items.filter((x) => x.clash).length === 1, w.items);
 }
+{ // Pictures behind a sketch, kept in the app's data.
+  const pic = (id, more = {}) => ({ id, name: id, picture_sha256: 'a'.repeat(64), w: 10, h: 5, at: [0, 0], angle: 0, scale: 1, opacity: 0.5, ...more });
+  const side = (...pictures) => one(S, { app: { sketch_links: { 1: { helpers: {}, hiddenCons: [], ties: [], splines: {}, pictures } } } }), of = (r) => read(r).app.sketch_links[1].pictures;
+  ok('one added on each side, both are in', of(mergeOf(side(pic('p1')), side(pic('p1'), pic('p2')), side(pic('p1'), pic('p3'))).result(none)).map((p) => p.id).join() === 'p1,p2,p3');
+  const m = mergeOf(side(pic('p1')), side(pic('p1', { at: [1, 1] })), side(pic('p1', { at: [3, 3] })));
+  ok('moved on both, it has to be decided', m.items.length === 1 && m.items[0].clash && J(of(m.result(none))[0].at) === '[1,1]' && J(of(m.result(all(m, 'theirs')))[0].at) === '[3,3]');
+}
 console.log(`${n - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

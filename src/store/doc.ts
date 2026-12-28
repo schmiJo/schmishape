@@ -1978,6 +1978,12 @@ async function deleteOne(id: number, start: Start) {
   try {
     // The kernel keeps what it built for the last few deleted, so undoing this puts it back at once, a large import too.
     await mutate('feature_delete', { id }, undefined, { start });
+    // A picture behind a sketch goes with it, or the file would keep it for good.
+    const links = JSON.parse(JSON.stringify(doc.app?.sketch_links ?? {}));
+    if (links[id]?.pictures?.length && !doc.features.some((f) => f.id === id)) {
+      delete links[id];
+      await mutate('app_set', appWith({ sketch_links: Object.keys(links).length ? links : undefined }));
+    }
   } catch (e) {
     // The kernel names features by id, as in "f2 can't be deleted while f3 refer to it".
     const named = (e as Error).message.replace(/\b[fF](\d+)\b/g, (all, n) => doc.features.find((x) => x.id === Number(n))?.name ?? all);

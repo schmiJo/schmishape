@@ -23,11 +23,16 @@ export interface SketchLinks {
    * the sketch's points that some of them are held on, by which one they hold.
    */
   splines: Record<string, Spots>;
+  /** Pictures behind it, to draw over: src/sketch/pictures.ts. */
+  pictures: SketchPicture[];
 }
 export interface Spots { u: number[]; pins: Record<string, string> }
 
-export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [], splines: {} });
-export const emptyLinks = (l: SketchLinks) => !Object.keys(l.helpers).length && !l.hiddenCons.length && !l.ties.length && !Object.keys(l.splines).length;
+/** Its pixels are kept apart, by the hash. In the sketch it lies around `at`, turned by `angle` degrees, a pixel `scale` mm wide. */
+export interface SketchPicture { id: string; name: string; picture_sha256: string; w: number; h: number; at: [number, number]; angle: number; scale: number; /** From 0 to 1. */ opacity: number; hidden?: true }
+
+export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [], splines: {}, pictures: [] });
+export const emptyLinks = (l: SketchLinks) => !Object.keys(l.helpers).length && !l.hiddenCons.length && !l.ties.length && !Object.keys(l.splines).length && !l.pictures.length;
 
 /** Reads what a document kept, taking only what has the right shape. */
 export function readLinks(v: unknown): SketchLinks {
@@ -55,7 +60,12 @@ export function readLinks(v: unknown): SketchLinks {
       l.splines[k] = { u: v.u, pins: Object.fromEntries(pins) };
     }
   }
+  if (Array.isArray(o.pictures)) l.pictures = o.pictures.filter(isPicture).map(({ id, name, picture_sha256, w, h, at, angle, scale, opacity, hidden }) => ({ id, name, picture_sha256, w, h, at, angle, scale, opacity: Math.min(1, Math.max(0, opacity)), ...(hidden ? { hidden: true as const } : {}) }));
   return l;
+}
+function isPicture(p: any): p is SketchPicture {
+  const numbers = [p?.w, p?.h, p?.scale, p?.angle, p?.opacity, p?.at?.[0], p?.at?.[1]];
+  return numbers.every((x) => typeof x === 'number' && Number.isFinite(x)) && p.w > 0 && p.h > 0 && p.scale > 0 && typeof p.id === 'string' && typeof p.name === 'string' && /^[0-9a-f]{64}$/.test(p.picture_sha256);
 }
 
 /** A value `times` over: a number multiplied out, an expression wrapped. */

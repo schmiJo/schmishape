@@ -2,7 +2,7 @@ import { onCleanup, onMount, Show } from 'solid-js';
 import { escapeTyping, handleKey, command } from '../commands';
 import { SIDE_EVENTS, sideButton } from './backforward';
 import { letGo, watchPointer } from './focus';
-import { takeDropped, takeOpened } from '../files';
+import { takeDropped, takePasted, takeOpened } from '../files';
 import { AssemblyDialogs, AssemblyEmpty } from '../assembly/ui';
 import { report } from '../assembly/report';
 import { robotOpen, simulating } from '../assembly/motion';
@@ -22,6 +22,7 @@ import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
 import { SectionBar } from './SectionBar';
 import { PatternBar } from './PatternBar';
+import { PictureBar } from './PictureBar';
 import { ThicknessBar } from './ThicknessBar';
 import { PreviewMarks, PreviewPanel } from '../preview/ui';
 import { ImportCard } from './ImportCard';
@@ -87,6 +88,7 @@ export function App() {
     window.addEventListener('keydown', watchPointer, true);
     for (const type of SIDE_EVENTS) window.addEventListener(type, sideButton, true);
     for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, takeDropped);
+    window.addEventListener('paste', takePasted);
     window.addEventListener('click', letGo);
     window.addEventListener('change', letGo);
     bootTabs().then(bootBridge).then(takeOpened).then(bootFiled).then(bootBranches).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
@@ -97,6 +99,7 @@ export function App() {
       window.removeEventListener('keydown', watchPointer, true);
       for (const type of SIDE_EVENTS) window.removeEventListener(type, sideButton, true);
       for (const type of ['dragover', 'drop'] as const) window.removeEventListener(type, takeDropped);
+      window.removeEventListener('paste', takePasted);
       window.removeEventListener('click', letGo);
       window.removeEventListener('change', letGo);
     });
@@ -130,6 +133,7 @@ export function App() {
           <SectionBar />
           <ThicknessBar />
           <PatternBar />
+          <PictureBar />
         </div>
         <VariableStudio />
         <MergeStudio />

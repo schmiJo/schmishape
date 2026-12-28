@@ -44,6 +44,7 @@ const OTHERS: Shortcut[] = [
   one('tool.spline', 'Spline', S, 'S'),
   one('tool.point', 'Point', S, 'Shift S'),
   one('tool.text', 'Text', S),
+  one('tool.picture', 'Picture to draw over', S),
   one('tool.trim', 'Trim', S, 'M'),
   one('tool.extend', 'Extend', S, 'X'),
   one('tool.sketch-fillet', 'Round a corner', S, 'Shift F'),

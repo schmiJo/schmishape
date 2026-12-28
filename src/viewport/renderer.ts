@@ -2,6 +2,8 @@ import type { FineMesh, MeshData } from '../engine/client';
 import { Camera } from './camera';
 import { FADE, gather, inView, movedSince, runsOf, type PartRuns, type Run } from './cull';
 import { freeFine, lineArray, makeFine, spansOf, type Fine } from './fine';
+import { Pictures, type PicturePlace } from './pictures';
+import { openPicture } from '../sketch/picture-file';
 import { add, cross, mat4Of, normalize, quatRotate, scale, type Quat, type V3 } from './math';
 
 const TEX_W = 2048;
@@ -470,6 +472,9 @@ export class Renderer {
   /** How solid the preview's glass is, from 0 to 1. */
   previewOpacity = 0.35;
   private raf = 0;
+  readonly pictures: Pictures;
+  /** Another model is being drawn, by itself. */
+  private alone = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
@@ -486,6 +491,7 @@ export class Renderer {
     this.marked = program(gl, MARKS_VS, MARKS_FS);
     this.byThickness = program(gl, THICK_VS, THICK_FS);
     this.emptyStates = new StateTex(gl);
+    this.pictures = new Pictures(gl, program, openPicture, () => { this.dirty = true; });
     this.quad = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -673,7 +679,7 @@ export class Renderer {
   /** How deep the view has to reach, so nothing in it is cut off. */
   private reach() {
     const at = this.carriedAt;
-    this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius, at ? Math.hypot(...at.p) + this.carriedReach : 0);
+    this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius, at ? Math.hypot(...at.p) + this.carriedReach : 0, this.pictures.reach);
   }
 
   /** Its nearest surface over what's behind it, so its back faces don't muddy that. */
@@ -818,6 +824,13 @@ export class Renderer {
   }
 
   /** Sketches that aren't being edited: world-space polylines, flat as line segments. */
+  /** The pictures behind the sketches on show. */
+  setPictures(list: PicturePlace[]) {
+    this.pictures.set(list);
+    this.reach();
+    this.dirty = true;
+  }
+
   setSketchLines(segments: Float32Array) {
     this.freeLines(this.sketchLines);
     const n = segments.length / 6;
@@ -1061,6 +1074,7 @@ export class Renderer {
     const [drawn, flat] = fbos, [color, depth, plain] = buffers;
     const pixels = new Uint8ClampedArray(w * h * 4);
     this.plain = !!(o.points || o.size || o.model);
+    this.alone = !!o.model;
     try {
       gl.bindFramebuffer(gl.FRAMEBUFFER, drawn);
       gl.bindRenderbuffer(gl.RENDERBUFFER, color);
@@ -1107,7 +1121,7 @@ export class Renderer {
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     } finally {
       this.aside = null;
-      this.plain = false;
+      this.plain = this.alone = false;
       Object.assign(this, { dpr, section, displayMode, ghostPreview, other, mesh, sketchLines, regions, pickMesh, planes, marks, thickness, meshSize, shades });
       this.freeMesh(model ?? null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -1456,6 +1470,7 @@ export class Renderer {
       this.drawLines(this.line, this.pickMesh.lines, vp, [1.1, 2.25, 2.25], [[0.91, 0.55, 0.03, 0.42], MARK_RGBA, MARK_RGBA], 8e-4);
     }
 
+    this.drawPictures(vp);
     if (this.regions) {
       gl.useProgram(this.region.p);
       gl.uniform2ui(this.region.u.uShow, 0, this.regionsOnTop ? 0 : 2);
@@ -1476,6 +1491,11 @@ export class Renderer {
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
     this.pickDirty = true;
+  }
+
+  /** They're behind this document's sketches, so not in a picture of another model. */
+  private drawPictures(vp: Float32Array) {
+    if (!this.alone) this.pictures.draw(vp);
   }
 
   /** While a dialog takes regions, a sketch's outlines stay readable whatever is in front of them. */
@@ -1553,6 +1573,7 @@ export class Renderer {
       gl.useProgram(this.line.p);
       this.drawLines(this.line, this.pickMesh.lines, vp, [1.1, 2.25, 2.25], [[0.91, 0.55, 0.03, 0.42], MARK_RGBA, MARK_RGBA], 8e-4);
     }
+    this.drawPictures(vp);
     if (this.regions) {
       gl.useProgram(this.region.p);
       gl.uniform2ui(this.region.u.uShow, 0, 0);

@@ -1,3 +1,4 @@
+import { cornersOf, placeIn } from './pictures';
 import { angleOf, arcPoints, circleThrough, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, type Con, type Ent, type V2 } from './geometry';
 import { ellipseAt, isElliptic, splineThrough } from './curves';
 import { FONT } from '../viewport/font';
@@ -657,6 +658,41 @@ function drawPartPicks(ctx: CanvasRenderingContext2D, s: SketchSession, selected
 // An expression's value is drawn once it's known.
 createRoot(() => createEffect(on(workedOut, () => view.redraw(), { defer: true })));
 
+/** The picture the tool is at: its frame, what it's taken hold of by, and the two places its scale is set by. */
+function drawPicture(ctx: CanvasRenderingContext2D, s: SketchSession) {
+  const t = s.pictures, p = t.current();
+  if (s.tool[0]() !== 'picture' || !p || p.hidden) return;
+  ctx.strokeStyle = MARKER;
+  ctx.lineWidth = 1;
+  const corners = cornersOf(p), marks = t.scaling[0]();
+  path(ctx, s, [...corners, corners[0]]);
+  ctx.stroke();
+  if (marks) {
+    const at = marks.map((m) => s.screen(placeIn(p, m))), to = at[1] ?? (at.length ? s.screen(s.cursor) : null);
+    if (to) {
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(...at[0]);
+      ctx.lineTo(...to);
+      ctx.stroke();
+    }
+    // A cross, so what's under it stays in sight.
+    for (const [x, y] of at) {
+      ctx.beginPath();
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + a * 3, y + b * 3); ctx.lineTo(x + a * 9, y + b * 9); }
+      ctx.stroke();
+    }
+    return;
+  }
+  const { from, at } = t.knob(p);
+  ctx.beginPath();
+  ctx.moveTo(...from);
+  ctx.lineTo(...at);
+  ctx.stroke();
+  dot(ctx, at[0], at[1], t.over === 'turn' ? 5 : 4, MARKER);
+  corners.forEach((c, i) => { const [x, y] = s.screen(c), r = t.over === i ? 4.5 : 3.5; ctx.fillStyle = MARKER; ctx.fillRect(x - r, y - r, r * 2, r * 2); });
+}
+
 export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
   s.labels = [];
   const selected = new Set(s.selection[0]());
@@ -703,4 +739,5 @@ export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
   drawExtend(ctx, s);
   drawPattern(ctx, s);
   drawSnap(ctx, s);
+  drawPicture(ctx, s);
 }
