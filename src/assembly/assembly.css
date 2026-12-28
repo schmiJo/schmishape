@@ -16,6 +16,8 @@
 .insert-row { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 4px; text-align: left; border-radius: var(--radius); }
 .insert-row:hover:not(:disabled) { background: var(--alloy-2); }
 .insert-row:disabled { opacity: .5; }
+.insert-row.on { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.placing-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
 .insert-row.studio { font-weight: 500; }
 .insert-row.part { padding-left: 18px; }
 .mate-types { display: flex; flex-wrap: wrap; gap: 1px; }
