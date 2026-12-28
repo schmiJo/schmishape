@@ -491,12 +491,25 @@ function readSummary(text: string) {
  * is right as it stands. The model is rebuilt to the bar again, as the picking lists come from it.
  */
 export async function unaddInKernel(id: number) {
-  await engine.call('feature_delete', { id });
+  await engine.call('feature_delete', { id, ...rollbackArgs() });
   await engine.call('rebuild', rollbackArgs());
 }
 
 function rollbackArgs() {
   return doc.rollback !== null ? { upto: doc.rollback } : {};
+}
+/**
+ * How far to build after a change, with the bar up as while a feature is edited: what's below the bar isn't on show, and is
+ * built once the bar goes back down. The place is counted with the change made, as `mutateNow` moves the bar.
+ */
+function barAfter(tool: string, args: any): { upto?: number } {
+  const bar = doc.rollback;
+  if (bar === null) return {};
+  if (tool === 'feature_edit') return { upto: bar };
+  if (tool === 'feature_add') return { upto: (args.position ?? Infinity) <= bar + 1 ? bar + 1 : bar };
+  if (tool !== 'feature_delete') return {};
+  const at = doc.features.findIndex((f) => f.id === args.id);
+  return { upto: at >= 0 && at <= bar ? Math.max(bar - 1, 0) : bar };
 }
 
 const GONE_REGION = 'A sketch region this used is gone, because its sketch changed. Edit this feature to pick its regions again.';
@@ -1385,7 +1398,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
       let followed = false;
       try {
         try {
-          const call = engine.call(tool, args, !called && !!making?.breakable && BREAKABLE.has(tool));
+          const call = engine.call(tool, { ...args, ...barAfter(tool, args) }, !called && !!making?.breakable && BREAKABLE.has(tool));
           if (onItsWay && tool === 'document_open') Object.assign(onItsWay, { by: engine, call });
           r = await unlessLeft(call);
         } finally {
@@ -1399,7 +1412,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
           const now = JSON.parse((await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text).features ?? [];
           for (const c of copiesToFollow(doc.features, now)) {
             const { bodies: _, ...copy } = opOf(now.find((f: any) => f.id === c.id));
-            followed = (await engine.call('feature_edit', { id: c.id, feature: { ...copy, bodies: c.bodies } }, !called && !!making?.breakable)).ok || followed;
+            followed = (await engine.call('feature_edit', { id: c.id, feature: { ...copy, bodies: c.bodies }, ...barAfter('feature_edit', c) }, !called && !!making?.breakable)).ok || followed;
           }
         }
       } catch (e) {

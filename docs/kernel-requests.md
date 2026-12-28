@@ -133,7 +133,9 @@ Done in the kernel's 7d5c332, and used by the desktop app since. On the grip a b
 
 Asked for on 2026-12-27, for previews in dialogs: `upto` on `feature_add`, `feature_edit` and `feature_delete`, so that a change
 builds only as far as the feature the dialog is of, and the rest follows with the next call without it. On master since 2026-12-28 (9a3757d), described in
-its docs/MCP.md under "Showing a change while a value is dragged". Not used in the app yet.
+its docs/MCP.md under "Showing a change while a value is dragged". Used by the app since: a change made while
+a feature is edited is built up to that feature, and the rest when the dialog closes. On the grip a new value for an early fillet takes
+9 to 55 ms, where building everything took 12 to 15 s.
 
 ## Joining to a large free-form part
 
