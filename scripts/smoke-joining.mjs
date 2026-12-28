@@ -5,7 +5,8 @@ import { box, circle, last, open, sketch } from './harness.mjs';
 const t = await open('joining');
 const { page, check, near, settle, state } = t;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const add = (feature) => page.evaluate((f) => window.schmishape.mutate('feature_add', { feature: f }).then(() => {}), feature);
+// Held on the window, as Chrome otherwise may lose a promise that's done already and says it was collected.
+const add = (feature) => page.evaluate((f) => (window.__added = window.schmishape.mutate('feature_add', { feature: f }).then(() => {})), feature);
 const text = (id) => page.evaluate((i) => document.querySelector(`[data-testid=${i}]`)?.textContent ?? null, id);
 const extrude = async (id) => { await page.$eval(`[data-feature="${id}"]`, (e) => e.click()); await page.evaluate(() => { void window.schmishape.startFeature('extrude'); }); await until(() => !!document.querySelector('[data-testid=dialog]')); };
 /** What the view draws over the model: its parts, triangles and reach upwards. */
@@ -135,4 +136,49 @@ check('and it’s changed there too', near((await state()).volume, boss(6)), `${
 await page.keyboard.press('Escape');
 await settle(400);
 check('cancelled, it’s as it was', near((await state()).volume, boss(5)) && last(await state()).mode === 'add');
+
+console.log('Changed before the dialog has read the model');
+/** Typed without waiting till all's quiet, which it isn't while it's held up. */
+const typed = (v) => page.evaluate((x) => { window.schmishape.dialogSetValue('length', x); }, v);
+/** Holds up what a dialog reads first, as a large model does, and notes what's built. */
+const slowly = () => page.evaluate(() => {
+  const e = window.schmishape.engine, call = Object.getPrototypeOf(e).call;
+  window.__built = [];
+  const gate = new Promise((r) => { window.__let = r; });
+  e.call = async function (tool, args, ...rest) {
+    if (/^feature_(add|edit)$/.test(tool)) window.__built.push(args.feature?.mode);
+    if (tool === 'faces_list') await gate;
+    return call.call(this, tool, args, ...rest);
+  };
+});
+await start();
+await slowly();
+await extrude(2);
+await typed('6');
+await wait(300);
+check('it waits for the model', (await page.evaluate(() => window.__built.length)) === 0);
+// Let go, but still noted.
+await page.evaluate(() => { window.__let(); });
+await settle(600);
+await go();
+check('and the shape comes first, not the joined part', (await page.evaluate(() => window.__built[0])) === 'new_body' && near((await state()).volume, boss(6)), JSON.stringify(await page.evaluate(() => window.__built)));
+await page.keyboard.press('Escape');
+await settle(400);
+await slowly();
+await extrude(2);
+await typed('6');
+await page.keyboard.press('Escape');
+await wait(200);
+await page.evaluate(() => { window.__let(); });
+await settle(500);
+await go();
+check('cancelled meanwhile nothing is built', (await page.evaluate(() => window.__built.length)) === 0 && near((await state()).volume, base) && !(await page.$('[data-testid=dialog]')), JSON.stringify(await page.evaluate(() => window.__built)));
+await slowly();
+await extrude(2);
+await typed('6');
+await ok();
+await wait(200);
+await go();
+await settle(600);
+check('accepted meanwhile it’s all there', !(await page.$('[data-testid=dialog]')) && near((await state()).volume, boss(6)) && last(await state()).mode === 'add', `${(await state()).volume}`);
 await t.done();

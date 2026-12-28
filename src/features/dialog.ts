@@ -260,14 +260,33 @@ async function shapeShown() {
   while (working && !(atJoin && !again && building === JSON.stringify(activeDef() && featureJson(activeDef()!)))) await new Promise<void>((r) => watchers.push(r));
 }
 
-/** The part a new shape will most likely be joined to: one picked, the one its sketch lies on, or else the first. */
+/** The parts whose faces were picked for the shape, or that its sketches lie on. */
+function partsUnder(): string[] {
+  const base = pickBase();
+  if (!base) return [];
+  const sketches = new Set([...regionPicksShown().map((p) => p.sketch), values.sketch]);
+  const refs = new Set<unknown>([...(values.faces ?? []), ...doc.features.filter((f) => sketches.has(f.id)).map((f) => f.plane?.on_face)]);
+  const on = base.faces.flatMap((f, i) => (refs.has(f.name) || refs.has(f.key) ? [partOfFace(base, i)] : []));
+  return base.mesh.parts.filter((p) => !p.sheet && on.includes(p.name)).map((p) => p.name);
+}
+/** Whether the parts it's joined to were chosen by hand, or are those of a feature that's there already. */
+let scoped = false;
+/**
+ * A new shape is joined to the part it was started from and no other, which is what's meant nearly always, and is much
+ * quicker than joining large parts to each other. On a plane of its own it's joined to all it meets.
+ */
+function followPart() {
+  if (scoped || editingId() !== null || !('mergeAll' in values) || !takesRegions()) return;
+  const several = (pickBase()?.mesh.parts.filter((p) => !p.sheet).length ?? 0) > 1;
+  const scope = values.mode === 'add' && values.body !== 'surface' && several ? partsUnder() : [];
+  if (JSON.stringify(scope) === JSON.stringify(values.scope) && values.mergeAll === !scope.length) return;
+  batch(() => { setValues('mergeAll', !scope.length); setValues('scope', scope); });
+}
+
+/** The part a new shape will most likely be joined to: one picked, the one it was started from, or else the first. */
 function likelyPart(json: any): string | null {
-  const base = pickBase(), parts = (base?.mesh ?? previewBase())?.parts ?? [];
-  if (json.bodies?.length) return json.bodies[0];
-  const sketch = doc.features.find((f) => f.id === (((values.regions ?? []) as RegionPick[])[0]?.sketch ?? values.sketch));
-  const refs = new Set<string>([...(values.faces ?? []), ...(JSON.stringify(sketch?.plane ?? '').match(/f\d+(\.\d+)?:[^"|]+/g) ?? [])]);
-  const on = base?.faces.findIndex((f) => refs.has(f.name) || refs.has(f.key)) ?? -1;
-  return (on >= 0 ? partOfFace(base!, on) : null) ?? parts.find((p) => !p.sheet)?.name ?? null;
+  const parts = (pickBase()?.mesh ?? previewBase())?.parts ?? [];
+  return json.bodies?.[0] ?? partsUnder()[0] ?? parts.find((p) => !p.sheet)?.name ?? null;
 }
 /** The part it was joined to, as that has other faces now. */
 function joinedPart(): string | null {
@@ -275,11 +294,19 @@ function joinedPart(): string | null {
   return previewBase()?.parts.find((p) => now.has(p.name) && now.get(p.name) !== p.faces.length)?.name ?? null;
 }
 
+/**
+ * While a dialog reads the model it's opened on. What's typed or picked meanwhile waits for that: without the model to
+ * show a new shape over, it would be joined at once, which takes long on a large part.
+ */
+let reading: Promise<void> | null = null;
+
 async function applyOnce() {
   atJoin = false;
   done = null;
+  if (reading) await reading;
   const def = activeDef();
-  if (!def) return;
+  if (!def || leaving) return;
+  followPart();
   aim();
   const json = featureJson(def);
   building = JSON.stringify(json);
@@ -384,6 +411,8 @@ async function applyOnce() {
 let lost: unknown = null;
 /** Builds the feature as it stands, for a live preview. Changes made meanwhile collapse into one more run. */
 export function applyPreview() {
+  // It's built with what's in the dialog once the model has been read.
+  if (working && reading) return settle;
   if (working) {
     const def = activeDef(), other = !!def && JSON.stringify(featureJson(def)) !== building;
     // The same as is being joined already isn't begun again.
@@ -420,6 +449,7 @@ export function setValue(key: string, value: unknown) {
   // A box that's only left says its value again.
   if (JSON.stringify(values[key]) !== JSON.stringify(value)) byHand = true;
   if (key === 'flip') aimed = true;
+  if (key === 'mergeAll' || key === 'scope') scoped = true;
   // Put in whole: the store would merge an object into the one there, and a line picked after another would be both.
   setValues(produce((v) => { v[key] = value; }));
   followPickFields();
@@ -517,6 +547,7 @@ export async function openDialog(defId: string, editId: number | null = null, pr
   const initial = { ...(existing ? def.read(existing) : def.defaults()), ...preset };
   if (!base && initial.mode === 'add') initial.mode = 'new_body';
   aimed = false;
+  scoped = !!preset && ('mergeAll' in preset || 'scope' in preset);
   aimedWith = existing ? { mode: initial.mode, flip: !!initial.flip } : null;
   setValues(reconcile(initial));
   setActiveDef(def);
@@ -531,13 +562,20 @@ export async function openDialog(defId: string, editId: number | null = null, pr
   // As in Onshape, editing shows the model as it stood when this feature was made, with everything after it gone.
   if (existing) await setRollback(position);
   if ((regionField(def) || takesModelPicks(def) || def.needsModel) && position > 0) {
-    const snap = await snapshotAt(position - 1);
-    if (activeDef() !== def) return;
-    if (regionField(def)) setPreviewBase(snap.mesh);
-    if (takesModelPicks(def)) view.renderer?.setPickMesh(snap.mesh);
-    if (takesModelPicks(def) || def.needsModel) {
-      setPickBase({ faces: snap.faces, edges: snap.edges, mesh: snap.mesh });
-      applyPickMask();
+    let read!: () => void;
+    const mine = (reading = new Promise<void>((r) => { read = r; }));
+    try {
+      const snap = await snapshotAt(position - 1);
+      if (activeDef() !== def) return;
+      if (regionField(def)) setPreviewBase(snap.mesh);
+      if (takesModelPicks(def)) view.renderer?.setPickMesh(snap.mesh);
+      if (takesModelPicks(def) || def.needsModel) {
+        setPickBase({ faces: snap.faces, edges: snap.edges, mesh: snap.mesh });
+        applyPickMask();
+      }
+    } finally {
+      if (reading === mine) reading = null;
+      read();
     }
   }
   if (!existing) void applyPreview();
@@ -1000,6 +1038,8 @@ export async function acceptDialog() {
   takeTyped();
   const def = activeDef();
   if (!def || dialogMissing()) return;
+  if (reading) await reading;
+  if (activeDef() !== def) return;
   // Joining a large part takes long. With the shape on show the dialog is through, and comes back only if it can't be done.
   if (editingId() === null && heldBar.index === null && !hasLaterFeatures() && previewBase()) {
     if (!working && !isDone()) void applyPreview();
@@ -1043,7 +1083,7 @@ export async function cancelDialog() {
     // What it's building goes away again.
     leaving = true;
     joinNow?.();
-    changeComing(position, atJoin);
+    if (!reading) changeComing(position, atJoin);
   }
   await settle;
   leaving = false;

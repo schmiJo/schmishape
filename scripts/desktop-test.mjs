@@ -878,7 +878,7 @@ async function merging() {
   const a = await start(...(own ? [file] : [])), S = (f, ...x) => a.page.evaluate(f, ...x);
   const add = (name, height) => S((n, h) => window.schmishape.mutate('feature_add', { name: n, feature: { type: 'solid', shape: 'cylinder', radius: 5, height: h, mode: 'new_body' } }).then(() => {}), name, height);
   const names = () => S(() => window.schmishape.doc.features.map((f) => f.name));
-  const still = () => a.page.waitForFunction(() => window.schmishape?.booted?.() !== false && window.schmishape?.engine && !window.schmishape.opens() && !window.schmishape.busy() && document.querySelector('[data-testid=versions-button]'), { timeout: 200_000 });
+  const still = () => a.page.waitForFunction(() => window.schmishape?.booted?.() !== false && window.schmishape?.engine && !window.schmishape.opens() && !window.schmishape.busy() && document.querySelector('[data-testid=versions-button]'), { timeout: Number(process.env.JOIN_WAIT ?? 200_000) });
   const again = async (f) => { await Promise.all([a.page.waitForNavigation({ waitUntil: 'load', timeout: 60000 }), f()]); await still(); await wait(500); };
   await still();
   if (!own) { await add('Base', 10); await S((f) => window.schmishape.saveWholeDocument?.(f).catch(() => {}), file); }
@@ -900,7 +900,7 @@ async function merging() {
   await a.page.waitForSelector('[data-testid=merge-studio]', { timeout: 20000 }).catch(async (e) => { throw new Error(`${e.message}: ${await S(() => [...document.querySelectorAll('.toasts, [role=status], [role=alert]')].map((x) => x.textContent).join(' | '))} ${await names()}`); });
   const listed = Date.now() - t;
   await wait(400);
-  await a.page.waitForFunction(() => { const s = document.querySelector('[data-testid=merge-studio]'); return !s.dataset.busy && !s.querySelector('.spinner'); }, { timeout: 200_000 });
+  await a.page.waitForFunction(() => { const s = document.querySelector('[data-testid=merge-studio]'); return !s.dataset.busy && !s.querySelector('.spinner'); }, { timeout: Number(process.env.JOIN_WAIT ?? 200_000) });
   check('what the other branch has is there, and drawn', (await a.page.$$('[data-testid=merge-line]')).length === 1 && !(await a.page.$('.merge-stage .documents-says')), `listed after ${listed} ms, drawn after ${Date.now() - t} ms, ${await S(() => [...document.querySelectorAll('[data-testid=merge-line], .documents-says, .merge-broken')].map((e) => e.textContent).join(' | '))}`);
   await again(() => a.page.click('[data-testid=merge-accept]'));
   await go(first);
@@ -928,8 +928,16 @@ async function joining() {
   await idle();
   const sketch = Number(process.env.JOIN_SKETCH ?? (await S(() => window.schmishape.doc.features.filter((f) => f.type === 'constrained_sketch').at(-1).id)));
   const before = await S(() => ({ n: window.schmishape.doc.features.length, parts: window.schmishape.mesh().parts.length }));
-  const drawn = (top) => a.page.waitForFunction((n, was) => { const r = window.schmishape.view.renderer, d = r.mesh?.data; if (window.schmishape.doc.features.length <= n || !r.ghostPreview || !d || d.parts.length !== 1) return false; const size = d.max.map((x, i) => x - d.min[i]).join(); return size !== was ? size : false; }, { timeout: 200_000, polling: 10 }, before.n, top).then((h) => h.jsonValue());
-  await a.page.$eval(`[data-feature="${sketch}"]`, (e) => e.click());
+  const drawn = (top) => a.page.waitForFunction((n, was) => { const r = window.schmishape.view.renderer, d = r.mesh?.data; if (window.schmishape.doc.features.length <= n || !r.ghostPreview || !d || d.parts.length !== 1) return false; const size = d.max.map((x, i) => x - d.min[i]).join(); return size !== was ? size : false; }, { timeout: Number(process.env.JOIN_WAIT ?? 200_000), polling: 10 }, before.n, top).then((h) => h.jsonValue());
+  // JOIN_PART=<part> starts from the largest flat face of that part instead, so it's joined to that part only.
+  const face = process.env.JOIN_PART && (await S(async (part) => {
+    const all = JSON.parse((await window.schmishape.engine.call('faces_list')).text), m = window.schmishape.mesh(), own = new Set(m.parts.find((p) => p.name === part).faces);
+    // As a click writes it down: by its own key where the other half of a split part has one of the same name.
+    const f = all.filter((f, i) => own.has(i) && f.surface === 'plane').sort((x, y) => y.area - x.area)[0];
+    return f && (all.filter((x) => x.name === f.name).length === 1 ? f.name : f.key);
+  }, process.env.JOIN_PART));
+  if (process.env.JOIN_PART) check('the part has a flat face', !!face, String(face));
+  if (!face) await a.page.$eval(`[data-feature="${sketch}"]`, (e) => e.click());
   // JOIN_TIMES says what the kernel was asked for meanwhile, how long each took, and when the page was held up.
   if (process.env.JOIN_TIMES) await S(() => {
     const e = window.schmishape.engine, log = (window.__times = []), zero = performance.now();
@@ -943,7 +951,14 @@ async function joining() {
   });
   let t = Date.now();
   await S(() => { void window.schmishape.startFeature('extrude'); });
-  let size = await drawn('');
+  if (face) {
+    await a.page.waitForFunction(() => document.querySelector('[data-testid=dialog] [data-field=length]'), { timeout: 60_000 });
+    await S((f) => window.schmishape.dialogSetValue('faces', [f]), face);
+  }
+  let size = await drawn('').catch(async (e) => {
+    if (process.env.JOIN_SHOT) await a.page.screenshot({ path: process.env.JOIN_SHOT });
+    throw new Error(`${e.message}: ${await S(() => { const r = window.schmishape.view.renderer, d = window.schmishape.doc, f = d.features.at(-1); return JSON.stringify({ dialog: document.querySelector('[data-testid=dialog]')?.innerText, ghost: !!r.ghostPreview, parts: r.mesh?.data?.parts.map((p) => p.name), last: f, step: d.steps.find((x) => x.id === f.id), busy: window.schmishape.busy() }); })}`);
+  });
   const first = Date.now() - t;
   await S(() => window.__mark?.('shape shown'));
   const times = [];
@@ -960,11 +975,11 @@ async function joining() {
   if (process.env.JOIN_SHOT) await a.page.screenshot({ path: process.env.JOIN_SHOT });
   t = Date.now();
   await a.page.$eval('[data-testid=dialog-ok]', (e) => e.click());
-  await a.page.waitForFunction(() => !document.querySelector('[data-testid=dialog]'), { timeout: 200_000, polling: 10 });
+  await a.page.waitForFunction(() => !document.querySelector('[data-testid=dialog]'), { timeout: Number(process.env.JOIN_WAIT ?? 200_000), polling: 10 });
   const closed = Date.now() - t;
   await idle();
   if (process.env.JOIN_TIMES) console.log(await S(() => { const g = document.createElement('canvas').getContext('webgl2'); return g.getParameter(g.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? g.RENDERER); }), '\n' + (await S(() => window.__times)).join('\n'));
-  const f = await S(() => { const d = window.schmishape.doc, x = d.features.at(-1); return { mode: x.mode, state: d.steps.find((s) => s.id === x.id)?.state, error: d.steps.find((s) => s.id === x.id)?.error, parts: window.schmishape.mesh().parts.map((p) => p.name) }; });
+  const f = await S(() => { const d = window.schmishape.doc, x = d.features.at(-1); return { mode: x.mode, bodies: x.bodies, state: d.steps.find((s) => s.id === x.id)?.state, error: d.steps.find((s) => s.id === x.id)?.error, parts: window.schmishape.mesh().parts.map((p) => p.name) }; });
   check('it’s joined after the dialog has closed', f.mode === 'add' && f.state !== 'failed' && f.state !== 'blocked' && f.parts.length <= before.parts, `closed after ${closed} ms, joined after ${Date.now() - t} ms, ${JSON.stringify(f)}`);
   if (process.env.JOIN_SHOT) await a.page.screenshot({ path: process.env.JOIN_SHOT.replace('.png', '-after.png') });
   await a.stop();
