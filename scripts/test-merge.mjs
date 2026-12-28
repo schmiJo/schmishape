@@ -165,5 +165,25 @@ const asm = (instances, mates = [], next = 9) => ({ format: 'schmishape-assembly
   const a = one(F, { app: { remarks: [N('n1')] } }), k = mergeOf(a, one(F, { app: { remarks: [N('n1', { text: 'Mine' })] } }), one(F, { app: { remarks: [N('n1', { done: true })] } }));
   ok('changed on both sides, but not the same of it', read(k.result(none)).app.remarks[0].done === true || k.items[0].clash, k.items);
 }
+{ // A curve of another sketch goes with its sketch, whatever number that gets.
+  const used = (id, of, entity, more = {}) => sketch(id, 8, { sketch: { format: 'coreshape-sketch', version: 1, next_entity: 3, next_constraint: 1, entities: [{ id: 1, type: 'projected', from: { sketch: of, entity }, construction: false, geometry: { type: 'circle', center: [0, 0], radius: 5 } }, { id: 2, type: 'line', start: [0, 0], end: [4, 1] }], constraints: [], ...more } });
+  const m = mergeOf(one(S), one([...copy(S), sketch(4, 6)]), one([...copy(S), sketch(4, 9, { name: 'Theirs' }), { ...used(5, 4, 1), name: 'Uses it' }, { ...used(6, 1, '1.center'), name: 'Uses the first' }]));
+  const r = m.result(none), id = feature(r, 'Theirs').id;
+  ok('it names the sketch by its new number', id !== 4 && feature(r, 'Uses it').sketch.entities[0].from.sketch === id && feature(r, 'Uses it').sketch.entities[0].from.entity === 1, feature(r, 'Uses it').sketch.entities[0]);
+  ok('and one of a sketch both have keeps it', J(feature(r, 'Uses the first').sketch.entities[0].from) === '{"sketch":1,"entity":"1.center"}');
+  const base = [...copy(S), used(4, 1, 1)], moved = copy(base), other = copy(base), sized = copy(base);
+  moved[3].sketch.entities[0].geometry.radius = 6; moved[3].sketch.entities[1].end = [5, 1];
+  other[3].sketch.entities[0].from.entity = 2;
+  sized[3].sketch.constraints.push({ id: 1, type: 'distance', a: '2', value: 9 }); sized[3].sketch.next_constraint = 2;
+  ok('where it was last is no clash with a dimension', !mergeOf(one(base), one(moved), one(sized)).items.some((i) => i.clash));
+  ok('another curve in its place is a change', mergeOf(one(base), one(base), one(other)).items.length === 1 && feature(mergeOf(one(base), one(base), one(other)).result(none), 'Sketch 4').sketch.entities[0].from.entity === 2);
+}
+{ // A spline that was given a control point more for a tangent end on one side is the same spline.
+  const spline = (points, knots) => ({ id: 3, type: 'spline', degree: 3, points, knots, through_at: [0, 1, 2, 3] });
+  const plain = spline([[0, 0], [1, 1], [2, 1], [3, 0]], [0, 0, 0, 0, 3, 3, 3, 3]), spare = spline([[0, 0], [0.5, 1], [1, 1], [2, 1], [3, 0]], [0, 0, 0, 0, 1, 3, 3, 3, 3]);
+  const w = (e, constraints = []) => { const f = copy(S); f[0].sketch.entities.push(e); f[0].sketch.next_entity = 4; f[0].sketch.constraints.push(...constraints); f[0].sketch.next_constraint = 5; return f; };
+  const m = mergeOf(one(w(plain)), one(w(spare, [{ id: 4, type: 'tangent', a: '3', b: '1' }])), (() => { const f = w(plain); f[0].sketch.constraints[1].value = 33; return one(f); })()), s = feature(m.result(none), 'Sketch 1').sketch;
+  ok('tangent here and a dimension there go together', !m.items[0].clash && s.entities[1].points.length === 5 && s.constraints[1].value === 33 && s.constraints.length === 4, m.items);
+}
 console.log(`${n - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

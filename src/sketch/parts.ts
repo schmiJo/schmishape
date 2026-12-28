@@ -32,6 +32,9 @@ export const isPartRef = (ref: string) => /^p[ve]\d+$/.test(ref);
 export const isPartCorner = (ref: string) => /^pv\d+$/.test(ref);
 export const isPartEdge = (ref: string) => /^pe\d+$/.test(ref);
 export const partIndex = (ref: string) => Number(ref.slice(2));
+/** A curve or point of another sketch is `sk3e5`: entity 5 of sketch 3. */
+export const curveRef = (sketch: number, entity: number) => `sk${sketch}e${entity}`;
+export const curveMeant = (ref: string) => { const m = /^sk(\d+)e(\d+)$/.exec(ref); return m ? { sketch: Number(m[1]), entity: Number(m[2]) } : null; };
 
 const keyOf = (p: V3) => p.map((c) => c.toFixed(5)).join();
 const same = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-7;

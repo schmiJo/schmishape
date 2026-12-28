@@ -70,7 +70,7 @@ export function startSketch(plane: Plane, placement: unknown = null) {
  */
 async function loadParts(s: SketchSession) {
   s.pickModel = (x, y) => view.renderer?.pick(x, y) ?? null;
-  s.otherSketches = () => { const at = s.context?.position; return visibleSketches().filter((f) => f.id !== s.featureId && (typeof at !== 'number' || doc.features.indexOf(f) < at)).map((f) => ({ name: f.name, plane: sketchPlane(f), entities: entitiesOf(f) })); };
+  s.otherSketches = () => { const at = s.context?.position; return visibleSketches().filter((f) => f.id !== s.featureId && (typeof at !== 'number' || doc.features.indexOf(f) < at)).map((f) => ({ id: f.id, plane: sketchPlane(f), entities: entitiesOf(f) })); };
   s.edgeNear = (x, y, reach) => view.renderer?.edgeNear(x, y, reach) ?? null;
   const g = partGeometry(await edgeList(), mesh()), faces = g ? await faceList() : [];
   if (session() !== s) return;
@@ -145,7 +145,7 @@ export function editSketch(id: number) {
 /** Whether a later feature or another tab goes by a face or a point made from this curve of a sketch, which then keeps its name. */
 function namedFrom(sketch: number, ent: number) {
   const uses = (x: unknown): boolean => !!x && typeof x === 'object' && Object.entries(x).some(([k, v]) => (k === 'sketch' || k === 'path') && v === sketch || uses(v));
-  const point = (x: unknown): boolean => !!x && typeof x === 'object' && (((x as any).sketch === sketch && ['point', 'line', 'curve'].some((k) => String((x as any)[k] ?? '').split('.')[0] === String(ent))) || Object.values(x).some(point));
+  const point = (x: unknown): boolean => !!x && typeof x === 'object' && (((x as any).sketch === sketch && ['point', 'line', 'curve', 'entity'].some((k) => String((x as any)[k] ?? '').split('.')[0] === String(ent))) || Object.values(x).some(point));
   const from = doc.features.filter((f) => f.id !== sketch && uses(f)).map((f) => f.id);
   if (doc.features.some((f) => f.id !== sketch && point(f))) return true;
   if (!from.length) return false;

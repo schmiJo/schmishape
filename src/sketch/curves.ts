@@ -143,19 +143,34 @@ export function nearestOn(c: Curve, to: V2): { t: number; p: V2 } {
  */
 export function handleSpots(s: Shape, known?: number[]): number[] {
   const { knots: k, degree: p, points } = s, n = points.length, lo = k[p], hi = k[n], tol = 1e-9 * Math.max(1, Math.abs(hi - lo));
-  if (known && (known.length === n || closedBy(s, known)) && Math.abs(known[0] - lo) < tol && Math.abs(known[known.length - 1] - hi) < tol && known.every((u, i) => !i || u > known[i - 1])) return known;
+  if (known && (known.length === n || closedBy(s, known) || settles(s, known)) && Math.abs(known[0] - lo) < tol && Math.abs(known[known.length - 1] - hi) < tol && known.every((u, i) => !i || u > known[i - 1])) return known;
   return points.map((_, i) => (i === 0 ? lo : i === n - 1 ? hi : k.slice(i + 1, i + p + 1).reduce((a, b) => a + b, 0) / p));
 }
 
-const knotsFrom = (u: number[], p: number) => {
+/** Whether a spline kept through points has a control point to spare at its start and at its end, for a tangent there. */
+export type Spares = [boolean, boolean];
+/** The knots of a spline drawn through points at these parameters, with one more next to an end that has one to spare. */
+const knotsFrom = (at: number[], p: number, spare: Spares = [false, false]) => {
+  const u = [...(spare[0] ? [at[0]] : []), ...at, ...(spare[1] ? [at[at.length - 1]] : [])];
   const n = u.length, k: number[] = Array(p + 1).fill(u[0]);
   for (let j = 1; j < n - p; j++) k.push(u.slice(j, j + p).reduce((a, b) => a + b, 0) / p);
   return [...k, ...Array(p + 1).fill(u[n - 1])];
 };
 
-/** The control points that take a spline, with these knots, through a point at each of these parameters. */
-export function solveThrough(s: Shape, u: number[], at: V2[]): V2[] | null {
-  const n = at.length;
+/** How far the control point next to an end is from the end, for each unit of speed the curve has there. */
+const legOf = ({ degree: p, knots: k, points, weights: w }: Shape, end: 0 | 1) => {
+  const n = points.length, by = w ? (end ? w[n - 1] / w[n - 2] : w[0] / w[1]) : 1;
+  return ((end ? k[n + p - 1] - k[n - 1] : k[p + 1] - k[1]) / p) * by;
+};
+/** How a curve leaves its start and comes to its end, where that's to be so. */
+type Speeds = [V2 | null, V2 | null];
+
+/**
+ * The control points that take a spline, with these knots, through a point at each of these parameters. With a control
+ * point to spare at an end, it goes there with that speed.
+ */
+export function solveThrough(s: Shape, u: number[], at: V2[], speeds: Speeds = [null, null]): V2[] | null {
+  const n = at.length + speeds.filter(Boolean).length;
   const rows = u.map((t, i) => {
     const row = new Float64Array(n + 2), { first, b } = basisAt(s, t);
     b.forEach((v, j) => { row[first + j] = v; });
@@ -163,6 +178,16 @@ export function solveThrough(s: Shape, u: number[], at: V2[]): V2[] | null {
     row[n + 1] = at[i][1];
     return row;
   });
+  for (const end of [1, 0] as const) {
+    const v = speeds[end];
+    if (!v) continue;
+    const row = new Float64Array(n + 2), leg = legOf(s, end);
+    row[end ? n - 2 : 0] = -1;
+    row[end ? n - 1 : 1] = 1;
+    row[n] = v[0] * leg;
+    row[n + 1] = v[1] * leg;
+    rows.splice(end ? rows.length - 1 : 1, 0, row);
+  }
   const reach = s.degree;
   for (let c = 0; c < n; c++) {
     let best = c;
@@ -182,7 +207,7 @@ export function solveThrough(s: Shape, u: number[], at: V2[]): V2[] | null {
   }
   // The ends are the points themselves, not a rounding away.
   out[0] = [...at[0]];
-  out[n - 1] = [...at[n - 1]];
+  out[n - 1] = [...at[at.length - 1]];
   return out;
 }
 
@@ -291,10 +316,16 @@ export type Hold = { t: number; at: V2 } | { end: 'start' | 'end'; way: V2 };
 
 /**
  * The control points closest to going through `at`, that go exactly through those of them in `exact`, and keep to `holds`.
- * All of that is linear in the control points, so it's solved at once, and nothing gets thrown far off.
+ * All of that is linear in the control points, so it's solved at once, and nothing gets thrown far off. Where there's a
+ * control point to spare, nothing says how far it is from the end but `speeds`, and those give way to anything else.
  */
-function solveHeld(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: Hold[]): V2[] | null {
-  const n = at.length, rules: { row: Float64Array; is: number }[] = [];
+function solveHeld(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: Hold[], speeds: Speeds = [null, null]): V2[] | null {
+  // The points could take a tangent's end back past where it starts, so then the speed has more of a say.
+  if (speeds[0] || speeds[1]) { for (const least of [1e-6, 1e-4, 1e-2, 1]) { const out = held(s, u, at, exact, holds, speeds, least); if (out) return out; } return null; }
+  return held(s, u, at, exact, holds, speeds, 0);
+}
+function held(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: Hold[], speeds: Speeds, least: number): V2[] | null {
+  const n = at.length + speeds.filter(Boolean).length, rules: { row: Float64Array; is: number }[] = [];
   const through = (t: number, p: V2) => {
     const { first, b } = basisAt(s, t);
     for (const c of [0, 1]) {
@@ -325,6 +356,16 @@ function solveHeld(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: H
       }
     });
   });
+  for (const end of [0, 1] as const) {
+    const v = speeds[end];
+    if (!v) continue;
+    const leg = legOf(s, end), [p, q] = end ? [n - 2, n - 1] : [0, 1];
+    for (const c of [0, 1]) {
+      const a = m[2 * p + c], b = m[2 * q + c];
+      a[2 * p + c] += least; a[2 * q + c] -= least; a[size] -= least * v[c] * leg;
+      b[2 * q + c] += least; b[2 * p + c] -= least; b[size] += least * v[c] * leg;
+    }
+  }
   rules.forEach(({ row, is }, i) => {
     for (let c = 0; c < 2 * n; c++) m[2 * n + i][c] = m[c][2 * n + i] = row[c];
     m[2 * n + i][size] = is;
@@ -332,7 +373,7 @@ function solveHeld(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: H
   for (let c = 0; c < size; c++) {
     let best = c;
     for (let r = c + 1; r < size; r++) if (Math.abs(m[r][c]) > Math.abs(m[best][c])) best = r;
-    if (Math.abs(m[best][c]) < 1e-9) return null;
+    if (Math.abs(m[best][c]) < (n > at.length ? 1e-13 : 1e-9)) return null;
     [m[c], m[best]] = [m[best], m[c]];
     for (let r = c + 1; r < size; r++) {
       const f = m[r][c] / m[c][c];
@@ -345,8 +386,9 @@ function solveHeld(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: H
     for (let j = c + 1; j < size; j++) v -= m[c][j] * x[j];
     x[c] = v / m[c][c];
   }
-  const out = at.map((_, i): V2 => [x[2 * i], x[2 * i + 1]]);
-  for (const i of [0, n - 1]) if (exact.has(i)) out[i] = [...at[i]];
+  const out = Array.from({ length: n }, (_, i): V2 => [x[2 * i], x[2 * i + 1]]);
+  if (exact.has(0)) out[0] = [...at[0]];
+  if (exact.has(at.length - 1)) out[n - 1] = [...at[at.length - 1]];
   // Tangent the other way round is a cusp, not what it was.
   for (const h of holds) if ('way' in h) {
     const [p, q] = h.end === 'start' ? [out[0], out[1]] : [out[n - 2], out[n - 1]];
@@ -359,12 +401,20 @@ function solveHeld(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: H
  * The same spline taken through other points. One drawn through points has its parameters stretched as the points move
  * apart, as if it had been drawn there. Any other keeps its own. With `holds` it goes exactly only through the points in
  * `exact`, and through the others as nearly as those let it. A tangent at an end would throw those others far off, as
- * there's nothing else in the curve to give way, so the parameters near that end give way first.
+ * there's nothing else in the curve to give way, so the parameters near that end give way first. With a control point to
+ * spare there, the tangent has that to itself: the curve goes through all its points, and leaves the end as fast as it did.
  */
 export function moveThrough(s: Shape, u: number[], to: V2[], holds: Hold[] = [], exact = new Set<number>()): { shape: Shape; u: number[] } | null {
   const was = u.map((t) => splineAt(s, t).p), scale = Math.max(1, Math.abs(u[u.length - 1]));
-  const drawn = !s.weights && knotsFrom(u, s.degree).every((k, i) => Math.abs(k - s.knots[i]) < 1e-9 * scale);
-  const round = closedBy(s, u), last = u.length - 1;
+  const round = closedBy(s, u), last = u.length - 1, spare: Spares = round ? [false, false] : sparesOf(s, u, holds.flatMap((h) => ('end' in h ? [h.end] : []))), spares = spare[0] || spare[1];
+  const drawn = !s.weights && isDrawn(s, u, spare, scale);
+  const speeds = ([0, 1] as const).map((end): V2 | null => {
+    if (!spare[end]) return null;
+    const { d } = splineAt(s, end ? s.knots[s.points.length] : s.knots[s.degree]), h = holds.find((x) => 'end' in x && x.end === (end ? 'end' : 'start'));
+    if (!h || !('way' in h)) return d;
+    const by = Math.hypot(...d) / Math.hypot(...h.way);
+    return Number.isFinite(by) ? [h.way[0] * by, h.way[1] * by] : d;
+  }) as Speeds;
   const stretched = (by?: Map<number, number>) => {
     const next = [u[0]];
     for (let i = 1; i <= last; i++) {
@@ -381,17 +431,18 @@ export function moveThrough(s: Shape, u: number[], to: V2[], holds: Hold[] = [],
   const taken = (by?: Map<number, number>) => {
     const next = drawn ? stretched(by) : u;
     if (!next) return null;
-    const shape = drawn ? { ...s, knots: knotsFrom(next, s.degree) } : s;
+    const shape = drawn ? { ...s, knots: knotsFrom(next, s.degree, spare) } : s;
     // Where a parameter goes as they stretch.
     const along = (t: number) => {
       let i = 0;
       while (i < last - 1 && t >= u[i + 1]) i++;
       return next[i] + ((t - u[i]) * (next[i + 1] - next[i])) / (u[i + 1] - u[i]);
     };
-    const points = holds.length ? solveHeld(shape, next, to, exact, holds.map((h) => ('t' in h ? { ...h, t: along(h.t) } : h))) : solveThrough(shape, next, to);
+    const alone = holds.every((h) => 'end' in h && spare[h.end === 'end' ? 1 : 0]);
+    const points = alone ? solveThrough(shape, next, to, speeds) : solveHeld(shape, next, to, exact, holds.map((h) => ('t' in h ? { ...h, t: along(h.t) } : h)), speeds);
     return points && { shape: { ...shape, points }, u: next };
   };
-  const first = taken(), loose = to.map((_, i) => i).filter((i) => !exact.has(i)), ends = holds.flatMap((h) => ('end' in h ? [h.end] : []));
+  const first = taken(), loose = to.map((_, i) => i).filter((i) => !exact.has(i)), ends = holds.flatMap((h) => ('end' in h && !spares ? [h.end] : []));
   if (!drawn || !ends.length || !loose.length) return first;
   const give = [...new Set(ends.flatMap((end) => [0, 1, 2].map((k) => (end === 'start' ? 1 + k : last - k))))].filter((i) => i >= 1 && i <= last);
   return easedThrough(first, give, loose, to, taken) ?? first;
@@ -524,13 +575,15 @@ export function bendAt(c: Curve, t: number) {
 // ----- Splines the solver keeps on the points they were drawn through -----
 
 /**
- * The parameters of the points a spline is kept through, one for each control point. None if it's only its control points.
+ * The parameters of the points a spline is kept through, one for each control point but the one or two that are left to its
+ * tangents, next to its ends. None if it's only its control points.
  * A closed one's first point comes again at the end, though the file has it once.
  */
 export const keptAt = (e: Ent): number[] | null => {
   if (e.type !== 'spline' || !Array.isArray(e.through_at) || !Array.isArray(e.points)) return null;
   if (e.closed) return e.through_at.length === e.points.length - 3 && Array.isArray(e.knots) ? [...e.through_at, e.knots[e.points.length]] : null;
-  return e.through_at.length === e.points.length ? e.through_at : null;
+  const spare = e.points.length - e.through_at.length;
+  return spare === 0 || ((spare === 1 || spare === 2) && e.through_at.length > 1) ? e.through_at : null;
 };
 /** Such a list as the file has it. */
 export const listOf = (u: number[], closed?: unknown) => (closed ? u.slice(0, -1) : [...u]);
@@ -542,38 +595,114 @@ const sayOf = (s: Shape, i: number, t: number) => { const { first, b } = basisAt
 /** The kernel wants a ten-thousandth for each control point at its own parameter, or the points don't say what the curve is. */
 const LEAST_SAY = 1e-3;
 /** Whether a spline can be kept through its points at these parameters. */
-export function settles(s: Shape, u: number[]): boolean {
+export function settles(s: Shape, u: number[], spare?: Spares): boolean {
   const n = s.points.length;
   if (s.closed) return s.degree === 3 && u.length === n - 2 && u.length >= 4 && u.every((t, i) => t === s.knots[i + 3] && (!i || t > u[i - 1]));
-  return u.length === n && u[0] === s.knots[s.degree] && u[n - 1] === s.knots[n] && u.every((t, i) => (!i || t > u[i - 1]) && sayOf(s, i, t) >= LEAST_SAY);
+  const more = n - u.length, last = u.length - 1;
+  if (more < 0 || more > 2 || last < 1 || u[0] !== s.knots[s.degree] || u[last] !== s.knots[n] || u.some((t, i) => i > 0 && !(t > u[i - 1]))) return false;
+  const by = more && (spare ?? sparesOf(s, u))[0] ? 1 : 0;
+  return u.every((t, i) => !i || i === last || sayOf(s, i + by, t) >= LEAST_SAY);
+}
+/**
+ * Which of its ends a spline has a control point to spare at. With one, that's where something holds it, if that's known, or
+ * where its knots say it was put, or where the others then fit their points best.
+ */
+export function sparesOf(s: Shape, u: number[], held: ('start' | 'end')[] = []): Spares {
+  const { degree: p, knots: k, points } = s, more = points.length - u.length;
+  if (more !== 1) return [more === 2, more === 2];
+  if (new Set(held).size === 1) return [held[0] === 'start', held[0] === 'end'];
+  for (const start of [true, false]) if (isDrawn(s, u, [start, !start])) return [start, !start];
+  const off = (by: number) => u.reduce((sum, t, i) => (i && i < u.length - 1 ? sum + Math.abs(k.slice(i + by + 1, i + by + p + 1).reduce((a, b) => a + b, 0) / p - t) : sum), 0);
+  return off(1) <= off(0) ? [true, false] : [false, true];
+}
+/** Whether a spline has the knots of one drawn through its points, with a control point to spare at these ends. */
+export const isDrawn = (s: Shape, u: number[], spare: Spares, scale = Math.max(1, Math.abs(u[u.length - 1]))) => knotsFrom(u, s.degree, spare).every((k, i, all) => all.length === s.knots.length && Math.abs(k - s.knots[i]) < 1e-9 * scale);
+
+/** The same curve with a degree more, for one that's a single piece. */
+function raised(s: Shape): Shape {
+  const p = s.degree, w = s.weights ?? s.points.map(() => 1), q = s.points.map((x, i) => [x[0] * w[i], x[1] * w[i], w[i]]);
+  const out = Array.from({ length: p + 2 }, (_, i) => { const a = i / (p + 1); return [0, 1, 2].map((c) => (i ? a * q[i - 1][c] : 0) + (i <= p ? (1 - a) * q[i][c] : 0)); });
+  return { degree: p + 1, knots: [s.knots[0], ...s.knots, s.knots[s.knots.length - 1]], points: out.map((x): V2 => [x[0] / x[2], x[1] / x[2]]), ...(s.weights ? { weights: out.map((x) => x[2]) } : {}) };
+}
+
+/**
+ * A spline kept through points with a control point to spare at the ends that `want` one, for tangents, and none at the
+ * others. One more leaves the curve just as it is. One less can't, so the curve is then the one through the same points
+ * that's drawn through them, or if it wasn't, the one nearest to what it was. None if that can't be kept.
+ */
+export function withSpares(s: Shape, u: number[], want: Spares): Shape | null {
+  if (s.closed) return null;
+  const had = sparesOf(s, u);
+  return sparedAs(s, u, had, want) ?? (had[0] !== had[1] ? sparedAs(s, u, [had[1], had[0]], want) : null);
+}
+function sparedAs(s: Shape, u: number[], has: Spares, want: Spares): Shape | null {
+  let now: Shape | null = s;
+  for (const end of [0, 1] as const) if (now && has[end] && !want[end]) { has = [end ? has[0] : false, end ? false : has[1]]; now = spareLess(now, u, has); }
+  for (const end of [0, 1] as const) if (now && !has[end] && want[end]) { has = [end ? has[0] : true, end ? true : has[1]]; now = spareMore(now, u, has, end); }
+  return now && settles(now, u, want) ? now : null;
+}
+function spareMore(s: Shape, u: number[], has: Spares, end: 0 | 1): Shape | null {
+  if (s.degree < 3 && s.points.length === s.degree + 1) return raised(s);
+  const p = s.degree, last = u.length - 1, near = end ? [...u].reverse() : u;
+  // Where a spline drawn with it has it. For any other, the widest gap near that end does as well, if it doesn't lie right on a knot.
+  const own = end ? knotsFrom(u, p, has).slice(-p - 2)[0] : knotsFrom(u, p, has)[p + 1], all = [...new Set(s.knots)];
+  const wide = Math.abs(u[last] - u[0]), taken = (t: number) => all.some((k) => Math.abs(k - t) < 1e-5 * wide);
+  const gaps = all.slice(1).map((k, i) => ({ at: (k + all[i]) / 2, size: k - all[i] })).filter((g) => Math.abs(g.at - near[0]) < Math.abs(near[Math.min(3, last)] - near[0]));
+  for (const t of [own, ...gaps.sort((a, b) => b.size - a.size).map((g) => g.at)]) {
+    const out = taken(t) ? null : recut(s, u[0], u[last], [t]);
+    if (out && out.points.length === s.points.length + 1 && settles(out, u, has)) return out;
+  }
+  return null;
+}
+function spareLess(s: Shape, u: number[], has: Spares): Shape | null {
+  const n = s.points.length - 1, p = Math.min(s.degree, n - 1), at = u.map((t) => splineAt(s, t).p), last = u.length - 1, had = sparesOf(s, u);
+  const speeds = ([0, 1] as const).map((end) => (has[end] ? splineAt(s, u[end ? last : 0]).d : null)) as Speeds;
+  const made = (knots: number[], weights?: number[]) => { const shape: Shape = { degree: p, knots, points: Array(n).fill([0, 0]), ...(weights ? { weights } : {}) }, points = solveThrough(shape, u, at, speeds); return points && settles({ ...shape, points }, u, has) ? { ...shape, points } : null; };
+  if (p < s.degree || (!s.weights && isDrawn(s, u, had))) { const drawn = made(knotsFrom(u, p, has)); if (drawn) return drawn; }
+  const spots = Array.from({ length: 65 }, (_, i) => u[0] + ((u[last] - u[0]) * i) / 64), then = spots.map((t) => splineAt(s, t).p);
+  let best: Shape | null = null, least = Infinity;
+  for (let i = s.degree + 1; i < s.points.length; i++) {
+    const w = s.weights && [...s.weights.slice(0, i - 1), ...s.weights.slice(i)];
+    const shape = p < s.degree ? null : made(s.knots.filter((_, j) => j !== i), w), off = shape ? Math.max(...spots.map((t, j) => hyp(splineAt(shape, t).p, then[j]))) : Infinity;
+    if (off < least) { best = shape; least = off; }
+  }
+  return best ?? made(knotsFrom(u, p, has));
 }
 /** What makes this curve one that's kept through its points at these parameters. */
 export const keptAs = (s: Shape, u: number[]) => ({ points: s.points, degree: s.degree, knots: s.knots, ...(s.weights ? { weights: s.weights } : {}), ...(s.closed ? { closed: true } : {}), through_at: listOf(u, s.closed) });
 
 /**
  * Parameters to keep a curve through that has more control points than points anyone wants, as a piece of a longer one
- * does: those wanted, and as many more where the rest of its control points count most. None if the wanted ones don't fit.
+ * does: those wanted, and as many more where the rest of its control points count most, but for those to `spare` for a
+ * tangent. None if the wanted ones don't fit.
  */
-export function settledAt(s: Shape, wanted: number[]): number[] | null {
-  const n = s.points.length, lo = s.knots[s.degree], hi = s.knots[n], near = 1e-6 * (hi - lo);
-  const want = [lo, ...wanted.filter((t) => t > lo + near && t < hi - near), hi], spare = n - want.length;
-  if (spare < 0) return null;
+export function settledAt(s: Shape, wanted: number[], spare: Spares = [false, false]): number[] | null {
+  const by = spare[0] ? 1 : 0, n = s.points.length - by - (spare[1] ? 1 : 0), lo = s.knots[s.degree], hi = s.knots[s.points.length], near = 1e-6 * (hi - lo);
+  const want = [lo, ...wanted.filter((t) => t > lo + near && t < hi - near), hi], extra = n - want.length;
+  if (extra < 0) return null;
+  const say = (i: number, t: number) => (i === n - 1 ? 1 : sayOf(s, i + by, t));
   // For each control point, with so many of the wanted ones used up: the best way so far, by the least anyone counts in it.
   let ways = new Map<number, { u: number[]; least: number }>([[1, { u: [lo], least: 1 }]]);
   for (let i = 1; i < n; i++) {
-    const next: typeof ways = new Map(), own = s.knots.slice(i + 1, i + s.degree + 1).reduce((a, b) => a + b, 0) / s.degree;
+    const next: typeof ways = new Map(), own = s.knots.slice(i + by + 1, i + by + s.degree + 1).reduce((a, b) => a + b, 0) / s.degree;
     const put = (j: number, u: number[], least: number) => { if (least >= LEAST_SAY && least > (next.get(j)?.least ?? 0)) next.set(j, { u, least }); };
     for (const [j, w] of ways) {
       const last = w.u[i - 1], to = want[j];
-      if (j < want.length && (j < want.length - 1 || i === n - 1)) put(j + 1, [...w.u, to], Math.min(w.least, sayOf(s, i, to)));
-      if (i - j >= spare || j >= want.length || to - last < 4 * near) continue;
+      if (j < want.length && (j < want.length - 1 || i === n - 1)) put(j + 1, [...w.u, to], Math.min(w.least, say(i, to)));
+      if (i - j >= extra || j >= want.length || to - last < 4 * near) continue;
       const t = Math.min(to - (to - last) / 4, Math.max(last + (to - last) / 4, own));
-      put(j, [...w.u, t], Math.min(w.least, sayOf(s, i, t)));
+      put(j, [...w.u, t], Math.min(w.least, say(i, t)));
     }
     ways = next;
   }
   const u = ways.get(want.length)?.u;
-  return u && settles(s, u) ? u : null;
+  return u && settles(s, u, spare) ? u : null;
+}
+
+/** A spline with other knots, through these points at those parameters. Where it has a control point to spare, it leaves that end as fast as it did. */
+export function knottedAs(s: Shape, knots: number[], u: number[], at: V2[]): V2[] | null {
+  const spare = sparesOf(s, u), n = s.points.length;
+  return solveThrough({ ...s, knots }, u, at, [spare[0] ? splineAt(s, s.knots[s.degree]).d : null, spare[1] ? splineAt(s, s.knots[n]).d : null]);
 }
 
 /** The most an offset of a free-form curve is off a true one, which no spline can be exactly. */
@@ -610,14 +739,23 @@ export function withPoint(s: Shape, u: number[], t: number): { shape: Shape; u: 
   const want = [...u.slice(0, k), t, ...u.slice(k)];
   // Smooth through all its points and those already on it, it can only be the same curve.
   if (s.closed) return { shape: closedThrough(want, want.map((x) => splineAt(s, x).p)), u: want, k };
-  const shape = recut(s, u[0], u[u.length - 1], [t]), at = shape && settledAt(shape, want);
+  const shape = recut(s, u[0], u[u.length - 1], [t]), at = shape && settledAt(shape, want, sparesOf(s, u));
   return shape && at && at.length === want.length ? { shape, u: at, k } : null;
 }
 /** The spline through the rest of its points without this one, drawn as those would be. None if too few are left. */
 export function withoutPoint(s: Shape, u: number[], k: number): { shape: Shape; u: number[] } | null {
   const at = (s.closed ? u.slice(0, -1) : u).map((t) => splineAt(s, t).p).filter((_, i) => i !== k);
   if (s.closed) return at.length < 3 ? null : splineRound(at);
-  const shape = at.length < 2 ? null : splineThrough(at), by = chordSpots(at);
+  const by = chordSpots(at), last = u.length - 1, spare = sparesOf(s, u);
+  if (at.length < 2) return null;
+  // A tangent at an end it still has stays as it is.
+  if (spare[0] || spare[1]) {
+    const speeds = ([0, 1] as const).map((end) => (spare[end] ? splineAt(s, u[k === (end ? last : 0) ? (end ? last - 1 : 1) : end ? last : 0]).d : null)) as Speeds;
+    const n = at.length + spare.filter(Boolean).length, degree = Math.min(3, n - 1), plain: Shape = { degree, knots: knotsFrom(by, degree, spare), points: Array(n).fill([0, 0]) };
+    const points = by.some((x, i) => i > 0 && x - by[i - 1] <= 1e-9) ? null : solveThrough(plain, by, at, speeds);
+    return points && settles({ ...plain, points }, by) ? { shape: { ...plain, points }, u: by } : null;
+  }
+  const shape = splineThrough(at);
   return shape && settles(shape, by) ? { shape, u: by } : null;
 }
 /** A closed spline that closes at another of its points: the same curve, counted from there. */

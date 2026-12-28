@@ -625,8 +625,17 @@ function drawTrim(ctx: CanvasRenderingContext2D, s: SketchSession) {
   ctx.setLineDash([]);
 }
 
-/** A part's corner or edge under the pointer or selected, drawn where it is in the model, not flattened onto the sketch. */
+/** A part's corner or edge under the pointer or selected, or another sketch's curve, drawn where it is in the model, not flattened onto the sketch. */
 function drawPartPicks(ctx: CanvasRenderingContext2D, s: SketchSession, selected: Set<string>) {
+  for (const ref of s.partHover) {
+    const pts = (s.otherCurve(ref) ?? []).map((p) => s.camera.project(p));
+    if (pts.length === 1) { ringed(ctx, pts[0][0], pts[0][1], MARKER_SOFT); continue; }
+    ctx.strokeStyle = MARKER_SOFT;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  }
   const g = s.part;
   if (!g) return;
   const keys = new Set([...selected, ...s.partHover, ...[s.hover, s.snap?.edge, s.snap?.ref, s.snap?.mid].filter((k): k is string => !!k)].filter((k) => isPartRef(partOf(k))));
@@ -647,14 +656,17 @@ function drawPartPicks(ctx: CanvasRenderingContext2D, s: SketchSession, selected
       const at = key.includes('.') ? g.edges[partIndex(partOf(key))]?.center : g.corners[partIndex(key)]?.p;
       if (!at) continue;
       const [x, y] = s.camera.project(at);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(x, y, 5, 0, Math.PI * 2);
-      ctx.stroke();
-      dot(ctx, x, y, 2.4, color);
+      ringed(ctx, x, y, color);
     }
   }
+}
+function ringed(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 5, 0, Math.PI * 2);
+  ctx.stroke();
+  dot(ctx, x, y, 2.4, color);
 }
 
 // An expression's value is drawn once it's known.
