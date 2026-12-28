@@ -148,3 +148,22 @@ used by the app since: 15.4 to 11.0 s the first time and 8.5 to 4.3 s again, on 
 
 Asked for on 2026-12-28: a step after a change is kept when nothing it reads has changed, so that a variable that drives one body
 doesn't rebuild the others. Results have to stay the same to the last bit.
+
+Measured by the kernel session on 2026-12-28: the kernel already keeps nearly all such steps, so there's little left to gain here.
+Building later steps while a dialog rests is done by the app. Faster single joins and cuts come next instead: e7a50a8 no longer
+counts solids where nothing of two bodies met, and the grip's joining extrude takes 2.1 instead of 2.6 s of computing when repeated.
+
+## Smooth rounding, offset, shell and loft
+
+Asked for on 2026-12-28: the cases with free-form faces that are refused today. The kernel session makes a short list first.
+
+## Splines that keep the points they were drawn through
+
+Asked for on 2026-12-28: a list of parameters saved with a spline, counted from 0 with both ends, so that its points can be
+dimensioned and dragged by the solver. Splines without the list stay as they are.
+
+## Smaller wishes from 2026-12-28
+
+- Name the feature when a document is refused as it's opened.
+- `find` at the place the last `rebuild` went to.
+- A bound for the error of each face's area, where it's only approximate.
