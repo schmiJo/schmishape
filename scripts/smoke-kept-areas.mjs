@@ -15,6 +15,7 @@ const cells = (id) => page.evaluate((id) => (window.schmishape.sketchRegions().g
 const named = (s, name) => s.features.find((f) => f.name === name);
 const toasts = () => page.$$eval('[data-testid=toast], .toast', (l) => l.map((e) => e.textContent).join(' | '));
 const GONE = /Edit this feature to pick its regions again/;
+const notched = [line(1, [0, 0], [60, 0]), line(2, [60, 0], [60, 5]), line(5, [60, 5], [55, 5]), line(6, [55, 5], [55, 10]), line(7, [55, 10], [60, 10]), line(8, [60, 10], [60, 40]), line(3, [60, 40], [0, 40]), line(4, [0, 40], [0, 0])];
 const outline = [line(1, [0, 0], [60, 0]), line(2, [60, 0], [60, 40]), line(3, [60, 40], [0, 40]), line(4, [0, 40], [0, 0])];
 
 /** A plate with a cross on it, and its bottom right quarter raised by 5. */
@@ -37,7 +38,7 @@ const edit = async (id, feature) => { await page.evaluate((a) => window.schmisha
 console.log('the face’s edges change');
 let { plate, cross } = await crossed();
 const was = JSON.stringify(named(await t.state(), 'Raised').regions);
-let s = await edit(plate, flat([line(1, [0, 0], [60, 0]), line(2, [60, 0], [60, 5]), line(5, [60, 5], [55, 5]), line(6, [55, 5], [55, 10]), line(7, [55, 10], [60, 10]), line(8, [60, 10], [60, 40]), line(3, [60, 40], [0, 40]), line(4, [0, 40], [0, 0])]));
+let s = await edit(plate, flat(notched));
 check('a notch in the plate’s side leaves the quarter raised, with the notch in it', !s.failed && near(s.volume, 2375 * 10 + 775 * 5), `${s.failed} ${s.volume}`);
 check('under the area’s new name', JSON.stringify(named(s, 'Raised').regions) !== was, was);
 await page.evaluate(() => window.schmishape.variables.undo());
@@ -46,6 +47,24 @@ s = await t.state();
 check('one undo takes back both', !s.failed && near(s.volume, 28000) && JSON.stringify(named(s, 'Raised').regions) === was, `${s.failed} ${s.volume}`);
 s = await edit(plate, flat([line(11, [0, 0], [60, 0]), line(12, [60, 0], [60, 40]), line(13, [60, 40], [0, 40]), line(14, [0, 40], [0, 0])]));
 check('a plate drawn anew in the same place does too', !s.failed && near(s.volume, 28000), `${s.failed} ${s.volume}`);
+
+console.log('\nwith picks beside them that are queries');
+// The rims of whatever is on top, and the same faces taken with the area: both stay the questions they are.
+({ plate, cross } = await crossed());
+const top = { most: [0, 0, 1], of: { surface: 'plane' } };
+const raised = named(await t.state(), 'Raised');
+await add({ type: 'fillet', edges: { query: { on: top } }, radius: 1 }, 'Rims');
+s = await t.state();
+check('a fillet asks for the edges on top', !s.failed && s.volume < 28000 && s.volume > 27900, `${s.failed} ${s.volume}`);
+s = await edit(plate, flat(notched));
+check('after the notch the quarter is found and the fillet goes round it', !s.failed && s.volume < 2375 * 10 + 775 * 5 && s.volume > 2375 * 10 + 775 * 5 - 100, `${s.failed} ${s.volume}`);
+check('the area has its new name and the query is as it was', JSON.stringify(named(s, 'Raised').regions) !== JSON.stringify(raised.regions) && JSON.stringify(named(s, 'Rims').edges) === JSON.stringify({ query: { on: top } }), JSON.stringify([named(s, 'Raised'), named(s, 'Rims')]));
+// One feature with both.
+({ plate, cross } = await crossed());
+const area = named(await t.state(), 'Raised').regions;
+s = await edit(named(await t.state(), 'Raised').id, { type: 'extrude', sketch: cross, regions: area, faces: { faces: { most: [0, 0, -1], of: { surface: 'plane' } } }, length: 5, mode: 'new_body' });
+s = await edit(plate, flat(notched));
+check('a feature with an area and a query keeps the one and finds the other', !s.failed && JSON.stringify(named(s, 'Raised').faces) === JSON.stringify({ faces: { most: [0, 0, -1], of: { surface: 'plane' } } }) && JSON.stringify(named(s, 'Raised').regions) !== JSON.stringify(area), `${s.failed} ${s.volume} ${JSON.stringify(named(s, 'Raised'))}`);
 
 console.log('\nthe sketch’s own lines change');
 ({ plate, cross } = await crossed());
