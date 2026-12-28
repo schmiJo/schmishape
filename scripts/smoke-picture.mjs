@@ -207,7 +207,7 @@ const tool = async (name, args = {}) => { const r = await app((n, a) => window.s
 const back = async () => { await page.evaluate(() => document.activeElement?.blur()); await ctrl('z'); await settle(400); };
 let r = await tool('text_read');
 const heads = r.text.split('\n').filter((l) => /^(sketch|extrude) /.test(l)), was2 = r.stamp;
-r = await tool('text_write', { stamp: r.stamp, edits: [{ old: 'length: 10', new: 'length: 12' }, { old: 'sketch "Sketch 1"', new: 'sketch "Traced"' }] });
+r = await tool('text_write', { stamp: r.stamp, edits: [{ old: '{ sketch: "Sketch 1", length: 10', new: '{ sketch: "Traced", length: 12' }, { old: 'sketch "Sketch 1"', new: 'sketch "Traced"' }] });
 check('an edit of the text leaves the picture, to the letter', r.ok && JSON.stringify((await pictures())[0]) === JSON.stringify(kept) && near((await t.state()).volume, s.volume * 1.2, 1e-6) && r.stamp !== was2, `${heads} ${r.text}`);
 await back();
 const lone = await tool('text_read'), body = lone.text.slice(lone.text.indexOf('schmishape text 1'));
