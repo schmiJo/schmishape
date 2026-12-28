@@ -43,8 +43,9 @@ export interface PartMesh {
 export type FaceData = FaceInfo & { body?: string };
 export type EdgeData = EdgeInfo & { body?: string; center?: V3; direction?: V3 };
 
+/** A sketch's curves and points, and its letters as pieces of line if it has any. */
+export interface SolvedSketch { id: number; entities: any[]; texts?: [number, number][][] }
 /** `planes` has where each of its sketches is, among others, and `holes` what its hole features made. */
-export interface SolvedSketch { id: number; entities: any[] }
 export interface StudioParts { text: string | null; parts: PartMesh[]; planes?: PlaneInfo[]; /** Its sketches' curves and points where these values put them, for whoever asks for them. */ sketches?: SolvedSketch[]; holes?: HoleInfo[]; error?: string; /** The first feature that can't be built, with why: the parts are as they were before it. */ failed?: string; /** Each body's volume by the kernel, if the document has promises to check, and how far off they can be. */ volumes?: Record<string, number>; roughly?: number; /** Each body's box by the kernel, if they're asked for. */ boxes?: Record<string, [V3, V3]> }
 
 /** Set where parts are read to say how large they are: a mesh's own box is a little less than a round part's. */
