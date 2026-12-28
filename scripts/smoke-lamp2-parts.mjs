@@ -365,6 +365,8 @@ await part('A hole that goes along with the ear', async () => {
   await t.edit(id);
   await t.settle(400);
   check('one at a fixed place says so beside it', /Fixed place/.test((await places())[0]) && /Centre/.test((await places())[1]), (await places()).join());
+  const [ox, oy] = await t.toScreen(36, 0, 8);
+  check('nothing is left to see at the place it had', (await amber(ox, oy, 12)) === 0, `${await amber(ox, oy, 12)}`);
   await t.shot('ear-places');
   await cancel();
   // The document's text says it, and takes it back.

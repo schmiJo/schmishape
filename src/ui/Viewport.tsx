@@ -751,6 +751,9 @@ export function Viewport() {
     });
 
 
+    // What was pointed at in one dialog is nothing to the next, or to the model that has changed since.
+    createEffect(on(activeDef, () => setHoverRef(null), { defer: true }));
+
     /** Where planes and sketches would be with the values being tried, while there's something to show of them. */
     const placed = createMemo(() => (previewOpen() ? tried()?.scene?.placed ?? null : null));
     /** The sketches on show as pieces of line, where they are or where they'd be with the values being tried. */
