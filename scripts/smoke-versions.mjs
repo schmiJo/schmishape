@@ -81,7 +81,8 @@ check('restoring asks first, in the panel', !!(await page.$('[data-version=First
 await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.$eval('[data-version=First] [data-action=confirm]', (e) => e.click())]);
 await ready();
 check('restoring brings the document back as it was', JSON.stringify(await features()) === '["Base"]', JSON.stringify(await features()));
-await menu('versions');
+// The panel is still open, as it was when Restore was clicked.
+check('the panel stays open', !!(await page.$('[data-testid=versions-panel]')));
 const after = await versionNames();
 check('and what was there is kept as a version first', after.length === 3 && after[0] === 'Before restoring First', JSON.stringify(after));
 await page.$eval('[data-version="Before restoring First"] [data-action=restore]', (e) => e.click());
@@ -91,7 +92,6 @@ await ready();
 check('which can be restored in turn', JSON.stringify(await features()) === '["Base","Top"]', JSON.stringify(await features()));
 
 console.log('Delete a version');
-await menu('versions');
 await page.$eval('[data-version=V2] [data-action=delete]', (e) => e.click());
 await settle(200);
 await page.$eval('[data-version=V2] [data-action=confirm]', (e) => e.click());
