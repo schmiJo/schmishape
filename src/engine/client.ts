@@ -169,6 +169,7 @@ export class Engine {
     clearTimeout(this.keepTimer);
     clearTimeout(this.stepsTimer);
     this.aside.clear();
+    this.lent.clear();
     // Who waited for the one before would wait for ever.
     this.unready(new EngineCrash('Stopped'));
     this.ready = new Promise((resolve, reject) => { this.unready = reject; this.begin(resolve, reject); });
@@ -230,6 +231,7 @@ export class Engine {
       if (!p) return;
       this.pending.delete(m.id);
       this.breakable.delete(m.id);
+      this.lent.delete(m.id);
       if (!this.aside.delete(m.id) && !this.busy) this.onBusyChange?.(false);
       if (m.ok) p.resolve(m.result);
       else {
@@ -262,6 +264,19 @@ export class Engine {
     this.unwanted = unwanted;
     if (unwanted) for (const id of this.breakable) this.breakOff(id);
   }
+  /** What it's asked for others than whoever works in it, which gives way to anything else. */
+  private lent = new Set<number>();
+  /**
+   * Asks about parts of the document it has open, for something nobody waits for: it shows nowhere as being busy, and is
+   * broken off as soon as anything else is asked, or by `takeBack`. The document stays as it is. Only a native kernel can
+   * be, so only that lends itself.
+   */
+  async lend(args: object): Promise<AssemblyResult> {
+    const r = JSON.parse(await this.send<string>('assembly', { message: JSON.stringify(args) }, [], true, true, true));
+    if (r.broken_off) throw new BrokenOff('It was broken off.');
+    return r;
+  }
+  takeBack() { for (const id of this.lent) this.breakOff(id); }
   private breakOff(id: number) {
     if (this.native) this.send('break-off', { feature: id }, [], true).catch(() => {});
   }
@@ -287,7 +302,7 @@ export class Engine {
   }
 
   /** `aside` is for what it does of its own accord. */
-  private send<T>(op: string, extra: object = {}, transfer: Transferable[] = [], aside = false, breakable = false): Promise<T> {
+  private send<T>(op: string, extra: object = {}, transfer: Transferable[] = [], aside = false, breakable = false, lent = false): Promise<T> {
     if (!aside) this.turn++;
     // Told now, as the two calls of building ahead come before it's set.
     const first = this.ahead && op !== 'break-off';
@@ -301,6 +316,8 @@ export class Engine {
           const id = this.next++;
           if (aside) this.aside.add(id);
           else if (!this.busy) this.onBusyChange?.(true);
+          if (!aside) this.takeBack();
+          if (lent) this.lent.add(id);
           this.pending.set(id, { resolve, reject });
           this.worker.postMessage({ id, op, cores: coresToTell(), ...extra }, transfer);
           if (!breakable) return;

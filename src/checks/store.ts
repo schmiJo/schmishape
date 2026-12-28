@@ -10,7 +10,8 @@ import { simulating } from '../assembly/motion';
 import { knownStudio, loadStudio, stillStudio } from '../assembly/parts';
 import { asm, assemblyRead, changeChecks, extraDraft, keepPoses, mateDraft, posesNow, reading, selectInstances, unreadable } from '../assembly/store';
 import { travelling } from '../assembly/travel';
-import { Engine, heavyText, heldEngine } from '../engine/client';
+import { BrokenOff, Engine, engine, EngineCrash, engineTab, heavyText, heldEngine, type AssemblyResult } from '../engine/client';
+import { wholeText } from '../engine/blobs';
 import { activeDef } from '../features/dialog';
 import { session } from '../sketch/controller';
 import { booted, busy, doc, documentText, edgeList, edition, faceList, keepChecks, mesh, serial, storage, waiting } from '../store/doc';
@@ -100,16 +101,78 @@ export function checksFor(id: string): Shown[] {
 // Working them out
 
 let own: Engine | null = null, asking = false, letGo = 0;
-/** One beside the page's own, which goes when it hasn't been needed for a while. */
-function kernel() {
-  own ??= new Engine();
-  asking = true;
-  return own;
+/** What `own` has open. */
+let ownHas = '';
+/** The engine that's asked just now although it's someone else's, and those that still have parts built for a question. */
+let borrowed: Engine | null = null;
+const holding = new Set<Engine>();
+/** Texts an engine crashed over in answering. Those are only asked about where nobody works. */
+const crashed = new Set<string>();
+/**
+ * An engine that has this Part Studio built, the one someone works in or one kept for its tab, if it can be asked without
+ * getting in the way: it can be broken off, and isn't doing anything.
+ */
+async function builtIn(text: string): Promise<Engine | null> {
+  if (crashed.has(text)) return null;
+  for (const t of tabs()) {
+    if (t.kind !== 'part-studio') continue;
+    const here = engineTab() === t.id, now = here ? (doc.rollback === null ? documentText() : null) : heldEngine(t.id)?.text;
+    if (!now || (now !== text && (await wholeText(now)) !== text)) continue;
+    const e = here && engineTab() === t.id ? engine : heldEngine(t.id)?.engine;
+    if (e?.native && !e.busy) return e;
+  }
+  return null;
+}
+/**
+ * Asks where the parts are built already, or the biggest Part Studio of them is, so that it isn't built for it. Else it's
+ * one beside the page's own, which goes when it hasn't been needed for a while. That opens the biggest one first, as
+ * opening takes in what's kept on disk of its slow steps.
+ */
+const kernel = (over: () => boolean) => () => ({
+  async assembly(args: object): Promise<AssemblyResult> {
+    const biggest = (args as { docs: string[] }).docs.reduce((a, b) => (b.length > a.length ? b : a), '');
+    // What breaks it off is often over in a moment, such as measuring what was clicked on.
+    for (let n = 0; biggest && n < 3; n++) {
+      const from = await builtIn(biggest);
+      if (over()) throw new Stopped();
+      if (!from) break;
+      borrowed = from;
+      holding.add(from);
+      try {
+        return await from.lend({ ...args, only: true });
+      } catch (e) {
+        if (!(e instanceof BrokenOff || e instanceof EngineCrash)) throw e;
+        if (e instanceof EngineCrash) { holding.delete(from); crashed.add(biggest); }
+      } finally {
+        borrowed = null;
+      }
+      for (const since = performance.now(); !over() && from.busy && performance.now() - since < 2000;) await new Promise((r) => setTimeout(r, 50));
+      if (over()) throw new Stopped();
+    }
+    const e = (own ??= new Engine());
+    asking = true;
+    if (biggest && ownHas !== biggest) {
+      ownHas = '';
+      await e.call('document_open', { text: biggest });
+      if (own === e) ownHas = biggest;
+    }
+    return e.assembly(args);
+  },
+});
+function dropOwn() {
+  own?.dispose();
+  own = null;
+  ownHas = '';
 }
 function rest() {
   asking = false;
   clearTimeout(letGo);
-  letGo = window.setTimeout(() => { if (running() === null) { own?.dispose(); own = null; } }, 20_000);
+  letGo = window.setTimeout(() => {
+    if (running() !== null) return;
+    dropOwn();
+    // What they built for it goes too. If they're busy that's when it's next over.
+    for (const e of holding) if (!e.busy) { holding.delete(e); e.lend({ do: 'parts', docs: [], parts: [], uses: [], only: true }).catch(() => {}); }
+  }, 20_000);
 }
 
 async function studio(tab: string) {
@@ -134,7 +197,7 @@ let stands: { at: string; map: Map<string, Promise<Stand>> } = { at: '', map: ne
 export function world(over: () => boolean): World {
   const at = `${edition()} ${activeTabId()}`;
   if (stands.at !== at) stands = { at, map: new Map() };
-  return { text: (id) => textOf(tabById(id)!), studio, shared: shared(), over, kernel, stands: stands.map };
+  return { text: (id) => textOf(tabById(id)!), studio, shared: shared(), over, kernel: kernel(over), stands: stands.map };
 }
 
 /** How long it has to be quiet before the slow ones are looked at, and before the quick ones are, in ms. */
@@ -171,7 +234,7 @@ async function work() {
   const tab = activeTabId();
   let found: Result | null = null;
   const over = () => !current(next) || activeTabId() !== tab || (next.slow && (midway() || engaged()));
-  stop = () => { if (over() && asking) { own?.dispose(); own = null; } };
+  stop = () => { if (!over()) return; borrowed?.takeBack(); if (asking) dropOwn(); };
   try {
     found = { print: next.print, verdict: await findOut(world(over), next.tab.id, next.check) };
   } catch (e) {

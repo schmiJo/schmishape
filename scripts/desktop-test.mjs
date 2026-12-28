@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl | --slow]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl | --lending | --slow]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,7 +12,7 @@ import { createServer } from 'node:net';
 import { binary, box as block, grid, shifted, sphere, turned } from './stl-shapes.mjs';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--slow') ? 'slow' : process.argv.includes('--stl') ? 'stl' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
+const only = process.argv.includes('--slow') ? 'slow' : process.argv.includes('--lending') ? 'lending' : process.argv.includes('--stl') ? 'stl' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1204,6 +1204,113 @@ async function buildingAhead() {
 }
 
 /** STL files opened with the app, as by a double-click, kept in its own document, and a large one timed. */
+/** What an assembly has to keep is asked of the kernel that has the model open, which builds nothing for it. */
+async function lending() {
+  console.log('checks ask the model that’s open');
+  rmSync(join(dir, 'profile'), { recursive: true, force: true });
+  const a = await start(), page = a.page, run = (f, ...x) => page.evaluate(f, ...x);
+  await run(() => localStorage.setItem('schmishape.cores', '1'));
+  await page.reload();
+  await up(page);
+  await run(async () => {
+    const s = window.schmishape, E = s.engine.constructor, proto = E.prototype;
+    s.view.renderer.invalidate = () => {};
+    const w = window.t = { asked: [], opens: [], made: new Set([s.engine]), lent: 0, broke: 0,
+      wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+      until: async (is, what) => { for (const from = Date.now(); !(await is()); await w.wait(5)) if (Date.now() - from > 60000) throw new Error(`never came: ${what} ${JSON.stringify([s.checks.checks().map((c) => [c.check.name, c.state, c.why]), s.busy(), s.engine.busy, w.asked.map((x) => [x.page, x.ms, x.failed, (x.said ?? '').slice(0, 200)])])}`); },
+      quiet: async () => { for (let calm = 0; calm < 6; calm = s.busy() || s.engine.busy ? 0 : calm + 1) await w.wait(50); },
+      tool: async (n, x = {}) => { const r = await s.runTool(n, x), said = r.content.map((c) => c.text ?? '').join(' '); if (r.isError) throw new Error(`${n}: ${said}`); try { return JSON.parse(r.content[0].text); } catch { return null; } },
+      sum: () => { const m = s.mesh(), h = (x) => { let n = 7; for (const b of new Uint8Array(x.buffer, x.byteOffset, x.byteLength)) n = (Math.imul(n, 31) + b) | 0; return n; }; return JSON.stringify([m.positions, m.indices, m.faceIds].map(h)); } };
+    const send = proto.send;
+    // The volume the panel shows is measured beside it when it's quiet, which is something else.
+    proto.send = function (op, extra, ...rest) {
+      const x = { op, page: op === 'assembly' ? rest[3] === true : this === s.engine, from: performance.now() };
+      if (op === 'assembly') { x.args = JSON.parse(extra.message); w.asked.push(x); }
+      if (op === 'call' && /"document_open"/.test((extra?.message ?? '').slice(0, 200)) && extra.message.length > 5000 && !this.measures) w.opens.push(x);
+      const p = send.call(this, op, extra, ...rest);
+      if (op === 'assembly') p.then((r) => { x.said = r; x.ms = performance.now() - x.from; }, (e) => { x.failed = e.message; });
+      return p;
+    };
+    const holes = Array.from({ length: 700 }, (_, i) => ({ outer: { type: 'circle', cx: 10 + (i % 40) * 20, cy: 10 + Math.floor(i / 40) * 20, r: 'r' } }));
+    await s.mutate('document_open', { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 6, parameters: [{ name: 'r', value: 4 }], features: [
+      { type: 'sketch', regions: [{ outer: { type: 'rect', w: 820, h: 400 } }] }, { type: 'extrude', sketch: 1, length: 10 }, { type: 'sketch', regions: holes }, { type: 'extrude', sketch: 3, length: 12, start: -1, mode: 'remove' },
+      { type: 'solid', shape: 'sphere', radius: 5, at: { origin: [-450, 3, 4] }, mode: 'new_body' },
+    ].map((f, i) => ({ id: i + 1, name: `F${i + 1}`, ...f })) }) });
+    await w.quiet();
+    await w.tool('tab_new', { kind: 'part-studio', name: 'Post' });
+    await w.tool('feature_add', { name: 'Post', feature: { type: 'solid', shape: 'cylinder', radius: 3, height: 20 } });
+    await w.tool('tab_new', { kind: 'assembly', name: 'Both' });
+    const got = (await w.tool('instance_add', { tab: 't1' })).added, post = (await w.tool('instance_add', { tab: 'Post' })).added[0];
+    await w.tool('instance_edit', { instance: post, position: [900, 0, 0] });
+    w.got = got; w.post = post;
+    await w.tool('tab_open', { tab: 't1' });
+    await w.quiet();
+  });
+  const add = (between, name) => run(async (between, name) => {
+    const w = t; w.asked.length = 0; w.opens.length = 0;
+    const of = (x) => (x === 'post' ? w.post : w.got[x]), before = [w.sum(), window.schmishape.documentText().length];
+    await w.tool('tab_open', { tab: 'Both' });
+    await w.tool('check_set', { kind: 'gap', name, between: between.map((x) => [of(x)]), least: 1 });
+    await w.tool('tab_open', { tab: 't1' });
+    await w.until(() => window.schmishape.checks.checks().find((c) => c.check.name === name)?.state === 'holds', name);
+    await w.quiet();
+    const rows = w.asked.filter((x) => x.args.do === 'distance');
+    // One that builds all of it from nothing.
+    const e = new window.schmishape.engine.constructor(), fresh = [];
+    for (const x of rows) fresh.push(JSON.stringify(await e.assembly({ ...x.args, only: undefined })));
+    e.dispose();
+    return { asked: rows.map((x) => ({ page: x.page, ms: x.ms, docs: x.args.docs.length })), opens: w.opens.length, fresh, said: rows.map((x) => JSON.stringify(JSON.parse(x.said))), same: before[0] === w.sum() };
+  }, between, name);
+  const one = await add([0, 1], 'Within');
+  check('a gap within one Part Studio is asked of the open model', one.asked.length > 0 && one.asked.every((x) => x.page), JSON.stringify(one.asked));
+  check('no document is opened for it, and the model stays', one.opens === 0 && one.same, `${one.opens} opened`);
+  check('the answer is a fresh kernel’s, to the last bit', one.said.length > 0 && one.said.every((x, i) => x === one.fresh[i]), JSON.stringify([one.said, one.fresh]).slice(0, 500));
+  const two = await add([0, 'post'], 'Between');
+  check('and so is one to a part of another', two.asked.some((x) => x.page && x.docs === 2) && two.opens === 0 && two.same && two.said.every((x, i) => x === two.fresh[i]), JSON.stringify(two.asked));
+
+  const gives = await run(async () => {
+    const s = window.schmishape, w = t, e = s.engine, args = w.asked.findLast((x) => x.args.do === 'distance').args;
+    // A model it doesn't have, so that it takes a while.
+    const d = JSON.parse(args.docs.reduce((x, y) => (y.length > x.length ? y : x))); d.parameters[0].value = 4.37; Object.assign(d.features[0].regions[0].outer, { w: 821, h: 1200 });
+    d.features[2].regions.push(...[400, 800].flatMap((up) => d.features[2].regions.map((x) => ({ outer: { ...x.outer, cy: x.outer.cy + up } }))));
+    const other = { ...args, docs: args.docs.map((x) => (x.length > 5000 ? JSON.stringify(d) : x)) }, was = w.sum();
+    const busy = [], p = e.lend(other).then(() => 'answered', (x) => x.constructor.name + x.message);
+    await w.wait(60); busy.push(s.busy(), e.busy);
+    const from = performance.now(), faces = await e.call('faces_list'), ms = performance.now() - from;
+    const q = e.lend(other).then(() => 'answered', (x) => x.constructor.name + x.message); await w.wait(60); e.takeBack();
+    const back = await q;
+    return { said: await p, back, ok: faces.ok, ms, busy, same: was === w.sum() };
+  });
+  check('it gives way to whatever is asked, or when it’s taken back', /broken off/.test(gives.said) && /broken off/.test(gives.back) && gives.ok && gives.ms < 700, JSON.stringify(gives));
+  check('and nothing says it’s busy with that', !gives.busy.some(Boolean) && gives.same);
+
+  const undone = await run(async () => {
+    const s = window.schmishape, w = t, was = w.sum();
+    await s.variables.setParameters({ r: 4.5 }); await w.quiet();
+    await w.until(() => s.checks.checks().every((c) => c.state === 'holds'), 'checked again');
+    w.opens.length = 0;
+    await s.variables.undo(); await w.quiet();
+    return { opens: w.opens.filter((x) => x.page).length, same: w.sum() === was };
+  });
+  check('undo after it opens nothing again', undone.opens === 0 && undone.same, JSON.stringify(undone));
+  const freed = await run(async () => { const w = t; await w.until(() => w.asked.some((x) => x.page && x.args.docs.length === 0 && x.args.only), 'freed'); return true; });
+  check('what was built for it goes when it’s no longer needed', freed);
+
+  const lost = await run(async () => {
+    const s = window.schmishape, w = t, proto = s.engine.constructor.prototype, lend = proto.lend;
+    await w.until(() => s.checks.checks().every((c) => c.state === 'holds'), 'all');
+    let tried = 0; const kind = s.EngineCrash;
+    proto.lend = async function () { tried++; throw new kind('It stopped.'); };
+    w.asked.length = 0;
+    await s.variables.setParameters({ r: 4.2 }); await w.quiet();
+    await w.until(() => s.checks.checks().every((c) => c.state === 'holds'), 'beside it');
+    proto.lend = lend;
+    return { tried, beside: w.asked.filter((x) => !x.page && x.args.do === 'distance').length };
+  }).catch((e) => ({ error: e.message }));
+  check('after a crash the same model is asked about beside it', lost.tried === 1 && lost.beside >= 1, JSON.stringify(lost));
+  await a.stop();
+}
+
 async function stlFiles() {
   console.log('STL files');
   rmSync(join(dir, 'profile'), { recursive: true, force: true });
@@ -1281,6 +1388,7 @@ try {
   if (!only || only === 'breaking-dialog') await breakingOff(true);
   if (!only || only === 'ahead') await buildingAhead();
   if (!only || only === 'stl') await stlFiles();
+  if (!only || only === 'lending') await lending();
   if ((!only && !packaged) || only === 'slow') await slowKernel();
 } catch (e) {
   check('it ran to the end', false, e.message);
