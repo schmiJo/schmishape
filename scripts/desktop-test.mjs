@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --slow]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
+const only = process.argv.includes('--slow') ? 'slow' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -985,6 +985,115 @@ async function joining() {
   await a.stop();
 }
 
+/** A kernel that can't get going because the computer is busy, as opposed to one that's dead. */
+async function slowKernel() {
+  console.log('a kernel that’s slow to start');
+  rmSync(join(dir, 'profile'), { recursive: true, force: true });
+  const hold = join(dir, 'hold'), dead = join(dir, 'dead'), tried = join(dir, 'tried'), program = join(dir, 'kernel.sh'), own = env.SCHMISHAPE_KERNEL;
+  // Stops itself before it's the kernel, as one that doesn't get its turn.
+  writeFileSync(program, `#!/bin/sh\necho $$ >> '${tried}'\n[ -e '${dead}' ] && exit 1\n[ -e '${hold}' ] && kill -STOP $$\nexec '${own ?? join(root, 'desktop/kernel/schmishape-kernel')}'\n`);
+  chmodSync(program, 0o755);
+  env.SCHMISHAPE_KERNEL = program;
+  const starts = () => (existsSync(tried) ? readFileSync(tried, 'utf8').trim().split('\n').map(Number) : []);
+  const held = () => starts().filter((p) => { try { return /^State:\s+T/m.test(readFileSync(`/proc/${p}/status`, 'utf8')); } catch { return false; } });
+  const letGo = () => { rmSync(hold, { force: true }); for (const p of held()) process.kill(p, 'SIGCONT'); };
+  const native = (page) => page.evaluate(() => window.schmishape.engine.native);
+  const now = (page) => page.evaluate(() => { const s = window.schmishape, m = s.mesh(); return JSON.stringify([s.documentText(), m.parts.map((p) => p.name), m.positions.length, m.indices.length, s.doc.solid?.volume?.toFixed(6), s.doc.rollback]); });
+  const spoken = (page) => page.$eval('[data-testid=status-kernel]', (e) => e.dataset.tip).catch(() => '');
+  const back = (page) => until(() => native(page), 120_000);
+  try {
+    // One slow to start, but there within a minute.
+    writeFileSync(hold, '');
+    const from = Date.now(), waits = start();
+    await until(() => held().length > 0);
+    await wait(30_000);
+    const one = held();
+    letGo();
+    let a = await waits;
+    check('one that takes half a minute is waited for', one.length > 0 && await native(a.page) && !(await spoken(a.page)), `${Math.round((Date.now() - from) / 1000)} s`);
+
+    // One held up at its work.
+    await a.page.evaluate(() => { const holes = Array.from({ length: 900 }, (_, i) => ({ outer: { type: 'circle', cx: 10 + (i % 60) * 20, cy: 10 + Math.floor(i / 60) * 20, r: 4 } }));
+      window.long = window.schmishape.mutate('document_open', { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 5, features: [
+        { type: 'sketch', regions: [{ outer: { type: 'rect', w: 1200, h: 1000 } }] }, { type: 'extrude', sketch: 1, length: 10 }, { type: 'sketch', regions: holes }, { type: 'extrude', sketch: 3, length: 12, start: -1, mode: 'remove' }].map((f, i) => ({ id: i + 1, name: `F${i + 1}`, ...f })) }) }).then(() => 'done', (e) => e.message); });
+    const [at] = kernelsOf(a);
+    process.kill(at, 'SIGSTOP');
+    await wait(25_000);
+    const still = await native(a.page) && alive(at);
+    process.kill(at, 'SIGCONT');
+    check('one held up at its work is waited for, and finishes', still && (await a.page.evaluate(() => window.long)) === 'done' && await native(a.page) && kernelsOf(a).includes(at));
+    const whole = await now(a.page);
+    const [idle] = kernelsOf(a), killed = Date.now();
+    process.kill(idle, 'SIGKILL');
+    check('one that’s killed is replaced at once', await until(() => kernelsOf(a).some((p) => p !== idle), 5000) && await until(() => a.page.evaluate(() => !window.schmishape.busy() && !window.schmishape.engine.busy)) && await native(a.page), `${Date.now() - killed} ms until the model was back`);
+    check('with the model as it was', await until(async () => await now(a.page) === whole, 60_000));
+    await a.stop();
+
+    // One too slow for that.
+    rmSync(join(dir, 'profile'), { recursive: true, force: true });
+    writeFileSync(hold, '');
+    a = await start();
+    const { page } = a;
+    check('without one for a minute the app goes on in WebAssembly', !(await native(page)));
+    check('and says so, but only after a while', !(await spoken(page)) && await until(() => spoken(page), 60_000) && /by itself/.test(await spoken(page)), await spoken(page));
+    if (process.env.SCHMISHAPE_TEST_SHOTS) await page.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, 'slower-kernel.png') });
+    await keys(page, ',');
+    const words = await page.$eval('[data-testid=setting-kernel]', (e) => e.textContent);
+    await page.keyboard.press('Escape');
+    check('the settings say why', /too busy to start it\. It’s tried again/.test(words), words);
+    await page.evaluate(async () => { const s = window.schmishape;
+      await s.mutate('feature_add', { name: 'Outline', feature: { type: 'sketch', regions: [{ outer: { type: 'rect', w: 10, h: 10 } }] } });
+      await s.mutate('feature_add', { name: 'Block', feature: { type: 'extrude', sketch: 1, length: 10 } });
+      await s.volumeNow();
+      // An assembly has an engine of its own, which is one in WebAssembly too.
+      const tabs = s.tabs.tabs(), home = s.tabs.activeTabId();
+      await s.tabs.activateTab(tabs.find((t) => t.kind === 'assembly').id); await s.tabs.activateTab(home);
+      await s.openDialog('extrude', 2); s.dialogSetValue('length', '12'); });
+    letGo();
+    // It's tried again within the minute, and is there, but a dialog is open.
+    const count = starts().length;
+    await until(() => starts().length > count || held().length === 0, 90_000);
+    await wait(20_000);
+    const open = await page.evaluate(() => ({ native: window.schmishape.engine.native, length: String(window.schmishape.dialogValues.length), dialog: !!document.querySelector('.dialog-action.ok') }));
+    check('a dialog that’s open stays, and nothing changes under it', open.dialog && open.length === '12' && !open.native, JSON.stringify(open));
+    await page.evaluate(() => window.schmishape.acceptDialog());
+    await page.evaluate(() => window.schmishape.volumeNow());
+    await page.evaluate(async () => { const s = window.schmishape; await s.variables.undo(); await s.volumeNow(); s.setSelection({ faces: [1], edges: [2] }); });
+    const picked = () => page.evaluate(async () => { const s = window.schmishape, { faces, edges } = s.selection(), list = await s.faceList(), all = JSON.parse((await s.engine.call('edges_list')).text); return JSON.stringify([faces.map((i) => list[i].key), edges.map((i) => [all[i].name, all[i].midpoint])]); }), chosen = await picked();
+    const was = await now(page);
+    check('with nothing being done, the native one takes over by itself', await back(page));
+    await until(() => page.evaluate(() => !window.schmishape.busy() && !window.schmishape.engine.busy));
+    check('with the same document and part', await now(page) === was, `${was.slice(-90)} and ${(await now(page)).slice(-90)}`);
+    check('and nothing said about it any more', !(await spoken(page)));
+    check('and what’s selected still is', await picked() === chosen, await picked());
+    const history = await page.evaluate(async () => { const s = window.schmishape, seen = [], at = async () => { await s.volumeNow(); seen.push(Math.round(s.doc.solid.volume)); }; await at(); await s.variables.redo(); await at(); await s.variables.undo(); await at(); return seen.join(); });
+    check('what was undone before it can be done again, and undone', history === '1000,1200,1000', history);
+    await box(page, 3);
+    check('and what comes next works', (await state(page)).n === 3 && await native(page));
+    await page.evaluate(async () => { const s = window.schmishape; await s.tabs.activateTab(s.tabs.tabs().find((t) => t.kind === 'assembly').id); });
+    const wasThere = await native(page);
+    check('a tab left before that gets one as well when it’s gone back to', !wasThere && await back(page), String(wasThere));
+    const added = await page.evaluate(async () => { const r = await window.schmishape.runTool('instance_add', { tab: 't1' }); return r.isError ? r.content[0].text : 'added'; });
+    check('and it can be worked on', added === 'added' && await native(page), added);
+    await a.stop();
+
+    // One that's dead isn't waited for.
+    rmSync(join(dir, 'profile'), { recursive: true, force: true });
+    writeFileSync(dead, '');
+    const then = Date.now(), before = starts().length;
+    a = await start();
+    const ms = Date.now() - then;
+    check('one that ends as it starts isn’t waited for', !(await native(a.page)) && ms < 45_000, `${ms} ms`);
+    const n = starts().length;
+    await wait(20_000);
+    check('nor tried again', n > before && starts().length === n, `${n - before} starts`);
+    await a.stop();
+  } finally {
+    letGo();
+    if (own === undefined) delete env.SCHMISHAPE_KERNEL; else env.SCHMISHAPE_KERNEL = own;
+  }
+}
+
 /** What comes after a feature is built while its dialog rests, gives way to whatever comes, and changes nothing. */
 async function buildingAhead() {
   console.log('building ahead of a dialog');
@@ -1104,6 +1213,7 @@ try {
   if (!only || only === 'breaking') await breakingOff(false);
   if (!only || only === 'breaking-dialog') await breakingOff(true);
   if (!only || only === 'ahead') await buildingAhead();
+  if ((!only && !packaged) || only === 'slow') await slowKernel();
 } catch (e) {
   check('it ran to the end', false, e.message);
   // What it broke off in is still open.

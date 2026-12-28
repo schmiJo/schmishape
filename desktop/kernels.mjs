@@ -11,8 +11,10 @@ const OPS = { call: 1, mesh: 2, 'mesh-reset': 3, drawing: 4, assembly: 5, env: 6
 const HELLO = 1, ANSWER = 2, PROGRESS = 3, CRASH = 4, FILED = 5;
 /** Said beside the requests: a large answer has been taken out of the file. Any other number is how many threads to use. */
 const TAKEN = 0;
-/** How long a program may take to say hello, on a busy computer. Without one the page goes on with its own engine. */
-const PATIENT = 20_000;
+/** How long a program that's running may take to say hello, on a very busy computer. One that has ended isn't waited for. */
+const PATIENT = 60_000;
+/** Said in place of a build by one that's running, but hasn't got round to saying it. */
+const SLOW = Symbol('slow');
 /** More than any page has at once. */
 const MOST = 40;
 const CORES = availableParallelism();
@@ -48,6 +50,8 @@ class Kernel {
   child = null;
   threads = 0;
   gone = false;
+  /** None was to be had only because the computer is busy. */
+  slow = false;
 
   constructor(port, { programs, owner }) {
     this.port = port;
@@ -70,7 +74,7 @@ class Kernel {
       this.build = m.build;
       const why = await this.start();
       if (this.gone) return;
-      this.port.postMessage(why ? { unavailable: why } : { ready: true });
+      this.port.postMessage(why ? { unavailable: why, slow: this.slow } : { ready: true });
       if (why) this.end();
       return;
     }
@@ -88,23 +92,26 @@ class Kernel {
     if ([...all].filter((k) => k.owner === this.owner).length > MOST) return 'there are too many already';
     const first = known.get(this.build);
     let why = 'it isn’t in this package';
+    this.slow = false;
     for (const path of first ? [first] : this.programs) {
       const said = await this.launch(path);
       if (this.gone) return 'it was ended';
       if (said === this.build) { known.set(this.build, path); this.child.ready = true; return null; }
-      why = said === null ? 'it doesn’t start on this computer' : 'it’s from another version than the app';
+      // The page tries again later, as there's nothing wrong with it.
+      if (said === SLOW) this.slow = true;
+      why = this.slow ? 'the computer was too busy to start it' : said === null ? 'it doesn’t start on this computer' : 'it’s from another version than the app';
       this.drop();
     }
     return why;
   }
 
-  /** Starts a program, and gives which build it says it is, or null if it doesn't. */
+  /** Starts a program, and gives which build it says it is, null if it doesn't start, or SLOW if it's still at it. */
   launch(path) {
     return new Promise((done) => {
       const file = memory();
       const child = (this.child = spawn(path, [], { stdio: ['pipe', 'pipe', 'pipe', 'pipe', file ?? 'ignore'], env: {}, cwd: '/' }));
       this.threads = 0;
-      const late = setTimeout(() => done(null), PATIENT);
+      const late = setTimeout(() => done(child.pid !== undefined && child.exitCode === null && child.signalCode === null ? SLOW : null), PATIENT);
       child.said = '';
       child.stderr.setEncoding('utf8').on('data', (d) => { child.said = (child.said + d).slice(-2000); });
       child.stdin.on('error', () => {});

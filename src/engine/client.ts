@@ -6,7 +6,7 @@ import { coresToTell, onCores } from './cores';
 import { fasterVolumes } from './measuring';
 import wasmUrl from './engine.wasm?url';
 import { NativeKernel, type Kernel } from './native';
-import { ENGINE_BUILD, giveUpNative, nativePort, type Reply } from './place';
+import { ENGINE_BUILD, giveUpNative, nativeIsBack, nativePort, portToTry, setInWasm, type Reply } from './place';
 import { ANSWERS_ROOM, answersOf, dropSteps, findList, isAnswers, keepList, keepStep, knownSteps, neverStep, onStepRoom, printsOf, stepBytes, stepSettings, tidySteps } from './steps';
 
 /** The kernel, compiled once for every engine: compiling it again for each took a moment and a core. The frame of src/documents/apart.ts is given the page's. */
@@ -108,7 +108,7 @@ for (const e of ['pointerdown', 'keydown', 'wheel', 'pointerup', 'pointercancel'
 const HANDS_OFF = 1000;
 /** Whether a mouse button is down. */
 export const holding = () => held;
-const personBusy = () => held || performance.now() - touched < HANDS_OFF;
+export const personBusy = () => held || performance.now() - touched < HANDS_OFF;
 
 /** How many megabytes an engine may take for what its slow steps were before: the one worked in, and one kept aside. */
 const EARLIER_HERE = 600, EARLIER_ASIDE = 50;
@@ -189,10 +189,11 @@ export class Engine {
     const ask = nativePort();
     let up = false;
     this.native = !!ask;
+    this.onKind?.();
     const worker: Kernel = (this.worker = ask ? new NativeKernel(ask, ENGINE_BUILD, coresToTell()) : (new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }) as Kernel));
-    const without = (why: string) => {
+    const without = (why: string, slow: boolean) => {
       if (this.worker !== worker || this.gone) return;
-      giveUpNative(why);
+      giveUpNative(why, slow);
       worker.terminate();
       this.begin(resolve, reject);
     };
@@ -209,8 +210,8 @@ export class Engine {
         return resolve();
       }
       if ('failed' in m) return reject(new Error(m.failed));
-      if ('unavailable' in m) return without(m.unavailable);
-      if ('lost' in m) return up ? this.restart(m.lost) : without(m.lost);
+      if ('unavailable' in m) return without(m.unavailable, !!m.slow);
+      if ('lost' in m) return up ? this.restart(m.lost) : without(m.lost, true);
       if ('progress' in m) {
         try {
           this.onProgress?.(JSON.parse(m.progress));
@@ -236,6 +237,8 @@ export class Engine {
 
   /** Whether the kernel is a program of the desktop app. */
   native = false;
+  /** Hears that it's become one or the other. */
+  onKind: (() => void) | null = null;
   private gone = false;
   /** It only measures volumes, beside the one in use. */
   measures = false;
@@ -681,9 +684,11 @@ function hook(e: Engine) {
     for (const [k, v] of pool) if (v.engine === e) pool.delete(k);
     e.dispose();
   };
+  e.onKind = () => { if (e === engine) setInWasm(!e.native); };
   e.keepsSteps = true;
 }
 hook(engine);
+setInWasm(!engine.native);
 engine.keepEarlier(EARLIER_HERE);
 
 /** What the page does when the engine in use is busy, crashes or says how far it's got. */
@@ -710,8 +715,36 @@ export function useEngine(key: string, leaving: string | null): { text: string |
   evict();
   for (const v of pool.values()) v.engine.keepEarlier(EARLIER_ASIDE);
   engine.keepEarlier(EARLIER_HERE);
+  setInWasm(!engine.native);
   events.busy?.(engine.busy);
   return { text: held?.text ?? null };
+}
+
+/** Puts another engine, which has the same document open, in the place of the one in use. */
+export function replaceEngine(by: Engine) {
+  const was = engine;
+  engine = by;
+  hook(by);
+  by.keepEarlier(EARLIER_HERE);
+  setInWasm(!by.native);
+  // Nobody hears of its end.
+  was.onBusyChange = was.onProgress = was.onCrash = null;
+  was.dispose();
+}
+
+/** Whether a native kernel can be had by now. If so, every engine from now on gets one. */
+export function tryNative(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!portToTry) return resolve(false);
+    const kernel = new NativeKernel(portToTry, ENGINE_BUILD, coresToTell());
+    kernel.onmessage = ({ data }) => {
+      const there = 'ready' in data;
+      kernel.terminate();
+      if (there) nativeIsBack();
+      else if ('unavailable' in data) giveUpNative(data.unavailable, !!data.slow);
+      resolve(there);
+    };
+  });
 }
 
 /**

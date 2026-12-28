@@ -36,6 +36,7 @@ import * as thickness from './print/colors';
 import { Tooltip } from './ui/Tooltip';
 import { sheetParts } from './store/sheetmetal';
 import './store/volumes';
+import './store/kernel';
 import * as folders from './store/varfolders';
 import * as uses from './store/uses';
 import { saveWholeDocument } from './files';

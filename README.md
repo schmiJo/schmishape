@@ -57,6 +57,10 @@ Ubuntu 22.04 has.
   of what the computer has. They run at a little lower priority than other programs.
 - **Which one runs.** A program has the SHA-256 of the `engine.wasm` it was built along with, and is only used by a page
   with that same one. If there's none that fits, or it doesn't start, the app uses WebAssembly, and the settings say so and why.
+- **A busy computer.** One that's running but hasn't said hello is waited for a minute, and one that has ended isn't. If the
+  minute is up the app goes on in WebAssembly, tries again every now and then (`src/store/kernel.ts`), and once there's a
+  native one, has it open the document on the side and changes over while nothing is being done. Undo, what's selected and an
+  open dialog stay. Until then "Slower kernel" stands in the status line. `node scripts/desktop-test.mjs --slow` tests it.
 - **Updates.** `pnpm desktop:update` brings the program along with the page. The package's own, in a folder only the
   administrator can write, is used whenever it fits. The update's is only used if it, and every folder it's in, belongs to you
   or the administrator and can't be written by others, and it's as the update left it. Whoever can write there as you can

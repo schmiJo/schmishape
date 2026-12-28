@@ -3,7 +3,7 @@ import { bridgeState, setClaudeOpen, turnBridge } from '../ai/bridge';
 import { command, typing } from '../commands';
 import { CORES, cores, setCores } from '../engine/cores';
 import { fasterVolumes, setFasterVolumes } from '../engine/measuring';
-import { mayBeNative, notNative } from '../engine/place';
+import { mayBeNative, mayComeBack, notNative } from '../engine/place';
 import { MOST_ROOM, setStepRoom, stepRoom, stepsUsed, USUAL_ROOM, type StepRoom } from '../engine/steps';
 import { displayMode, geometryHidden, setDefaultPlanesHidden, setDisplayMode, setPaletteOpen, setSettingsOpen, setShortcutsOpen, settingsOpen, snapsOn, toggleGeometry, toggleSnaps, type DisplayMode } from '../store/ui';
 import { isPressed, notTyped, setSettingsPage, settingsPage } from '../shortcuts';
@@ -136,7 +136,7 @@ function Sheet() {
               <option value="" selected={cores() === null}>Automatic</option>
               <For each={Array.from({ length: CORES }, (_, i) => i + 1)}>{(n) => <option value={n} selected={cores() === n}>{n === 1 ? '1 core' : n === CORES ? `All ${n} cores` : `Up to ${n} cores`}</option>}</For>
             </select>
-            <Show when={mayBeNative}><span class="setting-note" data-testid="setting-kernel">{notNative() === null ? 'Native kernel' : `Kernel in WebAssembly. The native one isn’t used: ${notNative()}`}</span></Show>
+            <Show when={mayBeNative}><span class="setting-note" data-testid="setting-kernel">{notNative() === null ? 'Native kernel' : `Kernel in WebAssembly. The native one isn’t used: ${notNative()}${mayComeBack() ? '. It’s tried again by itself.' : ''}`}</span></Show>
           </Line>
           <Room />
           <Line label="Volumes">
