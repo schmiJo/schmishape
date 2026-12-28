@@ -37,7 +37,7 @@ function hint() {
       case 'slot': return 'Click one end of the slot’s centre line, then the other, then how wide it is.';
       case 'polygon': return `Click the center, then a corner. ${s.polygonSides[0]()} sides: + and − change it.`;
       case 'ellipse': return 'Click the center, then the end of its first radius, then how far its second one goes. Type a number to set the radii.';
-      case 'spline': return 'Click points for the curve to pass through. Press Enter or click the last point again to finish.';
+      case 'spline': return 'Click points for the curve to pass through. Click the first point again to close it, or press Enter to finish.';
       case 'point': return 'Click to place a point.';
       case 'picture': {
         const t = s.pictures, marks = t.scaling[0]();
@@ -47,7 +47,7 @@ function hint() {
       case 'text': return 'Click where the text starts, then type it. Shift Enter starts a new line; its height is a dimension.';
       case 'trim': return 'Click a piece of a curve to remove it, up to where it crosses something.';
       case 'sketch-fillet': return 'Click the corner where two lines meet, then type the radius.';
-      case 'extend': return 'Click near the end of a line or arc to carry it on to the first thing it meets.';
+      case 'extend': return 'Click near the end of a line, an arc or a spline to carry it on to the first thing it meets.';
       case 'offset': return 'Click a curve: everything joined to it end to end comes too. Then move to set how far and to which side, and click. Shift moves freely.';
       case 'sketch-linear':
       case 'sketch-circular': {

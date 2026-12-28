@@ -23,16 +23,26 @@ export interface SketchLinks {
    * the sketch's points that some of them are held on, by which one they hold.
    */
   splines: Record<string, Spots>;
+  /**
+   * For a spline copied from another by a mirror or a pattern, which one. Constraints tie their control points, but the
+   * knots are the app's to keep alike. A mirrored one also has the line it's mirrored about.
+   */
+  copies: Record<string, { of: number; about?: number }>;
+  /** For an offset with a spline or an ellipse in it, by the constraint that is its distance: what the app makes it from. */
+  offsets: Record<string, Following>;
   /** Pictures behind it, to draw over: src/sketch/pictures.ts. */
   pictures: SketchPicture[];
 }
+/** One more parameter than it has points goes with a closed spline: its first point's again, at the end. */
 export interface Spots { u: number[]; pins: Record<string, string> }
+/** An offset the app keeps true: the hidden line that measures it, which side it's on, and what each copy is of. */
+export interface Following { line: number; side: 1 | -1; closed: boolean; links: { of: number; rev: boolean; copy: number }[] }
 
 /** Its pixels are kept apart, by the hash. In the sketch it lies around `at`, turned by `angle` degrees, a pixel `scale` mm wide. */
 export interface SketchPicture { id: string; name: string; picture_sha256: string; w: number; h: number; at: [number, number]; angle: number; scale: number; /** From 0 to 1. */ opacity: number; hidden?: true }
 
-export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [], splines: {}, pictures: [] });
-export const emptyLinks = (l: SketchLinks) => !Object.keys(l.helpers).length && !l.hiddenCons.length && !l.ties.length && !Object.keys(l.splines).length && !l.pictures.length;
+export const noLinks = (): SketchLinks => ({ helpers: {}, hiddenCons: [], ties: [], splines: {}, copies: {}, offsets: {}, pictures: [] });
+export const emptyLinks = (l: SketchLinks) => ![l.helpers, l.splines, l.copies, l.offsets].some((x) => Object.keys(x).length) && !l.hiddenCons.length && !l.ties.length && !l.pictures.length;
 
 /** Reads what a document kept, taking only what has the right shape. */
 export function readLinks(v: unknown): SketchLinks {
@@ -59,6 +69,14 @@ export function readLinks(v: unknown): SketchLinks {
       const pins = Object.entries(v.pins ?? {}).filter((x): x is [string, string] => /^\d+$/.test(x[0]) && typeof x[1] === 'string');
       l.splines[k] = { u: v.u, pins: Object.fromEntries(pins) };
     }
+  }
+  const id = (x: unknown): x is number => typeof x === 'number';
+  for (const [k, v] of Object.entries((o.copies ?? {}) as Record<string, any>)) {
+    if (/^\d+$/.test(k) && id(v?.of)) l.copies[k] = { of: v.of, ...(id(v.about) ? { about: v.about } : {}) };
+  }
+  for (const [k, v] of Object.entries((o.offsets ?? {}) as Record<string, any>)) {
+    if (!/^\d+$/.test(k) || !id(v?.line) || !Array.isArray(v.links) || !v.links.length || !v.links.every((x: any) => id(x?.of) && id(x?.copy))) continue;
+    l.offsets[k] = { line: v.line, side: v.side === -1 ? -1 : 1, closed: !!v.closed, links: v.links.map((x: any) => ({ of: x.of, rev: !!x.rev, copy: x.copy })) };
   }
   if (Array.isArray(o.pictures)) l.pictures = o.pictures.filter(isPicture).map(({ id, name, picture_sha256, w, h, at, angle, scale, opacity, hidden }) => ({ id, name, picture_sha256, w, h, at, angle, scale, opacity: Math.min(1, Math.max(0, opacity)), ...(hidden ? { hidden: true as const } : {}) }));
   return l;
@@ -103,6 +121,14 @@ export function applyTies(d: SketchData, l: SketchLinks) {
  */
 export function tidyLinks(d: SketchData, l: SketchLinks) {
   let ids = new Set(d.entities.map((e) => e.id));
+  // A mirrored spline is tied by one constraint for each control point, of which one shows: they go together.
+  for (const [k, { of, about }] of Object.entries(l.copies)) {
+    const whole = ids.has(Number(k)) && ids.has(of) && (about === undefined || ids.has(about));
+    const tying = d.constraints.filter((c) => c.type === 'symmetric' && c.about === `${about}` && entityOf(c.a) === of && entityOf(c.b) === Number(k));
+    if (whole && (about === undefined || tying.some((c) => !l.hiddenCons.includes(c.id)))) continue;
+    delete l.copies[k];
+    d.constraints = d.constraints.filter((c) => !tying.includes(c));
+  }
   const gone = new Set<number>();
   for (const [k, owners] of Object.entries(l.helpers)) {
     if (!ids.has(Number(k)) || owners.some((o) => !ids.has(o))) {
@@ -122,6 +148,7 @@ export function tidyLinks(d: SketchData, l: SketchLinks) {
     if (d.entities.find((e) => e.id === Number(k))?.type !== 'spline') delete l.splines[k];
     else for (const [i, ref] of Object.entries(at.pins)) if (!d.constraints.some((c) => holdsOn(c, ref, k))) delete at.pins[i];
   }
+  for (const [k, o] of Object.entries(l.offsets)) if (!d.constraints.some((c) => c.id === Number(k)) || !ids.has(o.line) || o.links.some((x) => !ids.has(x.copy) || !ids.has(x.of))) letGo(d, l, k);
   const cons = new Set(d.constraints.map((c) => c.id));
   l.hiddenCons = l.hiddenCons.filter((id) => cons.has(id));
   const ties: Tie[] = [];
@@ -142,6 +169,20 @@ export function tidyLinks(d: SketchData, l: SketchLinks) {
     ties.push({ lead, follow: rest, ...keep });
   }
   l.ties = ties;
+}
+
+/** The fixes that hold an offset's copies where the app puts them. */
+export const fixesOf = (d: SketchData, l: SketchLinks, o: Following) => d.constraints.filter((c) => c.type === 'fix' && l.hiddenCons.includes(c.id) && o.links.some((x) => entityOf(c.what) === x.copy));
+
+/** An offset the app no longer makes again: its copies stay as curves of their own, and its distance goes. */
+export function letGo(d: SketchData, l: SketchLinks, lead: string) {
+  const o = l.offsets[lead];
+  if (!o) return;
+  const gone = new Set([Number(lead), ...fixesOf(d, l, o).map((c) => c.id)]);
+  d.constraints = d.constraints.filter((c) => !gone.has(c.id) && ![c.a, c.what].some((r) => entityOf(r) === o.line));
+  d.entities = d.entities.filter((e) => e.id !== o.line);
+  delete l.helpers[String(o.line)];
+  delete l.offsets[lead];
 }
 
 /** Whether a constraint is out of sight. Everything that only serves a helper is hidden when it's made. */
