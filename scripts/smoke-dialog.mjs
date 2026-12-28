@@ -207,7 +207,11 @@ check('and back at full size it’s where it was asked to be', inStage(await dlg
 
 console.log('double-click puts it back');
 {
+  // On a busy computer the box follows the window's new size late, and a click then lands beside its header.
+  let was = '', still = 0;
+  for (let i = 0; i < 60 && still < 4; i++) { const now = JSON.stringify([await stage(), await dlg()]); still = now === was ? still + 1 : 0; was = now; await wait(60); }
   const [hx, hy] = await headerSpot();
+  check('its header is where the pointer goes', await page.evaluate((x, y) => !!document.elementFromPoint(x, y)?.closest('[data-testid=dialog] header'), hx, hy));
   await page.mouse.move(hx, hy);
   await page.mouse.click(hx, hy, { count: 2 });
   await settle(300);
