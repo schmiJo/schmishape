@@ -135,10 +135,13 @@ export function nearestOn(c: Curve, to: V2): { t: number; p: V2 } {
   return best;
 }
 
-/** Where along a spline its handles are: where it was drawn through, if that's known, or spread along it by its knots. */
+/**
+ * Where along a spline its handles are: where it was drawn through, if that's known, or spread along it by its knots. A
+ * closed one has its first point again as its last, and four control points more than that.
+ */
 export function handleSpots(s: Shape, known?: number[]): number[] {
   const { knots: k, degree: p, points } = s, n = points.length, lo = k[p], hi = k[n], tol = 1e-9 * Math.max(1, Math.abs(hi - lo));
-  if (known && known.length === n && Math.abs(known[0] - lo) < tol && Math.abs(known[n - 1] - hi) < tol && known.every((u, i) => !i || u > known[i - 1])) return known;
+  if (known && (known.length === n || closedBy(s, known)) && Math.abs(known[0] - lo) < tol && Math.abs(known[known.length - 1] - hi) < tol && known.every((u, i) => !i || u > known[i - 1])) return known;
   return points.map((_, i) => (i === 0 ? lo : i === n - 1 ? hi : k.slice(i + 1, i + p + 1).reduce((a, b) => a + b, 0) / p));
 }
 
@@ -195,6 +198,83 @@ export function splineThrough(at: V2[]): Shape | null {
   const degree = Math.min(3, n - 1), shape: Shape = { degree, knots: knotsFrom(u, degree), points: at };
   const points = solveThrough(shape, u, at);
   return points && { ...shape, points };
+}
+
+/** Whether a spline was drawn through its points round to the first one again. */
+export const closedBy = (s: Shape, u?: number[]) => !!u && u.length >= 4 && s.degree === 3 && s.points.length === u.length + 4;
+/** The parameters of the points a closed spline of this kind goes through, from its knots. */
+export const roundSpots = (knots: number[]) => knots.slice(3, -3).filter((_, i, all) => i !== 1 && i !== all.length - 2);
+
+/** The slopes a smooth cubic has at its points, closed on itself or leaving its ends as said. */
+function slopes(u: number[], at: V2[], ends: [V2, V2] | null): V2[] {
+  const spans = u.length - 1, n = ends ? spans + 1 : spans, h = (i: number) => u[i + 1] - u[i];
+  const rise = (i: number): V2 => [(at[i + 1][0] - at[i][0]) / h(i), (at[i + 1][1] - at[i][1]) / h(i)];
+  const m = Array.from({ length: n }, (_, i) => {
+    const row = new Float64Array(n + 2);
+    if (ends && (i === 0 || i === n - 1)) { row[i] = 1; row.set(ends[i ? 1 : 0], n); return row; }
+    const b = i ? i - 1 : spans - 1, ha = h(b), hb = h(i), ra = rise(b), rb = rise(i);
+    row[b] += hb;
+    row[i] += 2 * (ha + hb);
+    row[(i + 1) % n] += ha;
+    for (const c of [0, 1]) row[n + c] = 3 * (hb * ra[c] + ha * rb[c]);
+    return row;
+  });
+  for (let c = 0; c < n; c++) for (let r = c + 1; r < n; r++) {
+    const f = m[r][c] / m[c][c];
+    if (f) for (let x = c; x < n + 2; x++) m[r][x] -= f * m[c][x];
+  }
+  const out: V2[] = Array(n);
+  for (let c = n - 1; c >= 0; c--) {
+    let x = m[c][n], y = m[c][n + 1];
+    for (let j = c + 1; j < n; j++) if (m[c][j]) { x -= m[c][j] * out[j][0]; y -= m[c][j] * out[j][1]; }
+    out[c] = [x / m[c][c], y / m[c][c]];
+  }
+  if (!ends) out.push(out[0]);
+  return out;
+}
+
+/** The cubic through points at these parameters, as smooth at each of them as a cubic can be: on round if `ends` is null. */
+export function cubicThrough(u: number[], at: V2[], ends: [V2, V2] | null): Shape {
+  const n = u.length - 1, m = slopes(u, at, ends), knots = [u[0], u[0], u[0], ...u, u[n], u[n], u[n]];
+  const points = Array.from({ length: n + 3 }, (_, i): V2 => {
+    const j = Math.max(0, Math.min(n - 1, i - 1)), h = u[j + 1] - u[j];
+    // The piece between two points by its own four control points, and from those this one of the whole curve's.
+    let d: V2[] = [at[j], [at[j][0] + (m[j][0] * h) / 3, at[j][1] + (m[j][1] * h) / 3], [at[j + 1][0] - (m[j + 1][0] * h) / 3, at[j + 1][1] - (m[j + 1][1] * h) / 3], at[j + 1]];
+    for (const t of knots.slice(i + 1, i + 4)) {
+      const a = (t - u[j]) / h;
+      d = d.slice(1).map((q, k): V2 => [d[k][0] * (1 - a) + q[0] * a, d[k][1] * (1 - a) + q[1] * a]);
+    }
+    return [d[0][0], d[0][1]];
+  });
+  points[0] = [...at[0]];
+  points[n + 2] = [...at[n]];
+  return { degree: 3, knots, points };
+}
+
+/**
+ * A closed curve through points at these parameters, the last of them the first again. It has a knot more on either side of
+ * where it closes, both as far from there, so the control points next to it are just as far from it on either side. With
+ * that a solver can keep it smooth: it's a midpoint.
+ */
+export function roundThrough(u: number[], at: V2[]): Shape {
+  const n = u.length - 1, near = Math.min(u[1] - u[0], u[n] - u[n - 1]) / 2;
+  const s = recut(cubicThrough(u, at, null), u[0], u[n], [u[0] + near, u[n] - near])!;
+  s.points[0] = [...at[0]];
+  s.points[s.points.length - 1] = [...at[0]];
+  return s;
+}
+/** The same curve without those two knots. */
+export function plainRound(s: Shape): Shape {
+  let out = s;
+  for (const k of [s.knots[4], s.knots[s.knots.length - 5]]) out = withoutKnot(out, k) ?? out;
+  return out;
+}
+
+/** The smooth closed curve through some points and back to the first, which isn't among them twice. None if two in a row are in one place. */
+export function splineRound(at: V2[]): { shape: Shape; u: number[] } | null {
+  const all = [...at, at[0]], u = chordSpots(all);
+  if (at.length < 3 || u.some((x, i) => i > 0 && x - u[i - 1] <= 1e-9)) return null;
+  return { shape: roundThrough(u, all), u };
 }
 
 /** What a spline has to keep to besides its points: a point it goes through at a parameter, or the way it leaves an end. */
@@ -275,13 +355,15 @@ export function moveThrough(s: Shape, u: number[], to: V2[], holds: Hold[] = [],
   const was = u.map((t) => splineAt(s, t).p), scale = Math.max(1, Math.abs(u[u.length - 1]));
   const drawn = !s.weights && knotsFrom(u, s.degree).every((k, i) => Math.abs(k - s.knots[i]) < 1e-9 * scale);
   let shape: Shape = { ...s }, next = u;
-  if (drawn) {
+  const round = closedBy(s, u);
+  if (drawn || round) {
     next = [u[0]];
     for (let i = 1; i < u.length; i++) {
       const before = hyp(was[i], was[i - 1]), now = hyp(to[i], to[i - 1]);
       if (now <= 1e-9) return null;
       next.push(next[i - 1] + (before > 1e-9 ? ((u[i] - u[i - 1]) * now) / before : now));
     }
+    if (round) return { shape: roundThrough(next, [...to.slice(0, -1), to[0]]), u: next };
     shape = { ...s, knots: knotsFrom(next, s.degree) };
   }
   // Where a parameter goes as they stretch.
@@ -292,4 +374,101 @@ export function moveThrough(s: Shape, u: number[], to: V2[], holds: Hold[] = [],
   };
   const points = holds.length ? solveHeld(shape, next, to, exact, holds.map((h) => ('t' in h ? { ...h, t: along(h.t) } : h))) : solveThrough(shape, next, to);
   return points && { shape: { ...shape, points }, u: next };
+}
+
+/** Which pieces of a spline there are between two parameters, exactly: the same curve, cut there, or carried on as its last piece goes. `more` are knots to have as well. */
+export function recut(s: Shape, a: number, b: number, more: number[] = []): Shape | null {
+  const { degree: p, knots: k, points, weights } = s, n = points.length, tol = 1e-6 * (k[n] - k[p]);
+  if (!(b - a > tol)) return null;
+  // A knot next to a cut would leave a piece too short to build with. Leaving it out changes nothing that counts.
+  const inner = [...k.slice(p + 1, n), ...more].sort((x, y) => x - y).filter((x, i, all) => {
+    const t = all[i - 1] === x || all[i + 1] === x ? tol * 1e-3 : tol;
+    return x > a + t && x < b - t;
+  });
+  const knots = [...Array(p + 1).fill(a), ...inner, ...Array(p + 1).fill(b)] as number[], count = inner.length + p + 1;
+  const out = Array.from({ length: count }, (_, i) => {
+    // Any piece this control point has a say in tells where it is.
+    let m = -1;
+    for (let j = Math.max(p, i); j <= Math.min(count - 1, i + p); j++) if (m < 0 || knots[j + 1] - knots[j] > knots[m + 1] - knots[m]) m = j;
+    const span = spanOf(k, n, p, (knots[m] + knots[m + 1]) / 2);
+    let d = Array.from({ length: p + 1 }, (_, j) => {
+      const q = points[span - p + j], w = weights?.[span - p + j] ?? 1;
+      return [q[0] * w, q[1] * w, w];
+    });
+    for (let r = 1; r <= p; r++) {
+      const t = knots[i + r];
+      d = d.slice(1).map((q, j) => {
+        const at = span - p + r + j, x = (t - k[at]) / (k[at + p - r + 1] - k[at]);
+        return q.map((v, c) => d[j][c] * (1 - x) + v * x);
+      });
+    }
+    return d[0];
+  });
+  if (out.some((q) => !(q[2] > 1e-9))) return null;
+  return { degree: p, knots, points: out.map(([x, y, w]): V2 => [x / w, y / w]), ...(weights ? { weights: out.map((q) => q[2]) } : {}) };
+}
+
+/** Two pieces, one ending where the other begins, as one curve. Where it runs on smoothly there, nothing of the joint is left. */
+export function joined(a: Shape, b: Shape): Shape {
+  const p = a.degree, at = a.knots[a.points.length], by = at - b.knots[p];
+  const wa = a.weights ?? a.points.map(() => 1), wb = b.weights ?? b.points.map(() => 1), k = wa[wa.length - 1] / wb[0];
+  let out: Shape = { degree: p, knots: [...a.knots.slice(0, -1), ...b.knots.slice(p + 1).map((x) => x + by)], points: [...a.points, ...b.points.slice(1)] };
+  if (a.weights || b.weights) return { ...out, weights: [...wa, ...wb.slice(1).map((w) => w * k)] };
+  for (let i = 1; i < p; i++) {
+    const less = withoutKnot(out, at);
+    if (!less) break;
+    out = less;
+  }
+  return out;
+}
+
+/** The same curve with a knot there once less, if it's the same without it. */
+function withoutKnot(s: Shape, u: number): Shape | null {
+  const { degree: p, knots: k, points } = s, r = k.lastIndexOf(u), mult = r - k.indexOf(u) + 1, first = r - p, last = r - mult;
+  const P = points.map((q): V2 => [...q]), before: V2[] = [P[first - 1]], after: V2[] = [P[last + 1]];
+  const share = (i: number) => (u - k[i]) / (k[i + p + 1] - k[i]);
+  let i = first, j = last;
+  while (j > i) {
+    const x = share(i), y = share(j), l = before[before.length - 1], m = after[0];
+    before.push([(P[i][0] - (1 - x) * l[0]) / x, (P[i][1] - (1 - x) * l[1]) / x]);
+    after.unshift([(P[j][0] - y * m[0]) / (1 - y), (P[j][1] - y * m[1]) / (1 - y)]);
+    i++; j--;
+  }
+  const l = before[before.length - 1], m = after[0], tol = 1e-10 * Math.max(1, ...points.flat().map(Math.abs));
+  // Odd: the one in the middle has to lie where the two sides say. Even: both sides have to come to the same place.
+  const x = i === j ? share(i) : 0, is: V2 = i === j ? [x * m[0] + (1 - x) * l[0], x * m[1] + (1 - x) * l[1]] : m;
+  if (hyp(is, i === j ? P[i] : l) > tol) return null;
+  // The two sides replace what lay between them; an even count has one place from both.
+  const mid = i === j ? [...before.slice(1), ...after.slice(0, -1)] : [...before.slice(1), ...after.slice(1, -1)];
+  return { ...s, knots: k.filter((_, q) => q !== r), points: [...P.slice(0, first), ...mid, ...P.slice(last + 1)] };
+}
+
+/** How fast a curve turns to its left there: one over the radius it bends with. */
+export function bendAt(c: Curve, t: number) {
+  const h = 1e-5 * (c.t1 - c.t0), { d } = c.at(t), a = c.at(t - h).d, b = c.at(t + h).d, v = Math.hypot(...d);
+  return ((d[0] * (b[1] - a[1]) - d[1] * (b[0] - a[0])) / (2 * h)) / v ** 3;
+}
+
+/** The most an offset of a free-form curve is off a true one, which no spline can be exactly. */
+export const OFFSET_TOL = 1e-3;
+
+/**
+ * A smooth spline along a curve that isn't one, off it by no more than `tol` anywhere it's looked at, which is five places
+ * between each two of its points. Those start at `breaks`. None if it takes too many, as where the curve has a corner.
+ */
+export function fitted(at: (t: number) => { p: V2; d: V2 }, breaks: number[], closed: boolean, tol: number): Shape | null {
+  let u = breaks;
+  for (let round = 0; round < 14 && u.length < 400; round++) {
+    const pts = u.map((t) => at(t).p);
+    if (closed) pts[pts.length - 1] = [...pts[0]];
+    const s = cubicThrough(u, pts, closed ? null : [at(u[0]).d, at(u[u.length - 1]).d]), next = [u[0]];
+    for (let i = 1; i < u.length; i++) {
+      const off = [1, 2, 3, 4, 5].some((k) => { const t = u[i - 1] + ((u[i] - u[i - 1]) * k) / 6; return hyp(splineAt(s, t).p, at(t).p) > tol * 0.95; });
+      if (off) next.push((u[i - 1] + u[i]) / 2);
+      next.push(u[i]);
+    }
+    if (next.length === u.length) return s;
+    u = next;
+  }
+  return null;
 }
