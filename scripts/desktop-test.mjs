@@ -1070,11 +1070,12 @@ async function buildingAhead() {
     const s = window.schmishape, p = s.preview, d = JSON.parse(text), own = s.engine, proto = Object.getPrototypeOf(own), send = proto.send, dispose = proto.dispose, w = { opens: [], gone: 0 };
     d.parameters = [{ name: 'thick', value: 10 }]; d.features[1].length = 'thick'; d.features[2].regions = d.features[2].regions.slice(0, 700);
     await s.mutate('document_open', { text: JSON.stringify(d) }); await t.quiet();
-    proto.send = function (op, extra, ...rest) { const got = send.call(this, op, extra, ...rest); if (this !== own && op === 'call' && extra.message.includes('"document_open"')) { const x = { on: this, from: performance.now() }; w.opens.push(x); const end = () => { x.ms = performance.now() - x.from; }; got.then(end, end); } return got; };
-    proto.dispose = function () { if (this !== own) w.gone++; return dispose.call(this); };
+    proto.send = function (op, extra, ...rest) { const got = send.call(this, op, extra, ...rest); if (this !== own && !this.measures && op === 'call' && extra.message.includes('"document_open"')) { const x = { on: this, from: performance.now() }; w.opens.push(x); const end = () => { x.ms = performance.now() - x.from; }; got.then(end, end); } return got; };
+    proto.dispose = function () { if (this !== own && !this.measures) w.gone++; return dispose.call(this); };
     const shows = async (v) => { const from = performance.now(); p.slideTo('thick', v); await t.until(() => p.shown()?.values.thick === v, `${v}`); return performance.now() - from; };
     p.openPreview('thick');
     const cold = await shows(12), was = w.opens.at(-1);
+    // The one that measures the open model's volume isn't one of them.
     // Half way through one value the slider goes on to the next.
     p.slideTo('thick', 14); await t.until(() => w.opens.at(-1) !== was && w.opens.at(-1).from < performance.now() - 80, 'the next'); const left = w.opens.at(-1), at = performance.now();
     p.slideTo('thick', 15); await t.until(() => left.ms !== undefined, 'its end'); const ended = performance.now() - at;
