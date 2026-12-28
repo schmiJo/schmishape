@@ -12,12 +12,21 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   defaultViewport: { width: 1440, height: 900 },
 });
-let passed = 0;
+let passed = 0, last = 'the start';
 const failures = [], problems = [];
+let page = null;
 const check = (name, ok, detail = '') => {
+  last = name;
   if (ok) { passed++; console.log(`  ok   ${name}`); } else { failures.push(name); console.log(`  FAIL ${name}  ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`); }
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// It once ended in the middle with nothing said that could be found again: errors of the page can have any name.
+process.on('uncaughtException', async (e) => {
+  console.log(`  FAIL it goes on after “${last}”  ${e?.stack ?? e}\n       ${problems.join(' | ')}`);
+  await Promise.race([page?.screenshot({ path: `${out}/stopped.png` }), wait(5000)]).catch(() => {});
+  await Promise.race([browser.close(), wait(5000)]).catch(() => {});
+  process.exit(1);
+});
 const open = async () => {
   const p = await browser.newPage();
   await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
@@ -25,7 +34,7 @@ const open = async () => {
   p.on('pageerror', (e) => problems.push(`page: ${e.message}`));
   return p;
 };
-let page = await open();
+page = await open();
 const quiet = async (p = page) => {
   await p.waitForFunction(() => window.schmishape?.engine && window.schmishape.booted?.() !== false && document.querySelector('[data-testid=file-menu]') && !window.schmishape.opens() && !window.schmishape.busy() && !document.querySelector('.spinner'), { timeout: 60000 });
   await wait(300);

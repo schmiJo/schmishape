@@ -104,4 +104,14 @@ console.log('a slow volume comes by itself, and nobody waits for it');
   const said = await page.evaluate(async () => (await window.schmishape.runTool('feature_edit', { id: 5, feature: { type: 'shell', thickness: 3.5, open: [] } })).content.map((c) => c.text).join('\n'));
   check('Claude is told the volume with its change', /"volume":\s*\d/.test(said), said.slice(0, 300));
 }
+// A change right after the kernel beside was started does away with it before it's up. Whoever asked it something has to hear.
+const early = (how) => page.evaluate((how) => (window.__held = (async () => {
+  const e = new (window.schmishape.engine.constructor)(), said = e.call('document_new').then(() => 'answered', (x) => x.message);
+  e[how]();
+  const got = await Promise.race([said, new Promise((r) => setTimeout(() => r('never'), 8000))]);
+  if (how !== 'dispose') e.dispose();
+  return got;
+})()), how);
+check('a kernel that’s dropped before it’s up answers whoever waits for it', (await early('dispose')) === 'Stopped');
+check('and so does one that’s stopped then', (await early('stop')) === 'Stopped');
 await t.done();

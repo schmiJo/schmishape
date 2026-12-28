@@ -18,6 +18,12 @@ const there = (id) => page.$(`[data-testid=${id}]`).then((e) => !!e);
 const typeIn = async (id, text) => { await page.$eval(`[data-testid=${id}]`, (e) => { e.focus(); e.select(); }); if (text) await page.keyboard.type(text); else await page.keyboard.press('Delete'); await page.keyboard.press('Enter'); await settle(300); };
 
 console.log('In the mass panel');
+// Working out volumes can take seconds, so the panel leaves them to the kernel beside the page's own.
+await page.evaluate(() => {
+  const e = window.schmishape.engine, was = e.call;
+  window.asked = [];
+  e.call = function (n, ...a) { if (n === 'bodies_list' || n === 'mass_properties') window.asked.push(n); return was.call(this, n, ...a); };
+});
 await does('feature_add', { name: 'Motor', feature: box(40, 30, 20) });
 await does('feature_add', { name: 'Plate', feature: box(100, 50, 4, [0, 0, -4]) });
 await does('part_look', { body: 'f1', name: 'Gear motor' });
@@ -32,6 +38,8 @@ await page.select('[data-testid=mass-material]', 'grams');
 await settle(100);
 check('picking a mass of its own changes nothing until it’s typed', (await there('mass-own')) && !(await looks()).f1.mass);
 await typeIn('mass-own', '0.39 kg');
+// How large the part is comes from the other kernel, which is only just starting.
+await page.waitForFunction(() => window.schmishape.doc.app?.parts?.f1?.mass, { timeout: 60000 }).catch(() => {});
 let own = (await looks()).f1;
 check('0.39 kg is kept as 390 g, with how large the part was', own.mass?.grams === 390 && near(own.mass.volume, 24000) && !own.material, JSON.stringify(own));
 check('the panel says it was typed', /^390 g.*typed/.test(await fact('mass')) && (await there('mass-typed')), await fact('mass'));
@@ -50,18 +58,20 @@ check('about their shared center, 35.74, 17.87, 6.556', (await fact('center')).s
 
 console.log('When the part changes');
 await does('feature_edit', { id: 1, feature: { type: 'solid', shape: 'box', dx: 40, dy: 30, dz: 25, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
-await settle(400);
+await page.waitForSelector('[data-testid=mass-outgrown]', { timeout: 60000 }).catch(() => {});
 check('the typed mass stays, and it’s said', /390 g of it typed/.test(await fact('mass')) && /had 24,?000 mm³ when its mass was typed, and has 30,?000 now/.test(await page.$eval('[data-testid=mass-outgrown]', (e) => e.textContent).catch(() => '')), await page.$eval('.mass-body', (e) => e.innerText));
 await shot('outgrown');
 await page.evaluate(() => document.documentElement.style.setProperty('color-scheme', 'dark'));
 await shot('outgrown-dark');
 await page.evaluate(() => document.documentElement.style.removeProperty('color-scheme'));
 await page.$eval('[data-testid=mass-fits]', (e) => e.click());
-await settle(400);
+await page.waitForFunction(() => !document.querySelector('[data-testid=mass-outgrown]'), { timeout: 60000 }).catch(() => {});
+await settle(200);
 check('a click says it still fits', !(await there('mass-outgrown')) && near((await looks()).f1.mass.volume, 30000));
 await page.evaluate(() => window.schmishape.variables.undo());
-await settle(400);
+await page.waitForSelector('[data-testid=mass-outgrown]', { timeout: 60000 }).catch(() => {});
 check('which undo takes back', (await there('mass-outgrown')) && near((await looks()).f1.mass.volume, 24000));
+check('and the page’s own kernel was never asked for a volume for the panel', (await page.evaluate(() => window.asked)).filter((n) => n === 'bodies_list').length === 0, (await page.evaluate(() => window.asked)).join());
 
 console.log('By Claude');
 let r = await run('part_look', { body: 'f1', grams: 400, density: 2 });

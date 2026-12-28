@@ -76,4 +76,40 @@ await t.settle(500);
 s = await t.state();
 check('Changing the variable changes the part', near(s.volume, (90 * 45 - hole) * 12.7), s.volume.toFixed(2));
 
+console.log('Chamfers with two distances');
+// An edge as Onshape names it: the one an extrude's end makes with the side swept from a line.
+const packed = (v) => (Array.isArray(v) ? `A${v.length.toString(16)}${v.map(packed).join('')}` : typeof v === 'object' ? `M${Object.keys(v).length.toString(16)}${Object.entries(v).map(([k, x]) => packed(k) + packed(x)).join('')}` : `S${v.length.toString(16)}$${v}`);
+const edge = (curve) => ({ btType: 'BTMIndividualQuery-138', queryString: `query=qCompressed(1.0,"%${packed({ queryType: 'CAP_EDGE', capType: 'END', operationId: ['Fe'], disambiguationData: [{ originals: [{ operationId: ['Fs'], sketchEntityId: curve }] }] })}",id);` });
+const chamfered = (...parameters) => JSON.stringify({ ...answer, features: [...answer.features.slice(0, 3), feature('chamfer', 'Fk', 'Bevel', flag('tangentPropagation', true), ...parameters)] });
+// What the chamfer takes off the top and off the two long sides, as areas.
+const taken = () => page.evaluate(async () => {
+  const faces = JSON.parse((await window.schmishape.engine.call('faces_list')).text), all = (k, way) => faces.filter((f) => (f.normal?.[k] ?? 0) * way > 0.999).reduce((n, f) => n + f.area, 0);
+  return { top: 60 * 30 - all(2, 1), front: 60 * 12.7 - all(1, -1), back: 60 * 12.7 - all(1, 1) };
+});
+const bring = async (...parameters) => {
+  await t.fresh();
+  // It's still open with what came before.
+  await page.click('[data-testid=onshape-panel] [aria-label^=Close]');
+  await page.click('[data-testid=file-menu]');
+  await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+  await t.settle(300);
+  const says = await paste(chamfered(...parameters)), now = await t.state();
+  return { says, made: now.features.find((f) => f.name === 'Bevel'), bad: now.steps.filter((x) => x.state === 'failed' || x.error).map((x) => x.error), took: await taken() };
+};
+const two = [choice('chamferType', 'TWO_OFFSETS'), amount('width1', '2 mm'), amount('width2', '5 mm')];
+let c = await bring(pick('entities', edge('r.bottom')), ...two);
+check('Both distances come over, on the edge it was on', !c.bad.length && c.made?.distance === 2 && c.made.distance2 === 5 && !c.made.flip && !c.made.suppressed, JSON.stringify(c));
+check('and take that much off its two sides', near(c.took.top, 2 * 60) && near(c.took.front, 5 * 60) && Math.abs(c.took.back) < 1e-6, JSON.stringify(c.took));
+check('It says that which side is first has to be checked', /Bevel.*which side/.test(c.says) && !/equal chamfer/.test(c.says), c.says.slice(-300));
+c = await bring(pick('entities', edge('r.bottom')), ...two, flag('oppositeDirection', true));
+check('The other direction in Onshape swaps the sides', !c.bad.length && near(c.took.top, 5 * 60) && near(c.took.front, 2 * 60), JSON.stringify(c));
+c = await bring(pick('entities', edge('r.bottom'), edge('r.top')), ...two, pick('directionOverrides', edge('r.top')));
+check('and an edge that overrides it is swapped alone', !c.bad.length && near(c.took.top, 7 * 60) && near(c.took.front, 5 * 60) && near(c.took.back, 2 * 60), JSON.stringify(c));
+c = await bring(pick('entities', edge('r.bottom')), choice('chamferType', 'OFFSET_ANGLE'), amount('width', '2 mm'), amount('angle', '60 deg'));
+check('A distance and an angle come to two distances', !c.bad.length && near(c.took.top, 2 * 60) && near(c.took.front, 2 * Math.sqrt(3) * 60) && /right angle/.test(c.says), JSON.stringify(c));
+c = await bring(pick('entities', short('JXX')), ...two, flag('oppositeDirection', true), pick('directionOverrides', short('JXY')));
+check('One whose edges can’t be matched keeps its distances, suppressed', c.made?.suppressed && c.made.distance === 2 && c.made.distance2 === 5 && c.made.flip === true && !('flipped' in c.made), JSON.stringify(c.made));
+c = await bring(pick('entities', edge('r.bottom')), choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '3 mm'));
+check('An equal one is as it was', !c.bad.length && c.made?.distance === 3 && !('distance2' in c.made) && !/Bevel/.test(c.says), JSON.stringify(c));
+
 await t.done();

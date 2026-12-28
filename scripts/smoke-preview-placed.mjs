@@ -94,4 +94,23 @@ check('nothing of the document has changed', (await text()) === parts && parts !
 await page.evaluate(() => window.schmishape.preview.closePreview());
 await settle(300);
 check('and closing it puts all of it back', !(await seen()).drawn && (await own()) === before);
+
+console.log('letters');
+// A capital's height goes from one point to the other, which is the variable's.
+const words2 = { format: 'coreshape-sketch', version: 1, entities: [{ id: 1, type: 'point', at: [0, 0] }, { id: 2, type: 'point', at: [0, 16] }], texts: [{ id: 3, at: 1, up: 2, text: 'H', font: 'sans' }],
+  constraints: [{ id: 1, type: 'coincident', a: '1', b: 'origin' }, { id: 2, type: 'vertical', a: '1', b: '2' }, { id: 3, type: 'distance', a: '1', b: '2', value: 'd' }] };
+await t.fresh();
+await run('parameter_set', { name: 'd', value: 16 });
+await run('feature_add', { name: 'Words', feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0] }, sketch: words2 } });
+await settle(400);
+const tall = () => page.evaluate(() => { const l = window.__placed?.lines ?? []; let most = 0; for (let i = 0; i < l.length; i += 3) most = Math.max(most, l[i + 1]); return most; });
+await page.evaluate(() => window.schmishape.preview.openPreview('d'));
+await type('d', '40');
+check('a text’s letters are as large as the values make them', near(await tall(), 40, 0.02), String(await tall()));
+await shot('letters');
+await type('d', '8');
+check('and as small', near(await tall(), 8, 0.02), String(await tall()));
+await page.evaluate(() => window.schmishape.preview.closePreview());
+await settle(300);
+check('closed, they’re as they were', !(await seen()).drawn && near(await page.evaluate(() => Math.max(...window.schmishape.sketchRegions().values().next().value.flatMap((r) => r.points.map((p) => p[1])))), 16, 0.02));
 await t.done();

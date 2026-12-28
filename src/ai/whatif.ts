@@ -1,5 +1,6 @@
 import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
 import { assemblyOf as keptAssembly, assemblyText } from '../assembly/source';
+import { textOutlinesOf } from '../sketch/text';
 import { loadStudio, readStudio, type PartMesh, type SolvedSketch, type StudioParts } from '../assembly/parts';
 import { consequences, movedTogether, type Moved } from '../assembly/aftermath';
 import { suppose } from '../assembly/store';
@@ -42,7 +43,12 @@ async function solvedIn(e: Engine, text: string, ids: number[]): Promise<SolvedS
     if (!ids.includes(f.id) || !f.sketch) return null;
     const linked = (f.sketch.entities ?? []).some((x: any) => x.type === 'projected');
     const r = await e.call('sketch_solve', { sketch: f.sketch, parameters, ...(linked ? { context: { plane: f.plane, position } } : {}) });
-    return r.ok ? { id: f.id as number, entities: JSON.parse(r.text).sketch.entities as any[] } : null;
+    if (!r.ok) return null;
+    const { sketch } = JSON.parse(r.text);
+    if (!sketch.texts?.length) return { id: f.id as number, entities: sketch.entities as any[] };
+    // The kernel sets the letters, so they come with the areas they make.
+    const areas = await e.call('sketch_arrangement', { sketch });
+    return { id: f.id as number, entities: sketch.entities as any[], texts: areas.ok ? [...textOutlinesOf(sketch, JSON.parse(areas.text).regions).values()].flat() : [] };
   });
   return (await Promise.all(all)).filter((x) => x !== null);
 }

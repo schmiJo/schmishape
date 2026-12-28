@@ -1,4 +1,4 @@
-import { readExpression, type Amount } from './expression';
+import { readExpression, tidy, type Amount } from './expression';
 import { readQuery, type Packed } from './query';
 import { convertSketch, param, type Json, type SketchResult } from './sketch';
 import { scopeOfCopies } from '../features/copies';
@@ -272,11 +272,36 @@ export async function convertStudio(answer: string): Promise<Converted> {
         case 'fillet':
         case 'chamfer': {
           const round = f.featureType === 'fillet';
-          const size = round ? { radius: value('radius').text } : { distance: value('width').text };
-          if (!round && word('chamferType') && word('chamferType') !== 'EQUAL_OFFSETS') note('is an equal chamfer here, and wasn’t in Onshape');
-          const list = (await picked('entities')).map((p) => edgeOf(p) ?? (faceOf(p) ? { on_face: faceOf(p) } : null));
+          const kind = round ? '' : word('chamferType');
+          const edges = async (id: string) => (await picked(id)).map((p) => edgeOf(p) ?? (faceOf(p) ? { on_face: faceOf(p) } : null));
+          const together = (l: Json[]) => (l.length > 1 ? { any: l } : l[0]);
+          const list = await edges('entities');
+          const matched = list.length > 0 && list.every(Boolean);
+          let size: Json;
+          if (round) size = { radius: value('radius').text };
+          else if (kind === 'TWO_OFFSETS' || kind === 'OFFSET_ANGLE') {
+            const first = value(kind === 'TWO_OFFSETS' ? 'width1' : 'width');
+            let second: Amount;
+            if (kind === 'TWO_OFFSETS') second = value('width2');
+            else {
+              // An angle from the first side comes to this distance along the second where the two are square to each other.
+              const angle = value('angle'), far = first.value * Math.tan((angle.value * Math.PI) / 180);
+              if (!(far > 0 && Number.isFinite(far))) cannot(`an angle of ${angle.value}° gives it no second distance`);
+              second = { value: far, text: typeof first.text === 'number' && typeof angle.text === 'number' ? tidy(far) : `(${first.text}) * tan(${angle.text})` };
+              note('has two distances here, and had a distance and an angle in Onshape. They’re the same where the faces meet at a right angle');
+            }
+            size = { distance: first.text, distance2: second.text, ...(on('oppositeDirection') ? { flip: true } : {}) };
+            const turned = await edges('directionOverrides');
+            if (matched && turned.length && turned.every(Boolean)) size.flipped = together(turned as Json[]);
+            else if (turned.length) note('has edges that go the other way round, which couldn’t be matched. Pick them again under “The other way round”');
+            // Onshape's file says whether the sides are swapped, but nowhere which of them is the first to begin with.
+            if (Math.abs(first.value - second.value) > 1e-9) note('has two distances, and Onshape doesn’t say which side has the first. Check it, and swap the two sides if they’re the wrong way round');
+          } else {
+            size = { distance: value('width').text };
+            if (kind && kind !== 'EQUAL_OFFSETS') note('is an equal chamfer here, and wasn’t in Onshape');
+          }
           const rest = { ...size, propagate: param(f, 'tangentPropagation')?.value !== false };
-          if (list.length && list.every(Boolean)) push(f.featureType, { edges: list.length > 1 ? { any: list } : list[0], ...rest });
+          if (matched) push(f.featureType, { edges: together(list as Json[]), ...rest });
           else {
             push(f.featureType, { edges: 'all', ...rest, suppressed: true });
             note('its edges couldn’t be matched, so it’s suppressed. Edit it, pick them again and unsuppress it');

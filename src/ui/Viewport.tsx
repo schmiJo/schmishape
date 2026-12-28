@@ -758,7 +758,7 @@ export function Viewport() {
           }
         }
         // A text's letters, which are curves of the sketch the kernel sets in its font.
-        for (const pts of sketchTexts(f.id)) for (let i = 0; i + 1 < pts.length; i++) seg.push(...toWorld(plane, pts[i]), ...toWorld(plane, pts[i + 1]));
+        for (const pts of then ? then.texts ?? [] : sketchTexts(f.id)) for (let i = 0; i + 1 < pts.length; i++) seg.push(...toWorld(plane, pts[i]), ...toWorld(plane, pts[i + 1]));
       }
       return new Float32Array(seg);
     };

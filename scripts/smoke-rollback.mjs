@@ -82,9 +82,10 @@ const regionAt = (x, y, z = 0) => page.evaluate((p) => {
   return r.pick(q[0], q[1])?.kind ?? null;
 }, [x, y, z]);
 const rect = (x, y, w, h, id) => [[x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]].map((l, i) => ({ id: id + i, type: 'line', start: [l[0], l[1]], end: [l[2], l[3]] }));
-const addSketch = (entities, z, name) => page.evaluate(async (feature, name) => {
+const addSketch = (entities, z, name) => page.evaluate((feature, name) => {
   const bar = window.schmishape.doc.rollback;
-  await window.schmishape.mutate('feature_add', { feature, name, ...(bar === null ? {} : { position: bar + 1 }) });
+  // Held, all of it, as Chrome may otherwise throw the promise away while it's waited for (“Promise was collected”).
+  return (window.__held = (async () => { await window.schmishape.mutate('feature_add', { feature, name, ...(bar === null ? {} : { position: bar + 1 }) }); })());
 }, { type: 'constrained_sketch', plane: { origin: [0, 0, z], z: [0, 0, 1], x: [1, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, entities, constraints: [] } }, name);
 
 await page.goto(url, { waitUntil: 'load' });

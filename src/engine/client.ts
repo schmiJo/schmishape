@@ -121,6 +121,8 @@ export class Engine {
   private next = 1;
   private pending = new Map<number, Pending>();
   ready!: Promise<void>;
+  /** Ends the wait for a kernel that's done away with before it's up. */
+  private unready: (e: Error) => void = () => {};
   onBusyChange: ((busy: boolean) => void) | null = null;
   /** The instance is gone with its document. Whoever holds the document has to put it back. */
   onCrash: ((message: string) => void) | null = null;
@@ -167,7 +169,11 @@ export class Engine {
     clearTimeout(this.keepTimer);
     clearTimeout(this.stepsTimer);
     this.aside.clear();
-    this.ready = new Promise((resolve, reject) => this.begin(resolve, reject));
+    // Who waited for the one before would wait for ever.
+    this.unready(new EngineCrash('Stopped'));
+    this.ready = new Promise((resolve, reject) => { this.unready = reject; this.begin(resolve, reject); });
+    // Whoever asks it something hears of it.
+    this.ready.catch(() => {});
     this.emptied();
   }
 
@@ -619,6 +625,7 @@ export class Engine {
     clearTimeout(this.stepsTimer);
     this.gone = true;
     this.worker.terminate();
+    this.unready(new EngineCrash('Stopped'));
     const stopped = [...this.pending.values()];
     this.pending.clear();
     this.breakable.clear();
