@@ -180,7 +180,7 @@ export async function finishSketch() {
         savePlaces(id, s.places);
         await saveLinks(id, s.links);
       }
-    } else if ((s.canUndo[0]() && s.drawnAnew()) || s.healed || s.alongside) {
+    } else if ((s.canUndo[0]() && s.drawnAnew()) || s.healed) {
       // Moving a picture is no reason to build everything after it again.
       await mutate('feature_edit', { id: s.featureId, feature });
     }
@@ -189,7 +189,7 @@ export async function finishSketch() {
       savePlaces(s.featureId, s.places);
       setSelectedFeature(s.featureId);
     }
-    if (s.featureId === null || s.canUndo[0]() || s.healed || s.alongside) pushUndo(before);
+    if (s.featureId === null || s.canUndo[0]() || s.healed) pushUndo(before);
     await leave();
     if (s.healed) toast(`In ${s.name}, ${s.healed === 1 ? 'the rim of a hole is' : `the rims of ${s.healed} holes are`} one circle now instead of halves held in place, so the sketch follows ${s.healed === 1 ? 'it' : 'them'} when the part changes. Nothing has moved.`, 'info');
     const step = doc.steps.find((x) => x.id === (s.featureId ?? selectedFeature()));

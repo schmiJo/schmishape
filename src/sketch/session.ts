@@ -851,7 +851,7 @@ export class SketchSession {
     return pin;
   }
 
-  private async solve(again = false): Promise<{ ok: boolean; message?: string; clash?: number[] }> {
+  private async solve(): Promise<{ ok: boolean; message?: string; clash?: number[] }> {
     const r = await engine.call('sketch_solve', { sketch: this.data, parameters: namedValues(), ...this.where() });
     if (!r.ok) {
       let message = r.text;
@@ -859,14 +859,6 @@ export class SketchSession {
         const said = JSON.parse(r.text);
         message = said.message;
         if (said.kind === 'bad_spline') return { ok: false, message: 'The spline’s points would come too close together there.' };
-        if (said.kind === 'conflict' && !again) {
-          const was = this.data;
-          if (await this.carryRound()) {
-            const now = await this.solve(true);
-            if (now.ok) { this.alongside = true; return now; }
-            this.data = was;
-          }
-        }
         if (said.kind === 'conflict') return { ok: false, message: 'This doesn’t fit the constraints that are there already.', clash: said.constraints };
       } catch { /* It wasn't structured, so say it as it came. */ }
       return { ok: false, message: tidyError(message.replace(/^c\d+ \(\w+\): /, '')) };
@@ -877,32 +869,6 @@ export class SketchSession {
     const ends = new Map(this.data.entities.flatMap((e) => (keptAt(e) ? [[`${e.id}.t0`, `${e.id}.start`], [`${e.id}.t${keptAt(e)!.length - 1}`, `${e.id}.end`]] : []) as [string, string][]));
     this.analysis[1]({ ...v.analysis, free: [...new Set((v.analysis.free as string[]).map((r) => ends.get(r) ?? r))] });
     return { ok: true };
-  }
-
-  /** Whether something was carried along with the part so that the sketch could be solved, which is then to be saved. */
-  alongside = false;
-  /**
-   * The solver takes a distance between two circles to be outside one another or one in the other by how they lie now. The
-   * offset of a hole's rim that has moved away by more than the offset then can't be solved, so what's concentric with
-   * such a rim goes along with it first. Gives whether anything did.
-   */
-  private async carryRound(): Promise<boolean> {
-    const rims = this.data.entities.filter((e) => e.type === 'projected' && e.geometry?.center);
-    if (!rims.length) return false;
-    const r = await engine.call('sketch_solve', { sketch: { ...this.data, entities: this.data.entities.filter(isProjected), constraints: [], texts: undefined }, parameters: namedValues(), ...this.where() });
-    if (!r.ok) return false;
-    const there = JSON.parse(r.text).sketch.entities as Ent[], next: SketchData = JSON.parse(JSON.stringify(this.data));
-    let any = false;
-    for (const e of next.entities.filter((x) => x.center && x.type !== 'projected')) {
-      const tie = next.constraints.find((c) => c.type === 'concentric' && [c.a, c.b].includes(`${e.id}`) && rims.some((x) => `${x.id}` === (c.a === `${e.id}` ? c.b : c.a)));
-      const to = tie && there.find((x) => `${x.id}` === (tie.a === `${e.id}` ? tie.b : tie.a))?.geometry?.center as V2 | undefined;
-      if (!to || dist2(to, e.center!) < 1e-9) continue;
-      const by: V2 = [to[0] - e.center![0], to[1] - e.center![1]];
-      for (const k of ['center', 'start', 'end'] as const) if (e[k]) e[k] = [e[k]![0] + by[0], e[k]![1] + by[1]];
-      any = true;
-    }
-    if (any) this.data = next;
-    return any;
   }
 
   private async refreshRegions() {

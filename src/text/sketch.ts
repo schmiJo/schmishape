@@ -306,6 +306,10 @@ export function readSketch(list: { at: number; end: number }[], r: Reader, had: 
   for (const c of left) { const o = claim((x) => between(x) === between(c)); if (o) { const { value: _v, reference: _r, ...rest } = o; kept.push({ ...rest, ...(c.value === undefined ? {} : { value: c.value }), ...(c.reference ? { reference: true } : {}) }); } else fresh.push({ id: number++, ...c }); }
   const order = new Map<number, number>((had?.constraints ?? []).map((c: any, i: number) => [c.id, i]));
   kept.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  // Where a part's edge was when the sketch was drawn says which side of it things are on, so it goes with the places of the
+  // curves. With none of those left as they were, they're drawn beside the edge as it is now, and the kernel puts that in.
+  const drawn = entities.filter((e) => e.type !== 'projected'), where = (e: any) => { const { construction: _, ...rest } = e ?? {}; return JSON.stringify(sorted(rest)); };
+  if (drawn.length && !drawn.some((e) => old.has(e.id) && where(e) === where(old.get(e.id)))) entities.forEach((e, i) => { if (e.type === 'projected' && e.geometry) { const { geometry: _, ...rest } = e; entities[i] = rest; } });
   const all = [...kept, ...fresh], base = had ?? { format: 'coreshape-sketch', version: 1 }, sketch: any = {};
   for (const k of ['format', 'version']) sketch[k] = base[k];
   if (had?.next_entity !== undefined) sketch.next_entity = next;

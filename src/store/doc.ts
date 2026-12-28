@@ -200,7 +200,9 @@ const onBusy = (b: boolean) => {
 };
 const onProgress = (p: Progress) => {
   if (making?.ahead && !busy()) return;
-  setWork(p);
+  // Steps built side by side are done in any order, and the count of them never goes back.
+  const at = work();
+  setWork(at?.stage === 'rebuild' && p.stage === 'rebuild' && at.total === p.total && p.done < at.done ? { ...p, done: at.done } : p);
   dropOutdated();
   if (importRunning()) updateImport({ kernel: p });
 };
@@ -895,7 +897,7 @@ const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/entity \d+ is projected from \{"vertex.*, and (?!there's no part).*?(?=\. The solid shown|$)/i, 'a part’s corner that the sketch follows isn’t there any more. Open the sketch, delete the dashed point that followed it, and pick another corner'],
   [/entity \d+ is projected from .*, and there's no part before the sketch/i, 'there’s no part before this sketch any more, and some of it follows a part’s edges or corners. Put the part back before it, or open the sketch and delete the dashed and purple curves'],
   [/entity \d+ is projected from .*, and that picks \d+ edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to is in several pieces now, so it can’t tell which to follow. Open the sketch, delete the dashed or purple curve that followed it, and pick the piece you mean'],
-  [/these constraints conflict: no arrangement meeting all of them was found.*?(?=\. The solid shown|$)/i, 'its constraints and dimensions can’t all be met with the part and the variables as they are now. Open the sketch: what only lost its place is found again, and otherwise change or delete the one that doesn’t fit'],
+  [/these constraints conflict: no arrangement meeting all of them was found.*?(?=\. The solid shown|$)/i, 'its constraints and dimensions can’t all be met with the part and the variables as they are now. What’s drawn beside a part’s edge has to stay on its side of it. Open the sketch, and change or delete the one that doesn’t fit'],
   [/a tangency (?:with spline|between ellipse) .*: (?:make them coincident first|make an end of one coincident with the other)/i, 'a spline or an ellipse can only be tangent at a point it shares with the other curve. Put an end of one on the other first (Coincident)'],
   [/(?:on body [\w.]+: )?(?:invalid input: )?the wall where this edge ends, at \([^)]*\), crosses the blend's way before the edge gets there/i, 'it runs on along a smooth edge to a slight kink, and can’t end there. Usually a sketch line nearly touches a circle: select both and make them tangent (T), or turn off Tangent propagation'],
   [/(?:invalid input: )?a fillet of radius ([\d.]+) (?:runs into an edge that's to stay as it is|can't keep an edge beside it that's to stay as it is).*/is, 'with a radius of $1 mm it can’t leave the edges beside it as they are. Set “Where it’s tight” to Automatic or Keep round, or try a smaller radius'],

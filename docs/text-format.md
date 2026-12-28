@@ -93,7 +93,9 @@ sketch "Cheek outline" #5 on front {
   A place that hangs on a variable is held by `at`, `dx` or `dy`, and the error for `[width, 0]` says so.
 - `1.end ->` starts there and makes the two points coincident.
 - `= 8` holds a size, and `radius ~4` is only where it starts. `distance(1, 3) measured` shows a size and holds nothing.
-- `use` takes an edge of the model as a curve, `guide` as construction. `corner(…)` takes a corner.
+- `use` takes an edge of the model as a curve, `guide` as construction. `corner(…)` takes a corner. What's drawn beside one stays on that
+  side of it as the part changes. The places in the text are from when the sketch was drawn, and so is where the edge was. If all of a
+  sketch's curves are drawn anew, it goes by where the edge is now.
 - Curves can have names, `line right #2:`. Faces are named by them, as in `Box:side.right`.
 - Other curves go by their fields: `spline 4: {through: [[0, 0], [5, 4], [10, 0]]}`. A spline written so stays on those points. It's
   read back with its control points, knots and `through_at`, where along it they are, and `4.t1` is the second of them, to hold or

@@ -353,14 +353,12 @@ await section('9', async () => {
   await vars({ arm_length: '75' });
   const s = await t.state();
   check('9 which follow the part', !s.failed && s.steps.every((x) => x.state !== 'failed'), String(s.failed));
-  // The offset of a hole in a sketch that's closed, with the hole gone by more than the distance: opening it puts it right.
+  // The offset of a hole in a sketch that's closed, with the hole gone by more than the distance.
   await arm(); await onTop(); await key('o'); await click(60, 5, [1, 1]); const u = await at(60, 7.5); await page.mouse.move(...u); await wait(60); await t.clickAt(...u); await settle(300); await type('gap'); await key('Enter'); await finish();
   await vars({ arm_length: '70', gap: '1' });
-const broke = String((await t.state()).failed);
-  check('9 a closed sketch the solver can’t place says so in words', /^Sketch 1: /.test(broke) && /Open the sketch/.test(broke) && !/arrangement|c1 /.test(broke), broke);
-  await t.edit(3); await finish();
-  const again = await t.state(), ring = again.features.find((x) => x.id === 3).sketch.entities.find((x) => x.type === 'circle');
-  check('9 opening a sketch whose offset the solver lost puts it back round the hole', !again.failed && near(ring.center[0], 70, 1e-6) && near(ring.radius, 6, 1e-6), `${again.failed} ${say(ring)}`);
+  check('9 a closed sketch’s offset stays round the hole, however far it goes', !(await t.state()).failed, String((await t.state()).failed));
+  await t.edit(3); const ring = made(await data()).find((e) => e.type === 'circle'); await finish();
+  check('9 and opened it’s round it', near(ring.center[0], 70, 1e-6) && near(ring.radius, 6, 1e-6), say(ring));
   // Frames drawn while the kernel hasn't said yet where the rim tied to is.
   await arm(); await onTop();
   await S(() => { const e = window.schmishape.engine, call = e.call; e.call = async function (name, ...a) { if (name === 'sketch_solve') await new Promise((r) => setTimeout(r, 250)); return call.call(this, name, ...a); }; window.__call = () => { e.call = call; }; });
@@ -370,6 +368,80 @@ const broke = String((await t.state()).failed);
   for (let n = 0; n < 12; n++) { await page.mouse.move(rim[0] + n * 3, rim[1] + 20); await wait(40); }
   await wait(800); await S(() => window.__call()); await settle(300);
   check('9 and nothing is said in the console', errors() === before, t.problems.slice(before).join(' | '));
+});
+
+/** A plate as wide as `width`, from the origin to the right, with a hole where `hole_x` has it. */
+const plate = async () => {
+  await t.fresh(); await vars({ width: '60', hole_x: '40' });
+  const f = sketch([...rect(1, 0, -15, 60, 30), { id: 5, type: 'circle', center: [40, 0], radius: 4 }]);
+  f.sketch.constraints = [...[[1, 2], [2, 3], [3, 4], [4, 1]].map(([a, b], i) => ({ id: i + 1, type: 'coincident', a: `${a}.end`, b: `${b}.start` })), { id: 5, type: 'horizontal', a: '1' }, { id: 6, type: 'vertical', a: '2' }, { id: 7, type: 'horizontal', a: '3' }, { id: 8, type: 'vertical', a: '4' },
+    { id: 9, type: 'horizontal_distance', a: 'origin', b: '1.start', value: 0 }, { id: 10, type: 'vertical_distance', a: 'origin', b: '1.start', value: -15 }, { id: 11, type: 'distance', a: '2.start', b: '2.end', value: 30 }, { id: 12, type: 'distance', a: '1.start', b: '1.end', value: 'width' },
+    { id: 13, type: 'horizontal', a: 'origin', b: '5.center' }, { id: 14, type: 'horizontal_distance', a: 'origin', b: '5.center', value: 'hole_x' }, { id: 15, type: 'radius', of: '5', value: 4 }];
+  await t.mutate('feature_add', { feature: f, name: 'Outline' });
+  await t.mutate('feature_add', { feature: { type: 'extrude', sketch: 1, length: 8, mode: 'new_body' }, name: 'Plate' });
+  await S(() => window.schmishape.view.renderer.camera.animateTo({ rot: window.schmishape.view.renderer.camera.viewRot('top') }, 0)); await settle(200); await t.fit();
+};
+/** Where the third step's sketch is built, as the kernel has it without the sketch open. */
+const built = () => S(async () => {
+  const w = window.schmishape, f = w.doc.features.find((x) => x.id === 3), parameters = Object.fromEntries(w.doc.parameters.map((p) => [p.name, p.value]));
+  const r = await w.engine.call('sketch_solve', { sketch: f.sketch, parameters, context: { plane: f.plane, position: 2 } });
+  return r.ok ? JSON.parse(r.text).sketch : { entities: [], refused: r.text };
+});
+const lineIn = (d) => made(d).find((e) => e.type === 'line'), ringIn = (d) => made(d).find((e) => e.type === 'circle');
+
+await section('10', async () => {
+  // Things drawn beside a part's edge stay on that side of it, wherever the edge goes.
+  await plate(); await onTop();
+  await key('l'); await click(53, -9, [0, 0]); await click(53, 8, [1, 0]); await key('Escape'); await key('Escape');
+  await key('d'); await click(53, -2, [2, 1]); await click(60, 4, [1, 2]); await click(56, 11, [0, 0]); await type('3'); await key('Enter'); await key('Escape'); await key('Escape');
+  await key('o'); await click(40, 4, [1, 1]); const p = await at(40, 6.5); await page.mouse.move(...p); await wait(60); await t.clickAt(...p); await settle(300); await type('1'); await key('Enter'); await key('Escape'); await key('Escape');
+  let d = await data(), l = lineIn(d), c = ringIn(d);
+  check('10 a line 3 inside an edge, and a ring 1 round a hole', near(l?.start[0], 57, 1e-6) && near(c?.radius, 5, 1e-6), `${say(d)} ${await said()}`);
+  await t.shot('10-beside'); await finish();
+  const saved = async () => JSON.stringify(JSON.parse(await S(() => window.schmishape.documentText())).features.find((x) => x.id === 3).sketch), kept = await saved();
+  for (const [width, hole_x] of [['50', '42'], ['80', '20'], ['45', '38'], ['60', '40']]) {
+    await vars({ width, hole_x }); d = await built(); l = lineIn(d); c = ringIn(d);
+    check(`10 shut, with the edge at ${width} and the hole at ${hole_x}`, near(l?.start[0], width - 3, 1e-6) && near(c?.center[0], +hole_x, 1e-6) && near(c?.radius, 5, 1e-6) && !(await t.state()).failed, `${say(made(d))} ${d.refused ?? ''}`);
+  }
+  check('10 which changes nothing in what’s saved of it', (await saved()) === kept);
+  await vars({ width: '50', hole_x: '42' }); await t.edit(3); d = await data();
+  check('10 opened, it’s the same', near(lineIn(d).start[0], 47, 1e-6) && near(ringIn(d).center[0], 42, 1e-6), say(made(d)));
+  await vars({ width: '44', hole_x: '30' }); d = await data();
+  check('10 and while it’s open', near(lineIn(d).start[0], 41, 1e-6) && near(ringIn(d).center[0], 30, 1e-6), say(made(d)));
+  // Something else changed there, so it's saved: where the edge is and where the curves are go together.
+  await key('c'); await click(12, 0, [0, 0]); await click(15, 0, [0, 0]); await key('Escape'); await key('Escape'); await finish();
+  d = JSON.parse(await S(() => window.schmishape.documentText())).features.find((x) => x.id === 3).sketch;
+  const edge = linked(d).find((e) => e.geometry?.type === 'line');
+  check('10 saved, the edge and the line are from the same time', near(edge?.geometry.start[0], 44, 1e-6) && near(lineIn(d).start[0], 41, 1e-6), say(d.entities));
+  await vars({ width: '60', hole_x: '40' }); d = await built();
+  check('10 and it still follows on its side', near(lineIn(d)?.start[0], 57, 1e-6), `${say(made(d))} ${d.refused ?? ''}`);
+});
+
+await section('11', async () => {
+  // Written as text beside an edge that has moved since the sketch was drawn, and a side that can't be kept.
+  await plate(); await onTop();
+  await key('l'); await click(53, -9, [0, 0]); await click(53, 8, [1, 0]); await key('Escape'); await key('Escape');
+  await key('d'); await click(53, -2, [2, 1]); await click(60, 4, [1, 2]); await click(56, 11, [0, 0]); await type('3'); await key('Enter'); await finish();
+  await vars({ width: '50', hole_x: '25' });
+  const run = (name, input = {}) => S(async (name, input) => { const r = await window.schmishape.runTool(name, input); return r.content.map((c) => c.text ?? '').join('\n'); }, name, input);
+  const stamp = async () => /stamp (?:is now |is )?(\S+?)\.?(?:\n|$|\. )/.exec(await run('text_read'))?.[1];
+  let text = await run('text_read'), mine = text.split('\n').find((x) => /^\s*line .*\[5\d/.test(x)) ?? '';
+  await run('text_write', { stamp: await stamp(), edits: [{ old: mine, new: `${mine}\n  circle 30: [20, 0], radius = 2` }] }); await settle(300);
+  let d = await built();
+  check('11 with a circle written into it, the line stays on its side', near(lineIn(d)?.start[0], 47, 1e-6), `${mine} ${say(d.entities)} ${d.refused ?? ''}`);
+  // All of its curves drawn anew by where the edge is now: 5 outside it.
+  text = await run('text_read'); mine = text.split('\n').find((x) => /^\s*line .*\[5\d/.test(x)) ?? ''; const ring = text.split('\n').find((x) => /^\s*circle #?30/.test(x)) ?? '';
+  const wrote = await run('text_write', { stamp: await stamp(), edits: [{ old: mine, new: mine.replace(/\[5\d[^,]*,/g, '[53,') }, { old: ring, new: '' }] }); await settle(300);
+  d = await built();
+  check('11 drawn anew beside the edge as it is now, it’s on that side', near(lineIn(d)?.start[0], 53, 1e-6), `${mine} ${say(d.entities)} ${d.refused ?? ''} ${wrote.slice(0, 300)}`);
+  // A circle held where it is, tangent to the edge from inside: past its middle that could only be met from outside.
+  await plate();
+  await t.mutate('feature_add', { name: 'Round', feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 8] }, sketch: { format: 'coreshape-sketch', version: 1,
+    entities: [{ id: 1, type: 'projected', from: { edge: { between: ['f2:end', 'f2:side.2'] } } }, { id: 2, type: 'circle', center: [55, 0], radius: 5 }],
+    constraints: [{ id: 1, type: 'horizontal_distance', a: 'origin', b: '2.center', value: 55 }, { id: 2, type: 'tangent', a: '2', b: '1' }, { id: 3, type: 'radius', of: '2', value: 5 }] } } });
+  const first = (await t.state()).failed; await vars({ width: '50', hole_x: '25' });
+  const no = String((await t.state()).failed);
+  check('11 where the side can’t be kept, it says so in words', !first && /^Round: /.test(no) && /stay on its side/.test(no) && !/arrangement|c\d /.test(no), `${first} ${no}`);
 });
 
 await t.done();
