@@ -37,6 +37,7 @@ import { versionsOpen } from '../store/versions';
 import { watchTabs } from '../documents/here';
 import { Documents } from '../documents/ui';
 import { CheckDialog, Checks } from '../checks/ui';
+import { NoteDialog, RemarkMarks, Remarks } from '../remarks/ui';
 import { AppearanceDialog } from './Appearance';
 import { Icon } from './icons';
 import { panelOpen, setPanelOpen } from './layout';
@@ -104,6 +105,7 @@ export function App() {
       <Viewport />
       <Show when={inDrawing()}><DrawingSheet /></Show>
       <PreviewMarks />
+      <RemarkMarks />
       <div class="ui" classList={{ drawing: inDrawing(), studied: !!studioShown() || !!mergeShown() }}>
         <TopBar />
         <div class="left">
@@ -115,6 +117,7 @@ export function App() {
                 <Variables />
                 <SharedVariables />
               </Show>
+              <Remarks />
               <Checks />
             </Sections>
             <SideEdge />
@@ -148,6 +151,7 @@ export function App() {
             <FeatureDialog />
             <AppearanceDialog />
             <CheckDialog />
+            <NoteDialog />
             <Show when={booted() && inAssembly() && !glProblem()}><AssemblyDialogs /></Show>
             <Show when={inDrawing()}><DrawingForms /></Show>
             <Show when={showFlat()}><FlatPanel /></Show>

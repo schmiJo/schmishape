@@ -9,7 +9,7 @@ import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { OwnMass } from '../features/mass';
 import { faultText } from '../text/query';
-import { Names } from '../text/names';
+import { namesOf } from '../text/write';
 import type { V3 } from '../viewport/math';
 import type { LastShape } from './last';
 import { importRunning, updateImport } from './imports';
@@ -517,12 +517,12 @@ function barAfter(tool: string, args: any): { upto?: number } {
 }
 
 const GONE_REGION = 'A sketch region this used is gone, because its sketch changed. Edit this feature to pick its regions again.';
-/** The kernel names a region that's gone by its id, which means nothing on screen. */
-function plainRegionErrors(features: any[], summary: any) {
+/** Puts into words what the kernel says in its own terms: a region that's gone by its id, which means nothing on screen, and a query that finds nothing in JSON. */
+export function plainRegionErrors({ features = [], app }: { features?: any[]; app?: any }, summary: any) {
   for (const step of summary?.features ?? []) {
     if (step.query_fault && step.error) {
       // It says the question in JSON. In the text's words it can be read, and they're what an agent wrote.
-      const said = faultText(step.query_fault, step.error, new Names(features));
+      const said = faultText(step.query_fault, step.error, namesOf({ features, app }));
       const f = features.find((x) => x.id === step.id), was = step.error;
       if (said) { step.error = said; if (f && String(summary.failed ?? '').includes(was)) summary.failed = `${f.name}: ${said}`; }
       continue;
@@ -651,7 +651,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
       summary.notes = [...(summary.notes ?? []), ...(m.notes ?? [])];
     }
   }
-  plainRegionErrors(parsed.features ?? [], summary);
+  plainRegionErrors(parsed, summary);
   noteIdle(parsed.features ?? [], summary);
   const env = await engine.env();
   // Without plane features or sketches the list is only Top, Front and Right, which never move. Listing them builds the
@@ -1014,7 +1014,7 @@ function quickSteps(from: string, to: string) {
 }
 
 /** Takes an engine's document through some steps. Null if one was refused, or it didn't come out as `text`, nor, if that's given, `alike`. */
-async function takeSteps(on: Engine, steps: Change[], text: string, alike?: (shown: string) => boolean): Promise<{ last: ToolResult | null; shown: ToolResult } | null> {
+async function takeSteps(on: Engine, steps: Change[], text: string, alike?: (shown: string) => boolean, refused?: { id?: number }): Promise<{ last: ToolResult | null; shown: ToolResult } | null> {
   let last: ToolResult | null = null;
   for (const s of steps) {
     const may = on === engine && !!making?.breakable && BREAKABLE.has(s.tool);
@@ -1026,7 +1026,7 @@ async function takeSteps(on: Engine, steps: Change[], text: string, alike?: (sho
       if (id !== s.adds) return null;
       if (s.suppress) r = await on.call('feature_suppress', { id, suppressed: true }, may);
     }
-    if (!r.ok) return null;
+    if (!r.ok) { if (refused && /^feature_(add|edit)$/.test(s.tool)) refused.id = s.adds ?? (s.args as { id?: number }).id; return null; }
     // A summary is only good if nothing changed after it.
     last = s.rebuilds && !r.broken ? r : null;
   }
@@ -1038,13 +1038,14 @@ async function takeSteps(on: Engine, steps: Change[], text: string, alike?: (sho
   }
 }
 
-/** Whether two texts differ in the folders of the variables, or what's written about them, and nothing else. */
+/** Whether two texts differ in the folders of the variables, what's written about them, or notes on the model, and nothing else. */
 function onlyFolders(a: string, b: string) {
-  if (!a || !/"variable_(folders|notes)"/.test(a) && !/"variable_(folders|notes)"/.test(b)) return false;
+  if (!a || !/"(variable_folders|variable_notes|remarks)"/.test(a) && !/"(variable_folders|variable_notes|remarks)"/.test(b)) return false;
   const without = (text: string) => {
     const d = JSON.parse(text);
     delete d.app?.variable_folders;
     delete d.app?.variable_notes;
+    delete d.app?.remarks;
     if (d.app && !Object.keys(d.app).length) delete d.app;
     return comparable(d);
   };
@@ -1098,27 +1099,48 @@ async function returnNow(text: string, selected = false): Promise<ToolResult> {
   return mutateNow('document_open', { text });
 }
 
+/**
+ * The feature a refused document is refused for: the first without which what's above it can be opened. Turned off,
+ * features are only read and nothing is built. What's open afterwards is one of those, for the caller to take back. Not
+ * looked for in a large document, whose own parts would all have to be built again after it.
+ */
+async function unreadable(text: string): Promise<number | undefined> {
+  const d = JSON.parse(text), all = (d.features ?? []).map((f: any) => ({ ...f, suppressed: true }));
+  if (!all.length || all.length > 80) return undefined;
+  const opens = async (n: number) => (await engine.call('document_open', { text: JSON.stringify({ ...d, features: all.slice(0, n) }) })).ok;
+  if (!(await opens(0)) || (await opens(all.length))) return undefined;
+  let [good, bad] = [0, all.length];
+  while (bad - good > 1) { const mid = (good + bad) >> 1; if (await opens(mid)) good = mid; else bad = mid; }
+  return all[bad - 1].id;
+}
+
 /** What a whole new text of the open Part Studio is checked by. `alike` says whether what the kernel made of it is it, however the kernel writes it. */
-export interface Written { text: string; alike: (shown: string) => boolean; /** Why it can't stay, from how each feature came out before and with it, or null. */ refuse: (was: Step[], now: Step[]) => string | null }
+export interface Written { text: string; alike: (shown: string) => boolean; /** Why it can't stay, from how each feature came out before and with it, or null. */ refuse: (was: Step[], now: Step[]) => string | null; /** What a feature the kernel won't read is called in the text, with its line. */ where: (id: number) => string }
 /**
  * Takes the open Part Studio to a text made from the one it has, as one step to undo. Only what differs is built. If that
  * isn't possible, or it's refused, the kernel is taken back before anything on the page has moved. Null if nothing differs.
  */
 export function takeWritten(next: (now: string) => Written): Promise<ToolResult | null> {
   return change(async () => {
-    const before = lastGood, t0 = performance.now(), { text, alike, refuse } = next(before), goal = upToDate(text);
+    const before = lastGood, t0 = performance.now(), { text, alike, refuse, where } = next(before), goal = upToDate(text);
     if (comparable(JSON.parse(goal)) === comparable(JSON.parse(before))) return null;
     try {
       // The page only knows how those above the rollback bar came out.
       const was = doc.rollback === null ? doc.steps : readSummary((await engine.call('rebuild')).text)?.features ?? [], steps = quickSteps(before, goal);
-      let done = steps && (await takeSteps(engine, steps, goal, alike)), why: string | null = null;
+      const refused: { id?: number } = {};
+      let done = steps && (await takeSteps(engine, steps, goal, alike, refused)), why: string | null = null;
       if (!done) {
         const last = await engine.call('document_open', { text: goal });
         if (last.ok) done = { last, shown: await engine.call('document_show', { omit_texts_over: BIG_TEXT }) };
-        else why = tidyError(last.text);
+        else {
+          const id = refused.id ?? (await unreadable(goal));
+          why = `${id === undefined ? '' : `${where(id)}: `}${tidyError(last.text)}`;
+        }
       }
       const said = done && (done.last ?? (await engine.call('rebuild')));
-      why ??= refuse(was, readSummary(said!.text)?.features ?? []);
+      const came = readSummary(said?.text ?? '');
+      plainRegionErrors(JSON.parse(goal), came);
+      why ??= refuse(was, came?.features ?? []);
       if (why !== null) {
         const now = (await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text, back = quickSteps(now, before);
         if (now !== before && !(back && (await takeSteps(engine, back, before)))) await engine.call('document_open', { text: before });
@@ -1366,8 +1388,13 @@ export const keepOwnNotes = (texts: Notes) => keepAside('variable_notes', (kept)
   const now = notesFrom(Object.fromEntries(Object.entries({ ...was, ...texts }).filter(([n]) => names.includes(n))));
   return JSON.stringify(now) === JSON.stringify(was) ? null : Object.keys(now).length ? now : undefined;
 });
+/** Changes the notes on the open Part Studio's model, as one step to undo. */
+export const keepRemarks = (next: (list: any[]) => any[]) => keepAside('remarks', (kept) => {
+  const was = Array.isArray(kept) ? kept : [], now = next(was);
+  return JSON.stringify(now) === JSON.stringify(was) ? null : now.length ? now : undefined;
+});
 /** Keeps something in the open Part Studio's app data that nothing is built by. `next` gives null to leave it, or undefined to take it out. */
-function keepAside(key: 'variable_folders' | 'variable_notes', next: (was: unknown) => unknown): Promise<void> {
+function keepAside(key: 'variable_folders' | 'variable_notes' | 'remarks', next: (was: unknown) => unknown): Promise<void> {
   return change(async () => {
     const before = lastGood, d = JSON.parse(before);
     const { [key]: was, ...app } = d.app ?? {}, to = next(was);
@@ -1820,6 +1847,14 @@ export async function edgeList(): Promise<EdgeInfo[]> {
     return (edgesCache = r.ok ? JSON.parse(r.text) : []);
   });
 }
+
+/** What the kernel finds in the model as it's built now, or before a feature. An empty list if nothing fits, and null if it can't look, or finds another number than `count` says. `wrong` gets why. */
+export const findNow = (ask: { edges: unknown } | { faces: unknown }, before?: number, count?: [number, number], wrong?: (why: string) => void): Promise<{ key?: string; select?: unknown; name: string; body?: string; midpoint?: V3; center?: V3 }[] | null> => serial(async () => {
+  const r = await engine.call('find', { ...ask, ...(before === undefined ? {} : { before }), ...(count ? { count } : {}) });
+  if (r.ok) return JSON.parse(r.text);
+  wrong?.(r.text);
+  return null;
+});
 
 let volumesCache: { of: MeshData | null; by: Map<string, number> } | null = null;
 /** Each body's volume by the kernel, which a mesh's own is a little off. */

@@ -133,8 +133,52 @@ await undo();
 r = await write(now.stamp, ['part Plate {', 'fillet Late { edges: between(Plate:start, Plate:side.left), radius: 50 }\n\npart Plate {']);
 check('a new feature that can’t be built stays as failed, as with feature_add', r.ok && /Can’t be built, and is there as failed\. Line 21, “fillet Late/.test(r.text) && (await states()).Late === 'failed', r.text);
 await undo();
-r = await write(now.stamp, ['length: 6,', 'lenght: 6,'], ['parallel(+z)', 'parallel(+z) count 4'], ['diameter: hole', 'diameter: holes']);
-check('all mistakes are said at once, by line', !r.ok && /has 3 mistakes/.test(r.text) && /14:\d+ extrude has no “lenght”. Did you mean length\?/.test(r.text) && /17:\d+ This can’t be looked up yet/.test(r.text) && /19:\d+ There’s no variable “holes”/.test(r.text), r.text);
+r = await write(now.stamp, ['length: 6,', 'lenght: 6,'], ['parallel(+z)', 'paralel(+z)'], ['diameter: hole', 'diameter: holes']);
+check('all mistakes are said at once, by line', !r.ok && /has 3 mistakes/.test(r.text) && /14:\d+ extrude has no “lenght”. Did you mean length\?/.test(r.text) && /17:\d+ “paralel” isn’t a way to pick edges. Did you mean parallel\?/.test(r.text) && /19:\d+ There’s no variable “holes”/.test(r.text), r.text);
+was = await whole();
+r = await write(now.stamp, ['part Plate {', 'solid Knob { shape: sphere, r: 5, at: {origin: [0, 0, 90]}, mode: new_body }\n\npart Plate {']);
+check('what only the kernel won’t read is told with its line, too', !r.ok && /^Nothing was changed\. Line 21, “solid Knob[^”]*”: Unknown field "r"; expected one of: type, shape, radius/.test(r.text) && (await whole()) === was, r.text);
+const pegs = Array.from({ length: 16 }, (_, i) => `solid "Peg ${i}" { shape: box, dx: 2, dy: 2, ${i === 11 ? 'dq' : 'dz'}: 2, at: {origin: [${i * 5}, 100, 0]}, mode: new_body }`).join('\n');
+r = await write(now.stamp, ['part Plate {', `${pegs}\n\npart Plate {`]);
+check('also among many, and the model is as it was', !r.ok && /Line 32, “solid "Peg 11"/.test(r.text) && (await whole()) === was && near(await volume(), plate(60, 6, 3, 5), 1e-5), r.text);
+
+console.log('picks by what things are');
+const rims = 'fillet Rims { edges: on(cylinder and made_by(Screw)) and on(Plate:end) count 2, radius: 0.5 }\n\npart Plate {';
+r = await write(now.stamp, ['part Plate {', rims.replace('count 2', 'count 3')]);
+check('another number than count says: it says how many, in the text’s words', /finds 2 edges, where count says 3/.test(r.text) && !/[{]"/.test(r.text.split('Written in')[0]), r.text);
+await undo();
+now = await read();
+r = await write(now.stamp, ['part Plate {', rims]);
+check('one that built and now finds none is refused, with why, and without the kernel’s own way of writing', await (async () => { const w = await write(r.stamp, ['on(cylinder and made_by(Screw))', 'on(hole(M5))']); return !w.ok && /^Nothing was changed\./.test(w.text) && /finds no edge: on\(hole\(M5\)\) finds none by itself, as /.test(w.text) && !w.text.includes('metric') && !w.text.includes('{\\"') && !w.text.includes('{"on"'); })());
+check('the rims of the holes, by what they are', r.ok && (await states()).Rims !== 'failed', r.text);
+const rim = (await read()).text.match(/^fillet Rims #(\d+)/m)?.[1];
+r = await write(r.stamp, ['width = 60', 'width = 80'], ['length: 6,', 'length: 9,']);
+check('they’re found again in another size', r.ok && (await states()).Rims !== 'failed' && (await read()).text.includes('edges: on(cylinder and made_by(Screw)) and on(Plate:end) count 2'), r.text);
+await t.edit(Number(rim));
+/** The rows of the dialog's first pick box, once they say how large or how many: the model to pick from comes a moment later. */
+const picks = async () => {
+  await page.waitForFunction(() => document.querySelector('[data-testid=pick-well] .pick-size'), { timeout: 20000 }).catch(() => {});
+  return page.evaluate(() => [...(document.querySelector('[data-testid=pick-well]')?.querySelectorAll('.pick-row') ?? [])].map((r) => `${r.querySelector('.pick-name')?.textContent} ${r.querySelector('.pick-size')?.textContent ?? ''}`.trim()));
+};
+let rows = await picks();
+check('its dialog shows one pick of two edges', rows.length === 1 && /^Edges 2\b|^2 edges/i.test(rows[0]), rows);
+await t.type('radius', '0.4');
+await t.accept();
+check('another radius with the mouse keeps the query', /fillet Rims #\d+ \{ edges: on\(cylinder and made_by\(Screw\)\) and on\(Plate:end\) count 2, radius: 0.4 \}/.test((await read()).text), (await read()).text);
+r = await read();
+r = await write(r.stamp, ['part Plate {', 'shell Tray { open: faces(bottommost(plane)), thickness: 1 }\n\npart Plate {']);
+check('faces too: a shell opened at the bottom', r.ok && (await states()).Tray !== 'failed', r.text);
+const tray = (await read()).text.match(/^shell Tray #(\d+)/m)?.[1];
+await t.edit(Number(tray));
+rows = await picks();
+check('and its dialog shows it', rows.length === 1 && /^Flat face [\d.,]+ mm²$/.test(rows[0]), rows);
+await t.accept();
+check('left as it was, it’s still a query', (await read()).text.includes('open: faces(bottommost(plane))'), (await read()).text);
+await page.evaluate(async () => { const { doc, mutate } = window.schmishape; for (const n of ['Tray', 'Rims']) await mutate('feature_delete', { id: doc.features.find((f) => f.name === n).id }); });
+r = await read();
+r = await write(r.stamp, ['width = 80', 'width = 60'], ['length: 9,', 'length: 6,']);
+now = await read();
+
 // Not the state from before: the undone feature’s number isn’t given again.
 was = await whole();
 r = await write(now.stamp, ['origin', 'top']);

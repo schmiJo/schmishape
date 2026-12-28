@@ -280,7 +280,8 @@ function PickField(props: { field: FieldDef }) {
       // One name can cover several faces, such as a pattern's copies.
       const faces = base ? facesPicked(item, base.faces).map((n) => base.faces[n]) : [];
       if (faces.length > 1 && isAsk(item)) return { name: 'Faces', size: String(faces.length), remove };
-      return { name: faceWord(faces[0]?.surface), size: faces.length ? `${fmtNum(faces.reduce((t, f) => t + f.area, 0))} mm²` : '', remove };
+      // What it is isn't known before the model is there, nor of one that's gone.
+      return { name: faces.length ? faceWord(faces[0].surface) : 'Face', size: faces.length ? `${fmtNum(faces.reduce((t, f) => t + f.area, 0))} mm²` : '', remove };
     });
   });
   const many = props.field.max ? `${props.field.max} ` : '';

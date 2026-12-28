@@ -100,10 +100,11 @@ export async function writeTab(a: TextArgs): Promise<{ did: string[]; result: To
     result = await takeWritten((text) => {
       plan = planned(tab, a, text);
       const { goal, now, read } = plan, wanted = writeBlocks(goal, now.around).text;
-      const where = (s: Step) => { const b = read.blocks.get(`f${s.id}`); return b ? `Line ${b.line}, ${quote(b.text)}` : s.name; };
+      const line = (id: number) => { const b = read.blocks.get(`f${id}`); return b ? `Line ${b.line}, ${quote(b.text)}` : null; }, where = (s: Step) => line(s.id) ?? s.name;
       const why = (s: Step) => `${where(s)}: ${tidyError(s.error ?? 'it can’t be built.')}`;
       return {
         text: JSON.stringify(goal, null, 2),
+        where: (id) => line(id) ?? goal.features.find((f: any) => f.id === id)?.name ?? `#${id}`,
         alike: (shown) => writeBlocks(JSON.parse(shown), now.around).text === wanted,
         refuse: (was, steps) => {
           const before = new Map(was.map((s) => [s.id, s]));

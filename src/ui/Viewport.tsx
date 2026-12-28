@@ -43,6 +43,7 @@ import { setFrame, view } from '../viewport/instance';
 import { Refiner } from '../viewport/refine';
 import { DARK, LIGHT, Renderer, type PickHit } from '../viewport/renderer';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
+import { noteItem } from '../remarks/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { dark, onTheme } from './theme';
 import { ViewCube } from './ViewCube';
@@ -1831,6 +1832,7 @@ export function Viewport() {
           { label: 'Shell', run: () => startFeature('shell') },
           { label: 'Offset face', run: () => startFeature('offset') },
           { label: 'Delete face', run: () => startFeature('delete-face') },
+          noteItem(),
           ...partItems(m?.parts.findIndex((p) => p.faces.includes(hit.id)) ?? -1),
           fit,
         ],
@@ -1849,6 +1851,7 @@ export function Viewport() {
           ...(sheet ? [{ label: 'Flange', run: () => startFeature('flange') }] : []),
           { label: 'Fillet', keys: keysOf('fillet'), run: () => startFeature('fillet') },
           { label: 'Chamfer', run: () => startFeature('chamfer') },
+          noteItem(),
           ...partItems(part),
           fit,
         ],

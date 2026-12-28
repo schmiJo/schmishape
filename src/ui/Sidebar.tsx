@@ -1,3 +1,4 @@
+import { noteItem, RemarkSign } from '../remarks/ui';
 import { batch, createEffect, createMemo, createSignal, For, on, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { partLabel } from '../features/words';
@@ -324,6 +325,7 @@ export function Features() {
         { label: 'Rename', run: () => setRenaming(f.id) },
         { label: f.suppressed ? 'Turn on' : 'Turn off', run: () => setSuppressed([f.id], !f.suppressed) },
         { label: 'Roll to here', run: () => setRollback(index) },
+        noteItem([{ of: f.id }]),
         null,
         { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteFeatures([f.id]) },
       ],
@@ -417,6 +419,7 @@ export function Features() {
                       }}
                     />
                   </Show>
+                  <RemarkSign on={{ of: item.f.id }} />
                   <Show when={step()?.state === 'failed'}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
                   <Show when={step()?.state === 'blocked'}><span class="feature-note" aria-label="Not built" data-testid="feature-blocked"><Icon name="warn" size={14} /></span></Show>
                   <Show when={step()?.idle}><span class="feature-note" aria-label="Changes nothing" data-testid="feature-idle"><Icon name="warn" size={14} /></span></Show>
@@ -539,6 +542,7 @@ export function Parts() {
                 // Selected, its faces would be tinted orange, and the color being tried wouldn't show as it is.
                 run: () => { clearSelection(); setSelectedPart(null); setAppearanceFor(item.p.name); },
               },
+              noteItem([{ body: item.p.name }]),
               ...(item.p.sheet ? [] : [{ label: 'Material and mass…', run: () => { selectPart(item.i); setMassOpen(true); } }]),
               null,
               ...(sheetMetal() ? [
@@ -574,6 +578,7 @@ export function Parts() {
             }}
           />
         </Show>
+        <RemarkSign on={{ body: item.p.name }} />
         <Eye hidden={hidden()} name={name()} toggle={() => togglePart(item.i)} />
       </div>
     );

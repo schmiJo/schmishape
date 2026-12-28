@@ -1,5 +1,5 @@
 // The model as text: a Part Studio written out, read back, and what an edit of the text comes to. docs/text-format.md has the format.
-export { writeBlocks, writeText, type Around, type Block } from './write';
+export { namesOf, writeBlocks, writeText, type Around, type Block } from './write';
 export { readText, type Read } from './read';
 export { changes, reordered, told, type Change } from './changes';
 export { merged } from './merge';

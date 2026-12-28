@@ -73,9 +73,9 @@ async function build(d, e = k) {
   try { said = JSON.parse((await e.call('document_open', { text: JSON.stringify(d) })).replace(/^[^{]*/, '')); } catch (x) { return { error: x.message }; }
   return { states: said.features.map((f) => (f.state === 'reused' ? 'rebuilt' : f.state)), failed: said.failed, bodies: JSON.parse(await e.call('bodies_list').catch(() => '[]')).map((b) => [b.body, b.volume ?? 0, b.area ?? 0, b.faces]) };
 }
-/** Whether two builds are the same: sizes to a millionth of themselves, or by as much as a skin of a ten-thousandth of a millimetre is, to which the text rounds places nothing holds. */
+/** Whether two builds are the same: sizes to a millionth of themselves, or by as much as a skin of a ten-thousandth of a millimetre is, and for areas a seam of that along the faces' edges, to which the text rounds places nothing holds. */
 const alike = (a, b, part = 1e-6) => a.error === b.error && JSON.stringify([a.states, a.failed]) === JSON.stringify([b.states, b.failed]) && a.bodies?.length === b.bodies?.length
-  && (a.bodies ?? []).every((x, i) => x.every((v, j) => (typeof v === 'number' ? Math.abs(v - b.bodies[i][j]) <= Math.max(part * Math.max(1, Math.abs(v)), part < 1e-6 ? 0 : j === 1 ? 1e-4 * x[2] : 0) : v === b.bodies[i][j])));
+  && (a.bodies ?? []).every((x, i) => x.every((v, j) => (typeof v === 'number' ? Math.abs(v - b.bodies[i][j]) <= Math.max(part * Math.max(1, Math.abs(v)), part < 1e-6 ? 0 : j === 1 ? 1e-4 * x[2] : j === 2 ? 1e-4 * 4 * Math.sqrt(x[2] * x[3]) : 0) : v === b.bodies[i][j])));
 
 if (doing(1)) {
   console.log(`${docs.length} documents, to text and back`);
@@ -295,6 +295,11 @@ if (doing(4)) {
 
 // ---- What the app adds: notes on variables, shared ones, holes that keep their numbers, and two edits at once
 if (doing(5)) {
+  { // Notes on the model (src/remarks) aren't in the text, and an edit of it leaves them as they are.
+    const text = 'schmishape text 1\n\nsolid Ball { shape: sphere, radius: 5, mode: new_body }\n', made = readText(text, null), d = made.doc && { ...made.doc, app: { ...made.doc.app, remarks: [{ id: 'nabc', text: 'Is Ball #1 needed?\n// really', on: [{ of: made.doc.features[0].id }] }] } };
+    const again = d && readText(writeText(d).replace('radius: 5', 'radius: 6'), d);
+    check('notes on the model stay through an edit of the text, which doesn’t have them', !!again?.doc && !writeText(d).includes('needed') && again.doc.features[0].radius === 6 && JSON.stringify(again.doc.app?.remarks) === JSON.stringify(d.app.remarks), JSON.stringify(again?.problems ?? made.problems));
+  }
   console.log('in the app');
   const defs = JSON.parse(readFileSync(new URL('../src/ai/tools.json', import.meta.url), 'utf8')), example = /```\n([^]*?)```/.exec(defs.kernel.text)[1], app = { fold: true, shared: [{ name: 'clear', value: 0.2, note: 'Between two parts\nthat slide' }, { name: 'long', value: 80 }] };
   const plate = readText(example, null, app), made = plate.doc && (await build(plate.doc));

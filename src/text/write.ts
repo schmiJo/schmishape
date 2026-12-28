@@ -21,6 +21,8 @@ export interface Around {
   fold?: boolean;
 }
 export const keptIn = (doc: any): Kept => doc.app?.text ?? {};
+/** The names a Part Studio's text has for its features and their curves. */
+export const namesOf = (doc: { features?: any[]; app?: any }) => new Names(doc.features ?? [], keptIn(doc).curves);
 /** The lines before a statement if nobody said otherwise: an empty one, but between variables, or between parts. */
 export const usual = (kind: string, last: string) => (!last || (kind === last && kind !== 'feature') ? [] : ['']);
 

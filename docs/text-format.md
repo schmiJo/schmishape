@@ -4,8 +4,8 @@ A Part Studio written out so that an agent can read all of it at once, change te
 with git, and say "the top edges of the lid" instead of looking for the names of faces. The text and the 3D view are the
 same model, and either can be changed.
 
-**State: step 1 of the full build.** Agents have `text_read` and `text_write` (`src/ai/text.ts`), on top of `src/text/`, which reads,
-writes, compares and merges. What the kernel can't look up yet is refused there, with its line. What's marked *planned* below isn't built.
+**State: steps 1 to 3 of the full build.** Agents have `text_read` and `text_write` (`src/ai/text.ts`), on top of `src/text/`, which reads,
+writes, compares and merges, and `measure` to try a query out. The kernel looks queries up at every rebuild. What's marked *planned* below isn't built.
 
 ## By example
 
@@ -142,12 +142,10 @@ What a query asks is kept in the model, with what it last came to. **Picks by na
 `edges: between(Plate:end, Plate:side.1)`. If edges are picked anew with the mouse, that pick takes the query's place. If only
 the radius is changed, the query stays.
 
-**Who looks them up.** What can be said as a selection the kernel has becomes one, and needs nothing more. The kernel has `between`,
-`on` with a face's name, `near`, `box`, `parallel`, `radius`, `any`, `both` and `all`; it has no `not`, no
-extremes, nothing about faces, no count. For the rest, the prototype opens the features above the one that asks,
-lists faces and edges, and writes the edges it finds into the feature (`lookup.ts`). That proves the language, but it's
-a makeshift: it costs about one more build, and variables changed in the dialog, variants, trials and assemblies all build
-without passing that way, and would go on with the edges found last. So the lookup belongs in the kernel: see the wishes.
+**Who looks them up.** The kernel, at every rebuild, so variables changed in a dialog, variants, trials and assemblies all have them. What can be said as
+one of its plain selections (`between`, `on` with a face's name, `near`, `box`, `parallel`, `radius`, `any`, `both`, `all`) is written as one;
+the rest is `{"query": …}` for edges and `{"faces": …}` in place of a list of faces, each with `count` if it has one (`src/text/query.ts`).
+The dialogs show a query as one pick of however many it finds (`src/features/asked.ts`), and keep it when something else is changed.
 
 ## Both ways
 
@@ -214,7 +212,7 @@ The folder will do the same, compared with the text of the last save (*planned*)
 
 ## Wishes for the kernel
 
-1. **Selections by meaning, looked up at each build.** Wherever edges are taken (`fillet`, `chamfer`, `join`, `rip`, …), and as `{"faces": Q}` wherever a
+1. *Done.* **Selections by meaning, looked up at each build.** Wherever edges are taken (`fillet`, `chamfer`, `join`, `rip`, …), and as `{"faces": Q}` wherever a
    list of faces is (`shell.open`, `draft`, `delete_face`, `thicken`, `copy_faces`, …):
    ```json
    {"query": {"both": [{"on": {"hole": "M3"}}, {"on": {"face": "f6:end"}}]}, "count": [4, 4]}
@@ -225,7 +223,7 @@ The folder will do the same, compared with the text of the last save (*planned*)
    `{"touching": F}`, `{"most": […], "of": F}`, `{"largest": F}`, `{"smallest": F}`, `{"any": […]}`, `{"both": […]}`, `{"not": F}`.
    Numbers can be expressions. Ties within 0.0001 mm are all taken. **Errors:** nothing found, or a number outside `count`, fails the feature with
    `{"query": Q, "found": 5, "expected": [4, 4], "which": [selections]}`, and says which part of an `and` came out empty.
-2. **The same as a tool,** for trying one out: `find {"edges": Q}` or `{"faces": Q}`, with `"before": 8` for the model as feature 8 finds it.
+2. *Done.* **The same as a tool,** for trying one out: `find {"edges": Q}` or `{"faces": Q}`, with `"before": 8` for the model as feature 8 finds it.
    Out: `[{"select": …, "name": …, "body": …, "midpoint": […]}]`, in the order of `edges_list`.
 3. **Several changes with one build:** `document_edit {"steps": [{"tool": "feature_edit", "args": {…}}, …], "keep_failed": false}`. Everything the
    single tools do, hole numbers included, but built once at the end. If a step is refused, or a feature fails that didn't before, nothing is changed, and
@@ -238,8 +236,8 @@ The folder will do the same, compared with the text of the last save (*planned*)
 | Step | What | Tested by |
 | --- | --- | --- |
 | 1, done | `text_read` and `text_write` in the app, one step to undo, everything undone if a feature breaks; the guide for agents | `test-text`, and `smoke-text-tools`: text and mouse by turns, undo, an edit that fails, an old stamp, and only what changed built again |
-| 2 | Queries in the kernel (wishes 1 and 2), and `lookup.ts` goes. Until then only what the kernel can look up is written | each query against what `lookup.ts` finds, in all sample documents; variables, variants and assemblies with queries |
-| 3 | The dialogs show a query as what it asks, with what it finds lit up, and a pick replaces it | a suite with fillet, chamfer, shell |
+| 2, done | Queries in the kernel (wishes 1 and 2) | `test-text`: every word against the kernel, and `smoke-text-tools`: another size, another number than `count` says |
+| 3, done | The dialogs show a query with what it finds lit up, and keep it | `smoke-text-tools`: a fillet and a shell |
 | 4 | The folder beside the document, following it, and joining both changes | desktop test: both changed in different and in the same statements, a file cut short, a tab renamed |
 | 5 | Assemblies as text: parts, places and mates | as `test-text`, with every sample assembly |
 | 6 | A panel in the app, if it's wanted | |
