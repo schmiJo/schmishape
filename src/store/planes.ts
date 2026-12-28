@@ -86,7 +86,8 @@ const barePlanes = () => !doc.features.length && !opens() && activeTab()?.kind =
 export const outOfSight = (id: 'origin' | number) => geometryHidden().has(id) && !(id !== 'origin' && barePlanes());
 /** Hides one of them, or shows it. */
 export function toggleShown(id: 'origin' | number) {
-  if (id !== 'origin' && barePlanes()) { setDefaultPlanesHidden(false); setEmptied(activeTab()!.id); }
+  if (id !== 'origin' && barePlanes()) setDefaultPlanesHidden(false);
+  if (id !== 'origin' && !doc.features.length) setEmptied(activeTab()?.id ?? null);
   toggleGeometry(id);
 }
 
@@ -95,7 +96,7 @@ export async function togglePlanes() {
   const features = doc.features.filter(isPlaneFeature).map((f) => f.id as number);
   const off = new Set(hiddenPlanes());
   const anyShown = [1, 2, 3].some((p) => !outOfSight(p)) || features.some((id) => !off.has(id));
-  if (barePlanes()) setEmptied(activeTab()!.id);
+  if (!doc.features.length) setEmptied(activeTab()?.id ?? null);
   setDefaultPlanesHidden(anyShown);
   if (features.length) await setPlanesHidden(features, anyShown);
 }

@@ -508,6 +508,12 @@ await part('Planes in a new Part Studio', async () => {
   check('and P hides them there too', (await eyes()).every(Boolean), `${await eyes()}`);
   await page.keyboard.press('p');
   await t.settle(300);
+  check('and shows them', (await eyes()).every((x) => !x), `${await eyes()}`);
+  await page.keyboard.press('p');
+  await t.settle(300);
+  check('and hides them again, shown as they were before', (await eyes()).every(Boolean), `${await eyes()}`);
+  await page.keyboard.press('p');
+  await t.settle(300);
 });
 
 await part('What a version says', async () => {
