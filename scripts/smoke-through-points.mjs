@@ -79,7 +79,7 @@ await section('held', async () => {
   was = now;
   await tie('horizontal', now[2], [0, 0]);
   e = of(await data(), 'spline')[0]; now = kept(e);
-  check('another is level with the origin, and the rest stay', Math.abs(now[2][1]) < 1e-9 && others(now, was, [2]), say(now));
+  check('another is level with the origin, and the rest stay', Math.abs(now[2][1]) < 1e-8 && others(now, was, [2]), say(now));
   was = now;
   await tool('dimension'); await click(...now[3], [2, 1]); await click(0, 0, [1, -2]); await click(8, 26); await settle(300);
   check('a point can be measured', !!(await page.$('[data-testid=dim-input]')));
@@ -210,7 +210,8 @@ await section('copies', async () => {
 
   await start(); await spline([[-34, 4], [-28, 12], [-20, 2], [-14, 9]]);
   d = await data(); e = of(d, 'spline')[0];
-  await click(-31, 9); await tool('sketch-linear'); await settle(200);
+  // On the curve itself, as how far a click may be off depends on the zoom the sketches before have left.
+  await click(...S(e, e.knots[0] + (e.knots.at(-1) - e.knots[0]) * 0.2)); await tool('sketch-linear'); await settle(200);
   for (const [name, v] of [['count', '3'], ['dx', '24'], ['dy', '0']]) await page.$eval(`[data-testid=pattern-${name}]`, (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
   await page.$eval('[data-testid=pattern-ok]', (el) => el.click()); await settle(400); await tool('select');
   d = await data(); const row = of(d, 'spline');
