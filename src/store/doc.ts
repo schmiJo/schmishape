@@ -1807,22 +1807,36 @@ export async function edgeList(): Promise<EdgeInfo[]> {
   });
 }
 
-let volumesCache: { of: MeshData | null; by: Map<string, number> } | null = null;
-/** Each body's volume by the kernel, which a mesh's own is a little off. */
+let volumesCache: { of: MeshData | null; by: Promise<Map<string, number> | null> } | null = null;
+/** Each body's volume in what an engine built last. */
+export async function volumesIn(e: { call(name: string, args?: object): Promise<ToolResult> }): Promise<Map<string, number> | null> {
+  const r = await e.call('bodies_list');
+  return r.ok ? new Map(JSON.parse(r.text).map((b: any) => [b.body, b.volume])) : null;
+}
+/** Works them out by the kernel beside the page's own: `volumes.ts` says how. Null if it couldn't. */
+let volumesBeside: (text: string, upto: number | null) => Promise<Map<string, number> | null> = async () => null;
+export const onBodyVolumes = (f: typeof volumesBeside) => { volumesBeside = f; };
+/**
+ * Each body's volume by the kernel, which a mesh's own is a little off. It's asked of the kernel beside the page's own, as
+ * working it out can take seconds and nobody should wait for it. Empty if it can't be told.
+ */
 export async function bodyVolumes(): Promise<Map<string, number>> {
   const of = mesh();
-  if (volumesCache?.of === of) return volumesCache.by;
-  return serial(async () => {
-    const r = await engine.call('bodies_list'), by = new Map<string, number>(r.ok ? JSON.parse(r.text).map((b: any) => [b.body, b.volume]) : []);
-    if (r.ok && mesh() === of) volumesCache = { of, by };
-    return by;
-  });
+  if (!of || !lastGood) return new Map();
+  if (volumesCache?.of !== of) {
+    const mine = { of, by: volumesBeside(lastGood, doc.rollback).catch(() => null) };
+    volumesCache = mine;
+    // What didn't work out is asked again the next time.
+    void mine.by.then((by) => { if (!by && volumesCache === mine) volumesCache = null; });
+  }
+  return (await volumesCache.by) ?? new Map();
 }
 /** A mass of a part's own with how large the part is now, so that it can be told when that changes. */
 export async function massNow(body: string, mass: OwnMass): Promise<OwnMass> {
   const { volume: _, ...own } = mass;
   if (own.grams === undefined) return own;
-  const volume = (await bodyVolumes()).get(body);
+  // Without it nothing could say later that the part has changed, so if it can't be had beside it's asked for here.
+  const volume = (await bodyVolumes()).get(body) ?? (await serial(() => volumesIn(engine)))?.get(body);
   return volume ? { ...own, volume } : own;
 }
 
