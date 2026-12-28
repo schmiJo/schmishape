@@ -30,7 +30,7 @@ import { MATERIALS, ownMassProblem, readOwnMass, type OwnMass } from '../feature
 import { partLabel } from '../features/words';
 import { regionJson } from '../sketch/regions';
 import { session } from '../sketch/controller';
-import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, volumeNow, work, plainRegionErrors } from '../store/doc';
+import { exactly, besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, volumeNow, work, plainRegionErrors } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
@@ -1680,7 +1680,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
     const { max_seconds, ...rest } = a;
     // What's allowed is for the change, and stopping before that would stop a tab from opening.
     await tabsSettled();
-    try { return await within(max_seconds, () => runOne(name, rest)); } catch (e) { return { ...say((e as Error).message), isError: true }; }
+    try { return await within(max_seconds, () => runOne(name, rest)); } catch (e) { return { ...say(exactly(e)), isError: true }; }
   }
   try {
     // The document is still there to save.
@@ -1734,6 +1734,6 @@ async function runOne(name: string, args: any): Promise<Answer> {
     const r = await serial(() => engine.call(name, given));
     return { content: r.content.map((c) => (c.text === undefined ? c : { ...c, text: tight(c.text) })), ...(r.ok ? {} : { isError: true }) };
   } catch (e) {
-    return { ...say((e as Error).message || String(e)), isError: true };
+    return { ...say(exactly(e) || String(e)), isError: true };
   }
 }

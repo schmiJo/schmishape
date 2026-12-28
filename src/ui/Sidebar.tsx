@@ -643,10 +643,13 @@ export function sharedWhere(name: string) {
 }
 const usesButton = (scope: Scope, name: () => string) => <button class="row-more variable-uses" aria-label={`Where ${name()} is used`} data-tip="Where it’s used" onClick={() => openUses(scope, name())}><Icon name="search" size={13} /></button>;
 
+/** Says all of a name there isn't room for. The tools beside it are there by now, and take some. */
+const cutOff = (e: PointerEvent & { currentTarget: HTMLElement }) => (e.currentTarget.scrollWidth > e.currentTarget.clientWidth ? e.currentTarget.textContent?.trim() ?? '' : '');
+
 /** Says all of an expression there isn't room for. */
 const tellAll = (e: PointerEvent & { currentTarget: HTMLInputElement }) => {
   const el = e.currentTarget;
-  if (el.scrollWidth > el.clientWidth && document.activeElement !== el) el.dataset.tip = el.value; else delete el.dataset.tip;
+  if (el.scrollWidth > el.clientWidth && document.activeElement !== el) el.dataset.tip = el.value; else el.dataset.tip = '';
 };
 
 /** A variable of the whole document's. Its name is changed with a double-click, as a feature's is. */
@@ -679,7 +682,7 @@ function SharedRow(props: { v: Shared }) {
           <span
             class="variable-name"
             data-tip={users()}
-            onPointerEnter={() => setUsers((props.v.name.length > 14 ? `${props.v.name}\n` : '') + sharedWhere(props.v.name))}
+            onPointerEnter={(e) => { const all = cutOff(e); setUsers((all ? `${all}\n` : '') + sharedWhere(props.v.name)); }}
             onDblClick={() => { if (!midway()) setRenaming(true); }}
           >
             {props.v.name}
@@ -705,7 +708,7 @@ function SharedRow(props: { v: Shared }) {
       <input
         class="variable-value"
         classList={{ plain: typeof props.v.value !== 'string' }}
-        onPointerEnter={tellAll}
+        data-tip="" onPointerEnter={tellAll}
         value={String(props.v.value)}
         aria-label={`Value of the shared ${props.v.name}`}
         onChange={(e) => set(e.currentTarget)}
@@ -760,12 +763,13 @@ function VariableRow(props: { name: string; value: number | string }) {
   };
   const share = () => void shareVariable(props.name).catch(fail);
   const remove = () => void removeVariable('own', props.name).catch(fail);
+  const [whole, setWhole] = createSignal('');
   const menu = variableMenu(() => severalFor('own', props.name) ?? variableItems('own', props.name, { rename: () => {} }));
   return (
     <div class="variable-row" data-variable={props.name} onContextMenu={menu.open}>
       {menu.view()}
       <div class="variable-head">
-      <span class="variable-name" data-tip={props.name.length > 14 ? props.name : undefined}>{props.name}</span>
+      <span class="variable-name" data-tip={whole()} onPointerEnter={(e) => setWhole(cutOff(e))}>{props.name}</span>
       {usesButton('own', () => props.name)}
       <Show when={sharedByName(props.name)}>
         {(v) => <span class="variable-own" data-testid="variable-own" data-tip={`This Part Studio’s own ${props.name}, used here in place of the shared one, which is ${shortNumber(v().now)}`}><Icon name="note" size={14} /></span>}
@@ -777,7 +781,7 @@ function VariableRow(props: { name: string; value: number | string }) {
         <button class="row-more variable-share" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>
       </Show>
       </div>
-      <input class="variable-value" classList={{ plain: typeof props.value !== 'string' }} onPointerEnter={tellAll} value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
+      <input class="variable-value" classList={{ plain: typeof props.value !== 'string' }} data-tip="" onPointerEnter={tellAll} value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
       <Show when={typeof props.value === 'string'}><span class="variable-computed">{computed() === undefined ? '' : shortNumber(computed())}</span></Show>
       <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>

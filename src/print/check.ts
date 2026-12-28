@@ -160,7 +160,7 @@ export const [printOpen, setPrintOpen] = createSignal(false);
 /** The part the panel is about: the kernel's name for it, or an instance. */
 export const [printPart, setPrintPart] = createSignal<string | null>(null);
 /** What the view shows of the check: triangles where the walls are too thin and where it overhangs, and the place clicked. */
-export interface Marks { thin: Float32Array; over: Float32Array; line: [V3, V3] | null }
+export interface Marks { thin: Float32Array; over: Float32Array; line: [V3, V3] | null; /** The place clicked: its triangles, if it's an area, and where it is. Both show through the part. */ spot: Float32Array | null; at: V3 | null }
 export const [printMarks, setPrintMarks] = createSignal<Marks | null>(null);
 
 /** Moves points, three numbers each, as a part of an assembly is. */

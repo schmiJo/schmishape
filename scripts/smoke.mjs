@@ -471,6 +471,7 @@ check('cancel leaves the part as it was', s.features.length === 1 && s.solid?.va
 console.log('shell');
 await cmd('shell');
 await settle(500);
+await page.$eval('[data-field=hollow]', (e) => e.click());
 await typeInto('thickness', '2');
 s = await docState();
 check('a closed shell hollows the part', s.solid?.valid && s.solid.volume < 20 * 30 * 20, `${s.solid?.volume}`);
@@ -1289,8 +1290,8 @@ const tryTool = async (name, id, setup, expected) => {
   check(name, !err && s2.features.length >= 2 && s2.solid?.valid && (typeof expected === 'function' ? expected(v) : near(v, expected)), `${v} ${err ? await err.evaluate((e) => e.textContent) : ''}`);
 };
 const pickFaceAt = async (p) => { const [a, b] = await screenOf(p); await clickAt(a, b); await wait(40); };
-await tryTool('a linear pattern copies along a direction', 'pattern-linear', null, 24000);
-await tryTool('a circular pattern copies around an axis', 'pattern-circular', null, 32000);
+await tryTool('a linear pattern copies along a direction', 'pattern-linear', () => pickFaceAt([10, 10, 20]), 24000);
+await tryTool('a circular pattern copies around an axis', 'pattern-circular', () => pickFaceAt([10, 10, 20]), 32000);
 await tryTool('mirror copies across a plane', 'mirror', () => page.click('[data-plane="3"]'), 16000);
 await tryTool('offset moves every face out', 'offset', null, 22 ** 3);
 await tryTool('thicken adds onto a picked face', 'thicken', async () => { await pickFaceAt([10, 10, 20]); await typeInto('thickness', '5'); }, 10000);

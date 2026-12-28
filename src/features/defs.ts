@@ -138,8 +138,8 @@ const readScope = (f: any): Values => (Array.isArray(f.bodies) && f.bodies.lengt
 
 /**
  * Gives a feature with a Result its merge scope, at the bottom of its dialog as in Onshape. The kernel reads no `bodies`,
- * and an empty list, as all of them, so with none picked yet the preview shows the shape as a part of its own, and it
- * waits for a pick before it can be added.
+ * and an empty list, as all of them. So with none picked yet, what's to be joined shows as a part of its own, a cut or an
+ * intersection shows nothing, as a part of its own is the opposite of it, and both wait for a pick.
  */
 function withScope(def: FeatureDef): FeatureDef {
   return {
@@ -153,7 +153,8 @@ function withScope(def: FeatureDef): FeatureDef {
       if (!json) return null;
       delete json.bodies;
       if (!someParts(v)) return json;
-      return v.scope?.length ? { ...json, bodies: [...v.scope] } : { ...json, mode: 'new_body' };
+      if (v.scope?.length) return { ...json, bodies: [...v.scope] };
+      return v.mode === 'add' ? { ...json, mode: 'new_body' } : null;
     },
   };
 }
@@ -374,7 +375,7 @@ function readExtent(f: any): Values {
 }
 
 const edgeList = (edges: any): any[] => (edges && typeof edges === 'object' && Array.isArray(edges.any) ? edges.any : edges ? [edges] : []);
-const edgeField = (edges: any[]) => (edges.length === 1 ? edges[0] : { any: edges });
+export const edgeField = (edges: any[]) => (edges.length === 1 ? edges[0] : { any: edges });
 
 /** A revolve's axis, or '' for none yet: the sketch's own axes, the old way round its normal, one of its lines, or any line the kernel can name. */
 export const AXIS_CHOICES = { y: 'y_axis', x: 'x_axis', normal: 'normal' } as const;
@@ -496,15 +497,21 @@ const propagation = (v: Values) => (v.propagate === false ? { propagate: false }
 function copyOf(title: string, verb: string): FieldDef[] {
   return [
     { key: 'copyType', label: `${title} type`, kind: 'select', options: [{ value: 'part', label: `Part ${verb}` }, { value: 'feature', label: `Feature ${verb}` }] },
-    { key: 'bodies', label: `Parts to ${verb}`, kind: 'parts', when: (v) => v.copyType !== 'feature', hint: 'None picked means every part.' },
+    { key: 'bodies', label: `Parts to ${verb}`, kind: 'parts', when: (v) => v.copyType !== 'feature', hint: verb === 'mirror' ? 'None picked means every part.' : undefined },
     { key: 'of', label: `Features to ${verb}`, kind: 'features', when: (v) => v.copyType === 'feature' },
   ];
 }
-const COPY_DEFAULTS = { copyType: 'part', bodies: [], of: [] };
+const COPY_DEFAULTS = { copyType: 'part', bodies: [], of: [], every: false };
 const copyMissing = (verb: string) => (v: Values) => (v.copyType === 'feature' && !v.of?.length ? `Click the features to ${verb}, in the list or in the view` : null);
+/**
+ * A mirror waits for its plane anyway, but a pattern would start on every part as soon as it's opened, which can take long.
+ * So it waits for a pick, unless it's one that was made to take every part.
+ */
+const patternMissing = (v: Values) => copyMissing('pattern')(v) ?? (v.copyType !== 'feature' && !v.bodies?.length && !v.every ? 'Click the parts to pattern' : null);
 const copyJson = (v: Values) => (v.copyType === 'feature' ? { of: [...v.of] } : v.bodies?.length ? { bodies: [...v.bodies] } : {});
 // The kernel writes a copy of the whole part with an empty `of`.
-const readCopy = (f: any): Values => (Array.isArray(f.of) && f.of.length ? { copyType: 'feature', of: [...f.of], bodies: [] } : { copyType: 'part', of: [], bodies: f.bodies ?? [] });
+/** `every` is a copy of all there is, with nothing picked. */
+const readCopy = (f: any): Values => (Array.isArray(f.of) && f.of.length ? { copyType: 'feature', of: [...f.of], bodies: [] } : { copyType: 'part', of: [], bodies: f.bodies ?? [], every: !f.bodies?.length });
 
 /** Onshape's plane types, in its order. */
 export const PLANE_TYPES = [
@@ -617,9 +624,11 @@ const DIRECTION_OPTIONS = [{ value: 'x', label: 'X' }, { value: 'y', label: 'Y' 
 const lineOr = (v: Values, key: string, line: string) => (v[key] === 'line' ? v[line] : AXES[v[key] as AxisName]);
 
 /** The model before the feature in the dialog, for a tab to find the wall it's drawn on. The dialog hands it over. */
-interface ModelBefore { faces: FaceInfo[]; edges: EdgeInfo[]; parts: { name: string; faces: number[]; edges: number[] }[] }
+interface ModelBefore { faces: FaceInfo[]; edges: EdgeInfo[]; parts: { name: string; sheet: boolean; faces: number[]; edges: number[] }[] }
 let modelBefore: () => ModelBefore | null = () => null;
 export const setModelBefore = (fn: typeof modelBefore) => { modelBefore = fn; };
+/** No sheet is among the parts, once they're known. */
+const noSurfaces = () => { const b = modelBefore(); return !!b && !b.parts.some((p) => p.sheet); };
 
 /** A dialog's values as text, for telling whether anything has been changed. */
 function settled(v: Values) {
@@ -1344,9 +1353,9 @@ const HOLE_DEF: FeatureDef = {
   startPick: 'at',
   fields: [
     { key: 'style', label: 'Style', kind: 'select', options: [{ value: 'simple', label: 'Simple' }, { value: 'counterbore', label: 'Counterbore' }, { value: 'countersink', label: 'Countersink' }, { value: 'spot_face', label: 'Spot face' }, { value: 'counterdrill', label: 'Counterdrill' }] },
-    { key: 'on', label: 'Holes at', kind: 'segment', options: [{ value: 'sketch', label: 'Sketch points' }, { value: 'face', label: 'Round face' }] },
+    { key: 'on', label: 'Holes at', kind: 'segment', options: [{ value: 'sketch', label: 'Points' }, { value: 'face', label: 'Round side' }] },
     { key: 'places', label: 'Places on a round face', kind: 'places', when: onFace, hint: 'Along its axis and round it. Each hole goes in square to the face.' },
-    { key: 'at', label: 'Sketch points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Click points of one sketch: points, circle centres or line ends, or the sketch in the list for all its points. A hole goes in at each, against the sketch’s normal.' },
+    { key: 'at', label: 'Points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Points of one sketch, circle centres, line ends, or the sketch in the list for all its points. Or a boss’s round face or its rim: the hole goes in at its centre as it is now, and stays there if the boss is moved later.' },
     { key: 'standard', label: 'Standard', kind: 'segment', options: [{ value: 'metric', label: 'Metric' }, { value: 'inch', label: 'Inch' }, { value: 'pipe', label: 'Pipe' }, { value: 'custom', label: 'Custom' }] },
     { key: 'sizeBy', label: 'Size by', kind: 'segment', when: (v) => v.standard === 'metric' && (sizeByExpression() || byExpression(v)), options: [{ value: 'table', label: 'Table' }, { value: 'expression', label: 'Expression' }] },
     { ...dim('sizeExpr', 'Metric size'), when: byExpression, hint: 'The number after the M, such as a variable that’s 6 for M6. It has to come to a size in the table.' },
@@ -1392,9 +1401,9 @@ const HOLE_DEF: FeatureDef = {
     const stop = endJson(v) === null ? `Click ${v.end === 'up_to_vertex' ? 'near the end of an edge' : v.end === 'up_to_part' ? 'a part' : 'a face or a plane'} to stop at` : null;
     if (onFace(v)) return !v.face ? 'Click a round face where the holes go' : v.places.length ? stop : 'Add a place on the face';
     const at = (v.at ?? []) as HolePoint[];
-    if (!at.length) return 'Click the sketch points to drill at';
+    if (!at.length) return 'Click sketch points, or a round face, to drill at';
     if (new Set(at.map(holeOn)).size === 1) return stop;
-    return at.some((p) => p.plane !== undefined) ? 'These points aren’t all in the same place. Remove the typed ones, or the sketch’s.' : 'A hole takes the points of one sketch. Remove the others, or add a hole for each sketch.';
+    return at.some((p) => p.plane !== undefined) ? 'These points aren’t all on one face or in one sketch. Remove the others, or add a hole for each.' : 'A hole takes the points of one sketch. Remove the others, or add a hole for each sketch.';
   },
   make(v) {
     if (this.missing!(v)) return null;
@@ -1495,6 +1504,7 @@ const RIB_DEF: FeatureDef = {
 /** Onshape's Split: parts cut into pieces, each a part of its own, by a plane, along a face's whole surface, or by a part. */
 const SPLIT_DEF: FeatureDef = {
   id: 'split',
+  startPick: 'plane',
   title: 'Split',
   icon: 'split',
   namePrefix: 'Split',
@@ -1502,12 +1512,12 @@ const SPLIT_DEF: FeatureDef = {
   fields: [
     { key: 'bodies', label: 'Parts to split', kind: 'parts', hint: 'None picked means every part it reaches.' },
     { key: 'by', label: 'Split with', kind: 'select', options: [{ value: 'plane', label: 'A plane' }, { value: 'face', label: 'A face' }, { value: 'part', label: 'A part' }] },
-    planeField('plane', 'Plane', { when: (v) => v.by === 'plane' }),
+    planeField('plane', 'Plane', { when: (v) => v.by === 'plane', aside: true }),
     { key: 'face', label: 'Face', kind: 'face', when: (v) => v.by === 'face', hint: 'Cuts along the whole surface the face is on, carried on past its edges.' },
     { key: 'tool', label: 'Part', kind: 'part', when: (v) => v.by === 'part', hint: 'A solid, or a surface that goes right through.' },
     { key: 'keepTool', label: 'Keep tool', kind: 'check', when: (v) => v.by === 'part' },
   ],
-  defaults: () => ({ bodies: [], by: 'plane', plane: 'right', face: null, tool: null, keepTool: true }),
+  defaults: () => ({ bodies: [], by: 'plane', plane: null, face: null, tool: null, keepTool: true }),
   missing: (v) => (v.by === 'plane' && !has(v.plane) ? 'Click a plane or a flat face' : v.by === 'face' && !has(v.face) ? 'Click a face to split along' : v.by === 'part' && !has(v.tool) ? 'Click the part to split with' : null),
   make(v) {
     if (this.missing!(v)) return null;
@@ -1878,12 +1888,14 @@ export const DEFS: FeatureDef[] = ([
     namePrefix: 'Shell',
     needsBody: true,
     fields: [
-      { key: 'open', label: 'Faces to open', kind: 'faces' },
+      { key: 'open', label: 'Faces to open', kind: 'faces', when: (v) => !v.hollow },
       dim('thickness', 'Wall'),
+      { key: 'hollow', label: 'Hollow', kind: 'check', hint: 'Closed all round, with no opening.' },
     ],
-    defaults: () => ({ open: [], thickness: '2' }),
-    make: (v) => ({ type: 'shell', open: v.open, thickness: num(v.thickness) }),
-    read: (f) => ({ open: f.open ?? [], thickness: str(f.thickness) }),
+    defaults: () => ({ open: [], thickness: '2', hollow: false }),
+    missing: (v) => (v.hollow || v.open.length ? null : 'Click the faces to open'),
+    make: (v) => (v.hollow || v.open.length ? { type: 'shell', open: v.hollow ? [] : v.open, thickness: num(v.thickness) } : null),
+    read: (f) => ({ open: f.open ?? [], thickness: str(f.thickness), hollow: !f.open?.length }),
   },
   {
     id: 'loft',
@@ -2026,7 +2038,7 @@ export const DEFS: FeatureDef[] = ([
       dim('spacing', 'Spacing'),
     ],
     defaults: () => ({ ...COPY_DEFAULTS, direction: 'x', directionLine: null, count: '3', spacing: '40' }),
-    missing: (v) => copyMissing('pattern')(v) ?? (v.direction === 'line' && !has(v.directionLine) ? 'Click a line for the direction' : null),
+    missing: (v) => patternMissing(v) ?? (v.direction === 'line' && !has(v.directionLine) ? 'Click a line for the direction' : null),
     make(v) {
       if (this.missing!(v)) return null;
       return { type: 'pattern', ...copyJson(v), direction: lineOr(v, 'direction', 'directionLine'), count: num(v.count), spacing: num(v.spacing) };
@@ -2046,7 +2058,7 @@ export const DEFS: FeatureDef[] = ([
       { key: 'degrees', label: 'Angle', kind: 'expr', unit: '°', scrub: 5 },
     ],
     defaults: () => ({ ...COPY_DEFAULTS, axis: 'z', axisLine: null, count: '4', degrees: '360' }),
-    missing: (v) => copyMissing('pattern')(v) ?? (v.axis === 'line' && !has(v.axisLine) ? 'Click something round, or a line, to go around' : null),
+    missing: (v) => patternMissing(v) ?? (v.axis === 'line' && !has(v.axisLine) ? 'Click something round, or a line, to go around' : null),
     make(v) {
       if (this.missing!(v)) return null;
       // A line gives the center too, so there's none with one.
@@ -2188,7 +2200,8 @@ export const DEFS: FeatureDef[] = ([
       { key: 'tolOn', label: 'Tolerance', kind: 'group', checkable: true, fields: [{ ...dim('tolerance', 'Gap'), scrub: 0.001 }] },
     ],
     defaults: () => ({ bodies: [], tolOn: false, tolerance: '0.01' }),
-    make: (v) => ({ type: 'sew', ...(v.bodies.length ? { bodies: v.bodies } : {}), ...(v.tolOn ? { tolerance: num(v.tolerance) } : {}) }),
+    missing: (v) => (v.bodies.length || !noSurfaces() ? null : 'There’s no surface here to sew'),
+    make: (v) => (!v.bodies.length && noSurfaces() ? null : { type: 'sew', ...(v.bodies.length ? { bodies: v.bodies } : {}), ...(v.tolOn ? { tolerance: num(v.tolerance) } : {}) }),
     read: (f) => ({ bodies: f.bodies ?? [], tolOn: f.tolerance !== undefined, tolerance: str(f.tolerance ?? '0.01') }),
   },
   keeping({
@@ -2202,11 +2215,11 @@ export const DEFS: FeatureDef[] = ([
       { key: 'by', label: 'Trim with', kind: 'select', options: [{ value: 'part', label: 'A part' }, { value: 'plane', label: 'A plane' }, { value: 'sketch', label: 'A sketch' }] },
       { key: 'tool', label: 'Part', kind: 'part', when: (v) => v.by === 'part', hint: 'A solid, or another surface.' },
       { key: 'extend', label: 'Extend the surface to cut across', kind: 'check', when: (v) => v.by === 'part' },
-      planeField('plane', 'Plane', { when: (v) => v.by === 'plane' }),
+      planeField('plane', 'Plane', { when: (v) => v.by === 'plane', aside: true }),
       { key: 'sketch', label: 'Sketch', kind: 'sketch', when: (v) => v.by === 'sketch', hint: 'Cuts straight through along the sketch’s normal.' },
       { key: 'keep', label: 'Keep', kind: 'segment', options: [{ value: 'outside', label: 'Outside' }, { value: 'inside', label: 'Inside' }, { value: 'both', label: 'Both' }] },
     ],
-    defaults: () => ({ bodies: [], by: 'plane', tool: null, extend: false, plane: 'top', sketch: lastSketchId(), keep: 'outside' }),
+    defaults: () => ({ bodies: [], by: 'plane', tool: null, extend: false, plane: null, sketch: lastSketchId(), keep: 'outside' }),
     missing: (v) => (v.by === 'part' && !v.tool ? 'Click the part to trim with' : v.by === 'sketch' && (v.sketch === null || v.sketch === undefined) ? 'Choose a sketch' : v.by === 'plane' && !has(v.plane) ? 'Click a plane or a flat face' : null),
     make(v) {
       if (this.missing!(v)) return null;

@@ -1210,6 +1210,7 @@ if (part(18)) {
   await settle(400);
 
   await cmd('pattern-linear');
+  await clickWorld(10, 10, 20);
   await clickSegment('Direction', 'Line');
   check('a linear pattern can go along a line', (await activeBox()) === 'directionLine');
   await clickWorld(20, 0, 20);
@@ -1221,6 +1222,7 @@ if (part(18)) {
   await settle(400);
 
   await cmd('pattern-circular');
+  await clickWorld(10, 10, 20);
   await clickSegment('Around', 'Line');
   await clickWorld(63.5, 11.5, 10);
   made = last(await state());
@@ -1601,6 +1603,8 @@ if (part(20)) {
   await settle(300);
   await fit();
   await cmd('split');
+  await page.click('[data-plane="3"]');
+  await settle(400);
   s = await state();
   check('a split by the Right plane cuts the part in two', s.parts.length === 2 && near(s.volume, 24000, 1e-6), `${s.parts.length} ${s.volume}`);
   await accept();

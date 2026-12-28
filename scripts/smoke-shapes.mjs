@@ -251,7 +251,7 @@ console.log('Holes up to something, and on a round face');
   await settle(300);
   await iso();
   await t.command('hole');
-  await segment('Holes at', 'Round face');
+  await segment('Holes at', 'Round side');
   check('places on a round face take the clicks', (await activeBox()) === 'places', `${await activeBox()}`);
   const spot = await page.evaluate(() => { const b = window.schmishape.view.renderer.camera.back(); const l = Math.hypot(b[0], b[1]); return [b[0] * 10 / l, b[1] * 10 / l]; });
   await t.clickWorld(spot[0], spot[1], 30);

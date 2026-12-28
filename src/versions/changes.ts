@@ -9,6 +9,8 @@ import { remarksIn } from '../remarks/model';
 import { parseDrawing, VIEW_NAMES, type DrawingData } from '../drawing/store';
 import { defForFeature, PICK_KINDS, type FieldDef, type Values } from '../features/defs';
 import { dimName } from '../sketch/dimension';
+import { standardIn } from '../standard/document';
+import { shortName } from '../standard/tables';
 import { sameItems, readItems } from '../store/folders';
 import type { Tab } from '../store/tabs';
 import { FOLDERS_KEY, NOTES_KEY, notesFrom, readFolders, readNotes, readShared, SHARED_KEY, type Notes } from '../store/variables';
@@ -21,7 +23,7 @@ export interface Change { text: string; how: 'added' | 'gone' | 'changed'; on?: 
 /** One tab's changes, or with no tab, those of the whole document. */
 export interface Group { tab: string | null; name: string; kind: Tab['kind'] | 'document'; changes: Change[] }
 /** Goes up when the words get better, as what's been worked out is kept. */
-export const WORDS = 3;
+export const WORDS = 4;
 
 const lower = (s: string) => (/^[A-Z][a-z]|^[A-Z] [a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 /** A value as it was typed, with a long number cut to what matters. */
@@ -372,9 +374,20 @@ export async function changesBetween(a: Entries, b: Entries): Promise<Group[]> {
   const there = partsOf(was, is), order = (l: Tab[], o: Tab[]) => l.map((t) => t.id).filter((id) => o.some((t) => t.id === id)).join();
   for (const t of there.gone) whole.push({ text: `${KIND[t.kind]} ${t.name} deleted`, how: 'gone' });
   if (order(was, is) !== order(is, was)) whole.push({ text: 'Tabs in another order', how: 'changed' });
+  // A standard part's own sketches and features aren't something anyone did: it's told by its name.
+  const studio = (e: Entries, t: Tab) => (t.kind === 'part-studio' ? standardIn(e[`schmishape.document.${t.id}`] ?? null) : null);
+  const standard = there.added.filter((t) => studio(b, t)), within = (f: Tab) => is.filter((t) => t.parent === f.id);
+  if (standard.length) whole.push({ text: `${standard.length === 1 ? 'Standard part' : `${standard.length} standard parts`} added: ${standard.map((t) => shortName(studio(b, t)!)).join(', ')}`, how: 'added' });
+  const told = new Set([...standard, ...there.added.filter((f) => f.kind === 'folder' && within(f).length && within(f).every((t) => standard.includes(t)))]);
   if (whole.length) out.push({ tab: null, name: 'Document', kind: 'document', changes: whole });
   for (const t of is) {
+    if (told.has(t)) continue;
     const old = there.both.find(([, x]) => x === t)?.[0], changes: Change[] = [];
+    const [from, to] = old ? [studio(a, old), studio(b, t)] : [null, null];
+    if (from && to) {
+      if (shortName(from) !== shortName(to)) out.push({ tab: t.id, name: t.name, kind: t.kind, changes: [{ text: `${shortName(from)} → ${shortName(to)}`, how: 'changed' }] });
+      continue;
+    }
     if (old && old.name !== t.name) changes.push({ text: `${old.name} renamed ${t.name}`, how: 'changed' });
     const key = `schmishape.${t.kind === 'part-studio' ? 'document' : t.kind}.${t.id}`;
     if (a[key] !== b[key] || !old || old.kind !== t.kind) {

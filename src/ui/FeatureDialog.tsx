@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from 'solid-js';
-import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { smoothOn, fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, axisJson, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { isAsk } from '../text/query';
 import { edgeWords, facesPicked, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
@@ -104,7 +104,7 @@ function SelectField(props: { field: FieldDef; off?: boolean }) {
 
 function Segment(props: { field: FieldDef }) {
   return (
-    <div class="field" classList={{ bare: props.field.bare }}>
+    <div class="field choice" classList={{ bare: props.field.bare }}>
       <Show when={!props.field.bare}><span class="field-label">{props.field.label}</span></Show>
       <div class="segment" role="radiogroup" aria-label={props.field.label}>
         <For each={props.field.options}>
@@ -216,7 +216,7 @@ function SketchesField(props: { field: FieldDef }) {
 interface PickRow { name: string; size: string; remove: () => void }
 
 /** The tinted box from Onshape: what the field is for, then one row per thing picked, each with a way to drop it. */
-function PickBox(props: { field: FieldDef; prompt: string; rows: PickRow[]; waiting: boolean; clear: () => void }) {
+function PickBox(props: { field: FieldDef; prompt: string; rows: PickRow[]; waiting: boolean; clear: () => void; /** What goes along with what's picked. */ also?: string }) {
   const active = () => activePick() === props.field.key;
   return (
     <>
@@ -245,6 +245,7 @@ function PickBox(props: { field: FieldDef; prompt: string; rows: PickRow[]; wait
             </Index>
           </div>
         </Show>
+        <Show when={props.also}><div class="pick-also" data-testid="pick-also">{props.also}</div></Show>
       </div>
       <Show when={props.field.hint}><p class="field-hint">{props.field.hint}</p></Show>
     </>
@@ -273,7 +274,10 @@ function PickField(props: { field: FieldDef }) {
       if (kind === 'vertex') return { name: 'Vertex', size: fmtPoint(item.near ?? item.point), remove };
       if (kind === 'plane' || kind === 'planes' || (kind === 'face' && typeof item !== 'string')) return { ...planeWords(item, base?.faces), remove };
       if (kind === 'face' && props.field.takesPlanes && ['top', 'front', 'right'].includes(item)) return { ...planeWords(item, base?.faces), remove };
-      if (kind === 'point' || kind === 'points') return { ...pointWords(item), name: `${kind === 'points' ? `${i + 1}. ` : ''}${pointWords(item).name}`, remove };
+      if (kind === 'point' || kind === 'points') {
+        const words = pointWords(item, base?.faces, base?.edges);
+        return { ...words, name: `${kind === 'points' ? `${i + 1}. ` : ''}${words.name}`, remove };
+      }
       if (kind === 'line') return { ...lineWords(item, base?.faces, base?.edges), remove };
       if (kind === 'edge') return { ...edgeWords(item, base?.edges), remove };
       if (kind === 'path') return { ...pathWords(item, base?.edges), remove };
@@ -289,12 +293,13 @@ function PickField(props: { field: FieldDef }) {
     edges: 'Click edges in the view', faces: 'Click faces in the view', face: props.field.takesPlanes ? 'Click a face or a plane' : 'Click a face in the view', part: 'Click a part in the view',
     parts: 'Click parts in the view', vertex: 'Click an edge near its end', features: 'Click features in the list, or a face they made',
     plane: 'Click a plane or a flat face, in the view or the list', planes: `Click ${many}planes or flat faces`, point: 'Click a corner, a sketch point or the origin',
-    points: `Click ${many}points: corners, sketch points or the origin`, line: 'Click an edge, a sketch line, or something round for its axis', edge: 'Click an edge in the view',
+    points: props.field.sketchOnly ? 'Click sketch points, or a round face for its centre' : `Click ${many}points: corners, sketch points or the origin`, line: 'Click an edge, a sketch line, or something round for its axis', edge: 'Click an edge in the view',
     path: props.field.sketchOnly ? 'Click a sketch’s curves' : 'Click a sketch’s curves, or a part’s edges',
   }[kind as string] ?? '';
   // A box that takes a set number says how many are still wanted.
   const waiting = () => rows().length < (props.field.max ?? 1);
-  return <PickBox field={props.field} prompt={prompt} rows={rows()} waiting={waiting()} clear={() => setValue(key, single ? null : [])} />;
+  const also = () => { const n = key === 'edges' ? smoothOn().size : 0; return n ? `and ${n} ${n === 1 ? 'edge' : 'edges'} running on smoothly` : undefined; };
+  return <PickBox field={props.field} prompt={prompt} rows={rows()} waiting={waiting()} clear={() => setValue(key, single ? null : [])} also={also()} />;
 }
 
 function RegionField(props: { field: FieldDef }) {

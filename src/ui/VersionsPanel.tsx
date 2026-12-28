@@ -212,6 +212,23 @@ export function VersionsPanel() {
           </button>
           <Show when={!v && !isOpen()}><button class="btn version-switch" disabled={busy()} data-action="switch" data-tip={`Open ${b().name}. ${openBranch()?.name} stays as it is.`} onClick={() => void attempt(() => openThe(b().id))}>Open</button></Show>
           <Show when={v?.description}><p class="version-description">{v!.description}</p></Show>
+          <Show when={asking()?.key === r.key} fallback={
+            <div class="version-actions" hidden={!unfolded()}>
+              <Show when={v || isOpen()}><Action does="branch" tip="Go on from here on a branch of its own" run={() => void ask(row(), 'branch')}>Branch from here</Action></Show>
+              <Show when={v}>
+                <Action does="restore" tip={`Has the document as it was, on ${openBranch()?.name}`} run={() => void ask(row(), 'restore')}>Restore</Action>
+                <Action does="save" run={() => void saveWholeDocument(v!)}>Save to file</Action>
+                <Action does="delete" run={() => void ask(row(), 'delete')}>Delete</Action>
+              </Show>
+              <Show when={!v && !isOpen()}><Action does="merge" tip={`See what ${b().name} would bring to ${openBranch()?.name}, and choose. Nothing changes before you accept it`} run={() => void attempt(() => openMerge(b().id))}>Merge into {openBranch()?.name}</Action></Show>
+              <Show when={!v && many()}>
+                <Action does="rename" run={() => void ask(row(), 'rename')}>Rename</Action>
+                <Show when={!isMain(b())}><Action does="remove" off={whyStay(b())} run={() => void ask(row(), 'remove')}>Delete</Action></Show>
+              </Show>
+            </div>
+          }>
+            <Asked row={row()} />
+          </Show>
           <Show when={unfolded()}>
             <Show when={v}><p class="version-when">{whole(v!.created)}{many() ? ` on ${b().name}` : ''}{since(row()) ? `, since ${since(row())}` : ''}{mergedFrom(v!) ? `, with ${mergedFrom(v!)} merged` : ''}</p></Show>
             <Show when={!v}><p class="version-when">{since(row()) ? `Since ${since(row())}` : 'Since it was new'}</p></Show>
@@ -233,23 +250,6 @@ export function VersionsPanel() {
                 </div>
               )}
             </Show>
-          </Show>
-          <Show when={asking()?.key === r.key} fallback={
-            <div class="version-actions" hidden={!unfolded()}>
-              <Show when={v || isOpen()}><Action does="branch" tip="Go on from here on a branch of its own" run={() => void ask(row(), 'branch')}>Branch from here</Action></Show>
-              <Show when={v}>
-                <Action does="restore" tip={`Has the document as it was, on ${openBranch()?.name}`} run={() => void ask(row(), 'restore')}>Restore</Action>
-                <Action does="save" run={() => void saveWholeDocument(v!)}>Save to file</Action>
-                <Action does="delete" run={() => void ask(row(), 'delete')}>Delete</Action>
-              </Show>
-              <Show when={!v && !isOpen()}><Action does="merge" tip={`See what ${b().name} would bring to ${openBranch()?.name}, and choose. Nothing changes before you accept it`} run={() => void attempt(() => openMerge(b().id))}>Merge into {openBranch()?.name}</Action></Show>
-              <Show when={!v && many()}>
-                <Action does="rename" run={() => void ask(row(), 'rename')}>Rename</Action>
-                <Show when={!isMain(b())}><Action does="remove" off={whyStay(b())} run={() => void ask(row(), 'remove')}>Delete</Action></Show>
-              </Show>
-            </div>
-          }>
-            <Asked row={row()} />
           </Show>
         </div>
       </li>
@@ -275,7 +275,7 @@ export function VersionsPanel() {
         <For each={steady()}>{(r) => Entry(r)}</For>
       </ol>
       <p class="version-foot">
-        Versions are kept on this computer, and a file has only what’s open.
+        Versions stay on this computer. Saving to a file saves the document as it is now, without its versions.
         <Show when={others()}> <button class="link" data-testid="versions-others" onClick={() => { setDocumentsOpen('documents'); switchTo('versions'); }}>{several(others(), 'version')} of other documents</button></Show>
       </p>
     </section>
