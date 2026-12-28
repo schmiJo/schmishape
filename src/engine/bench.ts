@@ -21,6 +21,8 @@ export class Bench {
   private places: Held[] = [];
   private waiting: { side: boolean; go: () => void }[] = [];
   private gone = false;
+  /** Jobs at work in engines of their own, which count as well. */
+  private guests = 0;
   constructor(private most: number) {}
 
   /** Runs `job` with an engine to itself. `key` says which document it is, whatever its values. */
@@ -46,6 +48,27 @@ export class Bench {
       this.call();
     }
   }
+  /** Runs a job that brings an engine of its own once there's room for one more at work, and leaves those here with what they have built. */
+  async room<T>(job: () => Promise<T>, { signal, side = false }: Use = {}): Promise<T> {
+    while (this.full()) await this.turn(side, signal);
+    signal?.throwIfAborted();
+    if (this.gone) throw new EngineCrash('Stopped');
+    this.guests++;
+    try {
+      return await job();
+    } finally {
+      this.guests--;
+      this.call();
+    }
+  }
+  private full() { return !this.gone && this.places.filter((p) => !p.free).length + this.guests >= this.most; }
+  private async turn(side: boolean, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    await new Promise<void>((go) => {
+      this.waiting.push({ side, go });
+      signal?.addEventListener('abort', () => go(), { once: true });
+    });
+  }
   /** Those that wait look again, first the ones someone is waiting for. */
   private call() {
     for (const w of this.waiting.splice(0).sort((a, b) => Number(a.side) - Number(b.side))) w.go();
@@ -63,13 +86,11 @@ export class Bench {
         Object.assign(p, { free: false, key, main: !side });
         return p;
       }
-      await new Promise<void>((go) => {
-        this.waiting.push({ side, go });
-        signal?.addEventListener('abort', () => go(), { once: true });
-      });
+      await this.turn(side, signal);
     }
   }
   private find(key: string, side: boolean): Held | null {
+    if (this.full()) return null;
     const free = this.places.filter((p) => p.free), same = free.find((x) => x.key === key), more = this.places.length < this.most;
     if (same) return same;
     if (!side) {

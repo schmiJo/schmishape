@@ -30,7 +30,7 @@ export interface World {
   shared: Shared[];
   over(): boolean;
   /** An engine to ask about assemblies, whose own document doesn't matter. */
-  kernel(): Engine;
+  kernel(): Pick<Engine, 'assembly'>;
   /** Not as it is, so nothing can be moved along its way. */
   supposed?: boolean;
   stands?: Map<string, Promise<Stand>>;

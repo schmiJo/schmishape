@@ -11,7 +11,7 @@ await S(() => {
   // Each engine is at one document at a time, so those opening at once are as many as are at work.
   proto.send = function (op, extra, ...rest) {
     const p = send.call(this, op, extra, ...rest);
-    if (this !== own && op === 'call' && /"document_open"/.test(extra.message.slice(0, 40))) { const x = { engine: this, from: performance.now(), to: Infinity }; w.open.push(x); p.then(() => { x.to = performance.now(); }, () => { x.to = performance.now(); }); }
+    if (this !== own && (op === 'assembly' || (op === 'call' && /"document_open"/.test(extra.message.slice(0, 40))))) { const x = { op, engine: this, from: performance.now(), to: Infinity }; w.open.push(x); p.then(() => { x.to = performance.now(); }, () => { x.to = performance.now(); }); }
     return p;
   };
   proto.dispose = function () { if (this !== own) w.gone++; return dispose.call(this); };
@@ -31,7 +31,7 @@ await S(async (steps) => { const r = await window.schmishape.runTool('batch', { 
   { tool: 'feature_add', args: { name: 'Hollow', feature: { type: 'shell', open: ['f1:start'], thickness: 'wall' } } },
 ]);
 await settle();
-const text = () => S(() => { const s = window.schmishape; return s.tabs.tabs().filter((x) => x.kind === 'part-studio').map((x) => s.tabs.tabDocumentText(x.id)).join(); });
+const text = () => S(() => { const s = window.schmishape; return s.tabs.tabs().filter((x) => x.id === 't1').map((x) => s.tabs.tabDocumentText(x.id)).join(); });
 const before = await text();
 
 console.log('one after the other, and side by side');
@@ -76,6 +76,26 @@ const after = await S(() => window.t.points('wall')), were = new Map(after.point
 check('and the range comes out as before', after.low === alone.g.low && after.high === alone.g.high && alone.g.points.every((p) => were.get(p[0]) === p[1]), `${after.points.length} values, ${after.low} … ${after.high}`);
 const engine = await S(() => { const w = window.t; w.open.length = 0; w.gone = 0; window.schmishape.preview.slideTo('wall', 6.6); return new Promise((r) => { const i = setInterval(() => { if (window.schmishape.preview.shown()?.values.wall === 6.6) { clearInterval(i); const a = w.open[0].engine; window.schmishape.preview.slideTo('wall', 6.7); const j = setInterval(() => { if (window.schmishape.preview.shown()?.values.wall === 6.7) { clearInterval(j); r({ same: w.open.at(-1).engine === a, gone: w.gone }); } }, 20); } }, 20); }); });
 check('one value after another goes to the same engine', engine.same && engine.gone === 0, JSON.stringify(engine));
+
+console.log('with a check on an assembly, which asks an engine of its own');
+const does = async (name, args) => { const r = await S(async (n, a) => { const r = await window.schmishape.runTool(n, a); return { ok: !r.isError, text: r.content.map((x) => x.text ?? '').join(' ') }; }, name, args); if (!r.ok) throw new Error(`${name}: ${r.text}`); try { return JSON.parse(r.text); } catch { return null; } };
+await does('tab_new', { kind: 'part-studio', name: 'Post' });
+await does('feature_add', { name: 'Post', feature: { type: 'solid', shape: 'box', dx: 'wall', dy: 10, dz: 10, mode: 'new_body' } });
+await does('tab_new', { kind: 'assembly', name: 'Both' });
+const one = (await does('instance_add', { tab: 't1' })).added[0], other = (await does('instance_add', { tab: 'Post' })).added[0];
+await does('instance_edit', { instance: other, position: [60, 0, 0] });
+await does('check_set', { kind: 'gap', name: 'Room', between: [[one], [other]], least: 5 });
+await settle();
+const asked = [];
+for (const n of [1, 3]) {
+  await cores(n);
+  await reach();
+  await done('wall');
+  asked.push(await S(() => ({ g: window.t.points('wall'), most: window.t.most(), looked: window.t.open.filter((x) => x.op === 'assembly').length })));
+}
+check('it’s looked at for the values', asked.every((x) => x.looked > 3), JSON.stringify(asked.map((x) => x.looked)));
+check('and its engines count among those at work', asked[0].most === 1 && asked[1].most > 1 && asked[1].most <= 3, JSON.stringify(asked.map((x) => x.most)));
+check('with the same answers', JSON.stringify(asked[0].g) === JSON.stringify(asked[1].g), `${asked[1].g.points.length} values`);
 await cores(4);
 await wait(300);
 check('closing it leaves the document as it was', (await text()) === before);

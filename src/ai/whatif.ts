@@ -7,7 +7,7 @@ import { typedDoubt } from '../drawing/callout';
 import { layOut, modelOfParts, movedCircles } from '../drawing/follow';
 import { readSheet } from '../drawing/sheet';
 import { parseDrawing, type DrawingData } from '../drawing/store';
-import { Bench } from '../engine/bench';
+import { Bench, type Use } from '../engine/bench';
 import { enginesAtMost } from '../engine/cores';
 import { Engine, EngineCrash, heavyText } from '../engine/client';
 import { storage, tidyError, tidyNote } from '../store/doc';
@@ -120,6 +120,8 @@ export class Kept {
     this.most = large ? 1 : most;
     return this.bench;
   }
+  /** For a job in an engine of its own, which counts as one of those at work. */
+  room<T>(job: () => Promise<T>, how: Use) { return this.bench ? this.bench.room(job, how) : job(); }
   dispose() { this.bench?.dispose(); this.bench = null; this.most = 1; }
 }
 /** What a mate's, pattern's or replicate's place was found to be made of, for another copy of the same assembly. */
@@ -130,7 +132,7 @@ export function withPlaces(from: AssemblyData, to: AssemblyData) {
 }
 /** How long to look for parts that come to run into each other, in ms, all assemblies together. */
 const CLASH_TIME = 20_000;
-async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], stays: string[], not: string[], look: { kernel: () => Engine; until: number } | null, carried: Map<string, string>, told: ReadonlySet<string>, watch?: Watch) {
+async function compareAssembly(t: Tab, was: Parts, now: Parts, next: Shared[], stays: string[], not: string[], look: { kernel: World['kernel']; until: number } | null, carried: Map<string, string>, told: ReadonlySet<string>, watch?: Watch) {
   const from = (parts: Parts) => (i: InstanceData): PartMesh | undefined => parts.get(i.tab)?.parts.find((p) => p.body === i.body);
   const before = assemblyOf(t), after = assemblyOf(t);
   const a = await suppose(before, from(was), shared());
@@ -351,7 +353,7 @@ export const checksReached = (studios: Set<string>, changing: Set<string>) => ch
 export const matedBy = (names: Iterable<string>) => new Set([...names].flatMap((n) => usingAssemblies.using(n)).map((x) => x.id));
 
 /** The document as it would be, for asking whether something holds. `texts` has what's different, and `now` the parts built from it. */
-export const supposedWorld = (next: Shared[], texts: (id: string) => string | undefined, now: Parts, over: () => boolean, kernel: () => Engine): World => ({
+export const supposedWorld = (next: Shared[], texts: (id: string) => string | undefined, now: Parts, over: () => boolean, kernel: World['kernel']): World => ({
   ...world(over), text: (id) => texts(id) ?? (tabById(id)?.kind === 'assembly' ? assemblyText(id) : tabDocumentText(id)) ?? '', studio: async (id) => now.get(id) ?? loadStudio(id, tabDocumentText(id)), shared: next, supposed: true, stands: new Map(), kernel,
 });
 
@@ -360,12 +362,13 @@ export async function whatIf(values: Record<string, Value>, of: Tab | undefined 
   let own: Engine | null = null;
   watch?.signal.addEventListener('abort', () => own?.dispose());
   try {
-    return await whatWould(values, of, () => (own ??= new Engine()), watch);
+    const asked = () => (own ??= new Engine()), kept = watch?.kept;
+    return await whatWould(values, of, kept ? () => ({ assembly: (args) => kept.room(() => asked().assembly(args), watch!) }) : asked, watch);
   } finally {
     (own as Engine | null)?.dispose();
   }
 }
-async function whatWould(values: Record<string, Value>, of: Tab | undefined, kernel: () => Engine, watch?: Watch) {
+async function whatWould(values: Record<string, Value>, of: Tab | undefined, kernel: World['kernel'], watch?: Watch) {
   const { took, next, changed: found, heavy } = await supposing(values, of);
   const not = heavy.map((t) => `${t.name}, as its large import takes minutes to build`), stays: string[] = [];
   const studios: object[] = [], assemblies: object[] = [], drawings: object[] = [];

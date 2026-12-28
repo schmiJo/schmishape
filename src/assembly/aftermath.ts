@@ -150,14 +150,14 @@ export const meets = (a: Use, b: Use) => meet(boxOf(a), boxOf(b));
 
 /** Less than this in the same place, in mm³, is the kernel's rounding of parts that touch. */
 export const LEAST = 1e-3;
-const askerOf = (s: Side, kernel: () => Engine): Asker => ({ text: (tab) => s.studios.get(tab)?.text ?? '', kernel });
+const askerOf = (s: Side, kernel: Asker['kernel']): Asker => ({ text: (tab) => s.studios.get(tab)?.text ?? '', kernel });
 export const usesIn = (s: Side) => placedUses({ data: s.data, partOf: partIn(s), names: s.names as Map<string, string>, holesOf: (tab) => s.studios.get(tab)?.holes, wrong: null, gone: [], failures: new Map() }).filter((u) => !u.mesh.sheet);
 
 export interface Clash { a: string; b: string; volume: number; /** What they shared before already, if they did. */ was?: number }
 export interface Clashes { found: Clash[]; /** Pairs there was no time for, or that couldn't be told. */ left: number }
 const AT_ONCE = 12;
 /** Pairs that have come to share room: only those that moved against each other or have changed, and whose boxes meet. */
-export async function newClashes(was: Side, now: Side, kernel: () => Engine, over: () => boolean, elsewhere: (a: string, b: string) => boolean = () => false): Promise<Clashes> {
+export async function newClashes(was: Side, now: Side, kernel: Asker['kernel'], over: () => boolean, elsewhere: (a: string, b: string) => boolean = () => false): Promise<Clashes> {
   const before = new Map(usesIn(was).map((u) => [u.id, u])), after = usesIn(now), boxes = after.map(boxOf), pairs: [Use, Use][] = [];
   for (let i = 0; i < after.length; i++) for (let j = i + 1; j < after.length; j++) {
     if (elsewhere(after[i].instance, after[j].instance) || !meet(boxes[i], boxes[j])) continue;
@@ -205,7 +205,7 @@ export const SOME = 8;
 export const some = <T>(list: T[], key: string, most = SOME): object => (list.length ? { [key]: list.slice(0, most), ...(list.length > most ? { [`more_${key}`]: list.length - most } : {}) } : {});
 
 /** What a change did, or would do, to one assembly, for an answer. `told` are the assemblies the same answer has. */
-export async function consequences(was: Side, now: Side, words: { clash: string; behind: string }, told: { tabs: ReadonlySet<string>; name: (tab: string) => string }, look: { kernel: () => Engine; over: () => boolean } | null) {
+export async function consequences(was: Side, now: Side, words: { clash: string; behind: string }, told: { tabs: ReadonlySet<string>; name: (tab: string) => string }, look: { kernel: Asker['kernel']; over: () => boolean } | null) {
   const { elsewhere, tabs } = leftToSubs(now.data, told.tabs), within = (id: string) => elsewhere(id, id);
   const clash = look && await newClashes(was, now, look.kernel, look.over, elsewhere);
   const behind = stranded(was, now).filter((x) => !within(idOf(x.instance)));
