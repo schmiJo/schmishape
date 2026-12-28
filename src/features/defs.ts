@@ -4,6 +4,7 @@ import { engine } from '../engine/client';
 import { doc, isHidden, numberOr, serial, sketchRegions, tidyError } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
 import { isSheetMetalFeature, sheetParts } from '../store/sheetmetal';
+import { asList, fromList } from './asked';
 import { canonical, edgesPicked, isSketchPath } from './refs';
 import type { EdgeInfo, FaceInfo } from '../store/doc';
 import type { V2 } from '../sketch/geometry';
@@ -2232,7 +2233,8 @@ export const DEFS: FeatureDef[] = ([
   keeping(BEND_DEF, [['sketch', 'bodies']]),
   keeping(JOIN_DEF),
   keeping(RIP_DEF, [['sketch', 'bodies']]),
-] as FeatureDef[]).map((d) => (['sweep', 'loft', 'hole'].includes(d.id) ? keepsWords(d) : d)).map((d) => (d.fields.includes(MODE) ? withScope(d) : d));
+] as FeatureDef[]).map((d) => (['sweep', 'loft', 'hole'].includes(d.id) ? keepsWords(d) : d)).map((d) => (d.fields.includes(MODE) ? withScope(d) : d))
+  .map((d): FeatureDef => ({ ...d, read: (f) => d.read(asList(f)), make: (v) => fromList(d.make(v)) }));
 
 export const defById = (id: string) => DEFS.find((d) => d.id === id);
 
