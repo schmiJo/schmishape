@@ -5,11 +5,19 @@ import { evaluate, expression, isNumber, type Values } from './expression';
 import { type Names } from './names';
 import { pointText, quotedKey, valueText } from './fields';
 import { a as an, closing, meant, pieces, Wrong, type Source } from './scan';
+import { chordSpots, keptAs, settles, splineThrough } from '../sketch/curves';
 import { asSelection, readQuery, selectionText } from './query';
 
 type P = [number, number];
 const round = (v: number) => Number(v.toFixed(4)) + 0;
 const at = (p: P) => `[${p.map((v) => (typeof v === 'number' ? round(v) : v)).join(', ')}]`;
+
+/** A spline written by the points it goes through stays on them, as one that's drawn does. */
+const onItsPoints = (e: any) => {
+  if (e.type !== 'spline' || e.points || !Array.isArray(e.through) || !e.through.every((p: any) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return e;
+  const { through, ...rest } = e, s = splineThrough(through), u = chordSpots(through);
+  return s && settles(s, u) ? { ...rest, ...keptAs(s, u) } : e;
+};
 
 /** What each constraint is between, and those where the order says nothing. */
 const BETWEEN: Record<string, string[]> = {
@@ -135,7 +143,7 @@ export function readSketch(list: { at: number; end: number }[], r: Reader, had: 
   };
   const reference = (s: string, where: number): string => {
     if (['origin', 'x_axis', 'y_axis'].includes(s)) return s;
-    const m = new RegExp(`^(${word}|\\d+)(\\.(?:start|end|center|major|p\\d+))?$`, 'u').exec(s);
+    const m = new RegExp(`^(${word}|\\d+)(\\.(?:start|end|center|major|[pt]\\d+))?$`, 'u').exec(s);
     if (!m) throw new Wrong(`“${s}” isn’t a curve or a point of one, such as 3, 3.start, 3.center or origin.`, where);
     return `${label(m[1], where)}${m[2] ?? ''}`;
   };
@@ -227,7 +235,7 @@ export function readSketch(list: { at: number; end: number }[], r: Reader, had: 
     }
     if (!slots || /^\s*\{/.test(t.slice(h.body, p.end))) {
       if (!/^\s*\{/.test(t.slice(h.body, p.end))) throw new Wrong(`“${type}” isn’t a curve written this way.${meant(type, [...Object.keys(SLOTS), 'use', 'guide'])} Others are written with their fields, as in spline 4: {through: [[0, 0], [5, 4], [10, 0]]}.`, p.at);
-      const e = { id, type, ...r.value(h.body, p.end, '') };
+      const e = onItsPoints({ id, type, ...r.value(h.body, p.end, '') });
       entities.push(before && JSON.stringify(sorted(before)) === JSON.stringify(sorted(e)) ? before : e);
       return;
     }

@@ -1,6 +1,6 @@
 import { cornersOf, placeIn } from './pictures';
 import { angleOf, arcPoints, circleThrough, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, type Con, type Ent, type V2 } from './geometry';
-import { ellipseAt, isElliptic, splineRound, splineThrough } from './curves';
+import { ellipseAt, isElliptic, keptAt, splineRound, splineThrough } from './curves';
 import { FONT } from '../viewport/font';
 import { createEffect, createRoot, on } from 'solid-js';
 import { namedValues } from '../store/doc';
@@ -726,7 +726,7 @@ export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
       const [x, y] = s.screen(p);
       const on = selected.has(ref), over = s.hover === ref;
       const isCenter = ref.endsWith('.center');
-      dot(ctx, x, y, on || over ? 3.2 : isCenter ? 1.6 : 2.1, on ? MARKER : over ? MARKER_SOFT : isProjected(e) ? LINKED : free.has(ref) || (/\.t\d+$/.test(ref) && entityFree(e, free)) ? LOOSE : INK);
+      dot(ctx, x, y, on || over ? 3.2 : isCenter ? 1.6 : 2.1, on ? MARKER : over ? MARKER_SOFT : isProjected(e) ? LINKED : free.has(ref) || (/\.t\d+$/.test(ref) && !keptAt(e) && entityFree(e, free)) ? LOOSE : INK);
     }
   }
   drawLooseEnds(ctx, s);

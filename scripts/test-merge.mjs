@@ -58,6 +58,12 @@ const feature = (e, name) => read(e).features.find((f) => f.name === name);
   ok('another dimension each', !l.items[0].clash && s.constraints[1].value === 33 && s.constraints[2].value === 9);
   const d = copy(S); d[0].sketch.constraints[1].value = 44; const x = mergeOf(one(S), one(b), one(d)); ok('the same dimension clashes', x.items[0].clash && feature(x.result(none), 'Sketch 1').sketch.constraints[1].value === 33 && feature(x.result(all(x, 'theirs')), 'Sketch 1').sketch.constraints[1].value === 44);
   const e = copy(S); e[0].sketch.entities.push({ id: 3, type: 'point', at: [1, 1] }); ok('drawn on both sides clashes', mergeOf(one(S), one(a), one(e)).items[0].clash);
+  { // A sketch only opened and measured anew gets its splines' points kept, which is nothing drawn.
+    const wave = { id: 3, type: 'spline', degree: 2, points: [[30, 0], [40, 9], [50, 0]], knots: [0, 0, 0, 1, 1, 1] }, T = copy(S); T[0].sketch.entities.push(wave);
+    const one1 = copy(T), two = copy(T); one1[0].sketch.entities[1].through_at = [0, 0.5, 1]; one1[0].sketch.constraints[1].value = 33; two[0].sketch.entities.push({ id: 4, type: 'point', at: [1, 1] });
+    const w = mergeOf(one(T), one(one1), one(two)), sk = feature(w.result(none), 'Sketch 1').sketch;
+    ok('a spline kept through its points on one side is nothing drawn there', !w.items[0].clash && sk.entities.length === 3 && sk.constraints[1].value === 33, w.items);
+  }
   const f = copy(S); f[0].sketch.entities[0].radius = 10.0000004; ok('solved again is no change', mergeOf(one(S), one(S), one(f)).items.length === 0);
 }
 { // A number that was given to another feature on this side.
