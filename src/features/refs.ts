@@ -230,11 +230,11 @@ export function lineWords(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): { n
   return edgeWords(ref && 'edge' in ref ? ref.edge : ref, edges);
 }
 
-/** An edge in words. */
+/** An edge in words. Of a question's, a round edge in two halves is one, as the kernel counts it. */
 export function edgeWords(sel: unknown, edges?: EdgeInfo[]): { name: string; size: string } {
   const e = edgeOf(edges, sel);
   const picked = e || !edges ? [] : edgesPicked(sel, edges);
-  if (picked.length > 1) return { name: sel === 'all' ? 'Every edge' : sel && typeof sel === 'object' && 'on_face' in sel ? 'Edges of a face' : 'Edges', size: String(picked.length) };
+  if (picked.length > 1) return { name: sel === 'all' ? 'Every edge' : sel && typeof sel === 'object' && 'on_face' in sel ? 'Edges of a face' : 'Edges', size: String(answered(sel, edges)?.size ?? picked.length) };
   const one = e ?? edges?.[picked[0]];
   return { name: edgeWord(one?.curve), size: one ? `${fmtNum(one.length)} mm` : '' };
 }

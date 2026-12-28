@@ -1919,8 +1919,10 @@ export function snapshotAt(upto: number | null, asks: any[] = []) {
     const edges = await engine.call('edges_list');
     // What the picks that are questions find there. One that finds nothing says why when the feature is built.
     const answers: { ask: any; picks: unknown[] }[] = [];
+    // Looking them up is of the whole model unless told otherwise, and there the feature has used up what it's on.
+    const next = upto === null ? undefined : doc.features[upto + 1]?.id, before = next === undefined ? {} : { before: next };
     for (const ask of asks) {
-      const r = await engine.call('find', 'faces' in ask ? { faces: ask.faces } : { edges: ask.query });
+      const r = await engine.call('find', { ...('faces' in ask ? { faces: ask.faces } : { edges: ask.query }), ...before });
       if (r.ok) answers.push({ ask, picks: JSON.parse(r.text).map((x: any) => x.key ?? x.select) });
     }
     const m = await engine.mesh(upto);
