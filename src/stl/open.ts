@@ -15,7 +15,9 @@ export class StlFile {
     });
   }
   look = (bytes: Uint8Array) => this.ask<Look>({ do: 'look', bytes }, [bytes.buffer as ArrayBuffer]);
-  make = (scale: number, name: string) => this.ask<Made>({ do: 'make', scale, name });
+  put = (scale: number) => this.ask<{ faces: number; size: number }>({ do: 'put', scale });
+  simpler = (most: number | null) => this.ask<{ faces: number; off?: number } | null>({ do: 'simpler', most });
+  write = (name: string) => this.ask<Made>({ do: 'write', name });
   /** Ends it, whatever it's doing. What it was asked for fails. */
   end() {
     this.worker.terminate();

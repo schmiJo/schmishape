@@ -85,12 +85,15 @@
       ],
       "icon": "public/icon-512.png",
       "category": "Graphics;Engineering",
+      "mimeTypes": [
+        "model/stl"
+      ],
       "maintainer": "schmishape <schmishape@localhost>",
       "synopsis": "Parametric CAD",
       "desktop": {
         "entry": {
           "StartupWMClass": "schmishape",
-          "Keywords": "CAD;3D;STEP;"
+          "Keywords": "CAD;3D;STEP;STL;"
         }
       },
       "syncDesktopName": true

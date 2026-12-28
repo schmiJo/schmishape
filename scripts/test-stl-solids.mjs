@@ -2,10 +2,11 @@
 // Usage: node scripts/test-stl-solids.mjs
 import { registerHooks } from 'node:module';
 import { nativeKernel } from './kernel-sides.mjs';
-import { ascii, binary, box, grid, join, shifted, sphere, turned, volumeOf } from './stl-shapes.mjs';
+import { messy } from './stl-messy.mjs';
+import { ascii, binary, box, drum, grid, join, shifted, sphere, turned, volumeOf } from './stl-shapes.mjs';
 
 registerHooks({ resolve: (s, c, next) => next(/^\.\.?\//.test(s) && !/\.\w+$/.test(s) ? `${s}.ts` : s, c) });
-const { look, prepare } = await import('../src/stl/prepare.ts');
+const { choices, look, prepare, put, putSimpler, written } = await import('../src/stl/prepare.ts');
 const { readStl, NotUsable } = await import('../src/stl/read.ts');
 
 let passed = 0;
@@ -109,6 +110,44 @@ console.log('broken');
   const crack = binary(turned(grid(box(200, 300, 100), 3), [0.3, 0.7, 0.2]), '', 1e-4), e = await build(prepare(look(crack).at, 1, 'crack'));
   check('corners written a little apart are one', near(e.volume, 6e6, 1e-4) && e.bodies.length === 1, `${e.volume} ${said(e)}`);
   check('a single triangle and a flat sheet folded on itself don’t come in as solids', prepare(look(binary({ p: [[0, 0, 0], [5, 0, 0], [0, 5, 0]], t: [[0, 1, 2]] })).at, 1, 'x').count.solids === 0 && /no room/.test(why(binary({ p: [[0, 0, 0], [5, 0, 0], [0, 5, 0]], t: [[0, 1, 2], [0, 2, 1]] })) ?? ''));
+}
+
+console.log('messy');
+for (const [name, m, want] of messy) {
+  const made = prepare(look(binary(m)).at, 1, name), b = await build(made), c = made.count, solid = b.bodies.filter((x) => !x.sheet).reduce((n, x) => n + x.volume, 0);
+  check(name, c.solids === want.s && c.surfaces === (want.open ?? 0) && c.overlapping === (want.over ?? 0) && c.crossing === (want.own ?? 0) && near(solid, want.v ?? 0, 1e-4) && b.bodies.length === c.solids + c.surfaces && fine(b), `${solid.toFixed(3)} ${JSON.stringify(c)} ${said(b)}`);
+}
+
+console.log('simpler');
+{
+  /** The farthest corner of one from the other's surface, looked for the long way. */
+  const apart = (from, to) => {
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => a.map((x, k) => x - b[k]);
+    const side = (q, a, b) => { const d = sub(b, a), s = Math.min(1, Math.max(0, dot(sub(q, a), d) / dot(d, d))); return Math.hypot(...sub(q, a.map((x, k) => x + s * d[k]))); };
+    const far = (q, [a, b, c]) => { const n = cross(sub(b, a), sub(c, a)), l = Math.hypot(...n); return l && [[a, b], [b, c], [c, a]].every(([x, y]) => dot(cross(sub(y, x), sub(q, x)), n) >= 0) ? Math.abs(dot(sub(q, a), n)) / l : Math.min(side(q, a, b), side(q, b, c), side(q, c, a)); };
+    return Math.max(...from.map((q) => to.reduce((n, t) => Math.min(n, far(q, t)), Infinity)));
+  };
+  const tris = (x) => Array.from({ length: x.m.t.length / 3 }, (_, f) => [0, 1, 2].map((k) => [0, 1, 2].map((j) => x.m.p[x.m.t[f * 3 + k] * 3 + j])));
+  const some = (list, n) => list.filter((_, i) => i % Math.ceil(list.length / n) === 0);
+  for (const [name, m, least] of [['a ball', sphere(50, 20), 2.5], ['a drum', drum(160, 20, 20, 30), 1.5], ['a tilted drum', turned(drum(160, 20, 20, 30), [0.3, 0.7, 0.2]), 1.5]]) {
+    const whole = put(look(binary(m)).at, 1);
+    for (const most of choices(whole.m.size)) {
+      const less = putSimpler(whole, most), b = await build(written(less, name), name === 'a ball' ? null : undefined), a = tris(whole), c = tris(less), was = a.flat();
+      const off = Math.max(apart(some(a.map((t) => t[0]), 100), c), apart(some(c.flatMap((t) => [t[0], [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3)]), 100), a));
+      check(`${name} within ${most} mm`, less.off <= most && off <= less.off + 1e-6 && fine(b) && b.bodies.length === 1 && near(b.volume, volumeOf(m), (6 * most) / 20), `${whole.count.faces} faces to ${less.count.faces}, said ${less.off.toFixed(4)}, found ${off.toFixed(4)}, ${b.volume}`);
+      if (most === choices(whole.m.size)[2]) check('  with a good deal fewer triangles', less.m.t.length * least < whole.m.t.length, `${whole.m.t.length / 3} to ${less.m.t.length / 3}`);
+      if (name === 'a ball') continue;
+      const ends = less.flat.faces.filter((f) => f.triangles > 20), all = whole.flat.faces.filter((f) => f.triangles > 100);
+      check('  its ends are as flat as they were, with the sharp edge where it was', ends.length === 2 && ends.every((f) => all.some((g) => g.n.every((x, k) => Math.abs(x - f.n[k]) < 1e-6))) && JSON.stringify(ends.map((f) => f.loops.length)) === '[1,1]' && ends.every((f) => f.loops[0].every((i) => { const q = [0, 1, 2].map((k) => less.flat.v[i * 3 + k]); return was.some((p) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) < 1e-4); })), `${ends.map((f) => f.loops[0].length)} corners`);
+    }
+  }
+  const two = join(sphere(40, 10), shifted(box(5, 5, 5), [30, 0, 0])), hollow = { p: [...sphere(40, 20).p, ...sphere(30, 12).p], t: [...sphere(40, 20).t, ...sphere(30, 12).t.map(([a, b, c]) => [a, c, b].map((i) => i + sphere(40, 20).p.length))] };
+  const pair = putSimpler(put(look(binary(two)).at, 1), 0.1), pb = await build(written(pair, 'pair'));
+  check('a block beside it stays a block', pb.bodies.length === 2 && pb.bodies.some((x) => near(x.volume, 125)) && pair.count.solids === 2, JSON.stringify(pb.bodies.map((x) => x.volume)));
+  const shell = putSimpler(put(look(binary(hollow)).at, 1), 0.1), sb = await build(written(shell, 'shell'));
+  check('a hollow stays a hollow', sb.bodies.length === 1 && near(sb.volume, volumeOf(hollow), 0.03), `${sb.volume} for ${volumeOf(hollow)}`);
+  const open = sphere(40, 10), cut = { ...open, t: open.t.slice(300) }, left = putSimpler(put(look(binary(cut)).at, 1), 0.1);
+  check('the rim of an open one stays as it is', left.count.rims === put(look(binary(cut)).at, 1).count.rims && left.count.surfaces === 1, JSON.stringify(left.count));
 }
 
 console.log('large');

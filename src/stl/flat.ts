@@ -13,6 +13,8 @@ export interface Faces {
   faces: Face[];
   /** How far a corner was moved at most. */
   moved: number;
+  /** Which face each triangle went into, by a number of its own, or -1. */
+  region: Int32Array;
 }
 
 /** How far the kernel lets a corner lie off its plane, with room to spare. */
@@ -23,10 +25,8 @@ const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2
 /** How far coordinates of this size are off, for having been written with some seven digits. */
 export const roundingOf = (m: Mesh) => { let far = 0; for (const x of m.p) if (Math.abs(x) > far) far = Math.abs(x); return Math.max(1e-6, far * 6e-7); };
 
-export function flatFaces(m: Mesh, skip: (piece: number) => boolean = () => false): Faces {
-  const { p, t, mate } = m, count = t.length / 3, eps = roundingOf(m);
-  const at = (i: number) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
-  // Corners by the triangles round them: where two solids touch at a point, it's a corner of each.
+/** Corners by the triangles round them: where two solids touch at a point, it's a corner of each. For each side the one it begins at, and where in `m.p` each is. */
+export function fansOf({ t, mate }: Mesh): { corner: Int32Array; place: number[] } {
   const corner = new Int32Array(t.length).fill(-1), place: number[] = [];
   for (let h = 0; h < t.length; h++) {
     if (corner[h] >= 0) continue;
@@ -36,6 +36,13 @@ export function flatFaces(m: Mesh, skip: (piece: number) => boolean = () => fals
     do { corner[k] = id; const x = mate[beforeSide(k)]; if (x < 0) break; k = x; } while (k !== h);
     if (k !== h || mate[beforeSide(k)] < 0) for (let x = mate[h]; x >= 0;) { const n = nextSide(x); if (corner[n] >= 0) break; corner[n] = id; x = mate[n]; }
   }
+  return { corner, place };
+}
+
+export function flatFaces(m: Mesh, skip: (piece: number) => boolean = () => false): Faces {
+  const { p, t, mate } = m, count = t.length / 3, eps = roundingOf(m);
+  const at = (i: number) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
+  const { corner, place } = fansOf(m);
   const normal = new Float64Array(t.length), area = new Float64Array(count);
   for (let f = 0; f < count; f++) {
     const a = at(t[3 * f]), b = at(t[3 * f + 1]), c = at(t[3 * f + 2]), n = cross(b.map((x, k) => x - a[k]), c.map((x, k) => x - a[k])), l = Math.hypot(...n);
@@ -196,7 +203,7 @@ export function flatFaces(m: Mesh, skip: (piece: number) => boolean = () => fals
       const n = planes[id]?.n ?? (() => { const s = spin(v, list[0]), l = Math.hypot(...s) || 1; return s.map((x) => x / l); })();
       faces.push({ loops: list, n: n as Face['n'], piece: m.piece[members[id][0]], triangles: members[id].length });
     });
-    return { v, faces, moved };
+    return { v, faces, moved, region };
   }
 }
 

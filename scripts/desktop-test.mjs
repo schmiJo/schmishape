@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
+import { binary, box as block, grid, shifted, sphere, turned } from './stl-shapes.mjs';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
+const only = process.argv.includes('--stl') ? 'stl' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1093,6 +1094,72 @@ async function buildingAhead() {
   await a.stop();
 }
 
+/** STL files opened with the app, as by a double-click, kept in its own document, and a large one timed. */
+async function stlFiles() {
+  console.log('STL files');
+  rmSync(join(dir, 'profile'), { recursive: true, force: true });
+  const file = join(dir, 'bracket ü.stl'), bytes = binary(turned(grid(block(20, 30, 10), 2), [0.3, 0.7, 0.2]));
+  writeFileSync(file, bytes);
+  // On the graphics card a window without a screen starts over once, so there the first one is opened empty.
+  let a = await start(...(process.env.REAL_GPU ? [] : [pathToFileURL(file).href]));
+  if (process.env.REAL_GPU) a.page = await another(a, () => pass(pathToFileURL(file).href));
+  const card = (page) => page.$eval('[data-testid=import-card]', (e) => ({ stage: e.dataset.stage, words: e.innerText.replace(/\s+/g, ' ') })).catch(() => null);
+  const stage = (page, ...want) => page.waitForFunction((w) => w.includes(document.querySelector('[data-testid=import-card]')?.dataset.stage), { timeout: 40_000, polling: 50 }, want).catch(async () => { throw new Error(`Never ${want}. The page said: ${(await page.evaluate(() => document.body.innerText)).slice(0, 600)}`); });
+  await stage(a.page, 'asking', 'failed');
+  check('one opened with the app asks for its unit', (await card(a.page)).stage === 'asking', (await card(a.page)).words);
+  await a.page.click('[data-testid=import-go]');
+  await stage(a.page, 'done', 'failed');
+  let now = await state(a.page);
+  check('and becomes a part', now.n === 1 && near(now.volume, 6000), JSON.stringify(now));
+  const lists = () => a.page.evaluate(() => window.schmishapeDesktop.documents()).then((d) => d.files.map((f) => f.name));
+  const kept = () => readdirSync(join(dir, 'documents/schmishape')).filter((n) => holdsOf(join(dir, 'documents/schmishape', n)) === 1);
+  check('its document saves by itself in a file of its own', await until(() => { try { return kept().length === 1; } catch { return false; } }, 20_000), String(kept()));
+  check('the STL file stays as it was, and isn’t in the list of documents', Buffer.compare(readFileSync(file), Buffer.from(bytes)) === 0 && !(await lists()).some((n) => /stl$/.test(n)), String(await lists()));
+  // Exported anew, it's read again, beside what was made of it before.
+  writeFileSync(file, binary(block(5, 5, 5)));
+  const other = await another(a, () => pass(file));
+  await stage(other, 'asking', 'failed');
+  check('opened once more it comes as it is by then, in another window', /5 × 5 × 5 mm/.test((await card(other)).words) && near((await state(a.page)).volume, 6000), (await card(other)).words);
+  await closeIt(other);
+  await a.stop();
+  a = await start();
+  // On the graphics card the empty window comes back too.
+  for (const p of await a.browser.pages()) { const n = await state(p).catch(() => null); if (n?.n) now = n; }
+  check('after a restart it’s there', now.n === 1 && near(now.volume, 6000), JSON.stringify(now));
+
+  for (const n of (process.env.STL_BALLS ?? '110').split(',').map(Number)) {
+    const ball = sphere(n, 40), big = join(dir, `ball ${n}.stl`);
+    writeFileSync(big, binary(ball));
+    const page = await another(a, () => pass(big));
+    await page.evaluate(() => {
+      window.__holds = []; let had = performance.now();
+      const tick = () => { const now = performance.now(); if (now - had > 200) window.__holds.push([Math.round(had), Math.round(now - had)]); had = now; setTimeout(tick, 10); };
+      tick();
+    });
+    await stage(page, 'asking', 'failed');
+    const from = await page.evaluate(() => performance.now());
+    await page.click('[data-testid=import-go]');
+    await stage(page, 'done', 'failed', 'detailed');
+    const whole = { page, big, asks: (await card(page)).stage === 'detailed', put: Math.round(await page.evaluate(() => performance.now()) - from) };
+    if (whole.asks) {
+      const pick = process.env.STL_OFF ?? '0.05', t0 = await page.evaluate(() => performance.now());
+      if (process.env.STL_OFF !== 'null') await page.click(`[data-off="${pick}"]`);
+      await page.waitForFunction(() => !document.querySelector('[data-testid=import-build]')?.disabled, { timeout: 100_000 });
+      check('it’s asked whether to make it simpler', /nowhere more than|as in the file/.test((await card(page)).words), `put together in ${whole.put} ms, simpler in ${Math.round(await page.evaluate(() => performance.now()) - t0)} ms: ${(await card(page)).words}`);
+      await page.click('[data-testid=import-build]');
+      await stage(page, 'done', 'failed');
+    }
+    const end = await page.evaluate(() => performance.now()), said = await card(page);
+    check(`a ball of ${ball.t.length} triangles comes in`, said.stage === 'done', `${Math.round(end - from)} ms, ${said.words}`);
+    // Its tab's picture is taken once it has been quiet for a while, and it's saved.
+    await wait(12_000);
+    const holds = await page.evaluate(() => window.__holds), before = holds.filter((h) => h[0] < end && h[0] >= from).map((h) => h[1]), after = holds.filter((h) => h[0] >= end).map((h) => h[1]);
+    check('without holding the window up for long, then or afterwards', Math.max(0, ...before, ...after) < 3000, `while it came in ${before}, afterwards ${after}`);
+    await closeIt(page);
+  }
+  await a.stop();
+}
+
 try {
   if ((!only || only === 'joining') && !packaged) await joining();
   if ((!only || only === 'merge') && !packaged) await merging();
@@ -1104,6 +1171,7 @@ try {
   if (!only || only === 'breaking') await breakingOff(false);
   if (!only || only === 'breaking-dialog') await breakingOff(true);
   if (!only || only === 'ahead') await buildingAhead();
+  if (!only || only === 'stl') await stlFiles();
 } catch (e) {
   check('it ran to the end', false, e.message);
   // What it broke off in is still open.

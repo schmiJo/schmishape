@@ -8,7 +8,7 @@ import { importJob, importRunning, setImportJob, updateImport } from './store/im
 import { flatDxf, sheetParts, shownSheet } from './store/sheetmetal';
 import { activeTab, activeTabId, openBlankStudio, openInTab } from './store/tabs';
 import { StlFile } from './stl/open';
-import { UNITS } from './stl/prepare';
+import { choices, MANY_FACES, MOST_FACES, UNITS } from './stl/prepare';
 import { MOST_READ } from './stl/read';
 import { session } from './sketch/controller';
 import { withoutPictures } from './sketch/picture-file';
@@ -221,7 +221,7 @@ const leaveStl = () => { stl?.end(); stl = null; };
 /** Stops the import: while the file is coming off the disk or being put together, or by stopping the kernel, which puts the model back. */
 export function cancelImport() {
   const stage = importJob()?.stage;
-  if (stage === 'asking') { leaveStl(); setImportJob(null); return; }
+  if (stage === 'asking' || stage === 'detailed') { leaveStl(); setImportJob(null); return; }
   if (!importRunning()) return;
   stopImport = true;
   if (stage === 'preparing') leaveStl();
@@ -376,23 +376,59 @@ export async function importStl() {
   if (!file || job?.stage !== 'asking') return;
   if (opens()) return sayOpening();
   if (activeTab()?.kind !== 'part-studio' || session()) return toast('Go to a Part Studio, with no sketch open, to import it.');
-  const name = job.name.replace(/\.[^.]+$/, ''), unit = job.unit ?? 'mm';
   updateImport({ stage: 'preparing', started: performance.now() });
+  try {
+    const { faces, size } = await file.put(UNITS[job.unit ?? 'mm']);
+    if (faces <= MANY_FACES) return await buildStl();
+    // Only the person can say whether it may be made simpler. What's too much to work with has no other way.
+    const may = choices(size);
+    updateImport({ stage: 'detailed', detail: { faces, may, chosen: null, found: {}, busy: false } });
+    if (faces > MOST_FACES) await simplerStl(may[0]);
+  } catch (e) {
+    return stopImport ? importStopped() : failImport((e as Error).message);
+  }
+}
+
+/** Has the mesh made simpler, no farther off than this, to see what it comes to. Null is as it is. */
+export async function simplerStl(most: number | null) {
+  const file = stl, detail = importJob()?.detail;
+  if (!file || !detail || detail.busy || importJob()?.stage !== 'detailed') return;
+  updateImport({ detail: { ...detail, chosen: most, busy: true } });
+  try {
+    const got = await file.simpler(most);
+    if (stl === file) updateImport({ detail: { ...detail, chosen: most, busy: false, found: { ...detail.found, [String(most)]: got } } });
+  } catch (e) {
+    if (stl === file) failImport((e as Error).message);
+  }
+}
+
+/** Has the kernel build the mesh, as it is or as simple as was chosen. */
+export async function buildStl() {
+  const file = stl, job = importJob();
+  if (!file || !job || job.detail?.busy) return;
+  if (opens() || activeTab()?.kind !== 'part-studio' || session()) {
+    const why = 'Go to a Part Studio, with no sketch open, to import it.';
+    // It was gone from while the triangles were put together, and there's nothing left to press.
+    return job.stage === 'detailed' ? toast(why) : failImport(why);
+  }
+  const name = job.name.replace(/\.[^.]+$/, ''), unit = job.unit ?? 'mm';
+  // The time spent choosing isn't the import's.
+  updateImport({ stage: 'preparing', ...(job.stage === 'detailed' ? { started: performance.now() } : {}) });
   let made;
   try {
-    made = await file.make(UNITS[unit], name);
+    made = await file.write(name);
   } catch (e) {
     return stopImport ? importStopped() : failImport((e as Error).message);
   }
   leaveStl();
   const { count } = made;
   if (!(await roomFor(name, (made.solids?.length ?? 0) + (made.surfaces?.length ?? 0), `has ${count.faces.toLocaleString('en')} faces`))) return;
-  updateImport({ stage: 'translating', translating: performance.now(), solids: count.solids + count.surfaces, mesh: count });
+  updateImport({ stage: 'translating', translating: performance.now(), solids: count.solids + count.surfaces, mesh: count, off: made.off });
   const before = lastingText(), ids: number[] = [], notes: string[] = [];
   let gapsLeft = false;
   for (const [text, mode, title] of [[made.solids, 'new_body', name], [made.surfaces, 'surface', made.solids ? `${name} (surfaces)` : name]] as const) {
     if (!text) continue;
-    const r = await bring(text, title, mode, { stl: { triangles: count.triangles, faces: count.faces, unit, ...(mode === 'surface' ? { gaps: count.rims } : {}) } });
+    const r = await bring(text, title, mode, { stl: { triangles: count.triangles, faces: count.faces, unit, ...(made.off === undefined ? {} : { off: made.off }), ...(mode === 'surface' ? { gaps: count.rims, crossing: count.crossing } : {}) } });
     if (r !== 'stopped' && 'id' in r) { ids.push(r.id); notes.push(...r.notes); continue; }
     // The whole pieces are in already, and stay.
     if (ids.length) { gapsLeft = true; break; }

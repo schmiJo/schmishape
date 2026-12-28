@@ -33,6 +33,8 @@ const HOME = 'app://localhost/';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const POLICY = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: data: http://127.0.0.1:*; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
 const OPENS = new Set(['.coreshape', '.schmishape']);
+/** What's brought into a document of its own when it's opened with the app. It's never saved into, and isn't in the list of documents. */
+const BRINGS = new Set(['.stl']);
 
 // Packaged, it's beside the app, as Node outside can't read inside it.
 const bridge = newer ? join(newer, '../../current/bridge/scripts/claude-bridge.mjs') : app.isPackaged ? join(process.resourcesPath, 'bridge/scripts/claude-bridge.mjs') : join(root, 'scripts/claude-bridge.mjs');
@@ -177,6 +179,8 @@ const show = (w) => { if (w.win.isMinimized()) w.win.restore(); w.win.show(); w.
 
 /** A file opens in a window of its own, or the one that has it comes to the front: two would write over each other. */
 function openPath(path) {
+  // One that's only read may have been written anew since, and is read again.
+  if (BRINGS.has(extname(path).toLowerCase())) return createWindow(freeNumber(), path);
   const there = holds(path);
   if (there) return show(there);
   const n = Object.keys(kept()).map(Number).find((k) => kept()[k].path === path && ![...windows].some((w) => w.n === k));
@@ -192,7 +196,8 @@ const given = (argv, cwd) => argv.slice(1).flatMap((a) => {
   if (a.startsWith('-')) return [];
   try {
     const path = a.startsWith('file:') ? fileURLToPath(a) : resolve(cwd, a);
-    return OPENS.has(extname(path).toLowerCase()) ? [path] : [];
+    const ext = extname(path).toLowerCase();
+    return OPENS.has(ext) || BRINGS.has(ext) ? [path] : [];
   } catch {
     return [];
   }

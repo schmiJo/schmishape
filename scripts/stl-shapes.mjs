@@ -37,3 +37,10 @@ export function binary({ p, t }, head = '', apart = 0) {
   return out;
 }
 export const ascii = ({ p, t }, name = 'shape') => new TextEncoder().encode(`solid ${name}\n${t.map((tri) => `  facet normal 0 0 0\n    outer loop\n${tri.map((c) => `      vertex ${p[c].map((x) => f32(x).toExponential(6)).join(' ')}\n`).join('')}    endloop\n  endfacet\n`).join('')}endsolid ${name}\n`);
+/** A round block with flat ends, its side in so many rows: a sharp edge round each end. */
+export function drum(n, rows, r, h) {
+  const p = [[0, 0, 0], [0, 0, h]], t = [], at = (i, j) => 2 + j * n + (i % n);
+  for (let j = 0; j <= rows; j++) for (let i = 0; i < n; i++) p.push([r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n), (h * j) / rows]);
+  for (let i = 0; i < n; i++) { t.push([0, at(i + 1, 0), at(i, 0)], [1, at(i, rows), at(i + 1, rows)]); for (let j = 0; j < rows; j++) t.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]); }
+  return { p, t };
+}

@@ -6,7 +6,7 @@ import type { Look, Made, Unit } from '../stl/prepare';
  * A file being brought into the Part Studio, as Onshape shows a translation: what it's doing, for how long, and what
  * went wrong if it didn't work. The kernel says how far it's got as it goes, stage by stage.
  */
-export type ImportStage = 'reading' | 'asking' | 'preparing' | 'translating' | 'drawing' | 'done' | 'failed' | 'stopped';
+export type ImportStage = 'reading' | 'asking' | 'preparing' | 'detailed' | 'translating' | 'drawing' | 'done' | 'failed' | 'stopped';
 export interface ImportJob {
   name: string;
   bytes: number;
@@ -34,6 +34,10 @@ export interface ImportJob {
   look?: Look;
   unit?: Unit;
   mesh?: Made['count'];
+  /** A mesh with more flat faces than is quick to work with: how many, and how far off a simpler one may be, in mm, or null for as it is. */
+  detail?: { faces: number; may: number[]; chosen: number | null; /** What it comes to, by how far off it may be. */ found: Record<string, { faces: number; off?: number } | null>; busy: boolean };
+  /** How far the part is off the file at most, in mm, if it was made simpler. */
+  off?: number;
   /** Set when the pieces with gaps couldn't be brought in beside the whole ones. */
   gapsLeft?: boolean;
 }
@@ -49,7 +53,7 @@ const SPAN: Record<string, [number, number]> = {
   measuring: [0.7, 0.9],
 };
 export function barFor(j: ImportJob, p?: Progress) {
-  if (j.stage === 'reading' || j.stage === 'asking') return j.read * 0.05;
+  if (j.stage === 'reading' || j.stage === 'asking' || j.stage === 'detailed') return j.read * 0.05;
   if (j.stage === 'drawing') return Math.max(j.bar, 0.9);
   if (j.stage === 'done') return 1;
   const span = p && SPAN[p.stage];

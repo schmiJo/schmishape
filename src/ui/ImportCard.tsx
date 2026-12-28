@@ -1,7 +1,7 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
-import { cancelImport, importFile, importStl } from '../files';
+import { buildStl, cancelImport, importFile, importStl, simplerStl } from '../files';
 import { importJob, importRunning, progressWords, setImportJob, updateImport, type ImportJob } from '../store/imports';
-import { UNITS, type Unit } from '../stl/prepare';
+import { MOST_FACES, UNITS, type Unit } from '../stl/prepare';
 import { Icon } from './icons';
 
 const size = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(bytes >= 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
@@ -15,6 +15,7 @@ const TITLE: Record<ImportJob['stage'], string> = {
   reading: 'Importing',
   asking: 'Which unit is it in?',
   preparing: 'Importing',
+  detailed: 'Make it simpler?',
   translating: 'Importing',
   drawing: 'Importing',
   done: 'Imported',
@@ -46,15 +47,52 @@ function UnitQuestion(props: { look: NonNullable<ImportJob['look']>; unit: Unit 
   );
 }
 
+/** Rounded up, so that it's never said to be closer than it is. */
+const offBy = (mm: number) => { const p = 10 ** (Math.floor(Math.log10(mm)) - 1); return `${Number((Math.ceil(mm / p - 1e-9) * p).toPrecision(2))} mm`; };
+
+/** One with very many faces can be made simpler. What that comes to is shown before anything is imported. */
+function DetailQuestion(props: { detail: NonNullable<ImportJob['detail']> }) {
+  const d = () => props.detail, tooMany = () => d().faces > MOST_FACES, all = () => [...(tooMany() ? [] : [null]), ...d().may];
+  const got = () => (d().chosen === null ? { faces: d().faces } : d().found[String(d().chosen)]);
+  const ready = () => !d().busy && !!got() && got()!.faces <= MOST_FACES;
+  const step = (e: KeyboardEvent, by: number) => { e.preventDefault(); if (!d().busy) void simplerStl(all()[(all().indexOf(d().chosen) + by + all().length) % all().length]); };
+  const says = () => {
+    const x = d(), g = got();
+    if (x.busy) return 'Working it out…';
+    if (!g) return 'It can’t be made simpler within that.';
+    const many = g.faces > MOST_FACES ? `, and up to ${MOST_FACES.toLocaleString('en')} can be worked with` : '';
+    return 'off' in g && g.off !== undefined ? `${count(g.faces, 'face')}, nowhere more than ${offBy(g.off)} off${many}` : `${count(g.faces, 'face')}, as in the file${many}`;
+  };
+  return (
+    <>
+      <p class="import-note">It has {count(d().faces, 'flat face')}. {tooMany() ? `Up to ${MOST_FACES.toLocaleString('en')} can be worked with, so it has to be simpler.` : 'Each change to it will take a while.'} Flat areas and sharp edges stay. How far may it be off?</p>
+      <div class="import-units" role="radiogroup" aria-label="How far it may be off" onKeyDown={(e) => { if (e.key === 'ArrowRight') step(e, 1); if (e.key === 'ArrowLeft') step(e, -1); }}>
+        {all().map((x) => <button class="btn" role="radio" aria-checked={d().chosen === x} data-off={String(x)} disabled={d().busy && d().chosen !== x} onClick={() => void simplerStl(x)}>{x === null ? 'As it is' : `${x} mm`}</button>)}
+      </div>
+      <p class="import-line" data-testid="import-detail">{says()}</p>
+      <div class="import-actions">
+        <button class="btn" onClick={cancelImport}>Cancel</button>
+        <button class="btn primary" data-testid="import-build" disabled={!ready()} onClick={() => void buildStl()}>Import</button>
+      </div>
+    </>
+  );
+}
+
 /** What became of an STL file's mesh, and what can't be done with it. */
-function MeshNotes(props: { mesh: NonNullable<ImportJob['mesh']>; gapsLeft: boolean }) {
+function MeshNotes(props: { mesh: NonNullable<ImportJob['mesh']>; gapsLeft: boolean; off?: number }) {
+  const holed = () => props.mesh.surfaces - props.mesh.crossing;
   return (
     <div class="import-note" data-testid="import-mesh">
       {count(props.mesh.triangles, 'triangle')} made {count(props.mesh.faces, 'flat face')}. Round shapes stay made of flat pieces, so they have no radius or axis to pick.
+      <Show when={props.off !== undefined}> Made simpler, it’s nowhere more than {offBy(props.off!)} off the file.</Show>
+      <Show when={props.mesh.splits}> {count(props.mesh.splits, 'corner')} that lay on a neighbor’s side joined to it.</Show>
       <Show when={props.mesh.filled}> {count(props.mesh.filled, 'small gap')} closed.</Show>
       <Show when={props.mesh.dropped}> {count(props.mesh.dropped, 'triangle')} left out, being empty, unreadable or there twice.</Show>
-      <Show when={props.mesh.surfaces && !props.gapsLeft}> <b>{props.mesh.solids ? `${count(props.mesh.surfaces, 'piece')} with gaps came in as surfaces` : 'It has gaps, so it came in as a surface'}</b>, which can be shown, measured and moved, but not cut or joined. A mesh repair tool can close the gaps.</Show>
-      <Show when={props.gapsLeft}> <b>{count(props.mesh.surfaces, 'piece')} with gaps couldn’t be brought in.</b> A mesh repair tool can close the gaps.</Show>
+      <Show when={props.mesh.thin}> {count(props.mesh.thin, 'piece')} with no room inside left out.</Show>
+      <Show when={props.mesh.overlapping}> <b>{count(props.mesh.overlapping, 'part')} overlap.</b> They came in as they are, each by itself; Boolean can join them.</Show>
+      <Show when={props.mesh.crossing && !props.gapsLeft}> <b>{props.mesh.solids || holed() ? `${count(props.mesh.crossing, 'piece')} whose sides run through each other came in as surfaces` : 'Its sides run through each other, so it came in as a surface'}</b>, as there’s no telling what’s inside. A mesh repair tool can mend that.</Show>
+      <Show when={holed() && !props.gapsLeft}> <b>{props.mesh.solids || props.mesh.crossing ? `${count(holed(), 'piece')} with gaps came in as surfaces` : 'It has gaps, so it came in as a surface'}</b>, which can be shown, measured and moved, but not cut or joined. A mesh repair tool can close the gaps.</Show>
+      <Show when={props.gapsLeft}> <b>{count(props.mesh.surfaces, 'piece')} with gaps or sides that cross couldn’t be brought in.</b> A mesh repair tool can mend them.</Show>
     </div>
   );
 }
@@ -75,7 +113,7 @@ export function ImportCard() {
   createEffect(() => {
     const j = importJob();
     // One that left solids out stays, so what's missing can be read.
-    if (!j || (j.stage !== 'done' && j.stage !== 'stopped') || j.leftOut?.length || j.gapsLeft || j.mesh?.surfaces) return;
+    if (!j || (j.stage !== 'done' && j.stage !== 'stopped') || j.leftOut?.length || j.gapsLeft || j.mesh?.surfaces || j.mesh?.overlapping) return;
     const t = setTimeout(() => setImportJob((x) => (x === j ? null : x)), j.stage === 'done' ? 5000 : 2500);
     onCleanup(() => clearTimeout(t));
   });
@@ -121,7 +159,8 @@ export function ImportCard() {
               <span class="import-size">{size(j().bytes)}</span>
             </p>
             <Show when={j().stage === 'asking' && j().look}>{(look) => <UnitQuestion look={look()} unit={j().unit ?? 'mm'} />}</Show>
-            <Show when={j().stage !== 'failed' && j().stage !== 'asking'}>
+            <Show when={j().stage === 'detailed' && j().detail}>{(detail) => <DetailQuestion detail={detail()} />}</Show>
+            <Show when={j().stage !== 'failed' && j().stage !== 'asking' && j().stage !== 'detailed'}>
               <Show when={j().stage !== 'stopped'}>
                 <div class="import-bar" classList={{ moving: fraction(j()) === null }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={fraction(j()) === null ? undefined : Math.round(fraction(j())! * 100)}>
                   <span style={{ width: fraction(j()) === null ? undefined : `${fraction(j())! * 100}%` }} />
@@ -138,7 +177,7 @@ export function ImportCard() {
                   <p class="import-note">Exporting those parts again from their own program often repairs them.</p>
                 </details>
               </Show>
-              <Show when={j().stage === 'done' && j().mesh}>{(m) => <MeshNotes mesh={m()} gapsLeft={!!j().gapsLeft} />}</Show>
+              <Show when={j().stage === 'done' && j().mesh}>{(m) => <MeshNotes mesh={m()} gapsLeft={!!j().gapsLeft} off={j().off} />}</Show>
               <Show when={j().stage === 'done' && j().repaired?.length}>
                 <p class="import-note" data-testid="import-repaired">{count(j().repaired!.length, 'solid')} had faces meeting at a single point, and came in with a corner for each.</p>
               </Show>

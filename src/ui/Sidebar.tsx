@@ -42,7 +42,7 @@ function rowTip(id: number, step: { state: string; error?: string; notes?: strin
   }
   const lines: string[] = step?.idle ? [step.idle] : [];
   const from = doc.features.find((f) => f.id === id)?.app?.stl;
-  if (from) lines.push(`From an STL file in ${from.unit}: ${Number(from.triangles).toLocaleString('en')} triangles, ${Number(from.faces).toLocaleString('en')} flat faces`, from.gaps ? 'A surface, as it has gaps: it can’t be cut or joined' : 'Round shapes are made of flat pieces, with no radius or axis to pick');
+  if (from) lines.push(`From an STL file in ${from.unit}: ${Number(from.triangles).toLocaleString('en')} triangles, ${Number(from.faces).toLocaleString('en')} flat faces`, ...(from.off === undefined ? [] : [`Made simpler, up to ${Number(from.off).toPrecision(2)} mm off the file`]), from.gaps ? 'A surface, as it has gaps: it can’t be cut or joined' : from.crossing ? 'A surface, as its sides run through each other: it can’t be cut or joined' : 'Round shapes are made of flat pieces, with no radius or axis to pick');
   const counts = new Map<string, number>();
   for (const h of holes().get(id) ?? []) counts.set(h.callout, (counts.get(h.callout) ?? 0) + 1);
   for (const [callout, n] of counts) lines.push(n > 1 ? `${n} × ${callout}` : callout);
