@@ -1,5 +1,6 @@
 import { dist2, type Con, type V2 } from './geometry';
 import type { SketchSession } from './session';
+import { axesOf, isElliptic } from './curves';
 import { valueOf, type Env } from '../store/worked';
 
 /** To the thousandth, and what's smaller than that by its first digits, so that it's never shown as nothing. */
@@ -20,7 +21,7 @@ export function dimValueText(c: { value?: number | string }) {
 
 /** How a dimension reads. One that only follows the rest is in brackets, as on a drawing. */
 export function dimLabelText(c: { type?: string; value?: number | string; reference?: boolean }) {
-  const prefix = c.type === 'diameter' ? 'Ø' : c.type === 'radius' ? 'R' : '';
+  const prefix = c.type === 'diameter' ? 'Ø' : c.type === 'radius' || c.type === 'major_radius' || c.type === 'minor_radius' ? 'R' : '';
   const text = prefix + dimValueText(c) + (c.type === 'angle' ? '°' : '');
   return c.reference ? `(${text})` : text;
 }
@@ -39,7 +40,7 @@ export function dimWorked(c: { type?: string; value?: number | string }, env: En
 /** A long expression with its middle left out, so that a label doesn't cover the sketch. */
 export const shortened = (text: string, most = 30) => (text.length <= most ? text : `${text.slice(0, Math.ceil(most * 0.6))}…${text.slice(-Math.floor(most * 0.3))}`);
 
-const MEASURES: Record<string, string> = { diameter: 'Diameter', radius: 'Radius', angle: 'Angle', horizontal_distance: 'Distance across', vertical_distance: 'Distance up' };
+const MEASURES: Record<string, string> = { diameter: 'Diameter', radius: 'Radius', major_radius: 'First radius', minor_radius: 'Second radius', angle: 'Angle', horizontal_distance: 'Distance across', vertical_distance: 'Distance up' };
 /** What a dimension measures, in a word. */
 export const dimName = (c: { type?: string; a?: string; b?: string }) => MEASURES[c.type ?? ''] ?? (c.b ? 'Distance' : 'Length');
 
@@ -141,6 +142,12 @@ function footOn(p: V2, [a, b]: [V2, V2]): V2 {
 
 /** The two points a straight dimension measures between. */
 function spanOf(s: DimSpace, c: Omit<Con, 'id'>): [V2, V2] | null {
+  if (c.type === 'major_radius' || c.type === 'minor_radius') {
+    const e = s.entity(Number(c.of));
+    if (!e || !isElliptic(e)) return null;
+    const { c: at, b, u } = axesOf(e);
+    return [at, c.type === 'major_radius' ? (e.major as V2) : [at[0] - u[1] * b, at[1] + u[0] * b]];
+  }
   if (!c.a) return null;
   if (!c.b) {
     const l = lineOf(s, c.a);

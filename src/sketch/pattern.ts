@@ -1,7 +1,7 @@
 // Onshape's sketch patterns: copies of some curves in a row, or around a point. Each copy's points are held at so far
 // from the original's, across and up for a row and by an angle around for a circle, so the copies follow when the
 // originals change, and the spacing is one dimension to type.
-import type { Con, Ent, V2 } from './geometry';
+import { headingAt, type Con, type Ent, type V2 } from './geometry';
 import type { Built, Ids } from './offset';
 
 export interface PatternSetup {
@@ -35,13 +35,13 @@ export function placer(s: PatternSetup, k: number): (p: V2) => V2 {
 }
 
 /** The kinds of curve a pattern can copy. */
-export const patternable = (e: Ent) => ['line', 'arc', 'circle', 'point', 'spline'].includes(e.type) && !e.projected;
+export const patternable = (e: Ent) => ['line', 'arc', 'circle', 'point', 'spline', 'ellipse', 'elliptical_arc'].includes(e.type) && !e.projected;
 
 /** A curve moved to where copy `k` puts it. */
 export function placed(e: Ent, at: (p: V2) => V2): Omit<Ent, 'id'> {
   const out: any = JSON.parse(JSON.stringify(e));
   delete out.id;
-  for (const k of ['start', 'end', 'center', 'at']) if (Array.isArray(out[k])) out[k] = at(out[k] as V2);
+  for (const k of ['start', 'end', 'center', 'major', 'at']) if (Array.isArray(out[k])) out[k] = at(out[k] as V2);
   if (Array.isArray(out.points)) out.points = out.points.map(at);
   if (Array.isArray(out.through)) out.through = out.through.map(at);
   return out;
@@ -58,6 +58,10 @@ function pinsOf(e: Ent): string[] {
       return ['center', 'start', 'end'];
     case 'circle':
       return ['center'];
+    case 'ellipse':
+      return ['center', 'major'];
+    case 'elliptical_arc':
+      return ['center', 'major', 'start', 'end'];
     case 'point':
       return [''];
     case 'spline': {
@@ -140,15 +144,15 @@ export function patternBuild(ents: Ent[], s: PatternSetup, ids: Ids): Built | st
         delete copy.through;
       }
       out.ents.push(copy);
-      if (e.type === 'circle') con({ type: 'equal', a: `${e.id}`, b: `${copy.id}` });
+      if (e.type === 'circle' || e.type === 'ellipse' || e.type === 'elliptical_arc') con({ type: 'equal', a: `${e.id}`, b: `${copy.id}` });
       for (const pin of pinsOf(e)) {
         const p = pointOf(e, pin);
         if (!p) continue;
         const a = refOf(e.id, pin), b = refOf(copy.id, pin);
-        const arcEnd = e.type === 'arc' && pin === 'end';
+        const arcEnd = (e.type === 'arc' && pin === 'end') || (e.type === 'elliptical_arc' && (pin === 'start' || pin === 'end'));
         if (s.kind === 'linear') {
           // An arc's end goes across or up, whichever way the arc is heading there.
-          const t = arcEnd ? Math.abs(Math.sin(Math.atan2(p[1] - e.center![1], p[0] - e.center![0]))) : 1;
+          const way = arcEnd ? headingAt(e, p)! : [1, 0], t = Math.abs(way[0]) / Math.hypot(way[0], way[1]);
           if (!arcEnd || t >= Math.SQRT1_2) tie('x', con({ type: 'horizontal_distance', a, b, value: s.dx * k }), k);
           if (!arcEnd || t < Math.SQRT1_2) tie('y', con({ type: 'vertical_distance', a, b, value: s.dy * k }), k);
           continue;

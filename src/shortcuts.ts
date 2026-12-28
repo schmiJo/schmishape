@@ -40,6 +40,7 @@ const OTHERS: Shortcut[] = [
   one('tool.arc-tangent', 'Tangent arc', S, 'Shift A'),
   one('tool.slot', 'Straight slot', S),
   one('tool.polygon', 'Inscribed polygon', S, 'Shift P'),
+  one('tool.ellipse', 'Ellipse', S),
   one('tool.spline', 'Spline', S, 'S'),
   one('tool.point', 'Point', S, 'Shift S'),
   one('tool.text', 'Text', S),

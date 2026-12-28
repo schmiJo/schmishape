@@ -36,6 +36,7 @@ function hint() {
       case 'mirror': return s.mirrorLine[0]() === null ? 'Click the line to mirror about. Whatever was selected is mirrored as soon as it’s clicked.' : 'Click curves to mirror them about the line. Esc picks another line.';
       case 'slot': return 'Click one end of the slot’s centre line, then the other, then how wide it is.';
       case 'polygon': return `Click the center, then a corner. ${s.polygonSides[0]()} sides: + and − change it.`;
+      case 'ellipse': return 'Click the center, then the end of its first radius, then how far its second one goes. Type a number to set the radii.';
       case 'spline': return 'Click points for the curve to pass through. Press Enter or click the last point again to finish.';
       case 'point': return 'Click to place a point.';
       case 'text': return 'Click where the text starts, then type it. Shift Enter starts a new line; its height is a dimension.';
