@@ -31,18 +31,25 @@ const QUIET = 1200, LOOK = 10_000;
 let turn = 0, timer = 0;
 const failing = (s: Side, failures: ReadonlyMap<string, string>) => everything(s.data).filter((m) => failures.has(m.id));
 
+/** Where a change that hasn't been told of yet started from. The next one, made before it was quiet, is told together with it. */
+let untold: { tab: string; was: Side } | null = null;
 changeHooks.followed = (was, now) => {
   const mine = ++turn, tab = activeTabId();
+  if (untold?.tab === tab) ({ was } = untold);
+  untold = null;
   clearTimeout(timer);
-  const still = now.data.instances.every((i) => {
+  // A pattern that copies more than it did puts parts somewhere too.
+  const copied = (s: Side) => JSON.stringify([s.data.patterns ?? [], s.data.replicates ?? []]);
+  const still = copied(was) === copied(now) && now.data.instances.every((i) => {
     const old = was.data.instances.find((x) => x.id === i.id);
     return old && partIn(was)(old) === partIn(now)(i) && old.pose.p.every((v, k) => Math.abs(v - i.pose.p[k]) < 1e-4) && Math.abs(old.pose.q.reduce((s, v, k) => s + v * i.pose.q[k], 0)) > 1 - 1e-9;
   });
   if (still) return;
+  untold = { tab, was };
   const failed = failing(now, mateFailures()).map((m) => m.id);
   timer = window.setTimeout(async () => {
     const until = performance.now() + LOOK, over = () => mine !== turn || activeTabId() !== tab || !!reading() || performance.now() > until;
-    if (over()) return;
+    if (over()) { if (mine === turn) untold = null; return; }
     let engine: Engine | null = null;
     try {
       const before = await suppose(JSON.parse(JSON.stringify(was.data)), partIn(was), shared());
@@ -53,6 +60,7 @@ changeHooks.followed = (was, now) => {
       // What it would have said is still found by the interference check.
       console.warn('What the change did to the assembly couldn’t be worked out.', e);
     } finally {
+      if (mine === turn) untold = null;
       (engine as Engine | null)?.dispose();
     }
   }, QUIET);

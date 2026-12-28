@@ -11,7 +11,7 @@ import { adjacentFaces, edgeSpots, faceSpots, pointedAt, type Spot } from './con
 import type { PartMesh } from './parts';
 import { apply, IDENTITY, poseFrom, poseOnto, snapFirst, type Frame, type Pose } from './solver';
 import type { ConnectorRef } from './model';
-import { changeable, insertAssembly, insertParts, instanceById, instanceName, ownerOfHit, partOf, putDown, readLoose, showExplode, shownExplode, type Fastening, type Loose } from './store';
+import { changeable, insertAssembly, insertParts, copyById, instanceById, instanceName, ownerOfHit, partOf, putDown, readLoose, showExplode, shownExplode, standingById, type Fastening, type Loose } from './store';
 
 /**
  * Putting parts down with the mouse, as in Onshape: what's picked in Insert follows the pointer, a click leaves one
@@ -284,12 +284,12 @@ export function placingHover(hit: Hit, x: number, y: number, shift: boolean) {
     if (Math.hypot(x - rested[0], y - rested[1]) < 5) return;
     rested = null;
   }
-  const owner = ownerOfHit(hit), known = p.what.own?.at(hit, x, y, shift), its = known && instanceById(known.instance);
+  const owner = ownerOfHit(hit), known = p.what.own?.at(hit, x, y, shift), its = known && standingById(known.instance);
   if (known && its) {
     over = aimed = null;
     const { connector: { frame }, look } = known, hold = holds[p.held ?? known.hold], flip = dot(frame.z, look) < 0 !== p.flip, z = hold === holds[known.hold] ? known.offset * (p.flip ? -1 : 1) : 0;
     settleAt(hold, frame, its.pose, flip, z, { instance: its.id, connector: known.connector }, known.more);
-    return say(`${instanceName(its)}`);
+    return say(`${instanceName(its)}${copyById(its.id) ? ', a copy' : ''}`);
   }
   if (over && !instanceById(over.instance)) over = aimed = null;
   if (!(shift && over) && !stillIn(owner?.instance.id ?? null, x, y)) {

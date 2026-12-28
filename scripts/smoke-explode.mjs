@@ -222,7 +222,7 @@ check('after a reload it’s there, and the parts are together', s.explodes.leng
 console.log('By hand');
 await t.fit();
 await t.command('asm.explode');
-await pull(await spotOn(lid), [3, -90]);
+await pull(await spotOn(lid), [4, -150]);
 after = await steps();
 check('a part pulled up makes a step along Z', after.length === 1 && after[0].instances.join() === lid && after[0].shift[2] > 5 && !after[0].shift[0] && !after[0].shift[1], JSON.stringify(after));
 await shot('08-by-hand');

@@ -1,7 +1,7 @@
 import { clickRow, keyInList, type PickList } from '../ui/listPick';
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
-import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js';
+import { createEffect, createMemo, createRoot, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
@@ -16,10 +16,10 @@ import { ExplodeFields, PlayButton, PlaySlider } from './ExplodeDialog';
 import { toggleShown } from './exploding';
 import {
   editSub, ownName, studioPrefix, setOffsetAt, selectedSub, selectSub, subById, subFixed, subName, subProblem,
-  acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertingStandard, insertOpen, limitedHere, theirLimits, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
+  acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertingStandard, insertOpen, limitedHere, theirLimits, insertRows, instanceById, instanceName, instanceProblem, mateDraft, flipDraft, mateFailures,
   openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectedMates, selectMates, setMatesSuppressed, deleteMates, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
-  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, shownExplode,
+  acceptExtra, cancelExtra, copies, deleteExtra, editExtra, jointValues, typeInJoint, extraDraft, extraMissing, setExtraSuppressed, shownExplode,
   updateExtra, setExtraDraft, groupInstances, renameExtra, selectGroup, positionJoints, positionProblem, typeInMate, typeInPosition, whenTyped, pickRelationMate, setRelationType, typeInPattern, typeInRelation, patternProblem, reading, unreadable, type RelationDraft, insertAnother,
 } from './store';
 import { asideWork } from '../store/doc';
@@ -159,6 +159,32 @@ function SubRow(props: { id: string; openMenu: (m: Menu) => void }) {
 /** The list's rows: an instance of the assembly's own, or a subassembly where its first part is. */
 const listRows = () => [...new Set(asm().instances.map((i) => topOf(i.id) ?? i.id))];
 const own = <T extends { id: string }>(list: T[] | undefined) => (list ?? []).filter((x) => !isInner(x.id));
+
+/** Copies that the assembly's own patterns and replicates place. */
+const ownCopies = () => copies().filter((c) => !isInner(c.from));
+/** An instance's copies under it, one row for each pattern or replicate, as they follow it and there can be hundreds. */
+function CopyRows(props: { id: string; openMenu: (m: Menu) => void }) {
+  const from = () => [...new Set(ownCopies().filter((c) => (topOf(c.of.id) ?? c.of.id) === props.id).map((c) => c.from))];
+  return (
+    <For each={from()}>
+      {(id) => {
+        const kind = () => (asm().patterns?.some((p) => p.id === id) ? 'pattern' as const : 'replicate' as const), it = () => [...(asm().patterns ?? []), ...(asm().replicates ?? [])].find((x) => x.id === id);
+        const n = () => ownCopies().filter((c) => c.from === id && (topOf(c.of.id) ?? c.of.id) === props.id).length;
+        return (
+          <Show when={it()}>
+            {(x) => (
+              <div
+                class="asm-copies" data-copies={props.id} data-from={id} tabIndex={0} data-tip={`They follow it. Double-click to change ${x().name}`}
+                onDblClick={() => editExtra(kind(), id)} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); editExtra(kind(), id); } }}
+                onContextMenu={(e) => { e.preventDefault(); props.openMenu({ x: e.clientX, y: e.clientY, items: [{ label: `Edit ${x().name}`, run: () => editExtra(kind(), id) }] }); }}
+              ><Icon name={kind() === 'replicate' ? 'replicate' : (x() as { type?: string }).type === 'linear' ? 'pattern-linear' : 'pattern-circular'} /><span class="feature-name">{n()} {n() === 1 ? 'copy' : 'copies'}</span></div>
+            )}
+          </Show>
+        );
+      }}
+    </For>
+  );
+}
 
 /** The parts and subassemblies as rows to select, a subassembly standing for all its parts. */
 const picks: PickList = {
@@ -354,8 +380,26 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
       <Show when={renamingMate() === props.mate.id} fallback={<span class="feature-name">{props.mate.name}</span>}>
         <RenameInput value={props.mate.name} label="Mate name" commit={(name) => renameMate(props.mate.id, name)} done={() => setRenamingMate(null)} />
       </Show>
+      <For each={MATE_LIMITS[props.mate.type] ?? []}>{(k) => <JointCell mate={props.mate} which={k} />}</For>
       <Show when={failure()}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
     </div>
+  );
+}
+
+/** Where every joint is. It's worked out once for all the rows. */
+const jointsNow = createRoot(() => createMemo(() => jointValues()));
+/** What a joint is at, at the end of its mate's row. Clicked, it takes another value. */
+function JointCell(props: { mate: MateData; which: 'travel' | 'turn' }) {
+  const [typing, setTyping] = createSignal(false);
+  const unit = () => (props.which === 'turn' ? '°' : ' mm');
+  const value = () => jointsNow().get(props.mate.id)?.[props.which], shown = (v: number, by: number) => `${fmtNum(Math.round(v * by) / by + 0)}${unit()}`;
+  const open = () => { if (!mateDraft() && !extraDraft() && !simulating()) setTyping(true); };
+  return (
+    <Show when={value() !== undefined}>
+      <Show when={typing()} fallback={<button class="asm-joint" data-joint={props.which} aria-label={`${props.which === 'turn' ? 'Turn' : 'Travel'} of ${props.mate.name}`} data-tip={`${props.which === 'turn' ? 'Turned' : 'Out'} by ${shown(value()!, 1000)}. Click to type another ${props.which === 'turn' ? 'angle' : 'distance'}`} onClick={(e) => { e.stopPropagation(); open(); }} onDblClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}>{shown(value()!, 10)}</button>}>
+        <span class="asm-joint-typed"><RenameInput value={String(Math.round(value()! * 1000) / 1000 + 0)} label={`${props.which === 'turn' ? 'Turn' : 'Travel'} of ${props.mate.name}`} commit={(text) => void typeInJoint(props.mate.id, props.which, text)} done={() => setTyping(false)} /></span>
+      </Show>
+    </Show>
   );
 }
 
@@ -503,9 +547,9 @@ export function AssemblyPanels() {
   return (
     <>
       <section class="panel features" aria-label="Instances">
-        <h2>Instances ({listRows().length})</h2>
+        <h2>Instances ({listRows().length + ownCopies().length})</h2>
         <div class="asm-list" data-testid="instances">
-          <For each={listRows()}>{(id) => (subById(id) ? <SubRow id={id} openMenu={setMenu} /> : <InstanceRow id={id} openMenu={setMenu} />)}</For>
+          <For each={listRows()}>{(id) => <>{subById(id) ? <SubRow id={id} openMenu={setMenu} /> : <InstanceRow id={id} openMenu={setMenu} />}<CopyRows id={id} openMenu={setMenu} /></>}</For>
         </div>
       </section>
       <section class="panel parts" aria-label="Mates">
@@ -712,7 +756,7 @@ function MateDialog() {
         <div class="field">
           <span class="field-label">Align</span>
           <div class="mate-actions">
-            <button class="mate-action" classList={{ on: d().flip }} disabled={!ready()} aria-label="Flip primary axis" aria-pressed={d().flip} data-tip="Flip primary axis" data-keys={keysOf('mate.flip')} data-testid="mate-flip" onClick={() => updateDraft({ flip: !d().flip })}><Icon name="mate-flip" /></button>
+            <button class="mate-action" classList={{ on: d().flip }} disabled={!ready()} aria-label="Flip primary axis" aria-pressed={d().flip} data-tip="Flip primary axis" data-keys={keysOf('mate.flip')} data-testid="mate-flip" onClick={flipDraft}><Icon name="mate-flip" /></button>
             <button class="mate-action" disabled={!ready()} aria-label="Reorient secondary axis" data-tip="Reorient secondary axis" data-keys={keysOf('mate.turn')} data-testid="mate-turn" onClick={() => updateDraft({ quarter: (d().quarter + 1) % 4 })}><Icon name="mate-turn" /></button>
           </div>
         </div>

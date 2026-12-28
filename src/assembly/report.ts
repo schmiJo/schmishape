@@ -16,6 +16,8 @@ export const [report, setReport] = createSignal<Report | null>(null);
 export const [reportBusy, setReportBusy] = createSignal(false);
 
 export const [partsRows, setPartsRows] = createSignal<PartsRow[]>([]);
+/** Why there's no list, if it couldn't be worked out. */
+export const [partsWhy, setPartsWhy] = createSignal<string | null>(null);
 
 /** What they weigh together, or null if none has a mass, and those that have none. */
 export function partsMass(): { grams: number | null; without: PartsRow[] } {
@@ -50,17 +52,18 @@ let asked = 0;
 /** Works the parts list out again. It's every part, hidden or not, as a list to buy or make from should be. Gives why it couldn't, if so. */
 export async function readPartsList(): Promise<string | null> {
   const mine = ++asked;
+  setPartsWhy(null);
   await assemblyRead();
   if (mine !== asked) return null;
-  const placed = await placedParts(asm(), true);
   try {
+    const placed = await placedParts(asm(), true);
     const rows = await rowsOf(placed);
     if (mine !== asked) return null;
     setPartsRows(rows);
     return null;
   } catch (e) {
     const why = `The parts list couldn't be worked out. ${(e as Error).message}`;
-    if (mine === asked) toast(why, 'error');
+    if (mine === asked) { setPartsWhy(why); toast(why, 'error'); }
     return why;
   }
 }

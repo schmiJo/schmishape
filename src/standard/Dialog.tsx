@@ -144,7 +144,7 @@ export function StandardDialog() {
       <Show when={spec().kind === 'iso10642'}><p class="field-hint">Its length is told with the head.</p></Show>
       <Show when={spec().kind === 'bearing'}><p class="field-hint">Two parts, so that the inner ring turns. The balls aren’t drawn.</p></Show>
       <Show when={!item().of}>
-        <label class="check" data-tip="Put in a hole, the others like it on that part get one too"><input type="checkbox" data-testid="standard-every" checked={item().every} onChange={(e) => { void updateStandard({ every: e.currentTarget.checked }); e.currentTarget.blur(); }} />In every hole like it</label>
+        <label class="check" data-tip="Put in a hole, the others like it on that part get one too. Put on a part that a pattern or replicate copies, so do its copies."><input type="checkbox" data-testid="standard-every" checked={item().every} onChange={(e) => { void updateStandard({ every: e.currentTarget.checked }); e.currentTarget.blur(); }} />In every hole like it</label>
       </Show>
       <Show when={item().of && everyone.length > wholeOf(item().id).length}>
         <label class="check"><input type="checkbox" data-testid="standard-all" checked={same(item().of!, everyone)} onChange={(e) => void updateStandard({ of: e.currentTarget.checked ? everyone : wholeOf(item().id) })} />Every one of this size in the assembly</label>

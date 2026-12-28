@@ -4,10 +4,10 @@ import { Icon } from '../ui/icons';
 import type { JointValue } from './model';
 import { MATE_LIMITS } from './solver';
 import { asm, jointValues, mateFailures, keepPoses, posesNow, reading, instanceName, selectedInstances, selectInstances } from './store';
-import { canGoOn, checkTravel, goOn, jointWay, positionWay, stopTravel, touching, travel, travelling, travelStale, type Close, type Only, type Way } from './travel';
+import { canGoOn, checkTravel, goOn, jointWay, positionWay, stopTravel, touching, travel, travelling, travelStale, stretches, type Close, type Only, type Way, type Worst } from './travel';
 import { NumberField } from './ui';
 import { toast } from '../store/ui';
-import { checkInterference, clashes, clashesStale, partsMass, partsRows, readPartsList, report, reportBusy, savePartsCsv, setReport, unchecked } from './report';
+import { checkInterference, clashes, clashesStale, partsMass, partsRows, partsWhy, readPartsList, report, reportBusy, savePartsCsv, setReport, unchecked } from './report';
 import { keysOr } from '../shortcuts';
 
 const grams = (g: number) => (g >= 1000 ? `${fmtNum(g / 1000)} kg` : `${fmtNum(g)} g`);
@@ -19,7 +19,7 @@ function PartsList() {
   const mass = createMemo(partsMass);
   return (
     <div class="mass-body">
-      <Show when={partsRows().length} fallback={<p class="flat-empty">Insert parts and they’re listed here.</p>}>
+      <Show when={partsRows().length} fallback={<p class="flat-empty" data-testid="parts-none">{!asm().instances.length ? 'Insert parts and they’re listed here.' : partsWhy() ?? 'Reading the parts…'}</p>}>
         <table class="report-table" data-testid="parts-list">
           <thead><tr><th scope="col">Part</th><th scope="col">Qty</th><th scope="col">Material</th><th scope="col">Mass</th></tr></thead>
           <tbody>
@@ -103,6 +103,18 @@ function placeWords(way: Way, place: number) {
   const joints = Object.entries(way.places[place].joints);
   const said = joints.slice(0, 2).flatMap(([id, v]) => Object.entries(v).map(([k, x]) => `${joints.length > 1 ? `${asm().mates.find((m) => m.id === id)?.name ?? id} ` : ''}${fmtNum(x)}${unitOf(k)}`));
   return said.length ? `at ${said.join(', ')}${joints.length > 2 ? ', …' : ''}` : `place ${place + 1} of ${way.places.length}`;
+}
+
+/** From where to where two parts run into each other, and where they're clear of each other just before and after that. */
+function stretchWords(way: Way, w: Worst, checked: number): { text: string; tip: string }[] {
+  const bare = (p: number) => placeWords(way, p).replace(/^at /, '');
+  return stretches(w, checked).map(({ from, to, before, after }) => {
+    const clear = [before, after].flatMap((p) => (p === null ? [] : [bare(p)]));
+    return {
+      text: from === to ? `Only ${placeWords(way, from)}` : `From ${bare(from)} to ${bare(to)}`,
+      tip: clear.length ? `Clear of each other at ${clear.join(' and ')}. Check a shorter way or more places to have it closer.` : 'All the way that was checked',
+    };
+  });
 }
 
 /** The same check along the way of a joint, or between two named positions. */
@@ -203,10 +215,13 @@ function TravelCheck() {
                   <tbody>
                     <For each={[...t().clashes, ...t().unsure]}>
                       {(x) => (
+                        <>
                         <tr>
                           <td><button class="report-pair" data-tip={`Take the parts there. ${keysOr('undo', 'Undo')} brings them back.`} onClick={() => show(x.instances, x.place)}>{x.a}<br />{x.b}</button></td>
                           <td data-tip={'why' in x ? unsureWords([x]) : `At ${x.places} of the places`}>{'why' in x ? 'Not checked' : `${fmtNum(x.volume)} mm³`}<br /><span class="report-at">{placeWords(t().way, x.place)}</span></td>
                         </tr>
+                        <Show when={!('why' in x) && x}>{(w) => <tr class="report-more"><td colSpan={2} data-testid="travel-stretch"><For each={stretchWords(t().way, w(), t().checked)}>{(s) => <div data-tip={s.tip}>{s.text}</div>}</For></td></tr>}</Show>
+                        </>
                       )}
                     </For>
                   </tbody>

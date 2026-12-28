@@ -1094,8 +1094,14 @@ export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: {
 /** Something a drag is trying to do to one part. */
 export type DragGoal =
   /** With `along`, the point is seen from there: it has to come onto the line through the target, and stays about as deep. */
-  | { kind: 'point'; body: string; local: V3; target: V3; along?: V3 }
-  | { kind: 'pose'; body: string; pose: Pose };
+  | { kind: 'point'; body: string; local: V3; target: V3; along?: V3; near?: Near }
+  /** With `turn`, only its angle is asked for, and it stays where it is as far as that allows. */
+  | { kind: 'pose'; body: string; pose: Pose; turn?: boolean; near?: Near };
+/**
+ * Has the joint a part hangs on go first, and the rest of the chain only for what that can't reach: `slack` is how far off
+ * the target it may be until then. `loose` is set once the rest has come along, and stays for the drag.
+ */
+export interface Near { slack: number; loose: boolean }
 
 /**
  * What a point's place along the line of sight counts against its place in view. Little, so that a joint seen at an angle
@@ -1104,10 +1110,10 @@ export type DragGoal =
  */
 const DEPTH = 0.03;
 /** The directions a point's distance to its target is told in, and what each counts. */
-function goalAxes(goal: { along?: V3 }): [V3, number][] {
+function goalAxes(goal: { along?: V3 }, depth = DEPTH): [V3, number][] {
   if (!goal.along) return AXES.map((e) => [e, 1]);
   const n = normalize(goal.along), u = normalize(cross(Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], n));
-  return [[u, 1], [cross(n, u), 1], [n, DEPTH]];
+  return [[u, 1], [cross(n, u), 1], [n, depth]];
 }
 
 function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
@@ -1130,10 +1136,11 @@ function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
     }
   } else {
     const want = apply(goal.pose, own), r = sub(mine, c);
+    if (goal.turn) turns.length = 0;
     AXES.forEach((e, k) => {
       const row: Row = { value: want[k] - mine[k], coef: new Map() };
       addCoef(row, sys, goal.body, e, cross(r, e));
-      rows.push(row);
+      (goal.turn ? turns : rows).push(row);
     });
     const q = quatMul(goal.pose.q, [-pose.q[0], -pose.q[1], -pose.q[2], pose.q[3]]);
     const v: V3 = q[3] < 0 ? [-q[0], -q[1], -q[2]] : [q[0], q[1], q[2]];
@@ -1149,16 +1156,16 @@ function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
   return { rows, turns };
 }
 
-function goalError(sys: System, goal: DragGoal) {
+function goalError(sys: System, goal: DragGoal, depth = DEPTH) {
   const pose = sys.poses.get(goal.body)!;
   if (goal.kind === 'point') {
     const off = sub(goal.target, apply(pose, goal.local));
-    return Math.hypot(...goalAxes(goal).map(([e, counts]) => dot(off, e) * counts));
+    return Math.hypot(...goalAxes(goal, depth).map(([e, counts]) => dot(off, e) * counts));
   }
   const body = sys.bodies.get(goal.body)!;
   const c = apply(pose, body.center ?? [0, 0, 0]), want = apply(goal.pose, body.center ?? [0, 0, 0]);
   const d = Math.abs(pose.q[0] * goal.pose.q[0] + pose.q[1] * goal.pose.q[1] + pose.q[2] * goal.pose.q[2] + pose.q[3] * goal.pose.q[3]);
-  return Math.hypot(c[0] - want[0], c[1] - want[1], c[2] - want[2]) + 2 * Math.acos(Math.min(1, d)) * (body.size ?? 1);
+  return (goal.turn ? 0 : Math.hypot(c[0] - want[0], c[1] - want[1], c[2] - want[2])) + 2 * Math.acos(Math.min(1, d)) * (body.size ?? 1);
 }
 
 /**
@@ -1170,23 +1177,82 @@ export function dragTo(bodyList: SolverBody[], mates: SolverMate[], goal: DragGo
   const bodies = new Map(bodyList.map((b) => [b.id, b]));
   if (!bodies.has(goal.body) || bodies.get(goal.body)!.fixed) return null;
   const group = groupsOf(bodies, mates, relations).find((g) => g.vars.has(goal.body));
-  const vars = group ? [...group.vars] : [goal.body];
-  const active = group ? group.mates : [];
+  const vars = group ? [...group.vars] : [goal.body], active = group?.mates ?? [], start = new Map(bodyList.map((b) => [b.id, b.pose]));
+  const chain = goal.near && group && !group.relations.length ? chainFrom(bodies, active, goal.body) : null;
+  if (!chain) return reach(bodies, vars, active, start, goal, iterations, group?.relations, turned)?.poses ?? null;
+  // What hangs on it goes along as it is.
+  const along = (poses: Map<string, Pose>) => {
+    const from = start.get(goal.body)!, to = poses.get(goal.body)!, out = new Map(poses);
+    for (const id of chain.beyond) out.set(id, poseOnto(to, poseFrom(from, start.get(id)!)));
+    return out;
+  };
+  const near = goal.near!, away = Math.max(...chain.steps.values());
+  let poses = start;
+  for (const far of [...new Set([Math.min(0, away), Math.min(1, away), away])]) {
+    const on = vars.filter((id) => (chain.steps.get(id) ?? Infinity) <= far), held = new Map([...bodies].map(([id, b]) => [id, on.includes(id) ? b : { ...b, fixed: true }]));
+    const r = reach(held, on, active.filter((m) => on.includes(m.a) !== on.includes(m.b) ? !chain.beyond.has(m.a) && !chain.beyond.has(m.b) : on.includes(m.a)), poses, goal, iterations);
+    // Held as a link in a loop is, it only moves with the others.
+    if (r) ({ poses } = r);
+    else if (far === away) return null;
+    if (far === 0 && away > 0 && r?.mobile && !near.loose && r.off <= near.slack) return along(poses);
+    if (far === 0 && away > 0 && r?.mobile) near.loose = true;
+    if (r && r.off < 1e-6) break;
+  }
+  return along(poses);
+}
+
+/**
+ * How many joints away each part is from one that's dragged, up to what's fixed, and what hangs on it alone. Null where
+ * nothing is fixed, so that there's no chain to speak of.
+ */
+function chainFrom(bodies: Map<string, SolverBody>, mates: SolverMate[], from: string): { steps: Map<string, number>; beyond: Set<string> } | null {
+  const fixed = (id: string) => !!bodies.get(id)?.fixed, other = (m: SolverMate, id: string) => (m.a === id ? m.b : m.a), on = (id: string) => mates.filter((m) => m.a === id || m.b === id);
+  if (!mates.some((m) => fixed(m.a) || fixed(m.b))) return null;
+  const steps = new Map([[from, 0]]);
+  for (const list = [from]; list.length;) {
+    const id = list.shift()!, at = steps.get(id)!;
+    for (const m of on(id)) {
+      const o = other(m, id), to = at + (m.type === 'fastened' ? 0 : 1);
+      if (fixed(o) || (steps.get(o) ?? Infinity) <= to) continue;
+      steps.set(o, to);
+      if (to === at) list.unshift(o); else list.push(o);
+    }
+  }
+  const beyond = new Set<string>(), seen = new Set<string>();
+  for (const [id, n] of steps) {
+    if (!n || seen.has(id)) continue;
+    const piece = new Set([id]);
+    let held = false;
+    for (const x of piece) for (const m of on(x)) {
+      const o = other(m, x);
+      if (fixed(o)) held = true;
+      else if (steps.get(o)) piece.add(o);
+    }
+    for (const x of piece) { seen.add(x); if (!held) beyond.add(x); }
+  }
+  for (const x of beyond) steps.delete(x);
+  return { steps, beyond };
+}
+
+/** Moves a part toward its goal with these parts and mates. `off` is how far from it that ends, and `mobile` whether the mates leave them anywhere to go. */
+function reach(bodies: Map<string, SolverBody>, vars: string[], active: SolverMate[], start: Map<string, Pose>, goal: DragGoal, iterations: number, relations?: SolverRelation[], turned?: Map<string, number>): { poses: Map<string, Pose>; off: number; mobile: boolean } | null {
   // What's geared up turns far for a small pull, and a step is only so big.
-  if (group?.relations.length) iterations *= 5;
-  const start = new Map(bodyList.map((b) => [b.id, b.pose]));
-  const sys = makeSystem(bodies, new Map(start), vars, undefined, group?.relations, group?.relations.length ? unwound(bodyList, active, group.relations, start) : undefined, active);
+  if (relations?.length) iterations *= 5;
+  const bodyList = [...bodies.values()].map((b) => ({ ...b, pose: start.get(b.id)! }));
+  const sys = makeSystem(bodies, new Map(start), vars, undefined, relations, relations?.length ? unwound(bodyList, active, relations, start) : undefined, active);
   const n = sys.vars.length * 6;
+  let mobile = false;
   for (let it = 0; it < iterations; it++) {
     const rows = allRows(sys, active);
     const first = leastNorm(rows, rows.map((r) => -r.value), null, n);
     const step = first.x;
     const g = goalRows(sys, goal);
     const dot2 = (r: { coef: Map<number, number> }, x: Float64Array) => { let t = 0; for (const [i, v] of r.coef) t += v * x[i]; return t; };
+    if (!it) mobile = first.free.length > 0;
     const second = leastNorm(g.rows, g.rows.map((r) => r.value - dot2(r, step)), first.free, n);
     for (let i = 0; i < n; i++) step[i] += second.x[i];
     if (second.free.length) {
-      const third = leastNorm(g.turns, g.turns.map((r) => -dot2(r, step)), second.free, n);
+      const third = leastNorm(g.turns, g.turns.map((r) => r.value - dot2(r, step)), second.free, n);
       for (let i = 0; i < n; i++) step[i] += third.x[i];
     }
     const most = largestTurn(sys, step);
@@ -1212,7 +1278,7 @@ export function dragTo(bodyList: SolverBody[], mates: SolverMate[], goal: DragGo
     if (worst(allRows(sys, active)) > TOL * 100) return null;
   }
   if (turned) for (const [id, v] of sys.turned) turned.set(id, v);
-  return sys.poses;
+  return { poses: sys.poses, off: goalError(sys, goal, 0), mobile };
 }
 
 /** The world position and axes of each of a mate's connectors, to draw it or measure it. */

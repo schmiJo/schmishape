@@ -1,11 +1,13 @@
 import { adjacentFaces, connectorAt, faceSpots } from '../assembly/connectors';
-import { replicatePlaces } from '../assembly/extras';
+import { compose, inverse, replicatePlaces } from '../assembly/extras';
 import type { AssemblyData, ConnectorRef, InstanceData, MateData } from '../assembly/model';
 import { knownStudio, type PartMesh, type StudioParts } from '../assembly/parts';
-import { apply, IDENTITY, snapFirst, type Pose, type SolverMate } from '../assembly/solver';
+import { isInner } from '../assembly/sub';
+import { apply, IDENTITY, poseFrom, snapFirst, type Pose, type SolverMate } from '../assembly/solver';
 import {
-  asm, assemblyRead, change, changeable, changeAdding, fastenTo, firstFreeMateName, instanceById, instanceName, instanceProblem, LEFT, mateFailures, numberFor, openAssembly, ownerOfHit, partOf, selectInstances, standardHooks, type Fastening,
+  asm, assemblyRead, change, changeable, changeAdding, fastenTo, firstFreeMateName, instanceById, instanceName, instanceProblem, LEFT, mateFailures, numberFor, copies, openAssembly, partOf, selectInstances, standardHooks, standing, standingById, standingOf, type Fastening,
 } from '../assembly/store';
+import { toast } from '../store/ui';
 import { dot, quatRotate, type Quat, type V3 } from '../viewport/math';
 import { SEAT } from './document';
 import { fitWords, nextSize, sizeAcross, sizedBy, sizeFor, type SizeKey, type Sizing } from './sized';
@@ -38,7 +40,7 @@ export const holesOf = (i: InstanceData) => knownStudio(i.tab)?.holes;
 
 /** The hole or shaft a place is, as its part is now. */
 export function mouthAt(place: Place, data = asm()): { instance: InstanceData; part: PartMesh; mouth: Mouth } | null {
-  const instance = data.instances.find((i) => i.id === place.instance), part = instance && partOf(instance);
+  const instance = data.instances.find((i) => i.id === place.instance) ?? (data === asm() ? standingById(place.instance) : undefined), part = instance && partOf(instance);
   const mouth = part ? mouthOf(part, place.face, place.out) : null;
   return instance && part && mouth ? { instance, part, mouth } : null;
 }
@@ -86,10 +88,53 @@ function inEvery(data: AssemblyData, of: string[], target: string, connector: Co
   return id;
 }
 
+/**
+ * What goes on a part that a pattern or replicate copies, or on one of its copies, goes on all of them: a mate can only be
+ * to the part itself, so it's that one's, and the pattern copies it along. `from` is the patterns it joins, and `poses` where
+ * the part and its copies stand, but for the one that's meant. Null where there are none, or they're a subassembly's own.
+ */
+export interface Along { of: string; from: string[]; here: Pose; poses: Pose[] }
+export function alongWith(id: string, all: boolean): Along | null {
+  const made = copies(), at = made.find((c) => c.id === id), of = instanceById(at ? at.of.id : id), mine = made.filter((c) => c.of.id === of?.id && !isInner(c.from) && (all || c.from === at?.from));
+  if (!of || !mine.length || (at && isInner(at.from))) return null;
+  return { of: of.id, from: [...new Set(mine.map((c) => c.from))], here: at?.pose ?? of.pose, poses: [...(at ? [of.pose] : []), ...mine.filter((c) => c !== at).map((c) => c.pose)] };
+}
+
+/** One that's on the part already, right where another like it would go: it's what gets copied then. */
+function thereAlready(spec: StandardSpec, parts: PartMesh[], pose: Pose): InstanceData[] | null {
+  const out = parts.map((p) => asm().instances.find((i) => {
+    const was = standardOf(i.tab), at = poseFrom(pose, i.pose);
+    // Which way round about its own axis it is doesn't matter.
+    return !!was && sameSpec(was, spec) && i.body === p.body && Math.hypot(...at.p) < 1e-3 && Math.abs(quatRotate(at.q, [0, 0, 1])[2]) > 1 - 1e-6;
+  }));
+  return out.every((i) => !!i) ? (out as InstanceData[]) : null;
+}
+
+/** Whether a nut or washer that's on the part is where this one would have to be. */
+function crowded(part: PartMesh, pose: Pose): boolean {
+  return asm().instances.some((i) => {
+    const std = standardOf(i.tab), other = std && !isScrew(std.kind) ? partOf(i) : undefined;
+    if (!other) return false;
+    const at = poseFrom(pose, i.pose), z = quatRotate(at.q, [0, 0, 1])[2], ends = [other.min[2], other.max[2]].map((v) => at.p[2] + z * v).sort((a, b) => a - b);
+    return Math.abs(z) > 1 - 1e-6 && Math.hypot(at.p[0], at.p[1]) < 0.05 && ends[0] < part.max[2] - 1e-3 && ends[1] > part.min[2] + 1e-3;
+  });
+}
+
 /** Puts one down where it was shown, as one step to undo, with a mate if one's asked for. False if it couldn't be. */
-export function putStandard(item: StandardItem, pose: Pose, fasten: Fastening | null, every: { target: string; connector: ConnectorRef } | null): boolean {
+export function putStandard(item: StandardItem, pose: Pose, wanted: Fastening | null, every: { target: string; connector: ConnectorRef } | null, along: Along | null = null): boolean {
   if (!changeable()) return false;
-  const tab = keepStandard(item.spec), parts = partsOf(tab, item.spec.kind), made: InstanceData[] = [];
+  if (along) {
+    // On the part itself, as it was shown on the one that's meant.
+    const of = instanceById(along.of)!;
+    const parts = partsOf(item.tab, item.spec.kind), its = compose(of.pose, compose(inverse(along.here), pose)), there = thereAlready(item.spec, parts, its);
+    if (there) return joinAll(there.map((i) => i.id), along.from);
+    if (parts[0] && crowded(parts[0], its)) {
+      // It can't be in the same place on both, and there's nothing of the copy to mate it to.
+      toast(`${instanceName(of)} has something else there, so this one is only put down, without a mate.`, 'info');
+      along = wanted = null;
+    } else pose = its;
+  }
+  const fasten = wanted && along ? { ...wanted, b: along.of } : wanted, tab = keepStandard(item.spec), parts = partsOf(tab, item.spec.kind), made: InstanceData[] = [];
   const done = changeAdding((data) => {
     for (const p of parts) made.push({ id: `i${data.next++}`, tab, body: p.body, number: nextNumber(data, tab, p.body), name: null, pose: { p: [...pose.p], q: [...pose.q] }, fixed: false, hidden: false });
     for (const i of made) tie(i, item);
@@ -97,9 +142,22 @@ export function putStandard(item: StandardItem, pose: Pose, fasten: Fastening | 
     const held = fasten && made.find((i) => i.body === fasten.key);
     if (held) fastenTo(data, held.id, fasten);
     if (every) inEvery(data, made.map((i) => i.id), every.target, every.connector);
+    if (along) join(data, made.map((i) => i.id), along.from);
     if (item.spec.kind === 'bearing') data.mates.push(turning(data, made, parts));
   });
   if (done) selectInstances(made.map((i) => i.id));
+  return done;
+}
+
+/** Has patterns and replicates copy these too. */
+function join(data: AssemblyData, ids: string[], from: string[]) {
+  for (const p of [...(data.patterns ?? []), ...(data.replicates ?? [])]) if (from.includes(p.id)) p.of = [...new Set([...p.of, ...ids])];
+}
+function joinAll(ids: string[], from: string[]): boolean {
+  const had = [...(asm().patterns ?? []), ...(asm().replicates ?? [])].filter((p) => from.includes(p.id)).every((p) => ids.every((id) => p.of.includes(id)));
+  if (had) { toast('There’s one there already.', 'info'); return false; }
+  const done = changeAdding((data) => join(data, ids, from));
+  if (done) selectInstances(ids);
   return done;
 }
 
@@ -154,7 +212,7 @@ function resize(data: AssemblyData, ids: string[], spec: StandardSpec, tab: stri
     i.number = nextNumber(data, tab, i.body);
     i.tab = tab;
     // A bigger countersunk head rests higher in the same countersink.
-    if (spec.kind === 'iso10642') for (const m of data.mates) if (m.a === id && m.ca.ref === SEAT.countersunk && !m.typed?.['offset.z']) m.offset = { ...m.offset, z: Math.round(((m.offset?.z ?? 0) + (TABLES.iso10642[spec.size].cone - TABLES.iso10642[was.size].cone) / 2) * 1e6) / 1e6 };
+    if (spec.kind === 'iso10642') for (const m of data.mates) if (m.a === id && m.ca.ref === SEAT.countersunk && !m.typed?.['offset.z']) m.offset = { ...m.offset, z: Math.round(((m.offset?.z ?? 0) + (m.back ? -1 : 1) * (TABLES.iso10642[spec.size].cone - TABLES.iso10642[was.size].cone) / 2) * 1e6) / 1e6 };
   }
 }
 
@@ -205,7 +263,7 @@ export function lengthAt(place: Place, spec: StandardSpec, data = asm()): { leng
   const at = mouthAt(place, data), seat = seatOf({ spec, place }, data);
   if (!at || !seat || typeof seat === 'string') return null;
   const from = apply(at.instance.pose, seat.from), into = quatRotate(at.instance.pose.q, seat.into);
-  const others = data.instances.flatMap((i) => {
+  const others = (data === asm() ? standing().map((x) => x.instance) : data.instances).flatMap((i) => {
     const part = partOf(i), std = standardOf(i.tab);
     if (!part || i.hidden || (std && isScrew(std.kind))) return [];
     const back = conj(i.pose.q), o = quatRotate(back, [from[0] - i.pose.p[0], from[1] - i.pose.p[1], from[2] - i.pose.p[2]]);
@@ -216,7 +274,7 @@ export function lengthAt(place: Place, spec: StandardSpec, data = asm()): { leng
 
 /** The hole or shaft under the pointer. `flat` tells which of those on a flat face is meant, by where their rims are. */
 export function placeFrom(hit: { kind: string; id: number } | null, toward: V3, flat: (instance: InstanceData, rims: { center: V3; radius: number; normal: V3 }[]) => number): Place | null {
-  const owner = ownerOfHit(hit);
+  const owner = standingOf(hit);
   if (!owner) return null;
   const { instance, part, local } = owner, back = conj(instance.pose.q);
   let face = local;

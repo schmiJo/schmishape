@@ -5,7 +5,7 @@ import { editSub, insertAssembly, subFixed, subName, subProblem } from '../assem
 import { workOut } from '../assembly/exploding';
 import type { ConnectorRef, JointValue, LoadsData, MateData, PatternData, PositionData } from '../assembly/model';
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
-import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, type Close, type Only, type Way } from '../assembly/travel';
+import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, stretches, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
 import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, limitedHere, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, theirLimits, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
@@ -163,6 +163,7 @@ function typedMate(m: MateData) {
   const typed = Object.keys(m.typed ?? {});
   return {
     ...(Object.keys(offset).length ? { offset } : {}),
+    ...(m.back ? { offset_z_away_from_second: true } : {}),
     ...(Object.keys(limits).length ? { limits } : {}),
     ...(typed.some((k) => k.startsWith('offset')) ? { offset_now: rounded(m.offset!) } : {}),
     ...(typed.some((k) => k.startsWith('limits')) ? { limits_now: m.limits } : {}),
@@ -651,7 +652,7 @@ function toldWay() {
   return {
     ...alongWords(t.way.along ?? []),
     result: `${n ? `${pairs(n)} ${n === 1 ? 'runs' : 'run'} into each other on the way.` : t.unsure.length ? '' : t.checked ? 'No parts run into each other at the places checked.' : ''} ${t.unsure.length ? `${pairs(t.unsure.length)} couldn't be checked everywhere, so this isn't a clean result.` : ''} ${inThreads(t.threaded)} ${some} The parts are where they were. Pairs that keep still against each other aren't in this: assembly_check without a joint has them.${asm().instances.some((i) => i.hidden) ? ' Nor are hidden instances.' : ''}`.trim().replace(/ {2,}/g, ' '),
-    run_into_each_other: t.clashes.map((c) => ({ a: c.a, b: c.b, worst_mm3: r3([c.volume])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}), worst_at: joints(c.place), at_places: c.places })),
+    run_into_each_other: t.clashes.map((c) => ({ a: c.a, b: c.b, worst_mm3: r3([c.volume])[0], ...(c.offBy ? { off_by_up_to: c.offBy } : {}), worst_at: joints(c.place), at_places: c.places, from_to: stretches(c, t.checked).map((s) => ({ from: joints(s.from), to: joints(s.to), ...(s.before === null ? {} : { clear_before_at: joints(s.before) }), ...(s.after === null ? {} : { clear_after_at: joints(s.after) }) })) })),
     ...(t.unsure.length ? { could_not_be_checked: t.unsure.map((c) => ({ a: c.a, b: c.b, why: c.why, first_at: joints(c.place) })) } : {}),
     closest_otherwise: t.closest.map((c) => ({ a: c.a, b: c.b, ...gapOf(c), at: joints(c.place) })),
     // A pin in its bearing is close by design, so these don't push the others out of the closest.

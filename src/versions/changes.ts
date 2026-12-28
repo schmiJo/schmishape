@@ -219,6 +219,7 @@ function namedChanges(a: any[] = [], b: any[] = [], word: (x: any) => string, on
     if ('hidden' in rest) said.push(y.hidden ? 'hidden' : 'shown');
     if ('type' in rest) said.push(`${String(x.type).replace(/_/g, ' ')} → ${String(y.type).replace(/_/g, ' ')}`);
     if ('flip' in rest || 'quarter' in rest || 'reverse' in rest) said.push('flipped');
+    else if ('back' in rest) said.push('offset the other way');
     for (const [k, [label, unit]] of Object.entries(NUMBERS)) if (k in rest) said.push(x[k] === undefined ? `${label} ${sized(y[k], unit)}` : y[k] === undefined ? `no longer ${label}` : `${label} ${fromTo(x[k], y[k], unit)}`);
     if ('teeth' in rest || Object.keys(rest).some((k) => k.startsWith('teeth'))) said.push(`teeth ${y.teeth?.join(' and ') ?? 'no longer given'}`);
     for (const [k, label] of Object.entries({ offset: 'offset', limits: 'limits' })) if (Object.keys(rest).some((r) => r === k || r.startsWith(`${k}.`))) said.push(...withParts(label, x[k], y[k]));
