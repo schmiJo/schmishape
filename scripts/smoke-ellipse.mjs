@@ -153,6 +153,39 @@ await section('snapping and trimming', async () => {
   await t.shot('06-trimmed');
 });
 
+await section('the outline of a trimmed piece', async () => {
+  // It's drawn while the pointer is over a piece, and goes with it: at the click, with the pointer still there, and
+  // also when the hand shakes a little while the rest is being solved.
+  const outline = () => page.evaluate(() => window.schmishape.session().trimming?.length ?? 0);
+  const cross = async () => { for (const x of [-10, 10]) { await click(x, -30); await click(x, 30); await key('Escape'); } };
+  const draw = {
+    line: async () => { await tool('line'); await click(-30, 0); await click(30, 0); await key('Escape'); },
+    circle: async () => { await tool('circle'); await click(0, 0); await click(20, 0); await key('Escape'); },
+    ellipse: async () => { await tool('ellipse'); await click(0, 0); await click(28, 0); await click(0, 14); await key('Escape'); },
+    spline: async () => { await tool('spline'); for (const p of [[-30, 5], [0, 14], [30, 5]]) await click(...p); await key('Enter'); await key('Escape'); },
+  };
+  for (const [kind, place] of [['line', [0, 0]], ['circle', [0, 20]], ['ellipse', [0, 14]], ['spline', [0, 14]]]) {
+    await start();
+    await draw[kind](); await settle(200);
+    // A spline goes only whole, so nothing crosses it here.
+    if (kind !== 'spline') { await tool('line'); await cross(); await settle(200); }
+    await tool('trim');
+    const [x, y] = await at(...place), was = JSON.stringify((await data()).entities);
+    await page.mouse.move(x + 1, y); await page.mouse.move(x, y); await wait(80);
+    const over = await outline();
+    await page.mouse.down(); await page.mouse.up();
+    const now = await outline();
+    await page.mouse.move(x + 1, y); await page.mouse.move(x, y);
+    const shaken = await outline();
+    await settle(400);
+    const after = await outline();
+    if (kind === 'circle') await t.shot('06b-outline-gone');
+    await page.mouse.move(...(await at(-45, -45))); await wait(80);
+    const away = await outline(), gone = JSON.stringify((await data()).entities) !== was;
+    check(`${kind}: outlined under the pointer, and not once it's clicked away`, over > 1 && gone && !now && !shaken && !after && !away, JSON.stringify({ over, gone, now, shaken, after, away }));
+  }
+});
+
 await section('copies', async () => {
   await start();
   await tool('ellipse'); await click(12, 7); await click(24, 10); await click(12, 13); await key('Escape');

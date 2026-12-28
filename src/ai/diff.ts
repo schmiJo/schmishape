@@ -2,6 +2,7 @@ import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly
 import { loadStudio, type PartMesh, type StudioParts } from '../assembly/parts';
 import { everything, suppose } from '../assembly/store';
 import { checksIn } from '../checks/model';
+import { remarksIn } from '../remarks/model';
 import { parseDrawing, type DrawingData } from '../drawing/store';
 import { heavyText } from '../engine/client';
 import { tabById, tabDocumentText, type Tab } from '../store/tabs';
@@ -36,6 +37,7 @@ function editedStudio(a: any, b: any) {
     variable_folders: differences(folderEach(readItems(a.app?.variable_folders)), folderEach(readItems(b.app?.variable_folders))),
     features: { ...listed(a.features, b.features, (f) => `f${f.id} ${f.name}`), ...(order(a, b) === order(b, a) ? {} : { order: 'changed' }) },
     checks: listed(checksIn(a), checksIn(b)),
+    notes_on_the_model: listed(remarksIn(a), remarksIn(b)),
     looks: differences(a.app?.parts ?? {}, b.app?.parts ?? {}),
   });
 }

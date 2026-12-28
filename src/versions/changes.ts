@@ -5,6 +5,7 @@ import type { AssemblyData, InstanceData } from '../assembly/model';
 import { parseAssembly } from '../assembly/model';
 import { knownStudio } from '../assembly/parts';
 import { checksIn } from '../checks/model';
+import { remarksIn } from '../remarks/model';
 import { parseDrawing, VIEW_NAMES, type DrawingData } from '../drawing/store';
 import { defForFeature, PICK_KINDS, type FieldDef, type Values } from '../features/defs';
 import { dimName } from '../sketch/dimension';
@@ -247,6 +248,7 @@ function looksChanges(a: Record<string, any>, b: Record<string, any>): Change[] 
     return [{ text: `${x.name !== y.name ? x.name ?? 'A part' : name}${/^(re)?named/.test(out[0]) ? ' ' : ': '}${out.join(', ')}`, how: 'changed' }];
   });
 }
+const remarkWord = (r: any) => `Note “${r.text.length > 40 ? `${r.text.slice(0, 40)}…` : r.text}”`;
 const checkWord = (c: any) => `Check ${c.name || c.kind}`;
 
 /** What's written about variables that are in both, as one that's new or gone is told by itself. */
@@ -272,6 +274,7 @@ function studioChanges(a: any, b: any, shared: Set<string>): Change[] {
     ...looksChanges(at[0].parts ?? {}, at[1].parts ?? {}),
     ...pictureChanges(a, b),
     ...namedChanges(checksIn(a), checksIn(b), checkWord),
+    ...namedChanges(remarksIn(a), remarksIn(b), remarkWord),
     ...namedChanges(...(at.map((x) => (Array.isArray(x.configurations) ? x.configurations.map((c: any) => ({ ...c, id: c.name })) : [])) as [any[], any[]]), (c) => `Configuration ${c.name}`),
   ];
 }

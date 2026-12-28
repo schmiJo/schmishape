@@ -6,7 +6,7 @@ import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
 import { lentColor, shapeAlone, planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
-import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
+import { corners, edgesPicked, facesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { drawn, toLocal, PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
@@ -46,6 +46,7 @@ import { setFrame, view } from '../viewport/instance';
 import { Refiner } from '../viewport/refine';
 import { DARK, LIGHT, Renderer, type PickHit } from '../viewport/renderer';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
+import { noteItem } from '../remarks/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { dark, onTheme } from './theme';
 import { ViewCube } from './ViewCube';
@@ -670,10 +671,7 @@ export function Viewport() {
       if (!activeDef()) for (const i of featureFaces()) faces.set(i, 1);
       if (inAssembly() && lit()) for (const i of [...facesOf(lit()!.instances), ...(lit()!.faces ?? [])]) faces.set(i, 1);
       if (base && pickKind() === 'regions') {
-        const refs = new Set<string>(values.faces ?? []);
-        base.faces.forEach((f, i) => {
-          if (refs.has(f.name) || refs.has(f.key)) faces.set(i, 2);
-        });
+        for (const x of values.faces ?? []) for (const i of facesPicked(x, base.faces)) faces.set(i, 2);
       } else if (base && key && pickKind() !== 'axis') {
         const v = values[key];
         const list: any[] = Array.isArray(v) ? v : v === null || v === undefined ? [] : [v];
@@ -697,10 +695,7 @@ export function Viewport() {
             if (id !== null && list.includes(id)) faces.set(i, 2);
           });
         } else if (kind === 'faces' || kind === 'face' || kind === 'plane' || kind === 'planes') {
-          const names = new Set(list);
-          base.faces.forEach((f, i) => {
-            if (names.has(f.name) || names.has(f.key)) faces.set(i, 2);
-          });
+          for (const x of list) for (const i of facesPicked(x, base.faces)) faces.set(i, 2);
         } else if (kind === 'edge' || kind === 'line') {
           // A line can be an edge, or the axis of a round face or edge.
           const axes = list.map((r) => (r && typeof r === 'object' && 'axis_of' in r ? r.axis_of : null));
@@ -1852,6 +1847,7 @@ export function Viewport() {
           { label: 'Shell', run: () => startFeature('shell') },
           { label: 'Offset face', run: () => startFeature('offset') },
           { label: 'Delete face', run: () => startFeature('delete-face') },
+          noteItem(),
           ...partItems(m?.parts.findIndex((p) => p.faces.includes(hit.id)) ?? -1),
           fit,
         ],
@@ -1870,6 +1866,7 @@ export function Viewport() {
           ...(sheet ? [{ label: 'Flange', run: () => startFeature('flange') }] : []),
           { label: 'Fillet', keys: keysOf('fillet'), run: () => startFeature('fillet') },
           { label: 'Chamfer', run: () => startFeature('chamfer') },
+          noteItem(),
           ...partItems(part),
           fit,
         ],

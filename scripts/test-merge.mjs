@@ -142,5 +142,14 @@ const asm = (instances, mates = [], next = 9) => ({ format: 'schmishape-assembly
   const m = mergeOf(side(pic('p1')), side(pic('p1', { at: [1, 1] })), side(pic('p1', { at: [3, 3] })));
   ok('moved on both, it has to be decided', m.items.length === 1 && m.items[0].clash && J(of(m.result(none))[0].at) === '[1,1]' && J(of(m.result(all(m, 'theirs')))[0].at) === '[3,3]');
 }
+{ // Notes on the model. Both sides' are kept, and one on a feature that's given another number goes with it.
+  const F = [...S, extrude(5, 1, 40, { name: 'Theirs' })], N = (id, more) => ({ id, text: 'Look at f5', on: [{ of: 5 }], about: 'the feature f5', ...more });
+  const m = mergeOf(one(S), one([...S, extrude(5, 1, 30, { name: 'Mine' })], { app: { remarks: [N('nmine')] } }), one(F, { app: { remarks: [N('nfive'), N('nface', { on: [{ face: 'f5:end' }, { edge: { between: ['f5:end', 'f2:end'] } }], answer: 'f5' })] } }));
+  const d = read(m.result(none)), id = d.features.find((f) => f.name === 'Theirs').id, by = Object.fromEntries(d.app.remarks.map((r) => [r.id, r]));
+  ok('notes of both sides', d.app.remarks.length === 3 && by.nmine.on[0].of === 5, d.app.remarks);
+  ok('each on what it was on, and its words as they were', id !== 5 && by.nfive.on[0].of === id && by.nface.on[0].face === `f${id}:end` && by.nface.on[1].edge.between[0] === `f${id}:end` && by.nfive.text === 'Look at f5' && by.nface.answer === 'f5' && by.nfive.about === 'the feature f5', d.app.remarks);
+  const a = one(F, { app: { remarks: [N('n1')] } }), k = mergeOf(a, one(F, { app: { remarks: [N('n1', { text: 'Mine' })] } }), one(F, { app: { remarks: [N('n1', { done: true })] } }));
+  ok('changed on both sides, but not the same of it', read(k.result(none)).app.remarks[0].done === true || k.items[0].clash, k.items);
+}
 console.log(`${n - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

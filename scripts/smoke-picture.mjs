@@ -201,7 +201,25 @@ const said = await app(async (h) => {
   return [await words((l) => { l.pictures = []; }, () => {}), await words(() => {}, (l) => { l.pictures[0].at = [9, 9]; }), await words(() => {}, (l) => { l.pictures = []; })];
 });
 check('versions say what became of it', said.join('; ') === 'Sketch 1: picture plate added; Sketch 1: picture plate changed; Sketch 1: picture plate removed', said);
-const tab = await app(() => window.schmishape.tabs.activeTabId?.());
+
+console.log('beside Claude’s text');
+const tool = async (name, args = {}) => { const r = await app((n, a) => window.schmishape.runTool(n, a), name, args), text = r.content.map((c) => c.text ?? '').join('\n'); await settle(300); return { ok: !r.isError, text, stamp: /stamp (?:is now |is )?(\S+?)\.?(?:\n|$|\. )/.exec(text)?.[1] }; };
+const back = async () => { await page.evaluate(() => document.activeElement?.blur()); await ctrl('z'); await settle(400); };
+let r = await tool('text_read');
+const heads = r.text.split('\n').filter((l) => /^(sketch|extrude) /.test(l)), was2 = r.stamp;
+r = await tool('text_write', { stamp: r.stamp, edits: [{ old: 'length: 10', new: 'length: 12' }, { old: 'sketch "Sketch 1"', new: 'sketch "Traced"' }] });
+check('an edit of the text leaves the picture, to the letter', r.ok && JSON.stringify((await pictures())[0]) === JSON.stringify(kept) && near((await t.state()).volume, s.volume * 1.2, 1e-6) && r.stamp !== was2, `${heads} ${r.text}`);
+await back();
+const lone = await tool('text_read'), body = lone.text.slice(lone.text.indexOf('schmishape text 1'));
+r = await tool('text_write', { stamp: lone.stamp, text: `${body.slice(0, body.indexOf('sketch "Sketch 1"'))}sketch "Sketch 1" #1 on top {\n}\n` });
+check('without anything drawn it’s still there', r.ok && (await pictures()).length === 1 && (await t.state()).features.length === 1, r.text);
+const bare = await tool('text_read');
+r = await tool('text_write', { stamp: bare.stamp, text: 'schmishape text 1\n' });
+check('taken out of the text, the sketch takes it along', r.ok && (await pictures()).length === 0 && !(await app(() => window.schmishape.documentText())).includes('picture_sha256'), r.text);
+await back(); await back();
+check('and undo brings it back', JSON.stringify((await pictures())[0]) === JSON.stringify(kept) && (await t.state()).features.length === 2 && near((await t.state()).volume, s.volume, 1e-6));
+
+const tab = await app(() => window.schmishape.tabs.activeTabId());
 await app((id) => window.schmishape.tabs.duplicateTab(id), tab); await settle(900);
 check('a copied Part Studio has it as well', (await pictures())[0]?.picture_sha256 === kept.picture_sha256 && (await app(() => window.schmishape.tabs.activeTabId())) !== tab);
 await app((id) => window.schmishape.tabs.activateTab(id), tab); await settle(900);

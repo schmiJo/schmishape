@@ -37,7 +37,7 @@ function readTab(t: Tab): Read {
     const data = t.kind === 'assembly' ? parseAssembly(text) : JSON.parse(text), checks = checksIn(data).filter((c) => KINDS_IN[t.kind as 'assembly'].includes(c.kind));
     if (t.kind === 'assembly') now = { text, checks, state: stateOfAssembly(data), uses: [...new Set(parseAssembly(text).instances.map((i) => i.tab))] };
     else {
-      const { checks: _, variable_folders: __, variable_notes: ___, ...app } = data.app ?? {};
+      const { checks: _, variable_folders: __, variable_notes: ___, remarks: ____, ...app } = data.app ?? {};
       now = { text, checks, state: JSON.stringify({ ...data, app }), uses: [] };
     }
   }
@@ -124,9 +124,9 @@ async function studio(tab: string) {
   // minutes and gigabytes to build once more, and nothing may change there meanwhile.
   return heavyText(text) ? serial(async () => { if (documentText() !== text) throw new Stopped(); return loadStudio(tab, text); }) : loadStudio(tab, text, true);
 }
-/** What of a Part Studio's text its parts follow from: all but its checks, and how its variables are sorted. */
+/** What of a Part Studio's text its parts follow from: all but its checks, the notes on it, and how its variables are sorted. */
 function partsBy(text: string): string {
-  const data = JSON.parse(text), { checks: _, variable_folders: __, variable_notes: ___, ...app } = data.app ?? {};
+  const data = JSON.parse(text), { checks: _, variable_folders: __, variable_notes: ___, remarks: ____, ...app } = data.app ?? {};
   return JSON.stringify({ ...data, app });
 }
 let stands: { at: string; map: Map<string, Promise<Stand>> } = { at: '', map: new Map() };
