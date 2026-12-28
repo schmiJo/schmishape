@@ -198,3 +198,20 @@ point on their intersection", "a region of the torus crosses the other body but 
 
 Until it can, the app asks again with one of them 0.01 mm to either side, skew to everything, and takes the middle of the
 two answers (`src/assembly/nudged.ts`). That told all 59, but costs two more questions for each such pair.
+
+## Which side a distance is on, when a part's edge has moved
+
+Found on 2026-12-28. A `distance` between two circles is taken as nested or apart by where they are as the solve begins
+(`distance` in `system.rs`). A projected entity has already moved to the part's new place by then, while the sketch's own
+curves are where they were saved. So the offset of a hole's rim, `concentric` plus `distance`, conflicts as soon as the
+hole moves by more than the offset: rim radius 4 at x 40, copy radius 5, distance 1, and the hole at x 42.
+Worse, a line changes sides without a word: saved at x 57, 3 from a part's edge at x 60, it's at 53 once the edge is at 50,
+outside the part, where 47 is meant (at 62, 64 and 70 it's right). Wanted: the
+side is read from the sketch as it was saved, with the projected entities still where they were then, and kept. It's the
+same code for a point and a circle and a line and a circle. The app repairs circles when the sketch is
+opened, which a sketch that's closed doesn't get.
+
+## A hole at the centre of a round face or edge
+
+Wished for on 2026-12-28. Clicking a boss's round face or rim drills at its centre, but the hole keeps the coordinates and stays
+when the boss moves. Wanted: a position named by the round edge or face, as other features name theirs.

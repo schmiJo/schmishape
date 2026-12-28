@@ -122,17 +122,18 @@ const unit = (a: V2): V2 => {
 };
 
 /** What a dimension is laid out on: a sketch, open or only looked at. */
-export type DimSpace = Pick<SketchSession, 'entity' | 'pointAt' | 'data' | 'screen'> & { camera: Pick<SketchSession['camera'], 'worldPerPixel'> };
+export type DimSpace = Pick<SketchSession, 'entity' | 'pointAt' | 'data' | 'screen'> & Partial<Pick<SketchSession, 'thing'>> & { camera: Pick<SketchSession['camera'], 'worldPerPixel'> };
 
+/** What a name stands for, which can be a part's edge while a dimension to it is being placed. */
+const thing = (s: DimSpace, k: string) => (s.thing ? s.thing(k) : k.includes('.') ? undefined : s.entity(Number(k)));
 function lineOf(s: DimSpace, k: string): [V2, V2] | null {
   if (k === 'x_axis') return [[-1, 0], [1, 0]];
   if (k === 'y_axis') return [[0, -1], [0, 1]];
-  const e = s.entity(Number(k));
-  return e?.type === 'line' && !k.includes('.') ? [e.start!, e.end!] : null;
+  const e = thing(s, k);
+  return e?.type === 'line' ? [e.start!, e.end!] : null;
 }
 function roundOf(s: DimSpace, k: string) {
-  if (k.includes('.')) return null;
-  const e = s.entity(Number(k));
+  const e = thing(s, k);
   return e && (e.type === 'circle' || e.type === 'arc') ? e : null;
 }
 function footOn(p: V2, [a, b]: [V2, V2]): V2 {
@@ -143,7 +144,7 @@ function footOn(p: V2, [a, b]: [V2, V2]): V2 {
 /** The two points a straight dimension measures between. */
 function spanOf(s: DimSpace, c: Omit<Con, 'id'>): [V2, V2] | null {
   if (c.type === 'major_radius' || c.type === 'minor_radius') {
-    const e = s.entity(Number(c.of));
+    const e = thing(s, String(c.of));
     if (!e || !isElliptic(e)) return null;
     const { c: at, b, u } = axesOf(e);
     return [at, c.type === 'major_radius' ? (e.major as V2) : [at[0] - u[1] * b, at[1] + u[0] * b]];
@@ -182,7 +183,7 @@ function spanOf(s: DimSpace, c: Omit<Con, 'id'>): [V2, V2] | null {
 export function defaultPlace(s: DimSpace, c: Omit<Con, 'id'>): V2 | null {
   const px = s.camera.worldPerPixel;
   if (c.type === 'diameter' || c.type === 'radius') {
-    const e = s.entity(Number(c.of));
+    const e = thing(s, String(c.of));
     if (!e?.center) return null;
     let angle = Math.PI / 4;
     if (e.type === 'arc') {
@@ -227,7 +228,7 @@ function angleParts(s: DimSpace, c: Omit<Con, 'id'>) {
 /** A dimension drawn in the sketch's own plane, with its label at `place`, so it holds from any view. */
 export function layoutDimension(s: DimSpace, c: Omit<Con, 'id'>, place: V2): DimLayout | null {
   if (c.type === 'diameter' || c.type === 'radius') {
-    const e = s.entity(Number(c.of));
+    const e = thing(s, String(c.of));
     if (!e?.center) return null;
     const r = e.radius!;
     const dir = unit(sub(place, e.center));

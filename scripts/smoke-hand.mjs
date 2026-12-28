@@ -449,7 +449,8 @@ await section('small', async () => {
   await key('Escape');
   await key('d');
   await click(8, 22);
-  await click(8, 18);
+  // Clear of the part's edges, which would be measured to.
+  await click(5, 25);
   await page.waitForSelector('[data-testid=dim-input]');
   await page.type('[data-testid=dim-input]', '(100 + 20 / 2 - 3 * 4) / 3 + 0.25 * 8');
   const room = await page.$eval('[data-testid=dim-input]', (e) => [e.scrollWidth, e.clientWidth]);

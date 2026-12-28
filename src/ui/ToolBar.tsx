@@ -107,7 +107,7 @@ function SketchTools(props: { session: SketchSession }) {
           <button class="tool" classList={{ held: s().constructing[0]() }} aria-label="Construction geometry" aria-pressed={s().constructing[0]()} data-tip={s().picks().edges.length ? 'Make the selection construction geometry' : 'Draw construction geometry'} data-keys={keysOf('sketch.construction')} onClick={() => s().toggleConstruction()} data-tool="construction">
             <Icon name="construction" />
           </button>
-          <button class="tool" aria-label="Use" data-tip="Use: bring the selected part edges into the sketch, still following the part" data-keys={keysOf('sketch.use')} classList={{ off: !s().canUse() }} onClick={() => s().useSelection()} data-tool="use">
+          <button class="tool" aria-label="Use" data-tip="Use: bring a part’s edges into the sketch, or a face’s all at once, still following the part" data-keys={keysOf('sketch.use')} classList={{ on: s().tool[0]() === 'use' && !s().constraintTool[0]() }} onClick={() => s().useSelection()} data-tool="use">
             <Icon name="use" />
           </button>
           {toolButton({ tool: 'dimension', icon: 'dimension', label: 'Dimension' })}

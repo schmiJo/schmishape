@@ -6,8 +6,8 @@ import { desktop } from './desktop';
 import { loadVersions, setVersionsOpen, versionsOpen } from './store/versions';
 import { claudeOpen, setClaudeOpen } from './ai/bridge';
 import { onshapeOpen, setOnshapeOpen } from './onshape/open';
-import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch } from './sketch/controller';
-import { PLANES, type Plane } from './sketch/geometry';
+import { finishSketch, looksAtSketch, normalTo, onFace, session, startSketch, visibleSketches } from './sketch/controller';
+import { PLANES, polyline, toWorld, type Ent, type Plane } from './sketch/geometry';
 import { copiedHere } from './sketch/session';
 import { showDocuments, showTabs } from './documents/level';
 import { asmKey } from './assembly/interaction';
@@ -15,7 +15,7 @@ import { MATE_TYPES } from './assembly/model';
 import { selectInstances, setHidden, showAll, showOnly, asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/picker';
 import { mateTypeName } from './assembly/solver';
-import { setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
+import { setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, namedValues, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
 import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, tabFinderOpen, setTabFinderOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
@@ -84,9 +84,17 @@ export function fitView() {
   const r = view.renderer;
   const m = mesh();
   if (!r) return;
-  if (m && m.indices.length) r.camera.fitBox(m.min, m.max);
-  else if (r.pictures.box()) r.camera.fitBox(...r.pictures.box()!);
-  else r.camera.animateTo({ target: [0, 0, 0], halfH: 70 });
+  // Everything on show: the parts, the sketches, the one being drawn above all, and the pictures behind it.
+  const s = session(), pts: V3[] = [];
+  const take = (plane: Plane, ents: Ent[]) => { for (const e of ents) for (const p of e.type === 'point' ? [e.at!] : polyline(e)) pts.push(toWorld(plane, p)); };
+  if (s) take(s.plane, s.data.entities);
+  if (!notStudio()) for (const f of visibleSketches()) if (f.id !== s?.featureId) take(sketchPlane(f), f.sketch.entities);
+  const pictures = r.pictures.box();
+  if (pictures) pts.push(...pictures);
+  if (m && m.indices.length) pts.push(m.min, m.max);
+  if (!pts.length) return r.camera.animateTo({ target: [0, 0, 0], halfH: 70 });
+  const end = (pick: (a: number, b: number) => number) => pts.reduce((b, p) => [pick(b[0], p[0]), pick(b[1], p[1]), pick(b[2], p[2])] as V3);
+  r.camera.fitBox(end(Math.min), end(Math.max));
 }
 
 export function setView(name: string) {
@@ -361,6 +369,39 @@ function runShortcut(id: string, e: KeyboardEvent) {
   else if (command(id)) runIfAllowed(id);
 }
 
+/**
+ * A letter pressed while the sizes of what was just drawn wait beside it. Alone it's a shortcut, as L or D right after a
+ * shape is. If a variable's name begins with it, it's held for a moment: with the next letter of such a name it's that
+ * name, going into the size, and with anything else, or nothing, it's the shortcut after all.
+ */
+let held: { text: string; run: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+const HOLD = 450;
+export function letHeldGo() {
+  const h = held;
+  held = null;
+  if (h) { clearTimeout(h.timer); h.run(); }
+}
+const names = () => Object.keys(namedValues());
+/** Whether the key went to a name, or is held to see if it will. */
+function nameKey(s: NonNullable<ReturnType<typeof session>>, e: KeyboardEvent, run: () => void): boolean {
+  if (['Shift', 'CapsLock', 'AltGraph'].includes(e.key)) return false;
+  if (held) {
+    if (e.repeat) return true;
+    const { text } = held, whole = names().includes(text), more = text + e.key;
+    if (s.sizing[0]() && ((e.key.length === 1 && (names().some((n) => n.startsWith(more)) || (whole && /[-+*/^ ()]/.test(e.key)))) || (whole && e.key === 'Enter'))) {
+      clearTimeout(held.timer);
+      held = null;
+      s.beginSize(e.key === 'Enter' ? text : more);
+      if (e.key === 'Enter') void s.setSizes();
+      return true;
+    }
+    letHeldGo();
+  }
+  if (!s.sizing[0]() || !/^[\p{L}_]$/u.test(e.key) || !names().some((n) => n.startsWith(e.key))) return false;
+  held = { text: e.key, run, timer: setTimeout(letHeldGo, HOLD) };
+  return true;
+}
+
 /** These work from a field too, unless they'd type something there. */
 const FROM_FIELDS = new Set(['palette', 'window.new', 'save', 'save.document', 'open']);
 /** With Ctrl, what the browser would do itself if the app didn't, whether or not it does anything here. */
@@ -379,9 +420,11 @@ export function handleKey(e: KeyboardEvent) {
     } else if (ctrl && ['k', 'o', 's'].includes(key)) e.preventDefault();
     return;
   }
+  if (held && (ctrl || e.altKey) && !['Control', 'Meta', 'Alt'].includes(e.key)) letHeldGo();
   if (s && !ctrl && !e.altKey) {
     // Letters typed before the box for a new text is there are for it, not tools.
     if (s.typeAhead(e.key)) return e.preventDefault();
+    if (nameKey(s, e, () => { if (hit && session() === s) runShortcut(hit.id, e); })) return e.preventDefault();
     // A number goes to the size of what was just drawn, or of what's being drawn.
     if (/^[\d.(]$/.test(e.key) && s.beginSize(e.key)) return e.preventDefault();
   }
@@ -413,6 +456,11 @@ export function handleKey(e: KeyboardEvent) {
     // What was copied in another program comes with the paste event that follows: files.ts.
     if (ctrl && key === 'v' && copiedHere() && s.pasteClipboard()) return e.preventDefault();
     if (ctrl || e.altKey) return;
+    if (key === 'tab' && s.editing[0]()) {
+      e.preventDefault();
+      document.querySelector<HTMLInputElement>('.dim-edit .dim-input')?.focus();
+      return;
+    }
     if (key === 'tab' && !e.shiftKey && s.sizing[0]() && !buttonHas(e.target)) {
       e.preventDefault();
       s.focusSize(0);

@@ -52,7 +52,7 @@ function hint() {
       case 'trim': return 'Click a piece of a curve to remove it, up to where it crosses something.';
       case 'sketch-fillet': return 'Click the corner where two lines meet, then type the radius.';
       case 'extend': return 'Click near the end of a line, an arc or a spline to carry it on to the first thing it meets.';
-      case 'offset': return 'Click a curve: everything joined to it end to end comes too. Then move to set how far and to which side, and click. Shift moves freely.';
+      case 'offset': return 'Click a curve or a part’s edge: everything joined to it end to end comes too. Then move to set how far and to which side, and click. Shift moves freely.';
       case 'sketch-linear':
       case 'sketch-circular': {
         const p = s.pattern[0]();
@@ -60,7 +60,8 @@ function hint() {
         if (!p?.ids.length) return 'Click the curves to copy, or select them first.';
         return `${p.count} in all: + and − change how many. Click more curves to add them, and press Enter to make the pattern.`;
       }
-      case 'dimension': return 'Click something to see its size, pull it where you want it, and click. Click a second thing to measure between them.';
+      case 'dimension': return 'Click something to see its size, pull it where you want it, and click. Click a second thing to measure between them. Part corners, edges and holes count too.';
+      case 'use': return 'Click an edge of the part to bring it in, or a face for all of its edges. They follow the part. Esc stops.';
     }
   }
   if (mode() === 'pick-plane') return '';

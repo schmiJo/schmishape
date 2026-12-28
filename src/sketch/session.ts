@@ -5,7 +5,7 @@ import { snapsOn, toast } from '../store/ui';
 import type { Camera } from '../viewport/camera';
 import { bareExpression, defaultPlace, dimLabelText, dimName, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
 import { holesOf, runsThrough } from './rims';
-import { cornerOf, isPartCorner, isPartEdge, isPartRef, partIndex, type PartGeometry } from './parts';
+import { cornerOf, edgeIn, edgesOf, isPartCorner, isPartEdge, isPartRef, outlineOf, partIndex, partOf, wholePts, type PartGeometry } from './parts';
 import { textOutlinesOf, type SketchText } from './text';
 import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, toLocal, toWorld, type Con, type Ent, type Plane, type SketchData, type V2 } from './geometry';
 import { alongAxes, axesOf, chordSpots, closedBy, curveOf, ellipseAt, ellipseParam, handleSpots, isElliptic, joined, moveThrough, nearestOn, OFFSET_TOL, plainRound, recut, keptAs, keptAt, keptRef, roundSpots, settledAt, settles, shapeOf, solveThrough, splineAt, splineRound, splineThrough, type Hold, type Shape } from './curves';
@@ -15,7 +15,7 @@ import { patternable, patternBuild, patternPreview, type PatternSetup } from './
 import { PictureTool } from './pictures';
 import { keysOf } from '../shortcuts';
 
-export type Tool = 'select' | 'picture' | 'line' | 'rect' | 'rect-center' | 'circle' | 'circle-3pt' | 'arc' | 'arc-center' | 'arc-tangent' | 'slot' | 'polygon' | 'ellipse' | 'spline' | 'point' | 'trim' | 'extend' | 'sketch-fillet' | 'offset' | 'mirror' | 'sketch-linear' | 'sketch-circular' | 'dimension' | 'text';
+export type Tool = 'select' | 'picture' | 'line' | 'rect' | 'rect-center' | 'circle' | 'circle-3pt' | 'arc' | 'arc-center' | 'arc-tangent' | 'slot' | 'polygon' | 'ellipse' | 'spline' | 'point' | 'trim' | 'extend' | 'sketch-fillet' | 'offset' | 'mirror' | 'sketch-linear' | 'sketch-circular' | 'dimension' | 'text' | 'use';
 
 export interface Snap {
   p: V2;
@@ -109,6 +109,8 @@ export const CONSTRAINT_NEEDS: Record<string, string> = {
   fix: 'Fix takes a point, a line, a circle or an arc',
 };
 const EDGE_HIT = 7;
+/** What can be offset. */
+const OFFSETS = ['line', 'arc', 'circle', 'spline', 'ellipse', 'elliptical_arc'];
 
 export const isConstraintKey = (s: string) => s.startsWith('c');
 export const conIdOf = (s: string) => Number(s.slice(1));
@@ -240,6 +242,7 @@ export class SketchSession {
     this.nextConstraint = Math.max(0, ...initial.constraints.map((c) => c.id), (initial.next_constraint ?? 1) - 1) + 1;
     if (featureId !== null) this.tool[1]('select');
     this.enqueue(async () => {
+      await this.joinHalves();
       const was = JSON.stringify(this.data);
       const more = this.keepOld();
       if (!(await this.solve()).ok && more) {
@@ -249,6 +252,52 @@ export class SketchSession {
       await this.refreshRegions();
       this.invalidate();
     });
+  }
+
+  /** Whether something made from this sketch, or placed on that, goes by the name of this curve. Set where one is opened. */
+  namedElsewhere: (id: number) => boolean = () => false;
+  /** Rims of holes that were two halves, each held at its place, and are one circle since this was opened. */
+  healed = 0;
+  /**
+   * A hole's rim used to come in as two half circles, each found by about where it was, and was lost once the hole moved.
+   * The two are made the one circle they are, which goes by the faces it's between. Where it is stays as it was, and it's
+   * left alone if something goes by the name of one half or hangs on where they meet.
+   */
+  private async joinHalves() {
+    const was = JSON.stringify(this.data), d = this.data;
+    const sel = (e: Ent) => { const both = (e.from as any)?.edge?.both; return e.type === 'projected' && Array.isArray(both) && both.length === 2 && Array.isArray(both[1]?.near) && (e.geometry?.type === 'arc') ? both[0] : null; };
+    const rims: number[] = [];
+    for (const e of [...d.entities]) {
+      const own = sel(e);
+      if (!own || !d.entities.includes(e)) continue;
+      const g = e.geometry, twins = d.entities.filter((x) => x !== e && JSON.stringify(sel(x)) === JSON.stringify(own) && (x.construction !== false) === (e.construction !== false)
+        && dist2(x.geometry.center, g.center) < 1e-6 && Math.abs(x.geometry.radius - g.radius) < 1e-6);
+      // One half alone that the drawing uses is what's wanted of it, and a circle in its place would be another drawing.
+      if (twins.length > 1 || (!twins.length && e.construction === false)) continue;
+      const ids = [e, ...twins].map((x) => x.id), ends = ids.flatMap((id) => [`${id}.start`, `${id}.end`]);
+      if (twins.length && (dist2(twins[0].geometry.start, g.end) > 1e-6 || dist2(twins[0].geometry.end, g.start) > 1e-6)) continue;
+      if (d.constraints.some((c) => Object.values(c).some((v) => ends.includes(v as string))) || (d.texts ?? []).length && (d.texts as SketchText[]).some((t) => ids.includes(t.at)) || ids.some((id) => this.namedElsewhere(id))) continue;
+      const keep = Math.min(...ids), gone = ids.find((id) => id !== keep), kept = d.entities.find((x) => x.id === keep)!;
+      kept.from = { edge: own };
+      kept.geometry = { type: 'circle', center: g.center, radius: g.radius };
+      if (gone !== undefined) {
+        d.entities = d.entities.filter((x) => x.id !== gone);
+        for (const c of d.constraints) for (const k of Object.keys(c)) if (typeof c[k] === 'string' && (c[k] === `${gone}` || c[k] === `${gone}.center`)) c[k] = c[k].replace(`${gone}`, `${keep}`);
+        // The same said of both halves is now said twice.
+        const seen = new Set<string>();
+        d.constraints = d.constraints.filter((c) => { const { id, ...rest } = c, t = JSON.stringify(rest); return id >= 0 && !seen.has(t) && !!seen.add(t); });
+      }
+      rims.push(keep);
+    }
+    if (!rims.length) return;
+    const ask = async (sketch: SketchData): Promise<SketchData | null> => { const r = await engine.call('sketch_solve', { sketch, parameters: namedValues(), ...this.where() }); return r.ok ? JSON.parse(r.text).sketch : null; };
+    const before = await ask(JSON.parse(was)), after = await ask(d);
+    const circle = (s: SketchData, id: number) => s.entities.find((x) => x.id === id)?.geometry;
+    // What it was is the measure, unless that's lost already: then it's found again.
+    const moved = !!before && !!after && (rims.some((id) => { const a = circle(before, id), b = circle(after, id); return b?.type !== 'circle' || dist2(a.center, b.center) > 1e-6 || Math.abs(a.radius - b.radius) > 1e-6; })
+      || after.entities.some((e) => { const x = before.entities.find((q) => q.id === e.id); return !!x && e.type !== 'projected' && pointsOf(e).some(({ p }, i) => dist2(p, pointsOf(x)[i]?.p ?? p) > 1e-6); }));
+    if (!after || moved) this.data = JSON.parse(was);
+    else this.healed = rims.length;
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -284,6 +333,14 @@ export class SketchSession {
     return e ? drawn(e) : undefined;
   };
 
+  /** What a name stands for, drawn here or an edge or corner of a part, as it would come in. Undefined for a point of either. */
+  thing(k: string): Ent | undefined {
+    if (!isPartRef(k)) return k.includes('.') ? undefined : this.entity(Number(k));
+    const i = partIndex(k), c = isPartCorner(k) ? this.part?.corners[i] : null;
+    const e = c ? { type: 'point', at: toLocal(this.plane, c.p) } : this.part && isPartEdge(k) ? edgeIn(this.part, i, this.plane) : null;
+    return e ? ({ ...e, id: -1 - i, projected: true, construction: true } as unknown as Ent) : undefined;
+  }
+
   /** The sketch tools need to know where the sketch is once it has anything projected from a part in it. */
   private where() {
     return this.context && this.data.entities.some((e) => e.type === 'projected') ? { context: this.context } : {};
@@ -295,6 +352,11 @@ export class SketchSession {
   }
 
   pointAt(ref: string): V2 | null {
+    if (isPartRef(partOf(ref))) {
+      const e = this.thing(partOf(ref)), middle = this.part?.edges[partIndex(partOf(ref))]?.center;
+      if (ref.endsWith('.center')) return middle ? toLocal(this.plane, middle) : null;
+      return e?.type === 'point' && !ref.includes('.') ? e.at! : null;
+    }
     const through = /^(\d+)\.t(\d+)$/.exec(ref);
     if (through) {
       const e = this.entity(Number(through[1])), s = e?.type === 'spline' ? shapeOf(e) : null, t = s && this.spots(e!)[Number(through[2])];
@@ -485,7 +547,7 @@ export class SketchSession {
       const of = o.links.map((l) => this.entity(l.of)), copies = o.links.map((l) => this.data.entities.find((e) => e.id === l.copy));
       if (!c || !line || of.some((e) => !e) || copies.some((e) => !e)) continue;
       if (typeof c.value === 'string' && Object.keys(namedValues()).some((name) => new RegExp(`(^|[^\\w.])${name.replace(/[^\w]/g, '\\$&')}(?!\\w)`).test(c.value as string))) {
-        return { moved, why: 'This distance has to be a number: the offset of a spline or an ellipse can’t follow a variable yet.' };
+        return { moved, why: 'This distance has to be a number. The offset of a spline or an ellipse is fitted by the sketch while it’s open, so it couldn’t follow a variable once the sketch is closed.' };
       }
       const d = dist2(line.start!, line.end!) * o.side, chain: Chain = { links: o.links.map((l, i) => ({ e: of[i]!, rev: l.rev })), closed: o.closed };
       const plain = (e: Ent) => [e.start, e.end, e.center, e.radius, e.major, e.minor, e.points, e.knots, e.weights];
@@ -760,7 +822,7 @@ export class SketchSession {
     return pin;
   }
 
-  private async solve(): Promise<{ ok: boolean; message?: string; clash?: number[] }> {
+  private async solve(again = false): Promise<{ ok: boolean; message?: string; clash?: number[] }> {
     const r = await engine.call('sketch_solve', { sketch: this.data, parameters: namedValues(), ...this.where() });
     if (!r.ok) {
       let message = r.text;
@@ -768,6 +830,14 @@ export class SketchSession {
         const said = JSON.parse(r.text);
         message = said.message;
         if (said.kind === 'bad_spline') return { ok: false, message: 'The spline’s points would come too close together there.' };
+        if (said.kind === 'conflict' && !again) {
+          const was = this.data;
+          if (await this.carryRound()) {
+            const now = await this.solve(true);
+            if (now.ok) { this.alongside = true; return now; }
+            this.data = was;
+          }
+        }
         if (said.kind === 'conflict') return { ok: false, message: 'This doesn’t fit the constraints that are there already.', clash: said.constraints };
       } catch { /* It wasn't structured, so say it as it came. */ }
       return { ok: false, message: tidyError(message.replace(/^c\d+ \(\w+\): /, '')) };
@@ -778,6 +848,32 @@ export class SketchSession {
     const ends = new Map(this.data.entities.flatMap((e) => (keptAt(e) ? [[`${e.id}.t0`, `${e.id}.start`], [`${e.id}.t${e.points!.length - 1}`, `${e.id}.end`]] : []) as [string, string][]));
     this.analysis[1]({ ...v.analysis, free: [...new Set((v.analysis.free as string[]).map((r) => ends.get(r) ?? r))] });
     return { ok: true };
+  }
+
+  /** Whether something was carried along with the part so that the sketch could be solved, which is then to be saved. */
+  alongside = false;
+  /**
+   * The solver takes a distance between two circles to be outside one another or one in the other by how they lie now. The
+   * offset of a hole's rim that has moved away by more than the offset then can't be solved, so what's concentric with
+   * such a rim goes along with it first. Gives whether anything did.
+   */
+  private async carryRound(): Promise<boolean> {
+    const rims = this.data.entities.filter((e) => e.type === 'projected' && e.geometry?.center);
+    if (!rims.length) return false;
+    const r = await engine.call('sketch_solve', { sketch: { ...this.data, entities: this.data.entities.filter(isProjected), constraints: [], texts: undefined }, parameters: namedValues(), ...this.where() });
+    if (!r.ok) return false;
+    const there = JSON.parse(r.text).sketch.entities as Ent[], next: SketchData = JSON.parse(JSON.stringify(this.data));
+    let any = false;
+    for (const e of next.entities.filter((x) => x.center && x.type !== 'projected')) {
+      const tie = next.constraints.find((c) => c.type === 'concentric' && [c.a, c.b].includes(`${e.id}`) && rims.some((x) => `${x.id}` === (c.a === `${e.id}` ? c.b : c.a)));
+      const to = tie && there.find((x) => `${x.id}` === (tie.a === `${e.id}` ? tie.b : tie.a))?.geometry?.center as V2 | undefined;
+      if (!to || dist2(to, e.center!) < 1e-9) continue;
+      const by: V2 = [to[0] - e.center![0], to[1] - e.center![1]];
+      for (const k of ['center', 'start', 'end'] as const) if (e[k]) e[k] = [e[k]![0] + by[0], e[k]![1] + by[1]];
+      any = true;
+    }
+    if (any) this.data = next;
+    return any;
   }
 
   private async refreshRegions() {
@@ -976,7 +1072,7 @@ export class SketchSession {
   }
 
   /** A change the solver has to accept, or it's taken back with the reason. */
-  change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: (number | string)[]; /** It isn't told why it was refused, as something else is tried next. */ quiet?: boolean } = {}): Promise<boolean> {
+  change(edit: (d: SketchData) => void, opts: { refuseRedundant?: string; hold?: (number | string)[]; /** It isn't told why it was refused, as something else is tried next. */ quiet?: boolean; /** What's added once the part's edges that came in with the change are where they belong. */ then?: (d: SketchData) => string | void } = {}): Promise<boolean> {
     return this.enqueue(async () => {
       const before = this.snapshot();
       const redundantBefore = heldTwice(this.analysis[0]()).length;
@@ -986,6 +1082,18 @@ export class SketchSession {
       applyTies(this.data, this.links);
       this.resolveLinks(this.data);
       this.stampIds();
+      if (opts.then) {
+        const placed = await this.solve(), why = placed.ok ? opts.then(this.data) : placed.message!;
+        if (why) {
+          this.restore(before);
+          this.analysis[1](analysisBefore);
+          toast(why);
+          this.invalidate();
+          return false;
+        }
+        this.resolveLinks(this.data);
+        this.stampIds();
+      }
       if (opts.hold?.length) await this.solveHolding(opts.hold);
       const loose = this.unpinned();
       if (loose !== this.data) {
@@ -1330,9 +1438,8 @@ export class SketchSession {
 
   /** The point on a part's edge closest to one in the sketch, seen square to the sketch. None on an edge that only goes into it. */
   private onPartEdge(ref: string, to: V2): V2 | null {
-    const pts = (this.part?.edges[partIndex(ref)]?.pts ?? []).map((p) => toLocal(this.plane, p));
     let best: V2 | null = null;
-    for (let i = 1; i < pts.length; i++) {
+    for (const piece of this.part ? wholePts(this.part, partIndex(ref)) : []) for (let i = 1, pts = piece.map((p) => toLocal(this.plane, p)); i < pts.length; i++) {
       const [a, b] = [pts[i - 1], pts[i]], u: V2 = [b[0] - a[0], b[1] - a[1]], n = u[0] * u[0] + u[1] * u[1];
       if (n < 1e-12) continue;
       const t = Math.max(0, Math.min(1, ((to[0] - a[0]) * u[0] + (to[1] - a[1]) * u[1]) / n));
@@ -1351,7 +1458,6 @@ export class SketchSession {
     });
   }
 
-  /** What's under the pointer: a dimension or glyph, then a point, then an edge. */
   setPart(g: PartGeometry | null) {
     this.part = g;
     this.invalidate();
@@ -1401,38 +1507,75 @@ export class SketchSession {
 
   /** A part's corner or edge under the pointer, if it can be seen there. A corner is an end of an edge close by. */
   private partHit(sx: number, sy: number, anyTool = false): string | null {
-    if ((!anyTool && this.tool[0]() !== 'select') || !this.part || !this.pickModel) return null;
-    // Drawing pulls to edges from as far off as to the sketch's own points. Selecting takes what's under the pointer.
-    const h = anyTool && this.edgeNear ? this.edgeNear(sx, sy, POINT_HIT) : ((q) => (q?.kind === 'edge' ? q.id : null))(this.pickModel(sx, sy));
+    const tool = this.tool[0](), taking = tool === 'dimension' || tool === 'offset' || tool === 'use' || !!this.constraintTool[0]();
+    if ((!anyTool && !taking && tool !== 'select') || !this.part || !this.pickModel) return null;
+    // Drawing pulls to edges from as far off as to the sketch's own points, and a tool that waits for one nearly so.
+    // Selecting takes what's under the pointer.
+    const reach = anyTool ? POINT_HIT : taking ? EDGE_HIT : 0;
+    const h = reach && this.edgeNear ? this.edgeNear(sx, sy, reach) : ((q) => (q?.kind === 'edge' ? q.id : null))(this.pickModel(sx, sy));
     const e = h !== null ? this.part.edges[h] : null;
     if (!e || !e.pts.length) return null;
-    if (!e.closed) {
+    if (!e.closed && tool !== 'offset' && tool !== 'use' && !this.wantsCurves()) {
       for (const p of [e.start, e.end]) {
         const q = this.camera.project(p);
         const corner = Math.hypot(q[0] - sx, q[1] - sy) < POINT_HIT ? cornerOf(this.part, p) : null;
         if (corner !== null) return `pv${corner}`;
       }
     }
-    return `pe${h}`;
+    // The pieces of one circle go by the first of them.
+    return `pe${e.whole[0]}`;
   }
 
+  /** A constraint that only lines and curves can have, so a click by an end means what ends there. */
+  private wantsCurves = () => ['parallel', 'perpendicular', 'equal'].includes(this.constraintTool[0]() ?? '');
+
+  /** The middle of a part's hole or round edge under the pointer, for a tool that measures or ties to it, if its rim is in sight. */
+  private middleHit(sx: number, sy: number): string | null {
+    const g = this.part, tool = this.constraintTool[0]() ?? this.tool[0]();
+    if (!g || !this.edgeNear || !['dimension', 'coincident', 'concentric', 'horizontal', 'vertical', 'midpoint', 'symmetric'].includes(tool)) return null;
+    let best: string | null = null, bestD = POINT_HIT;
+    g.edges.forEach((e, i) => {
+      if (e.curve !== 'circle' || !e.center || e.whole[0] !== i || !e.pts.length) return;
+      const q = this.camera.project(e.center), d = Math.hypot(q[0] - sx, q[1] - sy);
+      if (d >= bestD || !['circle', 'arc'].includes(this.thing(`pe${i}`)?.type ?? '')) return;
+      const [x, y] = this.camera.project(e.pts[Math.floor(e.pts.length / 2)]), seen = this.edgeNear!(x, y, 3);
+      if (seen === null || !e.whole.includes(seen)) return;
+      bestD = d;
+      best = `pe${i}.center`;
+    });
+    return best;
+  }
+
+  /** What's under the pointer: a dimension or glyph, then a point, then an edge. */
   hit(sx: number, sy: number): string | null {
+    const on = (l: LabelRect) => sx >= l.x && sx <= l.x + l.w && sy >= l.y && sy <= l.y + l.h;
     // A size's label comes before the small signs beside it, which it's drawn over.
-    for (const l of [...this.labels.filter((x) => 'text' in x), ...this.labels.filter((x) => !('text' in x))]) if (sx >= l.x && sx <= l.x + l.w && sy >= l.y && sy <= l.y + l.h) return l.key;
+    const label = this.labels.find((l) => 'text' in l && on(l));
+    if (label) return label.key;
+    // A sign is there to be selected, so only for that, and not where a curve or an edge runs right under it.
+    const sign = this.tool[0]() === 'select' && !this.constraintTool[0]() ? this.labels.find((l) => !('text' in l) && on(l)) : undefined;
+    if (!sign) return this.hitDrawn(sx, sy);
+    const h = this.hitDrawn(sx, sy, 3);
+    return h && h !== 'x_axis' && h !== 'y_axis' && !this.textOf(Number(h)) ? h : sign.key;
+  }
+
+  private hitDrawn(sx: number, sy: number, within = Infinity): string | null {
     let best: string | null = null;
-    let bestD = POINT_HIT;
+    let bestD = Math.min(POINT_HIT, within);
     const consider = (ref: string, p: V2) => {
       const s = this.screen(p);
       const d = Math.hypot(s[0] - sx, s[1] - sy);
       if (d < bestD) { bestD = d; best = ref; }
     };
-    for (const e of this.shown()) for (const { ref, p } of this.handles(e)) consider(ref, p);
-    consider('origin', [0, 0]);
+    // Centers are made one with each other by their circles, so the end of an arc means the arc.
+    const round = this.constraintTool[0]() === 'concentric';
+    if (!this.wantsCurves()) for (const e of this.shown()) for (const { ref, p } of this.handles(e)) if (!round || drawn(e).type !== 'arc' || ref.endsWith('.center')) consider(ref, p);
+    if (!this.wantsCurves()) consider('origin', [0, 0]);
     if (best) return best;
     // The sketch's own points come first, then a part's corners, then the sketch's curves, then a part's edges.
-    const part = this.partHit(sx, sy);
-    if (part && isPartCorner(part)) return part;
-    let edgeD = EDGE_HIT;
+    const part = this.partHit(sx, sy) ?? this.middleHit(sx, sy);
+    if (part && (isPartCorner(part) || part.includes('.'))) return part;
+    let edgeD = Math.min(EDGE_HIT, within);
     const raw = this.local(sx, sy);
     for (const e of this.shown()) {
       if (e.type === 'point') continue;
@@ -2349,7 +2492,9 @@ export class SketchSession {
 
   /** Adds what a tool built, with its links, as one change. */
   private addBuilt(b: Built) {
-    return this.change((d) => {
+    return this.change((d) => this.putBuilt(b, d));
+  }
+  private putBuilt(b: Built, d: SketchData) {
       d.entities.push(...b.ents);
       d.constraints.push(...b.cons);
       Object.assign(this.links.helpers, b.helpers);
@@ -2368,16 +2513,23 @@ export class SketchSession {
         this.links.splines[copy] = { u: roundSpots(e.knots), pins: {} };
         this.closeUp(e, d, 'follows');
       }
-    });
   }
 
   /** The chain of curves the offset tool would take from the one under the pointer: all it runs into end to end. */
   private chainAt(sx: number, sy: number): Chain[] {
     const h = this.hit(sx, sy)?.replace(/^(\d+)\.t\d+$/, '$1');
+    if (h && isPartEdge(h)) return this.partChains([h]);
     const e = h && /^\d+$/.test(h) ? this.entity(Number(h)) : undefined;
-    if (!e || !['line', 'arc', 'circle', 'spline', 'ellipse', 'elliptical_arc'].includes(e.type)) return [];
+    if (!e || !OFFSETS.includes(e.type)) return [];
     const like = this.shown().map(drawn).filter((x) => !!x.construction === !!e.construction);
     return chainsOf(like, this.camera.worldPerPixel * 0.5).filter((c) => c.links.some((l) => l.e.id === e.id));
+  }
+  /** The same of a part's edges, on around the face they're on. They only come into the sketch once the offset is placed. */
+  private partChains(keys: string[], alone = false): Chain[] {
+    const g = this.part!, all = new Set(keys.flatMap((k) => (alone ? [partIndex(k)] : outlineOf(g, partIndex(k), this.plane, this.faceOn()))));
+    const ents = [...all].map((i) => this.thing(`pe${i}`)).filter((e): e is Ent => !!e && OFFSETS.includes(e.type));
+    const mine = keys.map((k) => -1 - partIndex(k));
+    return chainsOf(ents, 1e-5).filter((c) => c.links.some((l) => mine.includes(l.e.id)));
   }
 
   /** The offset as far out as the pointer. */
@@ -2406,6 +2558,8 @@ export class SketchSession {
     const d = this.draft;
     if (d?.kind === 'offset') {
       if (!d.d) return;
+      const edges = d.chains.flatMap((c) => c.links.map((l) => l.e.id)).filter((id) => id < 0);
+      if (edges.length) return this.offsetPart(edges.map((id) => `pe${-1 - id}`), d.d);
       const built = offsetBuild(d.chains, d.d, { ent: () => this.nextEntity++, con: () => this.nextConstraint++ });
       if (typeof built === 'string') return toast(built);
       this.draft = null;
@@ -2421,12 +2575,31 @@ export class SketchSession {
     this.draft = { kind: 'offset', chains, d: 0 };
   }
 
+  /** An offset of a part's edges: they come in as dashed lines that follow the part, and the copy hangs on them. */
+  private offsetPart(edges: string[], far: number) {
+    const cursor: V2 = [...this.cursor];
+    let ids: number[] = [], built: Built | string = '';
+    this.draft = null;
+    this.offsetHover = [];
+    this.partHover = [];
+    void this.change((d) => { ids = edges.map((k) => Number(this.linkTo(k, d))); }, { then: (d) => {
+      const chains = chainsOf(ids.map((id) => this.entity(id)).filter((e): e is Ent => !!e), 1e-5), side = offsetAt(chains, cursor) < 0 ? -1 : 1;
+      built = offsetBuild(chains, Math.abs(far) * side, { ent: () => this.nextEntity++, con: () => this.nextConstraint++ });
+      if (typeof built === 'string') return built;
+      this.putBuilt(built, d);
+    } }).then((ok) => {
+      if (ok && typeof built !== 'string' && built.lead !== null) this.openEditor(built.lead, true);
+    });
+  }
+
   /** Starts an offset of what's selected, if any of it can be. */
   private offsetSelection(): boolean {
     const ids = new Set(this.selection[0]().filter((k) => /^\d+$/.test(k)).map(Number));
-    const picked = this.shown().map(drawn).filter((e) => ids.has(e.id) && ['line', 'arc', 'circle', 'spline', 'ellipse', 'elliptical_arc'].includes(e.type));
-    if (!picked.length) return false;
-    this.draft = { kind: 'offset', chains: chainsOf(picked, this.camera.worldPerPixel * 0.5), d: 0 };
+    const picked = this.shown().map(drawn).filter((e) => ids.has(e.id) && OFFSETS.includes(e.type));
+    const edges = this.selection[0]().filter(isPartEdge);
+    if (!picked.length && !edges.length) return false;
+    // The part's edges by themselves are those selected, and with none joined to one the whole outline would be too much.
+    this.draft = { kind: 'offset', chains: picked.length ? chainsOf(picked, this.camera.worldPerPixel * 0.5) : this.partChains(edges, true), d: 0 };
     this.selection[1]([]);
     return true;
   }
@@ -2639,6 +2812,12 @@ export class SketchSession {
       case 'picture':
         this.pictures.down(sx, sy);
         break;
+      case 'use': {
+        const refs = this.usable(sx, sy);
+        if (refs.length) this.bringIn(refs);
+        else toast('Click an edge of the part, or a face for all of its edges.');
+        break;
+      }
       case 'select': {
         const h = this.hit(sx, sy);
         if (!h) {
@@ -2858,6 +3037,9 @@ export class SketchSession {
         d.d = this.offsetTo(d.chains);
         this.offsetHover = [];
       } else this.offsetHover = this.chainAt(sx, sy).flatMap((c) => c.links.map((l) => l.e.id));
+      this.partHover = this.offsetHover.filter((id) => id < 0).map((id) => `pe${-1 - id}`);
+    } else if (tool === 'use') {
+      this.partHover = this.usable(sx, sy);
     } else if (tool === 'sketch-linear' || tool === 'sketch-circular') {
       const h = this.hit(sx, sy);
       this.hover = h && (this.pickingCenter[0]() ? h === 'origin' || isPointRef(h) || this.entity(Number(h))?.type === 'point' : /^\d+$/.test(h)) ? h : null;
@@ -3054,7 +3236,9 @@ export class SketchSession {
     this.trimming = null;
     this.extending = null;
     this.offsetHover = [];
+    this.partHover = [];
     this.hover = null;
+    const chosen = this.selection[0]();
     this.constraintTool[1](null);
     this.pickingCenter[1](false);
     // A pattern starts from what's selected, and the selection then shows what it copies.
@@ -3068,6 +3252,7 @@ export class SketchSession {
     if (t === 'picture') { this.selection[1]([]); this.pictures.begin(); }
     // Offset takes what's selected, and goes straight to how far.
     if (t === 'offset') this.offsetSelection();
+    if (t === 'dimension') this.dimensionSelection(chosen);
     this.invalidate();
   }
 
@@ -3142,8 +3327,9 @@ export class SketchSession {
   selectAt(sx: number, sy: number) {
     if (this.tool[0]() !== 'select' || this.constraintTool[0]()) return;
     const key = this.hit(sx, sy);
-    if (key && !this.selection[0]().includes(key)) this.selection[1]([key]);
-    if (!key) this.selection[1]([]);
+    // Beside everything it's about what's selected, if anything is: the axes run right across the view, so they're beside.
+    const chosen = this.selection[0](), beside = !key || (chosen.length > 0 && (key === 'x_axis' || key === 'y_axis'));
+    if (!beside && !chosen.includes(key!)) this.selection[1]([key!]);
     this.invalidate();
   }
 
@@ -3270,10 +3456,10 @@ export class SketchSession {
   /** What the selection is made of, so the toolbar can offer only constraints that apply. */
   picks() {
     const keys = this.selection[0]().filter((k) => !isConstraintKey(k));
-    const points = keys.filter((k) => isPointRef(k) || isPartCorner(k) || this.entity(Number(k))?.type === 'point');
+    const points = keys.filter((k) => isPointRef(k) || isPartCorner(k) || this.thing(k)?.type === 'point');
     const edges = keys.filter((k) => !points.includes(k));
-    const lines = edges.filter((k) => k === 'x_axis' || k === 'y_axis' || this.entity(Number(k))?.type === 'line');
-    const curves = edges.filter((k) => ['circle', 'arc', 'ellipse', 'elliptical_arc'].includes(this.entity(Number(k))?.type ?? ''));
+    const lines = edges.filter((k) => k === 'x_axis' || k === 'y_axis' || this.thing(k)?.type === 'line');
+    const curves = edges.filter((k) => ['circle', 'arc', 'ellipse', 'elliptical_arc'].includes(this.thing(k)?.type ?? ''));
     return { points, lines, curves, edges, count: keys.length };
   }
 
@@ -3281,7 +3467,7 @@ export class SketchSession {
   constraintsFor(type: string): Omit<Con, 'id'>[] | null {
     const { points, lines, curves, edges, count } = this.picks();
     const onlyLines = lines.length === count;
-    const realLines = lines.filter((l) => /^\d+$/.test(l));
+    const realLines = lines.filter((l) => /^\d+$/.test(l)), anyLines = lines.filter((l) => !l.endsWith('_axis'));
     switch (type) {
       case 'horizontal':
       case 'vertical':
@@ -3297,13 +3483,11 @@ export class SketchSession {
       case 'perpendicular':
         return onlyLines && count === 2 ? [{ type, a: lines[0], b: lines[1] }] : null;
       case 'equal':
-        if (realLines.length === count && count >= 2) return realLines.slice(1).map((b) => ({ type, a: realLines[0], b }));
+        if (anyLines.length === count && count >= 2) return anyLines.slice(1).map((b) => ({ type, a: anyLines[0], b }));
         if (curves.length === count && count >= 2) return curves.slice(1).map((b) => ({ type, a: curves[0], b }));
         return null;
       case 'tangent':
-        if (count === 2 && realLines.length === 1 && curves.length === 1) return [{ type, a: realLines[0], b: curves[0] }];
-        if (count === 2 && curves.length === 2) return [{ type, a: curves[0], b: curves[1] }];
-        return null;
+        return count === 2 ? this.tangentFor([...points, ...edges]) : null;
       case 'concentric': {
         // A part's round edge counts as well, and a point goes to the center, as in Onshape.
         const round = edges.filter((k) => curves.includes(k) || (isPartEdge(k) && this.part?.edges[partIndex(k)]?.curve === 'circle'));
@@ -3312,7 +3496,7 @@ export class SketchSession {
         return points.length === 1 && points[0] !== `${round[0]}.center` ? [{ type: 'coincident', a: points[0], b: `${round[0]}.center` }] : null;
       }
       case 'midpoint':
-        return count === 2 && points.length === 1 && realLines.length === 1 ? [{ type, point: points[0], line: realLines[0] }] : null;
+        return count === 2 && points.length === 1 && anyLines.length === 1 ? [{ type, point: points[0], line: anyLines[0] }] : null;
       case 'symmetric':
         return count === 3 && points.length === 2 && lines.length === 1 ? [{ type, a: points[0], b: points[1], about: lines[0] }] : null;
       case 'fix': {
@@ -3332,6 +3516,49 @@ export class SketchSession {
     return null;
   }
 
+  /** The curves a pick can mean: itself, or for an end of one, that one and whatever else ends there. */
+  private curvesAt(k: string): string[] {
+    if (!/\.(start|end|t\d+)$/.test(k)) return this.pointAt(k) ? [] : [k];
+    const own = k.split('.')[0], p = this.pointAt(k);
+    return !p ? [] : [own, ...this.shown().filter((e) => String(e.id) !== own && this.handles(e).some(({ ref, p: q }) => /\.(start|end)$/.test(ref) && dist2(p, q) < 1e-6)).map((e) => String(e.id))];
+  }
+  /**
+   * What makes two curves tangent. A spline is only ever that at an end that's on the other's end or on the curve, so the
+   * nearest one is joined to it as well if it isn't.
+   */
+  private tangentFor(keys: string[]): Omit<Con, 'id'>[] | null {
+    const type = 'tangent', kind = (k: string) => (this.isText(k) ? undefined : this.thing(k)?.type), curved = (k: string) => ['circle', 'arc', 'ellipse', 'elliptical_arc', 'spline'].includes(kind(k) ?? '');
+    const [one, two] = keys.map((k) => this.curvesAt(k));
+    for (const x of one) for (const y of two) {
+      if (x === y || !kind(x) || !kind(y) || (!curved(x) && !curved(y)) || ![x, y].every((k) => curved(k) || kind(k) === 'line')) continue;
+      const [a, b] = curved(x) && !curved(y) ? [y, x] : [x, y];
+      if (kind(a) !== 'spline' && kind(b) !== 'spline') return [{ type, a, b }];
+      const join = this.joinFor(a, b);
+      return join ? [...(join === true ? [] : [join]), { type, a, b }] : null;
+    }
+    return null;
+  }
+  private isText = (k: string) => !!this.textOf(Number(k));
+  /** How a spline's end comes onto another curve: already, by a constraint, or not at all if it's a closed one. */
+  private joinFor(a: string, b: string): Omit<Con, 'id'> | true | null {
+    const px = this.camera.worldPerPixel, ends = (k: string) => { const e = this.thing(k); return e && !isPartRef(k) && (e.type !== 'spline' || !this.closed(e)) ? this.handles(e).filter(({ ref }) => /\.(start|end)$/.test(ref)) : []; };
+    const of = (k: string) => this.thing(k)?.type === 'spline', ea = ends(a), eb = ends(b);
+    let best: { d: number; con: Omit<Con, 'id'> } | null = null;
+    // An end on an end wins over one on the curve beside it by a little, as that's how things are joined.
+    for (const p of ea) for (const q of eb) if (of(a) || of(b)) { const d = dist2(p.p, q.p); if (!best || d < best.d) best = { d, con: { type: 'coincident', a: p.ref, b: q.ref } }; }
+    for (const [mine, other] of [[a, b], [b, a]]) if (of(mine)) for (const p of mine === a ? ea : eb) {
+      const e = this.thing(other), q = e && closestOnEntity(e, p.p);
+      if (!q) continue;
+      const d = dist2(p.p, q);
+      if (!best || d < best.d - 12 * px) best = { d, con: { type: 'coincident', a: p.ref, b: other } };
+    }
+    return !best ? null : best.d < 1e-6 && this.saysJoined(a, b) ? true : best.con;
+  }
+  private saysJoined(a: string, b: string) {
+    const id = (x: unknown) => String(x ?? '').split('.')[0];
+    return this.data.constraints.some((c) => c.type === 'coincident' && ((id(c.a) === a && id(c.b) === b) || (id(c.a) === b && id(c.b) === a)));
+  }
+
   /**
    * A part's corner or edge as the sketch entity that links to it: one already in the sketch, or a new one, projected along
    * the sketch's normal and kept there by the kernel as the part changes.
@@ -3342,7 +3569,10 @@ export class SketchSession {
     const from = isPartCorner(ref) ? { vertex: g.corners[partIndex(ref)]?.vertex } : isPartEdge(ref) ? { edge: g.edges[partIndex(ref)]?.select } : null;
     if (!from || Object.values(from)[0] === undefined) return null;
     const key = JSON.stringify(from);
-    const have = d.entities.find((e) => e.type === 'projected' && JSON.stringify(e.from) === key && (e.construction !== false) === construction);
+    // What the drawing uses already does to hold on to as well, and a dashed one is used from now on if that's asked for.
+    const alike = d.entities.filter((e) => e.type === 'projected' && JSON.stringify(e.from) === key);
+    const have = alike.find((e) => (e.construction !== false) === construction) ?? alike[0];
+    if (have && !construction) have.construction = false;
     if (have) return String(have.id);
     const id = this.nextEntity++;
     d.entities.push({ id, type: 'projected', from, ...(construction ? {} : { construction: false }) } as Ent);
@@ -3356,6 +3586,18 @@ export class SketchSession {
     // Two points that are level already, as centers snapped to the origin are, only have to be above each other too: the
     // solver takes that for half said already, and would refuse all of it.
     const isPoint = (r: unknown) => !!this.pointAt(String(r));
+    if (type === 'tangent' && list.length === 2) {
+      const [join, touch] = made, onEnd = this.pointAt(join.a!), to = this.pointAt(join.b!) ?? closestOnEntity(this.thing(join.b!)!, onEnd!), there = !!to && dist2(onEnd!, to) < 1e-6;
+      void (async () => {
+        const refuse = 'That is already held by other constraints.';
+        // They can be joined already by way of something else, which is as good.
+        if (there && (await this.change((d) => { d.constraints.push(touch); }, { refuseRedundant: refuse, quiet: true }))) return this.selection[1]([]);
+        if (!(await this.change((d) => { d.constraints.push(join, touch); }, { refuseRedundant: refuse }))) return refused?.();
+        this.selection[1]([]);
+        if (!there) toast('The spline’s end is joined to it as well, as it can only be tangent there.', 'info');
+      })();
+      return;
+    }
     const [one] = list, ends = list.length !== 1 ? null : one.type === 'concentric' ? [`${one.a}.center`, `${one.b}.center`] : one.type === 'coincident' && isPoint(one.a) && isPoint(one.b) ? [String(one.a), String(one.b)] : null;
     const at = ends?.map((r) => this.pointAt(r));
     if (at?.[0] && at[1] && dist2(at[0], at[1]) > 1e-9) {
@@ -3411,31 +3653,51 @@ export class SketchSession {
     }
   }
 
-  /** Onshape's Use: the part's edges and corners selected come into the sketch as its own curves, still following the part. */
+  /**
+   * Onshape's Use: the part's edges and corners selected come into the sketch as its own curves, still following the part.
+   * With none selected it waits for clicks, each on an edge or on a face, which brings all of its edges.
+   */
   useSelection() {
     const refs = this.selection[0]().filter(isPartRef);
-    if (!refs.length) return toast('Click the part’s edges to bring in, with Shift for more than one, and then Use.');
+    if (refs.length) return this.bringIn(refs);
+    if (!this.part) return toast('There’s no part before this sketch to use the edges of.');
+    this.setTool('use');
+  }
+  private bringIn(refs: string[]) {
+    // An edge that goes straight in is a point, and that's no curve to draw with.
     void this.change((d) => {
       for (const ref of refs) this.linkTo(ref, d, false);
     }).then((ok) => {
       if (ok) this.selection[1]([]);
     });
   }
+  /** The name of a face by its number in the view, as the edges beside it have it. */
+  faceKey: (id: number) => string | null = () => null;
+  /** What Use would bring in from here: the edge under the pointer, or all those of the face. */
+  usable(sx: number, sy: number): string[] {
+    const edge = this.partHit(sx, sy);
+    if (edge) return [edge];
+    const h = this.part && this.pickModel?.(sx, sy), face = h?.kind === 'face' ? this.faceKey(h.id) : null;
+    return face ? edgesOf(this.part!, face).map((i) => `pe${i}`).filter((k) => this.thing(k)?.type !== 'point') : [];
+  }
+  /** What a click would take of the part, under the pointer. */
+  partHover: string[] = [];
 
-  /** Whether Use has anything to bring in. */
-  canUse = () => this.selection[0]().some(isPartRef);
+  /** Whether there's a part to use the edges of. */
+  canUse = () => !!this.part;
+  hasPartPicked = () => this.selection[0]().some(isPartRef);
 
   /** The dimension for what's picked, measured from the geometry as it stands. */
   measureFor(a: string, b: string | null, cursor?: V2): Omit<Con, 'id'> | null {
-    const isPoint = (k: string) => isPointRef(k) || this.entity(Number(k))?.type === 'point';
+    const isPoint = (k: string) => isPointRef(k) || this.thing(k)?.type === 'point';
     const lineOf = (k: string): [V2, V2] | null => {
       if (k === 'x_axis') return [[-1, 0], [1, 0]];
       if (k === 'y_axis') return [[0, -1], [0, 1]];
-      const e = this.entity(Number(k));
+      const e = this.thing(k);
       return e?.type === 'line' ? [e.start!, e.end!] : null;
     };
     if (!b) {
-      const e = a.includes('.') ? undefined : this.entity(Number(a));
+      const e = this.thing(a);
       if (!e) return null;
       if (e.type === 'line') {
         // A slanted line can be measured along itself, or across or up, depending which way the dimension is pulled.
@@ -3496,7 +3758,7 @@ export class SketchSession {
       return { type: 'distance', a: pointKey, b: other, value: Math.abs((v[0] - p[0]) * u[1] - (v[1] - p[1]) * u[0]) / Math.hypot(...u) };
     }
     const circ = (k: string) => {
-      const e = this.entity(Number(k));
+      const e = this.thing(k);
       return e && (e.type === 'circle' || e.type === 'arc') ? e : null;
     };
     if (pointKey && circ(other)) {
@@ -3517,12 +3779,20 @@ export class SketchSession {
     return null;
   }
 
+  /** What a pick is measured to beside another. A hole or a round edge of a part goes by its middle, as in Onshape. */
+  private measuredBy = (k: string) => (['circle', 'arc'].includes(this.thing(k)?.type ?? '') && this.thing(k)!.projected ? `${k}.center` : k);
+  private measured(a: string, b: string | null) {
+    return b ? this.measureFor(this.measuredBy(a), this.measuredBy(b), this.cursor) : this.measureFor(a, null, this.cursor);
+  }
+  /** Whether a pick is where the part, or the sketch itself, has it, so that no size can move it. */
+  private stays = (k: string) => k === 'origin' || k.endsWith('_axis') || isPartRef(partOf(k)) || isProjected(this.entity(Number(partOf(k))));
+
   private dimensionClick(sx: number, sy: number) {
     const h = this.hit(sx, sy);
     const d = this.draft;
     if (d?.kind === 'dim') {
       // A second thing to measure against, or a place to put it.
-      if (!d.second && h && !isConstraintKey(h) && h !== d.first && this.measureFor(d.first, h, this.cursor)) {
+      if (!d.second && h && !isConstraintKey(h) && h !== d.first && this.measured(d.first, h)) {
         d.second = h;
         this.selection[1]([d.first, h]);
       } else this.placeDimension();
@@ -3537,20 +3807,27 @@ export class SketchSession {
     this.draft = { kind: 'dim', first: h, pressed: [sx, sy] };
     this.selection[1]([h]);
   }
+  /** Two things selected before the tool was taken up are what it measures between. */
+  private dimensionSelection(keys: string[]) {
+    const [first, second] = keys;
+    if (keys.length !== 2 || keys.some(isConstraintKey) || !this.measured(first, second)) return;
+    this.draft = { kind: 'dim', first, second, pressed: null };
+    this.selection[1](keys);
+  }
 
   /** What the dimension tool would make right now, for the preview. */
   dimensionPreview(): Omit<Con, 'id'> | null {
     const d = this.draft;
     if (d?.kind !== 'dim') return null;
     const near = !d.second && this.hover && this.hover !== d.first && !isConstraintKey(this.hover) ? this.hover : null;
-    const m = this.measureFor(d.first, d.second ?? near, this.cursor) ?? this.measureFor(d.first, d.second ?? null, this.cursor);
+    const m = this.measured(d.first, d.second ?? near) ?? this.measured(d.first, d.second ?? null);
     return m?.value === 0 ? null : m;
   }
 
   private placeDimension() {
     const d = this.draft;
     if (d?.kind !== 'dim') return;
-    const m = this.measureFor(d.first, d.second ?? null, this.cursor);
+    const m = this.measured(d.first, d.second ?? null);
     if (!m || m.value === 0) {
       // A point by itself has no size, and neither have two things in one place.
       toast(d.second ? `These two lie on each other, so there’s nothing to measure. A coincident constraint${keysOf('constraint.coincident') ? ` (${keysOf('constraint.coincident')})` : ''} keeps them there.` : 'Click a second thing to measure this against.');
@@ -3558,12 +3835,25 @@ export class SketchSession {
     }
     this.draft = null;
     this.selection[1]([]);
-    const id = this.nextConstraint++;
-    this.places.set(id, [...this.cursor] as V2);
-    const made = { ...m, id } as Con;
-    void this.change((data) => data.constraints.push(made), { refuseRedundant: 'That dimension is already set by other constraints.' }).then((ok) => {
-      if (ok) this.openEditor(id, true);
-      else this.places.delete(id);
+    const id = this.nextConstraint++, picks = [d.first, ...(d.second ? [d.second] : [])].map((k) => (d.second ? this.measuredBy(k) : k)), cursor: V2 = [...this.cursor];
+    this.places.set(id, cursor);
+    // What only the part decides is there to be read.
+    const driven = picks.every(this.stays);
+    let edit = (data: SketchData) => { data.constraints.push({ ...m, id, ...(driven ? { reference: true } : {}) } as Con); }, then: ((data: SketchData) => string | void) | undefined;
+    if (picks.some((k) => isPartRef(partOf(k)))) {
+      // The part's edge comes in first and is measured then, as the kernel says which way it runs and so an angle's sign.
+      let names: string[] = [];
+      edit = (data) => { names = picks.map((k) => (isPartRef(partOf(k)) ? `${this.linkTo(partOf(k), data)}${k.slice(partOf(k).length)}` : k)); };
+      then = (data) => {
+        const now = this.measureFor(names[0], names[1] ?? null, cursor);
+        if (!now || now.value === 0) return 'That can’t be measured from this side.';
+        data.constraints.push({ ...now, id, ...(driven ? { reference: true } : {}) } as Con);
+      };
+    }
+    void this.change(edit, { then, refuseRedundant: 'That dimension is already set by other constraints.' }).then((ok) => {
+      if (!ok) this.places.delete(id);
+      else if (driven) toast('This size is in brackets: the part sets it, and here it only shows.', 'info');
+      else this.openEditor(id, true);
     });
   }
 

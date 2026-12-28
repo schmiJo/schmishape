@@ -11,7 +11,7 @@ import { dimLabelText, defaultPlace, dimWorked, layoutDimension, shortened, type
 import { looseEnds } from './ends';
 import { fmt, type SketchSession, type Snap } from './session';
 import { onTheme } from '../ui/theme';
-import { isPartEdge, isPartRef, partIndex } from './parts';
+import { isPartEdge, isPartRef, partIndex, partOf, wholePts } from './parts';
 
 const LIGHT = {
   INK: '#15181B', LOOSE: '#2E6BB0', MARKER: '#D97E00', OXIDE: '#B5321A', MARKER_SOFT: '#F0A63C',
@@ -177,6 +177,8 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, s: SketchSession, selected: S
     const pts = polyline(e);
     const mid = pts[Math.floor(pts.length / 2)];
     const a = e.type === 'line' ? ([(e.start![0] + e.end![0]) / 2, (e.start![1] + e.end![1]) / 2] as V2) : mid;
+    // A part's edge that's just been tied to isn't anywhere until the kernel has said where.
+    if (!a) return null;
     const q = s.screen(a);
     return { x: q[0], y: q[1], ent: e.id };
   };
@@ -626,25 +628,24 @@ function drawTrim(ctx: CanvasRenderingContext2D, s: SketchSession) {
 function drawPartPicks(ctx: CanvasRenderingContext2D, s: SketchSession, selected: Set<string>) {
   const g = s.part;
   if (!g) return;
-  const keys = new Set([...selected, ...[s.hover, s.snap?.edge, s.snap?.ref].filter((k): k is string => !!k)].filter(isPartRef));
-  for (const key of keys) {
-    const color = selected.has(key) ? MARKER : MARKER_SOFT;
+  const keys = new Set([...selected, ...s.partHover, ...[s.hover, s.snap?.edge, s.snap?.ref].filter((k): k is string => !!k)].filter((k) => isPartRef(partOf(k))));
+  const taken = s.draft?.kind === 'offset' ? s.draft.chains.flatMap((c) => c.links.map((l) => l.e.id)).filter((id) => id < 0).map((id) => `pe${-1 - id}`) : [];
+  for (const key of [...keys, ...taken]) {
+    const color = selected.has(key) || taken.includes(key) ? MARKER : MARKER_SOFT;
     if (isPartEdge(key)) {
-      const e = g.edges[partIndex(key)];
-      if (!e?.pts.length) continue;
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      e.pts.forEach((p, i) => {
+      for (const pts of wholePts(g, partIndex(key))) pts.forEach((p, i) => {
         const [x, y] = s.camera.project(p);
         if (i) ctx.lineTo(x, y);
         else ctx.moveTo(x, y);
       });
       ctx.stroke();
     } else {
-      const c = g.corners[partIndex(key)];
-      if (!c) continue;
-      const [x, y] = s.camera.project(c.p);
+      const at = key.includes('.') ? g.edges[partIndex(partOf(key))]?.center : g.corners[partIndex(key)]?.p;
+      if (!at) continue;
+      const [x, y] = s.camera.project(at);
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
