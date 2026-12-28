@@ -66,7 +66,7 @@ function loopPoints(segs: any[]): V2[] {
 }
 
 /** What the kernel names an area by: the curves round it, each once for a run of it, with the way they're walked. */
-function roundOf(segs: any[]): string {
+export function roundOf(segs: any[]): string {
   const words = segs.map((s) => {
     const forward = s.type === 'line' ? s.b[0] > s.a[0] || (s.b[0] === s.a[0] && s.b[1] > s.a[1]) : s.type === 'spline' ? s.t1 > s.t0 : s.a1 > s.a0;
     return `${s.sketch ?? ''}.${s.entity ?? JSON.stringify(s.edge ?? '')}${forward ? '+' : '-'}`;

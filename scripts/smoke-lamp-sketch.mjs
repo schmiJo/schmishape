@@ -444,4 +444,189 @@ await section('11', async () => {
   check('11 where the side can’t be kept, it says so in words', !first && /^Round: /.test(no) && /stay on its side/.test(no) && !/arrangement|c\d /.test(no), `${first} ${no}`);
 });
 
+// The second lamp, built by someone who knew nothing: what was left over after the first.
+/** Types a variable's value where the sidebar has it. */
+const typed = async (name, value) => {
+  await page.$eval(`[aria-label="Value of ${name}"]`, (e) => { e.focus(); e.select(); });
+  await page.keyboard.type(value, { delay: 30 }); await page.keyboard.press('Enter'); await settle(700);
+};
+const dragged = async (from, to, steps = 14) => {
+  const a = await at(...from), b = await at(...to);
+  await page.mouse.move(a[0] + 2, a[1] - 2); await wait(60); await page.mouse.down();
+  for (let i = 1; i <= steps; i++) { const k = i / steps; await page.mouse.move(a[0] + (b[0] - a[0]) * k + Math.sin(i * 2) * 3 * (1 - k), a[1] + (b[1] - a[1]) * k + Math.cos(i) * 3 * (1 - k)); await wait(20); }
+  await page.mouse.up(); await settle(300);
+};
+/** Tries a variable's value under Preview values, and what's said of it then. */
+const tried = async (name, value) => {
+  await page.$eval(`[aria-label="Value to try for ${name}"]`, (e) => { e.focus(); e.select(); });
+  await page.keyboard.type(value); await page.keyboard.press('Enter');
+  await wait(100); await page.waitForFunction(() => !window.schmishape.preview.unfinished(), { timeout: 90000 }); await wait(250);
+  return S(() => { const p = window.schmishape.preview.shown(); return { error: p?.error, studio: JSON.parse(JSON.stringify(p?.result?.part_studios?.[0] ?? null)), panel: document.querySelector('[data-testid=preview-panel]')?.textContent.replaceAll('\u00a0', ' ') ?? '' }; });
+};
+
+await section('12', async () => {
+  const R = 9.2, area = (L) => 2 * R * L + Math.PI * R * R;
+  await t.fresh(); await vars({ arm_length: '140', gap: '0.2' });
+  const f = sketch([{ id: 1, type: 'arc', center: [0, 0], radius: 9, start: [0, 9], end: [0, -9] }, { id: 2, type: 'line', start: [0, -9], end: [140, -9] }, { id: 3, type: 'arc', center: [140, 0], radius: 9, start: [140, -9], end: [140, 9] }, { id: 4, type: 'line', start: [140, 9], end: [0, 9] }]);
+  f.sketch.constraints = [['coincident', '1.center', 'origin'], ['coincident', '1.end', '2.start'], ['coincident', '2.end', '3.start'], ['coincident', '3.end', '4.start'], ['coincident', '4.end', '1.start'], ['tangent', '1', '2'], ['tangent', '2', '3'], ['tangent', '3', '4'], ['tangent', '4', '1'], ['horizontal', 'origin', '3.center']].map(([type, a, b], i) => ({ id: i + 1, type, a, b }));
+  f.sketch.constraints.push({ id: 20, type: 'diameter', of: '1', value: 18 }, { id: 22, type: 'equal', a: '1', b: '3' }, { id: 21, type: 'horizontal_distance', a: 'origin', b: '3.center', value: 'arm_length' });
+  await t.mutate('feature_add', { feature: f, name: 'Slot' });
+  await t.mutate('feature_add', { feature: { type: 'extrude', sketch: 1, length: 8, mode: 'new_body' }, name: 'Arm' });
+  await S(() => window.schmishape.view.renderer.camera.animateTo({ rot: window.schmishape.view.renderer.camera.viewRot('top') }, 0)); await settle(200); await t.fit();
+  await t.clickWorld(30, -4, 8); await shift('S'); await settle(500);
+  await key('o'); await click(60, 9, [1, 1]); const q = await at(60, 14); await page.mouse.move(...q); await wait(80); await t.clickAt(...q); await settle(300); await type('gap'); await key('Enter');
+  let d = await data();
+  const arcs = (d) => made(d).filter((e) => e.type === 'arc' && !e.construction), whole = (d) => arcs(d).length === 2 && arcs(d).every((e) => near(e.radius, R, 1e-6));
+  check('12 the offset goes round the slot', whole(d), `${say(made(d))} ${await said()}`);
+  await key('Escape'); await key('Escape'); await finish();
+  await t.mutate('feature_add', { feature: { type: 'extrude', sketch: 3, start: 0, length: 1, mode: 'new_body' }, name: 'Cover' });
+  const cover = () => S(async () => { const l = JSON.parse((await window.schmishape.engine.call('bodies_list', {})).text); return l.map((b) => b.volume).at(-1); });
+  check('12 and closes an area', near(await cover(), area(140), 1e-3), `${await cover()} ${area(140)}`);
+  for (const L of [120, 166, 82, 140]) {
+    await typed('arm_length', String(L));
+    const s = await t.state(), v = await cover();
+    check(`12 with arm_length typed as ${L} it’s still outside and closed`, !s.failed && near(v, area(L), 1e-3) && s.features.length === 4, `${v} ${area(L)} ${s.failed} ${await said()}`);
+  }
+  await page.click('[data-testid=preview-own]'); await settle(300);
+  await page.click('[data-testid=preview-add]'); await settle(200); await page.click('[data-pick="arm_length"]'); await settle(300);
+  for (const L of [120, 166, 82]) {
+    const x = await tried('arm_length', String(L)), p = x.studio?.parts?.find?.((p) => /f4/.test(p.body));
+    check(`12 Preview values has it so with ${L}`, !x.error && !x.studio?.breaks && near(p?.volume?.[1], area(L), 1e-3), `${say(x.studio)} ${area(L)}`);
+  }
+  await page.click('[data-testid=preview-discard]'); await settle(300);
+});
+
+await section('13', async () => {
+  // Two areas, one of them closed by a line that a variable lifts off the others.
+  await t.fresh(); await vars({ lid: '8' });
+  const f = sketch([...rect(1, 40, 0, 10, 10), { id: 5, type: 'line', start: [0, 0], end: [20, 0] }, { id: 6, type: 'line', start: [0, 0], end: [0, 10] }, { id: 7, type: 'line', start: [20, 0], end: [20, 10] }, { id: 8, type: 'line', start: [-5, 8], end: [25, 8] }]);
+  f.sketch.constraints = [...f.sketch.constraints ?? [], ...['1.start', '5.start', '5.end', '6.end', '7.end'].map((what, i) => ({ id: 50 + i, type: 'fix', what, at: [[40, 0], [0, 0], [20, 0], [0, 10], [20, 10]][i] })), { id: 60, type: 'horizontal', a: '8' }, { id: 61, type: 'vertical_distance', a: 'origin', b: '8.start', value: 'lid' }];
+  await t.mutate('feature_add', { feature: f, name: 'Tray' });
+  await t.mutate('feature_add', { feature: { type: 'extrude', sketch: 1, length: 1, mode: 'new_body' }, name: 'Bottom' });
+  const volume = async () => (await t.state()).volume, notes = () => S(() => window.schmishape.doc.steps.find((x) => x.id === 1)?.notes ?? []);
+  check('13 it starts with both areas, and lines past the corners say nothing', near(await volume(), 260, 1e-3) && !(await notes()).length, `${await volume()} ${say(await notes())}`);
+  await typed('lid', '9');
+  check('13 nor does a change that leaves them closed', near(await volume(), 280, 1e-3) && !/closed any more/.test(await said()), `${await volume()} ${await said()}`);
+  await page.click('[data-testid=preview-own]'); await settle(300);
+  let x = await tried('lid', '12');
+  check('13 Preview values says that the sketch would open', x.studio?.breaks?.length === 1 && /Tray/.test(x.studio.breaks[0].sketch) && /closed any more, so Bottom goes without/.test(x.studio.breaks[0].why) && /Tray isn’t closed/.test(x.panel), `${say(x.studio)} ${x.panel}`);
+  await t.shot('opened-preview');
+  x = await tried('lid', '5');
+  check('13 and nothing of one that’s fine', !x.studio?.breaks && !/closed any more/.test(x.panel), `${say(x.studio)}`);
+  await page.click('[data-testid=preview-discard]'); await settle(300);
+  await typed('lid', '12');
+  let told = await said();
+  check('13 once it’s set, the app says which sketch opened and what goes without', /Tray: Its outline isn’t closed any more, so Bottom goes without that area/.test(told) && near(await volume(), 100, 1e-3), `${told} ${await volume()}`);
+  check('13 and the sketch’s row keeps it', /closed any more/.test(say(await notes())) && !!(await page.$('[data-testid=feature-note]')), say(await notes()));
+  await typed('lid', '13');
+  check('13 as long as it’s open', /closed any more/.test(say(await notes())), say(await notes()));
+  await typed('lid', '8');
+  check('13 closed again, it’s gone', !(await notes()).length && near(await volume(), 260, 1e-3), `${say(await notes())} ${await volume()}`);
+
+  // A line that never closed anything is nothing new, whatever is made from the sketch, or looked at in between.
+  await t.fresh(); await vars({ wide: '40' });
+  const g = sketch([...rect(1, 0, 0, 40, 10), { id: 5, type: 'line', start: [60, 0], end: [70, 5] }]);
+  await t.mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 'wide', dy: 5, dz: 5, at: { origin: [0, 40, 0], z: [0, 0, 1], x: [1, 0, 0] } }, name: 'Block' });
+  await t.mutate('feature_add', { feature: g, name: 'Plate' });
+  await t.mutate('feature_add', { feature: { type: 'extrude', sketch: 2, length: 2, mode: 'new_body' }, name: 'Sheet' });
+  check('13 a stray line isn’t told of as its first feature is made', !(await t.state()).failed && !/Plate: Its outline/.test(await said()), await said());
+  await t.edit(1); await settle(300); await key('Escape'); await settle(500);
+  await typed('wide', '50');
+  check('13 nor after an earlier dialog, nor with another value', !/Plate: Its outline/.test(await said()) && !(await S(() => window.schmishape.doc.steps.flatMap((x) => x.notes ?? []))).some((n) => /closed any more/.test(n)), await said());
+});
+
+await section('14', async () => {
+  // The bell's outline: a neck, a spline that leaves it tangent, its third point measured and its fifth fixed.
+  await start();
+  await t.fit(); const P = [[14, 32.5], [19.7, 19], [33, 4], [43.3, -11], [50.5, -24], [55, -40]];
+  await key('l'); await click(14, 42.5, [0, 0]); await click(14, 32.5, [0, 0]); await key('Escape'); await key('Escape');
+  await key('s'); for (const p of P) await click(...p, [0, 0]); await key('Enter'); await key('Escape'); await key('Escape');
+  let d = await data(); const id = d.entities.find((e) => e.type === 'spline')?.id, line = d.entities.find((e) => e.type === 'line')?.id;
+  const spots = () => S((id) => { const s = window.schmishape.session(); return s.handles(s.entity(id)).map((h) => h.p); }, id);
+  await S((line, id) => { const s = window.schmishape.session(); s.selection[1]([`${line}`, `${id}`]); s.addConstraint('tangent'); }, line, id); await settle(400);
+  let now = await spots(); const off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  check('14 made tangent, it still goes through its points', now.length === 6 && now.every((p, i) => off(p, P[i]) < 0.6), say(now));
+  await S((id, line, p) => { const s = window.schmishape.session(); s.selection[1]([]); return s.change((d) => { d.constraints.push({ id: 901, type: 'fix', what: `${line}.start`, at: [14, 42.5] }, { id: 902, type: 'horizontal_distance', a: 'origin', b: `${id}.t2`, value: p[2][0] }, { id: 903, type: 'vertical_distance', a: 'origin', b: `${id}.t2`, value: p[2][1] }, { id: 904, type: 'fix', what: `${id}.t4`, at: p[4] }, { id: 905, type: 'fix', what: `${id}.end`, at: p[5] }, { id: 906, type: 'vertical', a: `${line}` }, { id: 907, type: 'distance', a: `${line}`, value: 10 }); }); }, id, line, now); await settle(300);
+  const was = await spots();
+  const slope = async () => { const e = (await data()).entities.find((x) => x.id === id); return Math.abs(e.points[1][0] - e.points[0][0]); };
+  for (const [name, dx, dy] of [['a little out', 2.2, 0.4], ['further back', -3.5, 0], ['down', 0, -2]]) {
+    const from = (await spots())[1]; await dragged(from, [was[1][0] + dx, was[1][1] + dy]);
+    now = await spots();
+    check(`14 the second point dragged ${name} is where it was let go`, off(now[1], [was[1][0] + dx, was[1][1] + dy]) < 0.6, say([now[1], was[1]]));
+    check(`14 and the free fourth stays where it is`, off(now[3], was[3]) < 1e-3, `${off(now[3], was[3])}`);
+    check(`14 with all that’s held held`, off(now[2], was[2]) < 1e-6 && off(now[4], was[4]) < 1e-6 && (await slope()) < 1e-6, `${say(now)} ${await slope()}`);
+  }
+  // As far as it can't, only as little as it takes: this moved it by 12 and more.
+  const from = (await spots())[1]; await dragged(from, [was[1][0] + 4.5, was[1][1]]); now = await spots();
+  check('14 pulled too far for the tangent, the others give way by less than the hand moved', off(now[3], was[3]) < 4.5 && off(now[1], [was[1][0] + 4.5, was[1][1]]) < 0.6 && (await slope()) < 1e-6, `${off(now[3], was[3])} ${say(now)}`);
+  await t.shot('bell-spline'); await finish();
+});
+
+await section('15', async () => {
+  await arm(); await onTop();
+  // The upper edge runs from -15 to 85 and is level at 15.
+  await key('l'); let p = await at(35, 15); await page.mouse.move(p[0] - 14, p[1] + 9); await wait(80); await page.mouse.move(p[0] + 3, p[1] + 2); await wait(120);
+  const snap = await S(() => window.schmishape.session().snap);
+  check('15 near its middle, a part’s edge offers it', /^pe\d+$/.test(snap?.mid ?? '') && near(snap.p[0], 35, 1e-6) && near(snap.p[1], 15, 1e-6), say(snap));
+  await t.clickAt(p[0] + 3, p[1] + 2); await settle(200); await click(35, 2, [0, 0]); await key('Escape'); await key('Escape');
+  let d = await data(), mid = d.constraints.find((c) => c.type === 'midpoint'), l = made(d).find((e) => e.type === 'line');
+  check('15 what’s drawn there is held in the middle', !!mid && linked(d).some((e) => String(e.id) === mid.line) && near(l?.start[0], 35, 1e-6) && near(l?.start[1], 15, 1e-6), say(d));
+  p = await at(50, 15); await key('l'); await page.mouse.move(p[0] + 8, p[1] + 5); await wait(60); await page.mouse.move(p[0] + 1, p[1] + 2); await wait(120);
+  check('15 elsewhere it’s only on the edge', await S(() => { const n = window.schmishape.session().snap; return !n.mid && !!(n.edge || n.ref); }), say(await S(() => window.schmishape.session().snap)));
+  await key('Escape'); await finish();
+});
+
+await section('16', async () => {
+  await start();
+  await key('e'); if ((await tool()) !== 'ellipse') await S(() => window.schmishape.session().setTool('ellipse'));
+  await click(20, 0, [0, 0]); await click(32, 0, [0, 0]); await click(20, 6, [0, 0]); await key('Escape'); await key('Escape');
+  await S(() => window.schmishape.session().toggleConstruction()); await key('l'); await click(0, -15, [0, 0]); await click(0, 15, [0, 0]); await key('Escape'); await key('Escape');
+  let d = await data(); const oval = d.entities.find((e) => e.type === 'ellipse'), axis = d.entities.find((e) => e.type === 'line');
+  check('16 the mirror line is construction, and the toggle still on', axis?.construction === true && !oval?.construction && (await S(() => window.schmishape.session().constructing[0]())), say(d.entities));
+  await S((id) => { const s = window.schmishape.session(); s.selection[1]([`${id}`]); s.setTool('mirror'); }, oval.id); await settle(200);
+  await click(0, 8, [1, 0]); await settle(300); d = await data();
+  const ovals = d.entities.filter((e) => e.type === 'ellipse');
+  check('16 the copy is as its original is, not dashed', ovals.length === 2 && ovals.every((e) => !e.construction), `${await tool()} ${say(d.entities)}`);
+  await key('Escape'); await finish();
+  await t.mutate('feature_add', { feature: { type: 'extrude', sketch: 1, length: 1, mode: 'new_body' }, name: 'Pads' });
+  check('16 and an extrude takes both', (await S(() => window.schmishape.mesh().parts.length)) === 2);
+});
+
+await section('17', async () => {
+  // A circle on the arm's round hole, whose edge is used, crossed by a line.
+  await arm(); await onTop();
+  await key('u'); await click(65, 0, [0, 0]); await key('Escape'); await key('Escape');
+  await S(() => window.schmishape.session().change((d) => { d.entities.push({ id: 100, type: 'circle', center: [60, 0], radius: 5 }, { id: 101, type: 'line', start: [50, 1], end: [70, 1] }); })); await settle(200);
+  let d = await data(); const rim = linked(d)[0]?.id;
+  check('17 a circle lies on a used edge', linked(d).length === 1 && drawn(linked(d)[0]).type === 'circle', say(d.entities));
+  await key('t'); if ((await tool()) !== 'trim') await S(() => window.schmishape.session().setTool('trim'));
+  await click(60, 5, [1, 1]); await settle(200); d = await data();
+  const cut = d.entities.find((e) => e.id === 100);
+  check('17 the first click trims the circle that was drawn', cut?.type === 'arc' && linked(d).some((e) => e.id === rim) && d.entities.some((e) => e.id === 101), say(d.entities));
+  await key('Escape'); await finish();
+});
+
+await section('18', async () => {
+  // A drum with slots all round: seen from the front, those behind lie right over those in front.
+  await t.fresh();
+  await t.mutate('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius: 20, height: 40 }, name: 'Drum' });
+  const slot = { ...sketch([{ id: 1, type: 'ellipse', center: [6, 20], major: [6, 32], minor: 4 }], { origin: [0, 0, 0], x: [1, 0, 0], z: [0, -1, 0] }) };
+  await t.mutate('feature_add', { feature: slot, name: 'Slot' });
+  await t.mutate('feature_add', { feature: { type: 'extrude', sketch: 2, start: -50, length: 100, mode: 'remove' }, name: 'Slots' });
+  // A curve drawn on Front, past the drum's middle.
+  await t.mutate('feature_add', { feature: sketch([{ id: 1, type: 'line', start: [-15, 5], end: [-3, 30] }], { origin: [0, 0, 0], x: [1, 0, 0], z: [0, -1, 0] }), name: 'Guide' });
+  await S(() => window.schmishape.view.renderer.camera.animateTo({ rot: window.schmishape.view.renderer.camera.viewRot('front') }, 0)); await settle(200); await t.fit();
+  await S(() => [...document.querySelectorAll('[data-plane]')].find((e) => /Front/.test(e.textContent)).click()); await settle(300); await shift('S'); await settle(700);
+  check('18 a sketch on Front', await S(() => !!window.schmishape.session()));
+  await key('u'); if ((await tool()) !== 'use') await S(() => window.schmishape.session().useSelection());
+  await click(-9, 17.5, [1, 0]);
+  let d = await data();
+  check('18 a curve of another sketch is told, and the face behind it left alone', !d.entities.length && /curve of Guide/.test(await said()), `${say(d.entities)} ${await said()}`);
+  await click(-15, 32, [0, 0]); await settle(500); d = await data();
+  // Both rims and the near slot's four quarters; the far slot's four are right behind those.
+  const L = linked(d);
+  check('18 a face’s edges come in once each, and not those right behind others', L.length === 6 && L.filter((e) => drawn(e).type === 'spline').length === 4, say(L.map((e) => [e.from, drawn(e).type])));
+  await key('Escape'); await finish();
+});
+
 await t.done();

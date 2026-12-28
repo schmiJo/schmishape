@@ -218,3 +218,26 @@ opened, which a sketch that's closed doesn't get.
 
 Wished for on 2026-12-28. Clicking a boss's round face or rim drills at its centre, but the hole keeps the coordinates and stays
 when the boss moves. Wanted: a position named by the round edge or face, as other features name theirs.
+
+## Room for a spline to leave tangent to a line
+
+Found on 2026-12-28. An open spline through n points has n control points, so once all of its points are held nothing is
+left for the direction at an end. With an end tangent to a line and one point loose, that point has to take it all up:
+through (14, 72.5), (19.68, 59.11), (33, 44), (43.28, 29.13), (50.53, 15.98) and (55, 0), with the first end tangent to a
+vertical line, the third, fifth and both ends fixed, moving the second by 2.2 mm sends the fourth 7.5 mm the other way.
+The app now lets the parameters of the three stretches next to that end give way, which keeps the
+fourth where it is for moves from -9 to +2.5 mm. Beyond that it still goes along (1.6 mm at +4, 5.5 mm at +9).
+Wanted: an open spline may have fewer `through_at` than control points, one less for each end with a tangent, as an
+interpolating spline with end tangents has.
+
+## A curve of another sketch, projected
+
+Wished for on 2026-12-28. A projected entity's `from` names a part's edge or corner. Wanted: one that names a curve or point of
+an earlier sketch too, as `{"sketch": 1, "entity": 5}`, that follows it when that sketch changes. Until then Use refuses such a
+curve in words.
+
+## Areas of a sketch where splines lie over each other
+
+Found on 2026-12-28. With 29 projected edges of a bell's outside, where the slots at the back lie exactly over those at the
+front, `sketch_arrangement` took 19.8 s and `sketch_solve` 1.4 s. With each curve there once (15) it's 0.7 s and 0.7 s.
+The app now brings each in once, but a sketch can still come to have two equal splines, by copying or as two parts line up.

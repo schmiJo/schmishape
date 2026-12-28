@@ -12,7 +12,7 @@ import { same, type Item, type Scene, type Seen } from './scene';
  * Something that would break. `kind` is what `whatIf` calls it: feature, mate, relation, instance, dimension and so on. One
  * of a kind that isn't known here, as a rule the document should keep, is told all the same, and where only if it says.
  */
-export interface Broken { kind: string; id: string; name: string; why: string; where: string }
+export interface Broken { kind: string; id: string; name: string; why: string; where: string; /** What of the model shows it, if it has no place itself. */ on?: string }
 /** Bad is broken, mind keeps a size of its own although things round it change, and plain only changes. */
 export type Tone = 'bad' | 'mind' | 'plain';
 /** One label: a few things that change alike are one. Without `spots` there's no place for it in the view. */
@@ -50,7 +50,7 @@ export function breaksOf(r: any): Broken[] {
     const kind = Object.keys(b).find((k) => k !== 'why' && typeof b[k] === 'string');
     // Variables that can't be worked out say why themselves.
     if (kind === 'variables') return { kind, id: '', name: x.tab, why: sentence(b.variables), where: x.tab };
-    return { kind: kind ?? 'studio', ...named(kind ? b[kind] : x.tab), why: sentence(b.why ?? ''), where: x.tab };
+    return { kind: kind ?? 'studio', ...named(kind ? b[kind] : x.tab), why: sentence(b.why ?? ''), where: x.tab, ...(b.on ? { on: b.on } : {}) };
   }))];
 }
 
@@ -94,7 +94,7 @@ export function judge(now: number, here: { key: string; state: string }[] | null
 }
 /** What breaks, by name, the first two of them. */
 export function breaksWords(list: Broken[]): string {
-  const one = (b: Broken) => (b.kind === 'feature' ? `${b.name} fails` : b.kind === 'check' ? `the check ${b.name} breaks` : ['mate', 'relation', 'pattern'].includes(b.kind) ? `${b.name} can’t hold` : `${b.name} breaks`);
+  const one = (b: Broken) => (b.kind === 'feature' ? `${b.name} fails` : b.kind === 'sketch' ? `${b.name} isn’t closed` : b.kind === 'check' ? `the check ${b.name} breaks` : ['mate', 'relation', 'pattern'].includes(b.kind) ? `${b.name} can’t hold` : `${b.name} breaks`);
   const all = [...new Set(list.map(one))];
   return `${all.slice(0, 2).join(' and ')}${all.length > 2 ? ` and ${all.length - 2} more` : ''}`;
 }
@@ -185,7 +185,7 @@ const sizes = ([a, b]: [number[], number[]]) => a.flatMap((x, i) => (Math.abs(x 
 /** What to say about some values, the most important first. `here` is the tab on show. */
 export function notesOf(r: any, s: Scene | null, here: Tab): Note[] {
   const byName = (n: string) => tabs().find((t) => t.name === n);
-  const bad = breaksOf(r).map((b): Note => ({ tone: 'bad', names: [b.name], text: b.why, spots: s ? spotOf(s, byName(b.where), here, b.kind, b.id) : [], where: b.where }));
+  const bad = breaksOf(r).map((b): Note => ({ tone: 'bad', names: [b.name], text: b.why, spots: s ? spotOf(s, byName(b.where), here, b.on ? 'feature' : b.kind, b.on ?? b.id) : [], where: b.where }));
   const mind = staysOf(r).map((x): Note => {
     const kind = x.id.startsWith('f') ? 'feature' : x.id.startsWith('m') ? 'mate' : x.id ? 'relation' : '';
     // Nearly every mate has an offset that's meant to stay. Those are in the panel's list, not in the view.

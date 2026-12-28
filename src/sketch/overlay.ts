@@ -629,7 +629,7 @@ function drawTrim(ctx: CanvasRenderingContext2D, s: SketchSession) {
 function drawPartPicks(ctx: CanvasRenderingContext2D, s: SketchSession, selected: Set<string>) {
   const g = s.part;
   if (!g) return;
-  const keys = new Set([...selected, ...s.partHover, ...[s.hover, s.snap?.edge, s.snap?.ref].filter((k): k is string => !!k)].filter((k) => isPartRef(partOf(k))));
+  const keys = new Set([...selected, ...s.partHover, ...[s.hover, s.snap?.edge, s.snap?.ref, s.snap?.mid].filter((k): k is string => !!k)].filter((k) => isPartRef(partOf(k))));
   const taken = s.draft?.kind === 'offset' ? s.draft.chains.flatMap((c) => c.links.map((l) => l.e.id)).filter((id) => id < 0).map((id) => `pe${-1 - id}`) : [];
   for (const key of [...keys, ...taken]) {
     const color = selected.has(key) || taken.includes(key) ? MARKER : MARKER_SOFT;

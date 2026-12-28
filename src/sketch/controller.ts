@@ -11,6 +11,7 @@ import { gapText, loadPlaces, savePlaces } from './dimension';
 import { nearlyClosed } from './ends';
 import { emptySketch, placementOf, planeOnFace, PLANES, type Plane, type SketchData } from './geometry';
 import { sketchPlane } from '../store/planes';
+import { entitiesOf } from './regions';
 import { SketchSession } from './session';
 
 export const [session, setSession] = createSignal<SketchSession | null>(null);
@@ -69,6 +70,7 @@ export function startSketch(plane: Plane, placement: unknown = null) {
  */
 async function loadParts(s: SketchSession) {
   s.pickModel = (x, y) => view.renderer?.pick(x, y) ?? null;
+  s.otherSketches = () => { const at = s.context?.position; return visibleSketches().filter((f) => f.id !== s.featureId && (typeof at !== 'number' || doc.features.indexOf(f) < at)).map((f) => ({ name: f.name, plane: sketchPlane(f), entities: entitiesOf(f) })); };
   s.edgeNear = (x, y, reach) => view.renderer?.edgeNear(x, y, reach) ?? null;
   const g = partGeometry(await edgeList(), mesh()), faces = g ? await faceList() : [];
   if (session() !== s) return;

@@ -3,6 +3,7 @@ import { desktop } from '../desktop';
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { sketchesCut } from '../sketch/cuts';
+import { leftOver, madeFromSketch, opened, openedWords, outside, roundThem } from '../sketch/opened';
 import { changesSince, followPicks, loadRegions, putSolved, regionCopySource, type Cutting, type PickedAreas, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, replaceEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
@@ -564,7 +565,34 @@ const unsureWords = (names: string[]) => `The sketch areas ${names.join(' and ')
 /** What each engine's features pick of sketches, as it last was, to find the same areas after a change that names them anew. */
 const areasPicked = new WeakMap<Engine, PickedAreas>();
 /** Another text is as it was saved: nothing in it follows what was there before. */
-const forgetAreas = () => areasPicked.delete(engine);
+const forgetAreas = () => { areasPicked.delete(engine); outlines.delete(engine); };
+/** The sketches as they last were built and what was made from them, the curves of each that were round no area, and those that have stopped being round one. */
+const outlines = new WeakMap<Engine, { drawn: Map<number, string>; out: Map<number, Set<number>>; open: Map<number, number[]> }>();
+/** Says so where a sketch nobody touched has lost an area that a feature is made from, and keeps it on the sketch's step until it's closed again. */
+function noteOpened(features: any[], summary: any, regions: Map<number, SketchRegion[]>, rollback: number | null | undefined) {
+  // One that fails says so itself, and what comes after it isn't built.
+  // Rolled back, not all is there, and what it was before is still what counts.
+  if (!summary || summary.failed || !Array.isArray(summary.features) || (rollback ?? null) !== null) return;
+  const was = outlines.get(engine), left = leftOver(summary.notes ?? []), drawn = new Map<number, string>(), out = new Map<number, Set<number>>(), open = new Map<number, number[]>(), told: string[] = [];
+  for (const f of features) {
+    if (f.type !== 'constrained_sketch') continue;
+    // The kernel only notes this of a sketch that something is made from, so a line that never closed anything is new with its first feature.
+    const made = madeFromSketch(features, f.id);
+    drawn.set(f.id, JSON.stringify([f.sketch, made]));
+    if (!left.has(f.id)) continue;
+    const now = outside(left.get(f.id), roundThem((regions.get(f.id) ?? []).filter((r) => !r.imprint && !r.with)));
+    out.set(f.id, now);
+    if (!was || !made.length || was.drawn.get(f.id) !== drawn.get(f.id)) continue;
+    const fresh = opened(was.out.get(f.id), now), lost = [...(was.open.get(f.id) ?? []).filter((e) => now.has(e)), ...fresh];
+    if (!lost.length) continue;
+    const words = openedWords(made), step = summary.features.find((s: any) => s.id === f.id);
+    open.set(f.id, lost);
+    if (fresh.length) told.push(`${f.name}: ${words}`);
+    if (step) step.notes = [...(step.notes ?? []), words];
+  }
+  outlines.set(engine, { drawn, out, open });
+  for (const t of told) toast(t, 'error');
+}
 /** Following one area can bring back the face that another is on, so it goes on for a few rounds, but never for ever. */
 const ROUNDS = 6;
 /** Writes features' picks anew where their areas have other names now. True if any was. */
@@ -734,6 +762,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
   const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
   if (round < ROUNDS && (await followAreasNow(parsed.features ?? [], rollback ?? Infinity))) return syncFrom(null, t0, undefined, whole, round + 1);
+  noteOpened(parsed.features ?? [], summary, regions, rollback);
   const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;

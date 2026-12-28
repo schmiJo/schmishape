@@ -1,5 +1,7 @@
 import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
 import { assemblyOf as keptAssembly, assemblyText } from '../assembly/source';
+import { leftOver, madeFromSketch, opened, openedWords, outside, roundThem } from '../sketch/opened';
+import { roundOf } from '../sketch/regions';
 import { textOutlinesOf } from '../sketch/text';
 import { loadStudio, readStudio, type PartMesh, type SolvedSketch, type StudioParts } from '../assembly/parts';
 import { consequences, movedTogether, type Moved } from '../assembly/aftermath';
@@ -53,7 +55,7 @@ async function solvedIn(e: Engine, text: string, ids: number[]): Promise<SolvedS
   return (await Promise.all(all)).filter((x) => x !== null);
 }
 
-export interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts }
+export interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts; /** For each sketch something is made from, the curves round none of its areas, if there are any. */ out?: Map<number, Set<number>> }
 /** With `strict`, one that has a failure isn't read any further, and has no parts. `shaped` hears of the parts, and of the sketches it's `placing`, before anything is measured. */
 export async function build(e: Engine, text: string, strict = false, placing?: number[], signal?: AbortSignal, shaped?: (s: StudioParts) => void): Promise<Built> {
   const opened = await e.call('document_open', { text }, !!signal);
@@ -68,6 +70,8 @@ export async function build(e: Engine, text: string, strict = false, placing?: n
   const bodies = listed.ok ? JSON.parse(listed.text) as { body: string; volume?: number; box_min: number[]; box_max: number[] }[] : [];
   const studio = early ?? await readStudio(e, text, signal);
   if (!early) await place(studio);
+  const out = new Map<number, Set<number>>(), features: any[] = JSON.parse(text).features ?? [];
+  for (const [id, left] of failed.size ? [] : leftOver(summary.notes ?? [])) if (madeFromSketch(features, id).length) out.set(id, outside(left, await roundIn(e, features, id)));
   studio.volumes ??= Object.fromEntries(bodies.map((b) => [b.body, b.volume ?? NaN]));
   return {
     failed,
@@ -75,12 +79,32 @@ export async function build(e: Engine, text: string, strict = false, placing?: n
     notes: summary.notes ?? [],
     bodies: new Map(bodies.map((b) => [b.body, { volume: b.volume ?? 0, size: b.box_max.map((x, i) => x - b.box_min[i]) }])),
     studio,
+    out,
   };
+}
+
+/** The curves that close the areas of a sketch in the document an engine has built. */
+async function roundIn(e: Engine, features: any[], id: number): Promise<Set<number>> {
+  const position = features.findIndex((f) => f.id === id), f = features[position], linked = (f?.sketch?.entities ?? []).some((x: any) => x.type === 'projected');
+  const where = linked ? { context: { plane: f.plane, position } } : {}, solved = await e.call('sketch_solve', { sketch: f?.sketch, parameters: await e.env(), ...where });
+  const areas = solved.ok ? await e.call('sketch_arrangement', { sketch: JSON.parse(solved.text).sketch, ...where }) : null;
+  return roundThem(areas?.ok ? JSON.parse(areas.text).regions.map((r: any) => ({ round: roundOf(r.outer) })) : []);
+}
+/** Sketches that lose an area something is made from, with nobody touching them. They'd build, and only the shape would be wrong. */
+function openedBy(was: Built, now: Built) {
+  if (was.failed.size || now.failed.size) return [];
+  const all = (b: Built): any[] => JSON.parse(b.studio.text ?? '{}').features ?? [], features = all(now), before = all(was);
+  // Between two versions someone may have drawn it so, or made something from it for the first time.
+  const drawn = (l: any[], id: number) => JSON.stringify([l.find((x) => x.id === id)?.sketch, madeFromSketch(l, id)]);
+  return [...(now.out ?? [])].filter(([id, out]) => opened(was.out?.get(id), out).length && drawn(before, id) === drawn(features, id)).map(([id]) => {
+    const f = features.find((x) => x.id === id), made = features.find((x) => madeFromSketch([x], id).length);
+    return { sketch: `f${id} ${f.name}`, on: `f${made.id}`, why: openedWords(madeFromSketch(features, id)) };
+  });
 }
 
 export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
   const label = (b: Built, body: string) => b.studio.parts.find((p) => p.kernel === body)?.label ?? body;
-  const breaks = [...now.failed].filter(([id]) => !was.failed.has(id)).map(([id, f]) => ({ feature: `f${id} ${f.name}`, why: f.why }));
+  const breaks = [...[...now.failed].filter(([id]) => !was.failed.has(id)).map(([id, f]) => ({ feature: `f${id} ${f.name}`, why: f.why })), ...openedBy(was, now)];
   const mended = [...was.failed].filter(([id]) => !now.failed.has(id) && !now.blocked).map(([id, f]) => `f${id} ${f.name}`);
   const still = [...now.failed].filter(([id]) => was.failed.has(id)).map(([id, f]) => `f${id} ${f.name}`);
   const notes = now.notes.filter((n) => !was.notes.includes(n)).map(tidyNote);

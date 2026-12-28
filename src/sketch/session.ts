@@ -5,7 +5,7 @@ import { snapsOn, toast } from '../store/ui';
 import type { Camera } from '../viewport/camera';
 import { bareExpression, defaultPlace, dimLabelText, dimName, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
 import { holesOf, runsThrough } from './rims';
-import { cornerOf, edgeIn, edgesOf, isPartCorner, isPartEdge, isPartRef, outlineOf, partIndex, partOf, wholePts, type PartGeometry } from './parts';
+import { cornerOf, edgeIn, edgesOf, seenOnce, isPartCorner, isPartEdge, isPartRef, outlineOf, partIndex, partOf, wholePts, type PartGeometry } from './parts';
 import { textOutlinesOf, type SketchText } from './text';
 import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, toLocal, toWorld, type Con, type Ent, type Plane, type SketchData, type V2 } from './geometry';
 import { alongAxes, axesOf, chordSpots, closedBy, closedThrough, closingAt, curveOf, ellipseAt, ellipseParam, handleSpots, heldRound, isElliptic, joined, listOf, moveThrough, nearestOn, OFFSET_TOL, plainRound, recut, keptAs, keptAt, keptRef, roundSpots, settledAt, settles, shapeOf, solveThrough, splineAt, splineRound, splineThrough, withoutPoint, withPoint, type Hold, type Shape } from './curves';
@@ -1261,6 +1261,12 @@ export class SketchSession {
       if (d < bestD) { bestD = d; best = { p: m, mid: String(e.id) }; }
     }
     if (best) return best;
+    // And of a part's straight edge, which comes along as a link.
+    const straight = corner && isPartEdge(corner) ? this.thing(corner) : undefined;
+    if (straight?.type === 'line') {
+      const m: V2 = [(straight.start![0] + straight.end![0]) / 2, (straight.start![1] + straight.end![1]) / 2];
+      if (away(m) < bestD) return { p: m, mid: corner! };
+    }
 
     // Where two curves cross.
     bestD = POINT_HIT - 1;
@@ -1968,6 +1974,8 @@ export class SketchSession {
         for (const part of this.partsOf(e)) sym(`${e.id}.${part}`, `${c.id}.${part}`);
         splines.push({ of: e.id, copy: c, from, to: hard.length });
       } else skipped++;
+      // As its original is, whether or not what's drawn next is to be construction.
+      if (c && !e.construction) delete c.construction;
       if (c) ents.push(c);
     }
     if (skipped) toast(`${skipped === 1 ? 'One curve' : `${skipped} curves`} couldn’t be mirrored: only lines, arcs, circles, ellipses, splines and points can be.`);
@@ -2264,7 +2272,8 @@ export class SketchSession {
       const c = closestOnEntity(e, raw);
       if (!c) continue;
       const q = this.screen(c);
-      const d = Math.hypot(q[0] - sx, q[1] - sy);
+      // What was drawn on a part's edge covers it, so that's what is seen there and goes first.
+      const d = Math.hypot(q[0] - sx, q[1] - sy) + (isProjected(e) ? 1 : 0);
       if (d < bestD) { bestD = d; target = e; }
     }
     if (!target) return null;
@@ -2927,7 +2936,10 @@ export class SketchSession {
       case 'use': {
         const refs = this.usable(sx, sy);
         if (refs.length) this.bringIn(refs);
-        else toast('Click an edge of the part, or a face for all of its edges.');
+        else {
+          const other = this.curveOfOther(sx, sy);
+          toast(other ? `That’s a curve of ${other}. Only edges of parts can be used, as a curve of another sketch couldn’t be followed.` : 'Click an edge of the part, or a face for all of its edges.');
+        }
         break;
       }
       case 'select': {
@@ -3806,7 +3818,25 @@ export class SketchSession {
     const edge = this.partHit(sx, sy);
     if (edge) return [edge];
     const h = this.part && this.pickModel?.(sx, sy), face = h?.kind === 'face' ? this.faceKey(h.id) : null;
-    return face ? edgesOf(this.part!, face).map((i) => `pe${i}`).filter((k) => this.thing(k)?.type !== 'point') : [];
+    if (!face || this.curveOfOther(sx, sy)) return [];
+    // The pointer moves over the same face for a while.
+    if (this.faceSeen?.face !== face || this.faceSeen.part !== this.part) this.faceSeen = { face, part: this.part!, edges: seenOnce(this.part!, edgesOf(this.part!, face), this.plane).map((i) => `pe${i}`) };
+    return this.faceSeen.edges;
+  }
+  private faceSeen: { face: string; part: PartGeometry; edges: string[] } | null = null;
+  /** The other sketches on show, as they're drawn in the view, to know when one of their curves is meant. */
+  otherSketches: () => { name: string; plane: Plane; entities: Ent[] }[] = () => [];
+  /** The name of another sketch that has a curve under the pointer. */
+  private curveOfOther(sx: number, sy: number): string | null {
+    for (const { name, plane, entities } of this.otherSketches()) for (const e of entities) {
+      if (e.type === 'point') continue;
+      const pts = polyline(drawn(e)).map((p) => this.camera.project(toWorld(plane, p)));
+      for (let i = 1; i < pts.length; i++) {
+        const [a, b] = [pts[i - 1], pts[i]], u = [b[0] - a[0], b[1] - a[1]], n = u[0] * u[0] + u[1] * u[1], t = n ? Math.max(0, Math.min(1, ((sx - a[0]) * u[0] + (sy - a[1]) * u[1]) / n)) : 0;
+        if (Math.hypot(sx - a[0] - u[0] * t, sy - a[1] - u[1] * t) < EDGE_HIT) return name;
+      }
+    }
+    return null;
   }
   /** What a click would take of the part, under the pointer. */
   partHover: string[] = [];

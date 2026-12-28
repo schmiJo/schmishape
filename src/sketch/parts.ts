@@ -124,6 +124,32 @@ const wholeRound = (g: PartGeometry, i: number) => {
 export const edgesOf = (g: PartGeometry, face: string) => g.edges.flatMap((e, i) => (e.whole[0] === i && e.pts.length && e.faces.includes(face) && e.faces.some((f) => f !== face) ? [i] : []));
 
 /**
+ * Of some edges, those that come out as a curve in a sketch, and of any that lie over each other there, only the one in
+ * front. The slots on the far side of a bell are right behind those on the near side, and one curve twice closes nothing.
+ */
+export function seenOnce(g: PartGeometry, list: number[], plane: Plane): number[] {
+  const deep = (i: number) => { const d = wholePts(g, i).flat().map((p) => dot(sub(p, plane.origin), plane.z)); return d.reduce((a, b) => a + b, 0) / d.length; };
+  const looks = list.map((i) => ({ i, deep: deep(i), as: edgeIn(g, i, plane), long: g.edges[i].whole.reduce((t, k) => t + g.edges[k].length, 0), pts: wholePts(g, i).flat().map((p) => toLocal(plane, p)) })).filter((x) => x.as?.type !== 'point');
+  type Look = (typeof looks)[number];
+  const gap = (p: [number, number], pts: Look['pts']) => pts.slice(1).reduce((least, b, k) => {
+    const a = pts[k], u = [b[0] - a[0], b[1] - a[1]], n = u[0] * u[0] + u[1] * u[1], t = n ? Math.max(0, Math.min(1, ((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]) / n)) : 0;
+    return Math.min(least, Math.hypot(p[0] - a[0] - u[0] * t, p[1] - a[1] - u[1] * t));
+  }, Infinity);
+  const over = (a: Look, b: Look) => {
+    const tiny = 1e-5 * Math.max(1, a.long);
+    if (a.as?.type === 'circle' && b.as?.type === 'circle') return dist2(a.as.center!, b.as.center!) < tiny && Math.abs(a.as.radius! - b.as.radius!) < tiny;
+    const ends = (x: Look) => (x.as?.type === 'line' ? [x.as.start!, x.as.end!] : [x.pts[0], x.pts[x.pts.length - 1]]), [p, q] = ends(a), [r, s] = ends(b);
+    if (!(dist2(p, r) < tiny && dist2(q, s) < tiny) && !(dist2(p, s) < tiny && dist2(q, r) < tiny)) return false;
+    if (a.as?.type === 'line' || b.as?.type === 'line') return a.as?.type === b.as?.type;
+    // The view has them as short straight pieces, not cut at the same places.
+    return Math.abs(a.long - b.long) < 1e-4 * a.long && a.pts.every((x) => gap(x, b.pts) < 0.01 * a.long) && b.pts.every((x) => gap(x, a.pts) < 0.01 * a.long);
+  };
+  const kept: Look[] = [];
+  for (const x of [...looks].sort((a, b) => b.deep - a.deep || a.i - b.i)) if (!kept.some((k) => over(k, x))) kept.push(x);
+  return kept.map((x) => x.i).sort((a, b) => a - b);
+}
+
+/**
  * The edges an offset takes along with one, end to end around a face that lies flat to the sketch: the one the sketch is
  * on if that's one of its two. Alone if neither does.
  */

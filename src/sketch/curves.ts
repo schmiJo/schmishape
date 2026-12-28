@@ -358,31 +358,94 @@ function solveHeld(s: Shape, u: number[], at: V2[], exact: Set<number>, holds: H
 /**
  * The same spline taken through other points. One drawn through points has its parameters stretched as the points move
  * apart, as if it had been drawn there. Any other keeps its own. With `holds` it goes exactly only through the points in
- * `exact`, and through the others as nearly as those let it.
+ * `exact`, and through the others as nearly as those let it. A tangent at an end would throw those others far off, as
+ * there's nothing else in the curve to give way, so the parameters near that end give way first.
  */
 export function moveThrough(s: Shape, u: number[], to: V2[], holds: Hold[] = [], exact = new Set<number>()): { shape: Shape; u: number[] } | null {
   const was = u.map((t) => splineAt(s, t).p), scale = Math.max(1, Math.abs(u[u.length - 1]));
   const drawn = !s.weights && knotsFrom(u, s.degree).every((k, i) => Math.abs(k - s.knots[i]) < 1e-9 * scale);
-  let shape: Shape = { ...s }, next = u;
-  const round = closedBy(s, u);
-  if (drawn || round) {
-    next = [u[0]];
-    for (let i = 1; i < u.length; i++) {
+  const round = closedBy(s, u), last = u.length - 1;
+  const stretched = (by?: Map<number, number>) => {
+    const next = [u[0]];
+    for (let i = 1; i <= last; i++) {
       const before = hyp(was[i], was[i - 1]), now = hyp(to[i], to[i - 1]);
       if (now <= 1e-9) return null;
-      next.push(next[i - 1] + (before > 1e-9 ? ((u[i] - u[i - 1]) * now) / before : now));
+      next.push(next[i - 1] + (before > 1e-9 ? ((u[i] - u[i - 1]) * now) / before : now) * Math.exp(by?.get(i) ?? 0));
     }
-    if (round) return { shape: s.closed ? closedThrough(next, to) : roundThrough(next, [...to.slice(0, -1), to[0]]), u: next };
-    shape = { ...s, knots: knotsFrom(next, s.degree) };
-  }
-  // Where a parameter goes as they stretch.
-  const along = (t: number) => {
-    let i = 0;
-    while (i < u.length - 2 && t >= u[i + 1]) i++;
-    return next[i] + ((t - u[i]) * (next[i + 1] - next[i])) / (u[i + 1] - u[i]);
+    return next;
   };
-  const points = holds.length ? solveHeld(shape, next, to, exact, holds.map((h) => ('t' in h ? { ...h, t: along(h.t) } : h))) : solveThrough(shape, next, to);
-  return points && { shape: { ...shape, points }, u: next };
+  if (round) {
+    const next = stretched();
+    return next && { shape: s.closed ? closedThrough(next, to) : roundThrough(next, [...to.slice(0, -1), to[0]]), u: next };
+  }
+  const taken = (by?: Map<number, number>) => {
+    const next = drawn ? stretched(by) : u;
+    if (!next) return null;
+    const shape = drawn ? { ...s, knots: knotsFrom(next, s.degree) } : s;
+    // Where a parameter goes as they stretch.
+    const along = (t: number) => {
+      let i = 0;
+      while (i < last - 1 && t >= u[i + 1]) i++;
+      return next[i] + ((t - u[i]) * (next[i + 1] - next[i])) / (u[i + 1] - u[i]);
+    };
+    const points = holds.length ? solveHeld(shape, next, to, exact, holds.map((h) => ('t' in h ? { ...h, t: along(h.t) } : h))) : solveThrough(shape, next, to);
+    return points && { shape: { ...shape, points }, u: next };
+  };
+  const first = taken(), loose = to.map((_, i) => i).filter((i) => !exact.has(i)), ends = holds.flatMap((h) => ('end' in h ? [h.end] : []));
+  if (!drawn || !ends.length || !loose.length) return first;
+  const give = [...new Set(ends.flatMap((end) => [0, 1, 2].map((k) => (end === 'start' ? 1 + k : last - k))))].filter((i) => i >= 1 && i <= last);
+  return easedThrough(first, give, loose, to, taken) ?? first;
+}
+
+type Taken = { shape: Shape; u: number[] } | null;
+/** The most that a stretch of a spline's parameters gives way for a tangent, either way: about three times. */
+const MOST_GIVE = 1.1;
+/** The one, with the stretches `give` between its points made longer or shorter, that comes nearest to its loose points, by as little of that as it takes. */
+function easedThrough(first: Taken, give: number[], loose: number[], to: V2[], taken: (by: Map<number, number>) => Taken): Taken {
+  const none = give.map(() => 0), wide = Math.max(...to.map((p) => hyp(p, to[0]))), far = (t: Taken) => t && loose.flatMap((i) => { const p = splineAt(t.shape, t.u[i]).p; return [p[0] - to[i][0], p[1] - to[i][1]]; });
+  const look = (x: number[]) => { const t = taken(new Map(give.map((i, k) => [i, x[k]]))); return t && settles(t.shape, t.u) ? t : null; };
+  const size = (r: number[]) => Math.hypot(...r);
+  type Try = { t: Taken; off: number[] };
+  const eased = (x: number[], from?: Try): Try | null => {
+    const start = from ? from.t : look(x), begun = far(start);
+    if (!begun) return null;
+    let best = start, off: number[] = begun, slack = 1e-3;
+    for (let round = 0; round < (to.length > 30 ? 4 : 14) && size(off) > 1e-9; round++) {
+      const at = off, rows = give.map((_, k) => { const d = x[k] > MOST_GIVE - 1e-3 ? -1e-4 : 1e-4, r = far(look(x.map((v, i) => (i === k ? v + d : v)))); return r ? r.map((v, i) => (v - at[i]) / d) : at.map(() => 0); });
+      const m = rows.map((a) => rows.map((b) => a.reduce((sum, v, i) => sum + v * b[i], 0))), most = Math.max(...m.map((r, i) => r[i]));
+      if (!(most > 1e-18)) break;
+      let better = false;
+      for (let go = 0; go < 6 && !better; go++) {
+        const step = solved(m.map((r, i) => r.map((v, j) => (i === j ? v + slack * most : v))), rows.map((r) => -r.reduce((sum, v, i) => sum + v * at[i], 0)));
+        const next = step && x.map((v, i) => Math.max(-MOST_GIVE, Math.min(MOST_GIVE, v + step[i]))), t = next && look(next), r = t && far(t);
+        if (r && size(r) < size(at) * (1 - 1e-6)) { x = next!; best = t; off = r; better = true; slack = Math.max(1e-9, slack / 10); }
+        else slack = Math.min(100, Math.max(1e-6, slack) * 10);
+      }
+      if (!better) break;
+    }
+    return { t: best, off };
+  };
+  const was = far(first), near = was && eased(none, { t: first, off: was });
+  if (near && size(near.off) < 1e-3 * wide) return near.t;
+  // Pulled hard to one side, there's often a better way that isn't beside the one it was, or that one isn't possible at all.
+  let best = near;
+  for (const by of [[0.9, 0.7, 0.5], [1, 1, 0.7], [1, 1, 0.3], [0.4, 0, 0], [-0.4, 0, 0]]) {
+    const other = eased(give.map((_, i) => by[i % 3]));
+    if (other && (!best || size(other.off) < size(best.off) * (best === near ? 0.5 : 1))) best = other;
+  }
+  return best && best.t;
+}
+/** A small set of linear equations. */
+function solved(m: number[][], is: number[]): number[] | null {
+  const n = is.length, a = m.map((r, i) => [...r, is[i]]);
+  for (let c = 0; c < n; c++) {
+    let best = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(a[r][c]) > Math.abs(a[best][c])) best = r;
+    if (Math.abs(a[best][c]) < 1e-30) return null;
+    [a[c], a[best]] = [a[best], a[c]];
+    for (let r = 0; r < n; r++) if (r !== c) { const f = a[r][c] / a[c][c]; for (let k = c; k <= n; k++) a[r][k] -= f * a[c][k]; }
+  }
+  return a.map((r, i) => r[n] / r[i]);
 }
 
 /** Which pieces of a spline there are between two parameters, exactly: the same curve, cut there, or carried on as its last piece goes. `more` are knots to have as well. */
