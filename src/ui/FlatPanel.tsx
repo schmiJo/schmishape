@@ -3,7 +3,7 @@ import { command } from '../commands';
 import { fmtNum, partLabel } from '../features/words';
 import { activeDef } from '../features/dialog';
 import { session } from '../sketch/controller';
-import { doc, documentText, mesh, mutate, numberOr, partLooks, pushUndo, returnTo, tidyError } from '../store/doc';
+import { doc, lastingText, mesh, mutate, numberOr, partLooks, pushUndo, returnTo, tidyError } from '../store/doc';
 import { toast } from '../store/ui';
 import { flatBounds, flatLoops, litBend, setFlatBody, setFlatOpen, setLitBend, sheetParts, shownSheet, type FlatBend, type FlatEdge, type FlatPattern, type P2 } from '../store/sheetmetal';
 import { Icon } from './icons';
@@ -120,7 +120,7 @@ const [openBend, setOpenBend] = createSignal<string | null>(null);
 
 /** Gives a bend a size of its own, or with null goes back to its feature's or part's. One the kernel refuses changes nothing. */
 async function setBendSize(name: string, key: 'bend_radius' | 'k_factor', value: number | string | null) {
-  const before = documentText();
+  const before = lastingText();
   const id = Number(/^f(\d+)/.exec(name)?.[1]);
   const step = () => doc.steps.find((s) => s.id === id);
   const failed = step()?.state === 'failed';

@@ -10,6 +10,8 @@ import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketch
 import { PLANES } from '../sketch/geometry';
 import { clickRow, keyInList, type PickList } from './listPick';
 import { tintsOf } from '../features/tints';
+import { madeBy } from '../features/apart';
+import { lentColor } from '../features/dialog';
 import { renaming, setRenaming, activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeatures, deleteParts, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
 import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeatures, selectedGeometry, selectedParts, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedFeatures, setSelectedPart, setSelectedParts, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
@@ -478,7 +480,8 @@ export function Parts() {
     return out;
   });
   /** Solids, then surfaces, as Onshape lists them, each with its place in the kernel's list for selecting and hiding. */
-  const solids = createMemo(() => listed().filter((x) => !x.p.sheet));
+  // What's only apart until it's joined to one of them isn't a part to choose.
+  const solids = createMemo(() => { const lent = lentColor(); return listed().filter((x) => !x.p.sheet && !(lent && madeBy(x.p.name, lent.feature))); });
   const sheets = createMemo(() => listed().filter((x) => x.p.sheet));
   const group = (sheet: boolean) => (sheet ? sheets() : solids());
   const tints = createMemo(() => tintsOf(parts()));

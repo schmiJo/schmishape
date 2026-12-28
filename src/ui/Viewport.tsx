@@ -4,7 +4,7 @@ import { beginSketch, fitView, setView } from '../commands';
 import { importStep } from '../files';
 import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
-import { planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
+import { lentColor, shapeAlone, planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
 import { corners, edgesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
@@ -28,6 +28,7 @@ import { clickable, closesItself, cutBy, sketchLines, sketchTexts, wholeSketch, 
 import { openAround } from '../sketch/ends';
 import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
+import { madeBy as bodyOf } from '../features/apart';
 import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
@@ -536,6 +537,9 @@ export function Viewport() {
   let turn: Turn | null = null;
   let turnHot = false;
   let lastMesh: unknown = null;
+  let lastDrawn: unknown = null;
+  /** The mesh the renderer has: the model, or only what a feature adds, over the model before it. */
+  const drawn = () => shapeAlone() ?? mesh();
   let hadSolid = false;
   let planeSize = 50;
   let partCount = 0;
@@ -628,7 +632,11 @@ export function Viewport() {
 
     // The solid, and what's lit on it. One effect, so a new mesh never misses its highlights.
     createEffect(() => {
-      const m = mesh();
+      const m = mesh(), d = drawn();
+      if (d !== lastDrawn) {
+        lastDrawn = d;
+        renderer.setMesh(d);
+      }
       if (m !== lastMesh) {
         // Selected parts go by their place, hidden ones by their names, so a preview that adds or joins parts leaves them be.
         if (m) {
@@ -637,7 +645,6 @@ export function Viewport() {
           partNames = names;
         } else if (!doc.features.length) untrack(showAllParts);
         lastMesh = m;
-        renderer.setMesh(m);
         untrack(followPoints);
         const has = !!m && m.indices.length > 0;
         // Not while picking regions: fitting to the first one would push the others out of view.
@@ -715,7 +722,7 @@ export function Viewport() {
       const edgeOff = (i: number) => !!base && (pointing || (kindNow === 'line' && !['line', 'circle', 'ellipse'].includes(base.edges[i]?.curve)));
       if (hit?.kind === 'face' && !faces.has(hit.id) && !faceOff(hit.id)) faces.set(hit.id, 1);
       if (hit?.kind === 'edge' && !edges.has(hit.id) && !edgeOff(hit.id)) edges.set(hit.id, 1);
-      const parts = m?.parts ?? [];
+      const parts = d === m ? m?.parts ?? [] : [];
       const hidden = [...hiddenParts()].filter((i) => parts[i]);
       renderer.setStates(faces, edges, hidden.flatMap((i) => parts[i].faces), hidden.flatMap((i) => parts[i].edges));
     });
@@ -926,10 +933,14 @@ export function Viewport() {
     createEffect(() => {
       const looks = partLooks();
       const trying = lookPreview();
+      const hexOf = (p: MeshData['parts'][number], tints: Map<string, string> | null) => (trying?.body === p.name ? trying.color : p.color ?? looks[p.name]?.color) ?? p.tint ?? tints?.get(p.name);
+      // What's going to be joined to a part looks like it already.
+      const lent = inAssembly() ? null : lentColor(), of = previewBase() ?? mesh(), from = lent && of?.parts.find((p) => p.name === lent.from);
+      const own = from ? { feature: lent!.feature, hex: hexOf(from, tintsOf(of!.parts)) } : null;
       const colorsOf = (md: MeshData | null) => {
         const out = new Map<number, [number, number, number]>(), tints = inAssembly() ? null : tintsOf(md?.parts ?? []);
         for (const p of md?.parts ?? []) {
-          const hex = (trying?.body === p.name ? trying.color : p.color ?? looks[p.name]?.color) ?? p.tint ?? tints?.get(p.name);
+          const hex = own && bodyOf(p.name, own.feature) ? own.hex : hexOf(p, tints);
           const rgb = hex && hex !== ALLOY ? hexColor(hex) : null;
           if (rgb) for (const f of p.faces) out.set(f, rgb);
         }
@@ -937,7 +948,7 @@ export function Viewport() {
       };
       // Whatever remakes either mesh on the GPU wipes its colors, so this follows all of it.
       hiddenParts();
-      renderer.setFaceColors(colorsOf(mesh()), colorsOf(previewBase()));
+      renderer.setFaceColors(colorsOf(drawn()), colorsOf(previewBase()));
     });
 
 
@@ -1337,7 +1348,7 @@ export function Viewport() {
       }
     }
     if (!best) return null;
-    const front = hit?.kind === 'face' ? surfaceHit(mesh(), renderer, x, y)?.point : null;
+    const front = hit?.kind === 'face' ? surfaceHit(drawn(), renderer, x, y)?.point : null;
     if (front && dot(sub(front, best.at), renderer.camera.back()) > renderer.camera.worldPerPixel * 8) return null;
     const { sketch, entity } = best;
     return { sketch, entity, lines: curvesShown().find((s) => s.id === sketch)!.segs.filter((g) => g.entity === entity).map((g) => [g.a, g.b]) };
@@ -1622,7 +1633,7 @@ export function Viewport() {
   const sketchPlaneAt = async (face: number, x: number, y: number): Promise<{ plane: Plane; placement?: unknown } | null> => {
     const f = (await faceList())[face];
     if (f?.surface === 'plane') return onFace(f);
-    const under = surfaceHit(mesh(), renderer, x, y);
+    const under = surfaceHit(drawn(), renderer, x, y);
     return under ? { plane: planeOnFace(under.point, under.normal) } : null;
   };
 

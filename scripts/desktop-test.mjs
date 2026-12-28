@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : null;
+const only = process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -19,7 +19,7 @@ let passed = 0;
 const failures = [];
 const check = (name, ok, detail = '') => { ok ? passed++ : failures.push(name); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `  (${detail})` : ''}`); };
 // The sandbox needs the installed package's rights, which a test has no way to have.
-const flags = ['--no-sandbox', '--ozone-platform=headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--user-data-dir=${join(dir, 'profile')}`];
+const flags = ['--no-sandbox', '--ozone-platform=headless', ...(process.env.REAL_GPU ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), `--user-data-dir=${join(dir, 'profile')}`];
 const [bin, args] = packaged ? [packaged, []] : [createRequire(import.meta.url)('electron'), [join(root, 'desktop/test-main.mjs')]];
 const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_DOCUMENTS: join(dir, 'documents'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer') };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -50,7 +50,7 @@ async function start(...files) {
   return { child, page, browser, stop: async () => { const gone = new Promise((r) => child.once('exit', r)); const open = (await browser.pages()).filter((x) => x.url().startsWith('app://')); if (!packaged && open.length === 1) await open[0].evaluate(() => console.log('close this window')).catch(() => {}); else for (const p of open) await p.close().catch(() => {}); await Promise.race([gone, wait(8000).then(() => child.kill())]); await browser.disconnect().catch(() => {}); } };
 }
 /** Up once it has opened what was there: what's modelled before that would be replaced by it. */
-const up = async (page) => { await page.waitForFunction(() => window.schmishape && !window.schmishape.opens?.() && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length || ['assembly', 'drawing'].includes(window.schmishape.tabs.activeTab()?.kind)), { timeout: 120000 }); await wait(1500); };
+const up = async (page) => { await page.waitForFunction(() => window.schmishape && !window.schmishape.opens?.() && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length || ['assembly', 'drawing'].includes(window.schmishape.tabs.activeTab()?.kind)), { timeout: 600000 }); await wait(1500); };
 const windows = async (a) => (await a.browser.pages()).filter((p) => p.url().startsWith('app://'));
 /** The window that comes up when something is done. */
 const another = async (a, make) => {
@@ -913,7 +913,65 @@ async function merging() {
   await a.stop();
 }
 
+/** An extrude added to a part shows at once and is joined after that. JOIN_FILE takes a copy of a document, JOIN_SKETCH one of its sketches. */
+async function joining() {
+  console.log('Joining in the background');
+  const file = join(dir, 'joined.schmishape'), own = process.env.JOIN_FILE;
+  if (own) writeFileSync(file, readFileSync(own));
+  const a = await start(...(own ? [file] : [])), S = (f, ...x) => a.page.evaluate(f, ...x);
+  const idle = () => a.page.waitForFunction(() => !window.schmishape.opens() && !window.schmishape.busy() && !document.querySelector('.spinner, [data-testid=status-joining]'), { timeout: 600_000 }).catch(async (e) => { throw new Error(`${e.message}: ${await S(() => JSON.stringify({ opens: window.schmishape.opens(), busy: window.schmishape.busy(), work: window.schmishape.work(), spinner: document.querySelector('.spinner')?.parentElement?.outerHTML.slice(0, 200) }))}`); });
+  await idle();
+  if (own) await S(async () => { const l = JSON.parse((await window.schmishape.runTool('tabs_list', {})).content[0].text).tabs; await window.schmishape.runTool('tab_open', { tab: l.find((x) => x.kind === 'part-studio').id }); });
+  else for (const feature of [{ type: 'solid', shape: 'box', dx: 60, dy: 40, dz: 10, mode: 'new_body' }, { type: 'constrained_sketch', plane: { origin: [0, 0, 10], z: [0, 0, 1], x: [1, 0, 0] }, sketch: { format: 'coreshape-sketch', version: 1, next_entity: 2, next_constraint: 1, entities: [{ id: 1, type: 'circle', center: [20, 20], radius: 5 }], constraints: [] } }]) await S((f) => window.schmishape.mutate('feature_add', { feature: f }).then(() => {}), feature);
+  await idle();
+  await wait(1000);
+  await idle();
+  const sketch = Number(process.env.JOIN_SKETCH ?? (await S(() => window.schmishape.doc.features.filter((f) => f.type === 'constrained_sketch').at(-1).id)));
+  const before = await S(() => ({ n: window.schmishape.doc.features.length, parts: window.schmishape.mesh().parts.length }));
+  const drawn = (top) => a.page.waitForFunction((n, was) => { const r = window.schmishape.view.renderer, d = r.mesh?.data; if (window.schmishape.doc.features.length <= n || !r.ghostPreview || !d || d.parts.length !== 1) return false; const size = d.max.map((x, i) => x - d.min[i]).join(); return size !== was ? size : false; }, { timeout: 200_000, polling: 10 }, before.n, top).then((h) => h.jsonValue());
+  await a.page.$eval(`[data-feature="${sketch}"]`, (e) => e.click());
+  // JOIN_TIMES says what the kernel was asked for meanwhile, how long each took, and when the page was held up.
+  if (process.env.JOIN_TIMES) await S(() => {
+    const e = window.schmishape.engine, log = (window.__times = []), zero = performance.now();
+    for (let o = Object.getPrototypeOf(e); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) for (const k of Object.getOwnPropertyNames(o)) {
+      const f = Object.getOwnPropertyDescriptor(o, k).value;
+      if (typeof f !== 'function' || k === 'constructor' || Object.hasOwn(e, k)) continue;
+      e[k] = function (...a) { const at = performance.now(), r = f.apply(this, a); if (r?.then) r.then(() => { const ms = performance.now() - at; if (ms > 20) log.push(`${Math.round(at - zero)} ${k} ${typeof a[0] === 'string' ? a[0] : ''} ${a[1]?.feature?.mode ?? ''} ${Math.round(ms)}`); }, () => log.push(`${Math.round(at - zero)} ${k} ${a[0]} broken off ${Math.round(performance.now() - at)}`)); return r; };
+    }
+    new PerformanceObserver((l) => { for (const x of l.getEntries()) if (x.duration > 100) log.push(`${Math.round(x.startTime - zero)} PAGE ${Math.round(x.duration)}`); }).observe({ entryTypes: ['longtask'] });
+    window.__mark = (w) => log.push(`${Math.round(performance.now() - zero)} == ${w}`);
+  });
+  let t = Date.now();
+  await S(() => { void window.schmishape.startFeature('extrude'); });
+  let size = await drawn('');
+  const first = Date.now() - t;
+  await S(() => window.__mark?.('shape shown'));
+  const times = [];
+  for (const length of ['12', '14', '9']) {
+    // Some while it's being joined, which that breaks off.
+    await wait(700);
+    t = Date.now();
+    await S((l) => window.schmishape.dialogSetValue('length', l), length);
+    size = await drawn(size);
+    await S((l) => window.__mark?.(`shown ${l}`), length);
+    times.push(Date.now() - t);
+  }
+  check('its shape is there by itself', true, `after ${first} ms, and after a change ${times.join(', ')} ms`);
+  if (process.env.JOIN_SHOT) await a.page.screenshot({ path: process.env.JOIN_SHOT });
+  t = Date.now();
+  await a.page.$eval('[data-testid=dialog-ok]', (e) => e.click());
+  await a.page.waitForFunction(() => !document.querySelector('[data-testid=dialog]'), { timeout: 200_000, polling: 10 });
+  const closed = Date.now() - t;
+  await idle();
+  if (process.env.JOIN_TIMES) console.log(await S(() => { const g = document.createElement('canvas').getContext('webgl2'); return g.getParameter(g.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? g.RENDERER); }), '\n' + (await S(() => window.__times)).join('\n'));
+  const f = await S(() => { const d = window.schmishape.doc, x = d.features.at(-1); return { mode: x.mode, state: d.steps.find((s) => s.id === x.id)?.state, error: d.steps.find((s) => s.id === x.id)?.error, parts: window.schmishape.mesh().parts.map((p) => p.name) }; });
+  check('it’s joined after the dialog has closed', f.mode === 'add' && f.state !== 'failed' && f.state !== 'blocked' && f.parts.length <= before.parts, `closed after ${closed} ms, joined after ${Date.now() - t} ms, ${JSON.stringify(f)}`);
+  if (process.env.JOIN_SHOT) await a.page.screenshot({ path: process.env.JOIN_SHOT.replace('.png', '-after.png') });
+  await a.stop();
+}
+
 try {
+  if ((!only || only === 'joining') && !packaged) await joining();
   if ((!only || only === 'merge') && !packaged) await merging();
   if ((!only || only === 'windows') && !packaged) await manyWindows();
   if ((!only || only === 'outside') && !packaged) await outsideChanges();

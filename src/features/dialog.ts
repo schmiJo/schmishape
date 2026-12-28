@@ -1,14 +1,15 @@
 import { chainThrough, pathCurves } from '../sketch/ends';
 import type { Ent } from '../sketch/geometry';
-import { createSignal } from 'solid-js';
+import { batch, createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
-import { caughtUp, changeComing, doc, documentText, faceList, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { caughtUp, changeComing, doc, documentText, dropUndo, edgeList, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { chosenFeature, clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
 import { lastSketchId, failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { copiesFeatures } from './copies';
+import { asPart, bodiesOf, madeBy, piece } from './apart';
 import { oneEdge, canonical, isSketchPath, type SketchPath } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
 import { midUnit, unitProblem, type UnitKind } from '../store/units';
@@ -31,6 +32,16 @@ export interface PickBase { faces: FaceInfo[]; edges: EdgeInfo[]; mesh: MeshData
 export const [pickBase, setPickBase] = createSignal<PickBase | null>(null);
 /** The model before the feature in a dialog that takes regions, drawn solid under its see-through preview. */
 export const [previewBase, setPreviewBase] = createSignal<MeshData | null>(null);
+/**
+ * Only what the feature adds, for the see-through preview over the model before it. Drawn whole, the model after it would
+ * lie exactly in the one before, and their colors would mix in patches.
+ */
+const [ownShape, setOwnShape] = createSignal<MeshData | null>(null);
+export const shapeAlone = () => (showingFinal() || !takesRegions() || values.body === 'surface' || !(values.mode === 'add' || values.mode === 'new_body') ? null : ownShape());
+/** A feature shown as a part of its own although it's to be joined to one, whose color it has already. */
+export const [lentColor, setLentColor] = createSignal<{ feature: number; from: string } | null>(null);
+/** The name of the feature that's being joined to the others with its dialog closed already. */
+export const [joining, setJoining] = createSignal<string | null>(null);
 setModelBefore(() => {
   const b = pickBase();
   return b ? { faces: b.faces, edges: b.edges, parts: b.mesh.parts } : null;
@@ -230,14 +241,53 @@ export const mergeChoices = () => values.mode === 'add' && 'mergeAll' in values;
 
 /** What's being built for the preview. The same again needn't break it off. */
 let building = '';
+/** Whether it's built as a part of its own first, which is quick, and then joined, which takes long with large parts. */
+let twoSteps = false;
+/** It's being joined, or about to be, and its shape is on show. */
+let atJoin = false;
+/** What was built last, and the document that came of it, if it went through to the end. */
+let done: { json: string; text: string } | null = null;
+const isDone = () => done !== null && done.text === documentText() && done.json === JSON.stringify(activeDef() && featureJson(activeDef()!));
+/** Ends the wait before joining. */
+let joinNow: (() => void) | null = null;
+/** How long the last joining took. A quick one isn't waited for. */
+let joinTook = 0;
+const PAUSE = 250;
+let watchers: (() => void)[] = [];
+const tell = () => { const all = watchers; watchers = []; all.forEach((f) => f()); };
+/** Once the shape with the dialog's values is on show, or nothing's being built. */
+async function shapeShown() {
+  while (working && !(atJoin && !again && building === JSON.stringify(activeDef() && featureJson(activeDef()!)))) await new Promise<void>((r) => watchers.push(r));
+}
+
+/** The part a new shape will most likely be joined to: one picked, the one its sketch lies on, or else the first. */
+function likelyPart(json: any): string | null {
+  const base = pickBase(), parts = (base?.mesh ?? previewBase())?.parts ?? [];
+  if (json.bodies?.length) return json.bodies[0];
+  const sketch = doc.features.find((f) => f.id === (((values.regions ?? []) as RegionPick[])[0]?.sketch ?? values.sketch));
+  const refs = new Set<string>([...(values.faces ?? []), ...(JSON.stringify(sketch?.plane ?? '').match(/f\d+(\.\d+)?:[^"|]+/g) ?? [])]);
+  const on = base?.faces.findIndex((f) => refs.has(f.name) || refs.has(f.key)) ?? -1;
+  return (on >= 0 ? partOfFace(base!, on) : null) ?? parts.find((p) => !p.sheet)?.name ?? null;
+}
+/** The part it was joined to, as that has other faces now. */
+function joinedPart(): string | null {
+  const now = new Map(mesh()?.parts.map((p) => [p.name, p.faces.length]));
+  return previewBase()?.parts.find((p) => now.has(p.name) && now.get(p.name) !== p.faces.length)?.name ?? null;
+}
+
 async function applyOnce() {
+  atJoin = false;
+  done = null;
   const def = activeDef();
   if (!def) return;
   aim();
   const json = featureJson(def);
   building = JSON.stringify(json);
   let broken: boolean | undefined;
+  twoSteps = json?.mode === 'add' && takesRegions() && def.id !== 'rib' && values.body !== 'surface' && !!previewBase() && !showingFinal();
   if (!json) {
+    standApart(null);
+    setOwnShape(null);
     if (featureId !== null && editingId() === null) {
       await mutate('feature_delete', { id: featureId });
       featureId = null;
@@ -247,18 +297,23 @@ async function applyOnce() {
     setMerged([]);
     return;
   }
+  const first = twoSteps ? asPart(json) : json;
+  const asSet = () => { const j = featureJson(def); building = JSON.stringify(j); if (twoSteps) standApart(featureId, j); return twoSteps ? asPart(j) : j; };
+  standApart(twoSteps ? featureId : null, json);
+  setShapeOnly(twoSteps);
   if (featureId === null) {
-    const r = await mutate('feature_add', { feature: json, name: nextName(def.namePrefix), position });
+    const r = await mutate('feature_add', { feature: first, name: nextName(def.namePrefix), position });
     featureId = Number(/\(id (\d+)\)/.exec(r.text)![1]);
     setDialogFeatureId(featureId);
+    if (twoSteps) standApart(featureId, json);
     broken = r.broken;
   } else {
     // The kernel keeps a feature's parts when an edit doesn't mention them, so an edit back to all of them says so.
     const had = doc.features.find((f) => f.id === featureId);
-    const all = Array.isArray(had?.bodies) && had.bodies.length > 0 && !('bodies' in json) && !copiesFeatures(json);
+    const all = Array.isArray(had?.bodies) && had.bodies.length > 0 && !('bodies' in first) && !copiesFeatures(json);
     // The same goes for app data a dialog writes all of, such as a plane's display size turned off again.
     const app = def.ownsApp && had?.app && Object.keys(had.app).length > 0 && !('app' in json);
-    const r = await mutate('feature_edit', { id: featureId, feature: { ...json, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
+    const r = await mutate('feature_edit', { id: featureId, feature: { ...first, ...(all ? { bodies: [] } : {}), ...(app ? { app: {} } : {}) } });
     broken = r.broken;
   }
   touched = true;
@@ -269,32 +324,74 @@ async function applyOnce() {
   if (behind && editingId() === null && !aimed && !again && behind.test(doc.steps.find((s) => s.id === featureId)?.error ?? '')) {
     const was = !!values.flip;
     setValues('flip', !was);
-    await mutate('feature_edit', { id: featureId, feature: featureJson(def) });
+    await mutate('feature_edit', { id: featureId, feature: asSet() });
     if (doc.steps.find((s) => s.id === featureId)?.state === 'failed') {
       setValues('flip', was);
-      await mutate('feature_edit', { id: featureId, feature: featureJson(def) });
+      await mutate('feature_edit', { id: featureId, feature: asSet() });
     }
   }
   // A cut into the air goes the other way, if that cuts anything.
   if (values.mode === 'remove' && mayAim() && !(aimedWith && values.mode === aimedWith.mode) && idleNow()) {
     for (let turn = 0; turn < 2 && (turn === 0 || idleNow()); turn++) {
       setValues('flip', !values.flip);
-      await mutate('feature_edit', { id: featureId, feature: featureJson(def) });
+      await mutate('feature_edit', { id: featureId, feature: asSet() });
     }
   }
+  const id = featureId!, shown = previewBase() ? bodiesOf(mesh()!, id) : null;
+  let final = json;
+  if (twoSteps) {
+    final = featureJson(def);
+    // What can't be a part of its own may still be joined, and if not, that says why.
+    if (shown) {
+      setOwnShape(shown);
+      setLentColor({ feature: id, from: lentColor()?.feature === id && !final.bodies ? lentColor()!.from : likelyPart(final) ?? '' });
+      setDialogError(null);
+      setMerged([]);
+    }
+    atJoin = !!shown;
+    tell();
+    if (shown && !again && !leaving && joinTook > PAUSE) {
+      await new Promise<void>((r) => { joinNow = r; setTimeout(r, PAUSE); });
+      joinNow = null;
+    }
+    if (again || leaving) return;
+    const from = performance.now();
+    setShapeOnly(false);
+    const r = await mutate('feature_edit', { id, feature: final });
+    atJoin = false;
+    if (r.broken) return;
+    joinTook = performance.now() - from;
+    standApart(null);
+    // The dialog was closed meanwhile.
+    if (activeDef() !== def || featureId !== id) return;
+    const to = joinedPart();
+    // One that touches nothing is a part of its own after all.
+    if (mesh()?.parts.some((p) => madeBy(p.name, id))) setLentColor(null);
+    else if (to) setLentColor({ feature: id, from: to });
+    if (!shown) setOwnShape(null);
+  } else {
+    setLentColor(null);
+    setOwnShape(json.mode === 'new_body' ? shown : null);
+  }
+  if (!again) done = { json: JSON.stringify(final), text: documentText() };
   const step = doc.steps.find((s) => s.id === featureId);
   // With something changed meanwhile, what went wrong was with the settings before.
   setDialogError(step?.state === 'failed' && !again ? failureWords(step.error ?? 'This feature failed.', json, values.at) : null);
   await findMerged(json);
 }
 
+/** What went wrong once the dialog was closed. */
+let lost: unknown = null;
 /** Builds the feature as it stands, for a live preview. Changes made meanwhile collapse into one more run. */
 export function applyPreview() {
   if (working) {
+    const def = activeDef(), other = !!def && JSON.stringify(featureJson(def)) !== building;
+    // The same as is being joined already isn't begun again.
+    if (atJoin && !other && !again) return settle;
     again = true;
+    joinNow?.();
     setDialogError(null);
-    const def = activeDef();
-    if (def && JSON.stringify(featureJson(def)) !== building) changeComing(position);
+    if (other) changeComing(position, atJoin);
     return settle;
   }
   working = true;
@@ -305,13 +402,16 @@ export function applyPreview() {
       try {
         await applyOnce();
       } catch (e) {
-        setDialogError(again ? null : (e as Error).message);
+        if (activeDef()) setDialogError(again ? null : (e as Error).message);
+        else lost = e;
       }
       // Within the loop, as something can be changed while it waits for this.
       if (!again && !leaving) await caughtUp().catch(() => {});
     } while (again && !leaving);
-    working = false;
+    working = atJoin = false;
+    setShapeOnly(false);
     setDialogBusy(false);
+    tell();
   })();
   return settle;
 }
@@ -345,6 +445,10 @@ function close() {
   setMerged([]);
   setPickBase(null);
   setPreviewBase(null);
+  setOwnShape(null);
+  setLentColor(null);
+  standApart(null);
+  done = null;
   setValues(reconcile({}));
   view.renderer?.setPickMesh(null);
   if (view.renderer) {
@@ -373,11 +477,19 @@ export function applyPickMask() {
   r.invalidate();
 }
 
+/** Dialogs that open as soon as the last one is through. */
+let waiting = 0;
 export async function openDialog(defId: string, editId: number | null = null, preset?: Values) {
   if (opens()) return sayOpening();
   // The pick of a plane for a sketch is over, too: one tool at a time.
   if (mode() === 'pick-plane') setMode('part');
-  await leaveDialog();
+  waiting++;
+  try {
+    await leaveDialog();
+    if (joining()) await settle;
+  } finally {
+    waiting--;
+  }
   byHand = false;
   const def = defById(defId);
   if (!def) return;
@@ -391,7 +503,7 @@ export async function openDialog(defId: string, editId: number | null = null, pr
   await refreshRegions(position);
   resume = { feature: selectedFeature(), regions: selectedRegions() };
   heldBar = holdBar();
-  before = documentText();
+  before = lastingText();
   touched = false;
   setHasLaterFeatures(doc.features.slice(existing ? position + 1 : position).some((f) => !isHidden(f)));
   featureId = editId;
@@ -429,6 +541,13 @@ export async function openDialog(defId: string, editId: number | null = null, pr
     }
   }
   if (!existing) void applyPreview();
+  else if (previewBase() && existing.mode === 'add') {
+    // Until something is changed in it there's only the finished shape, so what it added is found by its faces' names.
+    const [faces, edges] = [await faceList(), await edgeList()], now = mesh(), own = `f${existing.id}:`;
+    if (activeDef() !== def || featureId !== existing.id || working || touched || !now) return;
+    const mine = (list: { name: string }[], is: (n: string) => boolean) => new Set(list.flatMap((x, i) => (is(x.name) ? [i] : [])));
+    setOwnShape(piece(now, mine(faces, (n) => n.startsWith(own)), mine(edges, (n) => n.split('|').some((x) => x.startsWith(own)))));
+  }
 }
 
 /** The body a face of the model before the feature belongs to. */
@@ -845,11 +964,50 @@ export function addPicks(found: { faces: number[]; edges: number[] }) {
   }
 }
 
+/** Closes the dialog while its feature is still being joined. */
+async function joinAfter(def: FeatureDef) {
+  const id = featureId!, was = before, name = dialogName(), color = lentColor(), meant = featureJson(def);
+  lost = null;
+  joinNow?.();
+  pushUndo(was);
+  batch(() => {
+    close();
+    standApart(id, meant);
+    setLentColor(color);
+    setJoining(name);
+    setSelectedFeature(id);
+  });
+  await settle;
+  standApart(null);
+  setLentColor(null);
+  setJoining(null);
+  const step = doc.steps.find((s) => s.id === id), f = doc.features.find((x) => x.id === id);
+  if (!lost && step?.state !== 'failed') return refreshRegions();
+  // It was undone, or another document is open.
+  if (!f || lost instanceof StillOpening || opens()) return;
+  const why = lost ? (lost as Error).message : failureWords(step!.error ?? 'This feature failed.', f);
+  if (waiting || activeDef() || mode() !== 'part') return void toast(`${name} can’t be joined. ${why}`, 'error');
+  await openDialog(def.id, id);
+  if (activeDef() !== def || featureId !== id) return;
+  // Cancel leaves it out, as if the dialog had never been closed.
+  dropUndo(was);
+  before = was;
+  touched = byHand = true;
+  setDialogError(why);
+}
+
 export async function acceptDialog() {
   takeTyped();
   const def = activeDef();
   if (!def || dialogMissing()) return;
-  await applyPreview();
+  // Joining a large part takes long. With the shape on show the dialog is through, and comes back only if it can't be done.
+  if (editingId() === null && heldBar.index === null && !hasLaterFeatures() && previewBase()) {
+    if (!working && !isDone()) void applyPreview();
+    await shapeShown();
+    if (activeDef() !== def) return;
+    if (working && atJoin && !dialogError()) return joinAfter(def);
+  }
+  if (!isDone()) await applyPreview();
   await settle;
   if (dialogError()) return;
   const id = featureId;
@@ -884,7 +1042,8 @@ export async function cancelDialog() {
   if (working) {
     // What it's building goes away again.
     leaving = true;
-    changeComing(position);
+    joinNow?.();
+    changeComing(position, atJoin);
   }
   await settle;
   leaving = false;

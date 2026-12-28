@@ -226,6 +226,26 @@ let saveKey: string | null = null;
 export const setAutosaveKey = (key: string | null) => { if (key !== saveKey) volumeTook = null; saveKey = key; };
 
 export const documentText = () => lastGood;
+/**
+ * A feature that's in the document as a part of its own only until it has been joined to the others, and how it's to be.
+ * What's kept, or gone back to, says it that way.
+ */
+let apart: { id: number; feature: any } | null = null;
+export function standApart(id: number | null, feature?: any) {
+  apart = id === null ? null : { id, feature };
+}
+/** What's being built is only for a look at a new shape, before it's joined. */
+let shapeOnly = false;
+export const setShapeOnly = (on: boolean) => { shapeOnly = on; };
+/** The document as it's meant, for keeping it and for undo. */
+export function lastingText(): string {
+  if (!apart || !lastGood) return lastGood;
+  const d = JSON.parse(lastGood), f = d.features?.find((x: any) => x.id === apart!.id);
+  if (f?.mode !== 'new_body') return lastGood;
+  f.mode = apart.feature.mode;
+  if (apart.feature.bodies) f.bodies = apart.feature.bodies;
+  return JSON.stringify(d, null, 2);
+}
 export const isHidden = (f: { name?: string }) => (f.name ?? '').startsWith('~');
 export const isSketchFeature = (f: { type?: string }) => f.type === 'constrained_sketch' || f.type === 'sketch';
 /** Older documents turned a revolve's sketch with a hidden copy named like `~axis:4`, before revolve took an axis. */
@@ -325,6 +345,8 @@ let lost = false;
 let builtText = '';
 /** A change that isn't in the queue yet but is sure to come, as with a value typed in a dialog while the last is built. */
 let coming: Touch | null = null;
+/** It breaks off what's being made at once. */
+let hasty = false;
 /** How long a change of a dialog's is built before the next breaks it off, so that dragging a size shows something on the way. */
 const LEAST = 500;
 
@@ -336,13 +358,17 @@ function dropOutdated() {
   const i = doc.features.findIndex((f) => f.id === on);
   // One that's being added goes before what's in its place now. With a step back it can be anywhere.
   if (next() > (i >= 0 ? i : making.at < 0 ? Infinity : making.at - 0.5)) return;
-  const left = coming ? making.since + LEAST - performance.now() : 0;
+  const left = coming && !hasty ? making.since + LEAST - performance.now() : 0;
   if (left > 0) setTimeout(dropOutdated, left + 1);
   else engine.setUnwanted(true);
 }
-/** Says that another change is on its way, from a place in the history on. It has to come, or `caughtUp` be called. */
-export function changeComing(from: number) {
+/**
+ * Says that another change is on its way, from a place in the history on. It has to come, or `caughtUp` be called. Where
+ * what's being made shows nothing on the way, it's broken off `atOnce`.
+ */
+export function changeComing(from: number, atOnce = false) {
   coming = () => from;
+  hasty = atOnce;
   dropOutdated();
 }
 /** Has the page show the document as it is, if changes were broken off and none came after them. */
@@ -592,7 +618,8 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   }
   const solid = summary?.solid;
   // Not measured yet, a part that was built quickly is measured quickly too.
-  if (solid && solid.volume === undefined && !heavyText(shown.text) && (volumeTook === null ? performance.now() - t0 < 150 : volumeTook < AT_ONCE)) {
+  // What only stands apart until it's joined isn't measured: that a new shape was quick says nothing of the parts beside it.
+  if (solid && !shapeOnly && solid.volume === undefined && !heavyText(shown.text) && (volumeTook === null ? performance.now() - t0 < 150 : volumeTook < AT_ONCE)) {
     const from = performance.now(), m = await volumeOf(engine);
     volumeTook = performance.now() - from;
     if (m) {
@@ -624,7 +651,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   builtText = lastGood;
   batch(() => {
     show(parsed, { steps: summary?.features ?? [], failed: failedWords(summary?.failed), notes: summary?.notes ?? [], solid: summary?.solid ?? null, env, planes, regions, holes: holeMap, sheets, mesh: m });
-    setVolumeWanted(solid && solid.volume === undefined ? { text: lastGood, upto: rollback, by: engine } : null);
+    setVolumeWanted(solid && !shapeOnly && solid.volume === undefined ? { text: lastGood, upto: rollback, by: engine } : null);
     setDoc('ms', Math.round(performance.now() - t0));
     setLastTime(false);
     setEdition((n) => n + 1);
@@ -648,7 +675,8 @@ function write() {
   if (!lastGood || !saveKey || opens() || standsIn() || lastGood === untouched) return;
   standIn = untouched = null;
   // Writing the same again would count as a change, and whoever waits for quiet and looks at the document would never have any.
-  if (storage.get(saveKey) !== lastGood) storage.set(saveKey, lastGood);
+  const text = lastingText();
+  if (storage.get(saveKey) !== text) storage.set(saveKey, text);
 }
 
 /**
@@ -1422,6 +1450,11 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
 }
 
 /** `sharing` is what going back does to the shared variables, for a step that changed them. */
+/** Takes back an undo step that was only just made, if it's still the last. */
+export function dropUndo(before: string) {
+  if (undoStack[undoStack.length - 1]?.text === before) undoStack.pop();
+  setCanUndo(undoStack.length > 0);
+}
 export function pushUndo(before: string, sharing?: SharedOp[]) {
   pushStep(undoStack, before, sharing);
   redoStack = [];
@@ -1491,7 +1524,7 @@ export async function deleteConfiguration(name: string) {
 export async function applyConfiguration(name: string) {
   const c = configurations().find((x) => x.name === name);
   if (!c) return;
-  const before = lastGood;
+  const before = lastingText();
   for (const [param, value] of Object.entries(c.values)) {
     if (isShared(param)) continue;
     const now = doc.parameters.find((p) => p.name === param);
@@ -1564,7 +1597,7 @@ export function setAsideAutosave() {
 
 /** What a tab has to remember about its document while another tab is open. */
 export interface DocMemory { text: string | null; rollback: number | null; undo: UndoStep[]; redo: UndoStep[] }
-export const rememberDoc = (): DocMemory => ({ text: lastGood, rollback: doc.rollback, undo: undoStack, redo: redoStack });
+export const rememberDoc = (): DocMemory => ({ text: lastingText(), rollback: doc.rollback, undo: undoStack, redo: redoStack });
 
 const crashed = (e: unknown) => e instanceof EngineCrash || (e instanceof ToolError && !!e.crash);
 /** What the engine being brought up to date held before, which isn't the document yet. */
@@ -1703,6 +1736,8 @@ export async function faceList(): Promise<FaceInfo[]> {
   // They'd come once the document is open, minutes from now. Whoever asked looks again when the model is there.
   if (lastTime()) return [];
   return serial(async () => {
+    // Whoever asked first has had it brought meanwhile.
+    if (facesCache) return facesCache;
     const r = await engine.call('faces_list');
     return (facesCache = r.ok ? JSON.parse(r.text) : []);
   });
@@ -1712,6 +1747,8 @@ export async function edgeList(): Promise<EdgeInfo[]> {
   if (edgesCache) return edgesCache;
   if (lastTime()) return [];
   return serial(async () => {
+    // Whoever asked first has had it brought meanwhile.
+    if (edgesCache) return edgesCache;
     const r = await engine.call('edges_list');
     return (edgesCache = r.ok ? JSON.parse(r.text) : []);
   });

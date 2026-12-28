@@ -3,7 +3,7 @@ import { engine } from './engine/client';
 import { expectBlob, wholeText } from './engine/blobs';
 import { partLabel } from './features/words';
 import { fitView } from './commands';
-import { doc, documentText, insertPosition, lastTime, mesh, mutate, opens, openText, partLooks, pushUndo, sayOpening, stopEngine, tidyError, ToolError, unaddInKernel, UNTITLED } from './store/doc';
+import { doc, lastingText, insertPosition, lastTime, mesh, mutate, opens, openText, partLooks, pushUndo, sayOpening, stopEngine, tidyError, ToolError, unaddInKernel, UNTITLED } from './store/doc';
 import { importJob, importRunning, setImportJob, updateImport } from './store/imports';
 import { flatDxf, sheetParts, shownSheet } from './store/sheetmetal';
 import { activeTab, activeTabId, openBlankStudio, openInTab } from './store/tabs';
@@ -245,7 +245,7 @@ export async function importStep() {
   }
   updateImport({ stage: 'translating', read: 1, translating: performance.now(), solids });
 
-  const before = documentText();
+  const before = lastingText();
   /** What the kernel said when it refused the file, which then never reaches the page. */
   let refused: string | null = null;
   let id = NaN;
@@ -368,7 +368,7 @@ export async function loadExample() {
   add({ type: 'distance', a: '2', value: 'wall' });
   add({ type: 'distance', a: '5', value: 'wall' });
   add({ type: 'distance', a: '6', value: 'height' });
-  const before = documentText();
+  const before = lastingText();
   await mutate('document_new');
   for (const [name, value] of [['width', 60], ['depth', 40], ['height', 45], ['wall', 8], ['hole', 9]]) await mutate('parameter_set', { name, value });
   await mutate('feature_add', { name: 'Section', feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 0], z: [0, -1, 0], x: [1, 0, 0] }, sketch } });

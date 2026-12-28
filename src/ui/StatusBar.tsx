@@ -1,3 +1,4 @@
+import { joining } from '../features/dialog';
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import { busy, doc, lastTime, opens, stopEngine, volumeError, waiting, work } from '../store/doc';
 import { importRunning, progressWords } from '../store/imports';
@@ -88,11 +89,12 @@ export function Readout() {
     <footer class="readout" data-testid="status">
       <Show when={doc.failed}><span class="status-failed" title={doc.failed!}><Icon name="warn" size={13} />{doc.failed}</span></Show>
       <Show when={doc.solid && !doc.solid.valid}><span class="status-failed"><Icon name="warn" size={13} />This solid failed its checks</span></Show>
-      <Show when={slow() || lastTime()}>
+      <Show when={slow() || lastTime() || joining()}>
         <div class="status-busy">
         <Show when={lastTime()}>
           <p class="status-last" data-testid="last-time"><b>Its shape from last time.</b> You can look at it while it’s being opened, and change it after that.</p>
         </Show>
+        <Show when={joining()}><span class="status-work" data-testid="status-joining">Joining {joining()}</span></Show>
         {/* A long rebuild says what it's on, as opening a document with a large import in it does. The import card says it for an import. */}
         <Show when={!importRunning() && (progressWords(work()) || lastTime())}>
           <span class="status-work" data-testid="status-work">
