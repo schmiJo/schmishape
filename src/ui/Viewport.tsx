@@ -10,7 +10,7 @@ import { centerSpot, corners, edgesPicked, facesPicked, lineWhere, lineWords, pa
 import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { drawn, toLocal, PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
-import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes } from '../store/planes';
+import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, outOfSight, quadOfRef, setPlanesHidden, sketchPlane, togglePlanes, toggleShown } from '../store/planes';
 import { drawLitDimensions, litDimensions } from '../sketch/lit';
 import { facesOf } from '../assembly/store';
 import { dimWorked, gapText } from '../sketch/dimension';
@@ -39,7 +39,7 @@ import { placingLeft } from '../assembly/placing';
 import { inAssembly, inDrawing } from '../store/tabs';
 import { answered } from '../ai/bridge';
 import { madeBy } from '../features/made';
-import { selectedCurve, selectedParts, setSelectedCurve, toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
+import { selectedCurve, selectedParts, setSelectedCurve, toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden } from '../store/ui';
 import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
 import { previewOpen, shown as tried } from '../preview/store';
@@ -505,7 +505,7 @@ function planeCenter(f: any, frame: Plane, modelCenter: V3 | null): V3 {
   const t = f.plane_type;
   // Three points: the middle of them, so all three are on the square.
   if (t === 'three_point') {
-    const at = (f.points ?? []).map(pointWhere);
+    const at = (f.points ?? []).map((p: unknown) => pointWhere(p));
     if (at.length === 3 && at.every((p: V3 | null) => p)) return ontoPlane(scale(add(add(at[0], at[1]), at[2]), 1 / 3), frame.origin, frame.z);
   }
   if (t !== 'offset' && t !== 'mid_plane') return frame.origin;
@@ -596,7 +596,7 @@ export function Viewport() {
       viewDrawn();
       refiner.drawn();
       const s = session();
-      const origin = !geometryHidden().has('origin');
+      const origin = !outOfSight('origin');
       if (wasSketching && !s) overlay.width = Math.round(renderer.camera.width * renderer.dpr);
       wasSketching = !!s;
       const measured = !s && !activeDef() ? printMarks()?.line ?? measureLine() : null;
@@ -742,6 +742,11 @@ export function Viewport() {
       if (hit?.kind === 'edge' && !edges.has(hit.id) && !edgeOff(hit.id)) edges.set(hit.id, 1);
       const parts = d === m ? m?.parts ?? [] : [];
       const hidden = [...hiddenParts()].filter((i) => parts[i]);
+      // A dialog picks on the model before its feature, whose parts are told by name, as the feature can add or join some.
+      if (base && hiddenParts().size) {
+        const names = new Set([...hiddenParts()].map((i) => m?.parts[i]?.name));
+        for (const p of base.mesh.parts) if (names.has(p.name)) { for (const f of p.faces) faces.set(f, 4); for (const e of p.edges) edges.set(e, 4); }
+      }
       renderer.setStates(faces, edges, hidden.flatMap((i) => parts[i].faces), hidden.flatMap((i) => parts[i].edges));
     });
 
@@ -786,7 +791,6 @@ export function Viewport() {
     createEffect(() => {
       const over = hoverPlane(), used = lit()?.features ?? [];
       const chosen = selectedGeometry();
-      const hidden = geometryHidden();
       // While a plane is wanted, every plane shows, hidden or not.
       const picking = mode() === 'pick-plane' || pickTakesPlanes();
       const m = mesh();
@@ -801,7 +805,7 @@ export function Viewport() {
       const quadsOf = (planes: PlaneInfo[]) => {
         const quads: Quad[] = [];
         if (inAssembly()) return quads;
-        for (const p of PLANES) if (picking || over === p.id || !hidden.has(p.id)) quads.push({ id: p.id, name: p.name, plane: p.plane, half: size, pickable: true, lit: over === p.id || chosen === p.id || picked.has(p.id) });
+        for (const p of PLANES) if (picking || over === p.id || !outOfSight(p.id)) quads.push({ id: p.id, name: p.name, plane: p.plane, half: size, pickable: true, lit: over === p.id || chosen === p.id || picked.has(p.id) });
         const making = activeDef()?.id === 'plane' ? dialogFeature() : null;
         const off = new Set(hiddenPlanes());
         const center = m && m.indices.length ? scale(add(m.min, m.max), 0.5) : null;
@@ -853,7 +857,7 @@ export function Viewport() {
       else {
         const list = [values[key]].flat().filter((x) => x !== null && x !== undefined);
         marks = {
-          points: kind === 'line' ? [] : list.map((x) => pointWhere(x, pickBase()?.faces)).filter((p): p is V3 => !!p),
+          points: kind === 'line' ? [] : list.map((x) => pointWhere(x, pickBase()?.faces, pickBase()?.edges)).filter((p): p is V3 => !!p),
           numbered: kind === 'points',
           lines: kind === 'line' ? list.map(lineWhere).filter((l): l is [V3, V3] => !!l) : [],
           hoverPoint: hover?.point ?? null,
@@ -1291,7 +1295,7 @@ export function Viewport() {
     if (best || !sketchOnly || !base) return best;
     // A hole can go in at the middle of what's round, wherever on it is clicked.
     const on = pickBeside(x, y);
-    return on && centerSpot(on, base.faces, base.edges, (i) => surfaceRef(base, i));
+    return on && centerSpot(on, base.faces, base.edges, (i) => surfaceRef(base, i), view.renderer!.camera.back());
   };
 
   /**
@@ -1844,7 +1848,7 @@ export function Viewport() {
           { label: 'Normal to plane', keys: keysOf('view.normal'), run: () => normalTo(p.plane) },
           { label: 'Plane from this', run: () => startFeature('plane') },
           null,
-          { label: 'Hide plane', run: () => toggleGeometry(p.id) },
+          { label: 'Hide plane', run: () => toggleShown(p.id) },
           fit,
         ],
       });
@@ -2071,6 +2075,7 @@ export function Viewport() {
     setHoverText('');
     setHoverPlane(null);
     setHoverRef(null);
+    session()?.pointerLeft();
   };
 
   const editing = () => session()?.editing[0]();

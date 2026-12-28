@@ -29,7 +29,7 @@ const one = (id: string, name: string, at: Place[], ...keys: string[]): Shortcut
 
 /** Those that aren't commands. */
 const OTHERS: Shortcut[] = [
-  one('rename', 'Rename the feature selected', P, 'F2'),
+  one('rename', 'Rename the feature or part selected', P, 'F2'),
   one('tool.line', 'Line', S, 'L'),
   one('tool.rect', 'Corner rectangle', S, 'G'),
   one('tool.rect-center', 'Center rectangle', S, 'R'),

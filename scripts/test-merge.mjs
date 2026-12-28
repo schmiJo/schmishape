@@ -41,6 +41,17 @@ const feature = (e, name) => read(e).features.find((f) => f.name === name);
   ok('they still name each other', by.Theirs.sketch === by['Their sketch'].id && by.Mine.sketch === 4 && by['Their fillet'].edges[0] === `f${by.Theirs.id}:end|f${by.Theirs.id}:side.1` && by.Theirs.faces[0] === `f2:end{f${by.Theirs.id}:side.1}`, by);
   ok('the part keeps its name, and the sketch what goes with it', r.app.parts[`f${by.Theirs.id}`]?.name === 'Pin' && r.app.parts.f2.name === 'Plate' && r.app.sketches_shown[0] === by['Their sketch'].id && !!r.app.sketch_links[by['Their sketch'].id], r.app);
 }
+{ // Holes in the middle of something round name what that is, in three ways, and one of them by its number.
+  const drill = (points, more = {}) => ({ id: 6, name: 'Holes', type: 'hole', plane: 'f5:end', points, diameter: 3, end: 'through_all', ...more });
+  const places = [{ axis_of: 'f5:side.1' }, { axis_of: { between: ['f5:end', 'f5:side.1'] } }, { sketch: 4, line: 1 }, [3, 4]];
+  const a = [...copy(S), sketch(4, 6), extrude(5, 4, 30, { name: 'Mine' })], b = [...copy(S), sketch(4, 9, { name: 'Their sketch' }), extrude(5, 4, 40, { name: 'Theirs' }), drill(places, { numbers: [0, 1, 2, 3], gone: [{ at: { axis_of: 'f5:side.2' }, number: 7 }] })];
+  const r = read(mergeOf(one(S), one(a), one(b)).result(none)), of = (n) => r.features.find((f) => f.name === n), h = of('Holes'), n = of('Theirs').id;
+  ok('holes in the middle of something round go with what they name', n !== 5 && J(h.points) === J([{ axis_of: `f${n}:side.1` }, { axis_of: { between: [`f${n}:end`, `f${n}:side.1`] } }, { sketch: of('Their sketch').id, line: 1 }, [3, 4]]) && h.gone[0].at.axis_of === `f${n}:side.2`, h);
+  // One side has it follow, the other sets its size.
+  const was = [...copy(S), sketch(4, 6), extrude(5, 4, 30), drill([[0, 0]])], x = copy(was), y = copy(was); x[5].points = [{ axis_of: 'f5:side.1' }]; y[5].diameter = 5;
+  const m = mergeOf(one(was), one(x), one(y)), both = feature(m.result(none), 'Holes');
+  ok('one side’s place and the other’s size go together', !m.items.some((i) => i.clash) && J(both.points) === J([{ axis_of: 'f5:side.1' }]) && both.diameter === 5, both);
+}
 { // Deleted on one side.
   const a = copy(S).slice(0, 2), b = copy(S); b[2].radius = 2;
   const m = mergeOf(one(S), one(a), one(b)); ok('deleted here and changed there clashes', m.items.length === 1 && m.items[0].clash && !feature(m.result(none), 'Fillet 1') && feature(m.result(all(m, 'theirs')), 'Fillet 1').radius === 2);

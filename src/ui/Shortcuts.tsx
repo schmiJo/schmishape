@@ -22,7 +22,7 @@ const GROUPS: { title: string; places: string[]; all: Entry[] }[] = [
       fixed('Enter', 'Accept the dialog. With Shift, open the same tool again'),
       ['select.clear', 'Clear the selection'],
       fixed('Esc', 'Cancel, then clear the selection'),
-      ['rename', 'Rename the feature selected in the list'],
+      ['rename', 'Rename the feature or part selected in the list'],
       'view.section',
     ],
   },

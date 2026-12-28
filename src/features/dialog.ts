@@ -3,15 +3,15 @@ import type { Ent } from '../sketch/geometry';
 import { batch, createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
-import { buildAhead, caughtUp, changeComing, doc, documentText, dropUndo, edgeList, findNow, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { besideDone, besideFrom, buildAhead, caughtUp, changeComing, doc, documentText, dropUndo, edgeList, findNow, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
-import { chosenFeature, clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
+import { chosenFeature, clearSelection, mode, selectedFeature, selectedFeatures, selectedGeometry, selectedParts, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
 import { edgeField, lastSketchId, failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { asksIn, setAnswers } from './asked';
 import { copiesFeatures } from './copies';
 import { asPart, bodiesOf, madeBy, piece } from './apart';
-import { edgesPicked, oneEdge, canonical, isSketchPath, type SketchPath } from './refs';
+import { edgesPicked, oneEdge, canonical, isSketchPath, pointWhere, centerSpot, type SketchPath } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
 import { placeIn } from '../store/kernelWords';
 import { midUnit, unitProblem, type UnitKind } from '../store/units';
@@ -83,7 +83,6 @@ let featureId: number | null = null;
 let resume: { feature: number | null; regions: { sketch: number; ids: string[] } | null } = { feature: null, regions: null };
 /** Where the rollback bar was when the dialog opened. Editing a feature rolls back to it until the dialog closes. */
 let heldBar: HeldBar = { index: null, feature: null };
-let before = '';
 let position = 0;
 let working = false;
 let again = false;
@@ -489,6 +488,15 @@ export function applyPreview() {
   return settle;
 }
 
+/**
+ * Something was changed beside the dialog, such as a variable. What the dialog says went wrong may not be so any more, or
+ * something may be wrong with it now, so it's tried again.
+ */
+function changedBeside() {
+  if (!activeDef() || leaving) return;
+  if (dialogError() || doc.steps.find((s) => s.id === featureId)?.state === 'failed') void applyPreview();
+}
+
 export function setValue(key: string, value: unknown) {
   // A box that's only left says its value again.
   if (JSON.stringify(values[key]) !== JSON.stringify(value)) byHand = true;
@@ -581,7 +589,7 @@ export async function openDialog(defId: string, editId: number | null = null, pr
   await refreshRegions(position);
   resume = { feature: selectedFeature(), regions: selectedRegions() };
   heldBar = holdBar();
-  before = lastingText();
+  besideFrom(lastingText(), changedBeside);
   touched = false;
   setHasLaterFeatures(doc.features.slice(existing ? position + 1 : position).some((f) => !isHidden(f)));
   countBefore = doc.features.length;
@@ -700,6 +708,12 @@ export function pickSketchPoints(sketch: number) {
   setValue('at', allIn ? kept.filter((x) => !all.some((p) => canonical(p) === canonical(x))) : [...kept, ...all.filter((p) => !kept.some((x) => canonical(x) === canonical(p)))]);
 }
 
+/** The place set down by its coordinates that's at the middle of the round thing picked, in the list. */
+function fixedThere(ref: any, list: any[]) {
+  const base = pickBase(), at = ref?.axis_of !== undefined && base ? pointWhere(ref, base.faces, base.edges) : null;
+  return at ? list.findIndex((x) => { const p = Array.isArray(x?.at) && canonical(x.plane) === canonical(ref.plane) ? pointWhere(x, base!.faces) : null; return !!p && Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) < 1e-3; }) : -1;
+}
+
 export function pickRef(ref: unknown): boolean {
   const field = planeAside() ?? activeField();
   if (!field || ref === null || ref === undefined) return false;
@@ -713,8 +727,10 @@ export function pickRef(ref: unknown): boolean {
     return true;
   }
   const list: unknown[] = JSON.parse(JSON.stringify(values[key] ?? []));
-  const at = list.findIndex((x) => canonical(x) === c);
+  const at = list.findIndex((x) => canonical(x) === c), fixed = at < 0 ? fixedThere(ref, list) : -1;
   if (at >= 0) list.splice(at, 1);
+  // The hole that was set down there goes by what's round from now on, and stays the hole it was.
+  else if (fixed >= 0) list[fixed] = JSON.parse(c);
   else if (field.max && list.length >= field.max) return false;
   else list.push(JSON.parse(c));
   setValue(key, list);
@@ -1055,7 +1071,7 @@ export function addPicks(found: { faces: number[]; edges: number[] }) {
 
 /** Closes the dialog while its feature is still being joined. */
 async function joinAfter(def: FeatureDef) {
-  const id = featureId!, was = before, name = dialogName(), color = lentColor(), meant = featureJson(def);
+  const id = featureId!, was = besideDone(), name = dialogName(), color = lentColor(), meant = featureJson(def);
   lost = null;
   joinNow?.();
   pushUndo(was);
@@ -1079,8 +1095,9 @@ async function joinAfter(def: FeatureDef) {
   await openDialog(def.id, id);
   if (activeDef() !== def || featureId !== id) return;
   // Cancel leaves it out, as if the dialog had never been closed.
-  dropUndo(was);
-  before = was;
+  const without = dropUndo(was, id);
+  besideDone();
+  besideFrom(without, changedBeside);
   touched = byHand = true;
   setDialogError(why);
 }
@@ -1104,6 +1121,7 @@ export async function acceptDialog() {
   const id = featureId;
   const editing = editingId() !== null;
   const held = heldBar;
+  const before = besideDone();
   if (touched) pushUndo(before);
   close();
   if (id !== null) setSelectedFeature(id);
@@ -1139,20 +1157,25 @@ export async function cancelDialog() {
   await settle;
   leaving = false;
   const changed = touched;
-  const text = before;
   const back = resume;
   const held = heldBar;
   close();
   if (changed) {
-    // The document goes back to how it was, so the bar's old position means what it did.
-    setDoc('rollback', held.index);
+    // The document goes back to how it was but for what was done beside the dialog, so the bar goes by its feature.
+    const without = () => {
+      const text = besideDone();
+      const at = held.index === null ? -1 : (JSON.parse(text).features ?? []).findIndex((f: any) => f.id === held.feature);
+      setDoc('rollback', at >= 0 ? at : held.index);
+      return text;
+    };
     try {
-      await returnTo(text, position);
+      await returnTo(without, position);
     } catch (e) {
       toast((e as ToolError).message, 'error');
     }
   } else {
-    await setRollback(held.index);
+    besideDone();
+    await returnBar(held);
   }
   await refreshRegions();
   setSelectedFeature(back.feature);
@@ -1202,13 +1225,29 @@ export async function startFeature(defId: string) {
   const def = defById(defId);
   if (!def) return;
   const sel = selection();
+  // A part selected in the list is meant as a whole: every one of its faces is no choice of faces to open, extrude or delete.
+  const whole = selectedParts().length > 0 && sel.faces.length === selectedParts().reduce((n, i) => n + (mesh()?.parts[i]?.faces.length ?? 0), 0);
   // A sketch selected first, in the list or by a region of it, is what a feature that takes a sketch takes.
   const picked = doc.features.find((f) => f.id === chosenFeature());
   const chosenSketch = picked && isSketchFeature(picked) ? (picked.id as number) : selectedRegions()?.sketch ?? null;
-  const points = sel.points ?? [];
+  const profiles = selectedFeatures().filter((id) => { const f = doc.features.find((x) => x.id === id); return !!f && isSketchFeature(f); });
+  const points = sel.points ?? [], order = (id: number) => doc.features.findIndex((f) => f.id === id), chosen = [...selectedFeatures()].sort((a, b) => order(a) - order(b));
   // An open sketch is what a sweep goes along, not what it sweeps.
   const along = defId === 'sweep' ? openPath(chosenSketch) : null;
   await openDialog(defId, null, along !== null ? { pathPick: [{ sketch: along }] } : regionField(def) ? regionsFromSelection() : defId === 'plane' && points.length ? planeThrough(sel) : undefined);
+  // Features selected first are what a mirror or a pattern copies.
+  const isPlane = (id: number) => isPlaneFeature(doc.features.find((f) => f.id === id));
+  const copied = def.fields.some((f) => f.kind === 'features') ? chosen.filter((id) => featurePickable(id) && !isPlane(id)) : [];
+  if (copied.length && activeDef()) {
+    setValues({ copyType: 'feature' });
+    applyPickMask();
+    setValue('of', copied);
+    const across = def.fields.find((f) => f.aside && f.kind === 'plane'), plane = chosen.find((id) => isPlane(id) && quadPickable(FEATURE_QUAD + id));
+    if (across) { if (plane !== undefined) setValue(across.key, plane); else activatePick(across.key); }
+    return;
+  }
+  // Several sketches are a loft's profiles, in the order they were clicked in.
+  if (activeDef() && profiles.length > 1 && def.fields.some((f) => f.kind === 'sections')) { setValue('sections', profiles.map((sketch) => ({ sketch }))); return; }
   const sketchField = def.fields.find((f) => f.kind === 'sketch');
   if (sketchField && chosenSketch !== null && activeDef()) setValue(sketchField.key, chosenSketch);
   if (defId === 'hole' && chosenSketch !== null && activeDef()) pickSketchPoints(chosenSketch);
@@ -1232,6 +1271,14 @@ export async function startFeature(defId: string) {
       return;
     }
   }
+  // Something round is where a hole goes, in the middle of it.
+  if (base && field.kind === 'points' && field.sketchOnly && isEmpty(values[field.key]) && !selectedParts().length && sel.faces.length + sel.edges.length <= 8) {
+    const toward = view.renderer?.camera.back();
+    for (const hit of [...sel.faces.map((id) => ({ kind: 'face', id })), ...sel.edges.map((id) => ({ kind: 'edge', id }))]) {
+      const spot = centerSpot(hit, base.faces, base.edges, (i) => surfaceRef(base, i), toward);
+      if (spot && !((values[field.key] ?? []) as unknown[]).some((x) => canonical(x) === canonical(spot.ref))) pickRef(spot.ref);
+    }
+  }
   // A plane or flat face selected first is what a plane is made from, as in Onshape.
   const aside = planeAside();
   if (field.kind === 'plane' || field.kind === 'planes' || aside) {
@@ -1244,13 +1291,19 @@ export async function startFeature(defId: string) {
   }
   if (!base) return;
   // A flat face selected first is what the extrude takes, as when you select a face in Onshape and press Extrude.
-  if (field.kind === 'regions' && sel.faces.length) {
+  if (field.kind === 'regions' && sel.faces.length && !whole) {
     const refs = [...new Set(sel.faces.filter((i) => flatFace(base, i)).map((i) => faceRef(base, i)).filter((x): x is string => !!x))];
     if (refs.length) setValue('faces', refs);
   }
   if (field.kind === 'edges' && sel.edges.length) setValue(field.key, sel.edges.map((i) => base.edges[i]?.select).filter(Boolean));
-  if (field.kind === 'faces' && sel.faces.length) setValue(field.key, [...new Set(sel.faces.map((i) => facePick(base, i)).filter(Boolean))]);
+  if (field.kind === 'faces' && sel.faces.length && !whole) setValue(field.key, [...new Set(sel.faces.map((i) => facePick(base, i)).filter(Boolean))]);
   if (field.kind === 'parts' && sel.faces.length) setValue(field.key, [...new Set(sel.faces.map((i) => partOfFace(base, i)).filter(Boolean))]);
+  if (field.kind === 'part' && sel.faces.length) {
+    const names = [...new Set(sel.faces.map((i) => partOfFace(base, i)).filter(Boolean))];
+    pickFields(def).filter((f) => f.kind === 'part' && shown(f)).slice(0, names.length).forEach((f, i) => setValue(f.key, names[i]));
+  }
+  const cut = whole && defId === 'split' ? pickFields(def).find((f) => f.kind === 'parts' && shown(f)) : undefined;
+  if (cut) setValue(cut.key, [...new Set(sel.faces.map((i) => partOfFace(base, i)).filter(Boolean))]);
   // With the parts settled, by a selection or as there's only one, the plane is what's left to click.
   if (aside && isEmpty(values[aside.key]) && (!isEmpty(values[field.key]) || base.mesh.parts.length === 1)) activatePick(aside.key);
 }

@@ -321,7 +321,12 @@ function extent(v: Values): { start: Amount; length: Amount } {
 /** Two amounts as the kernel might hand them back, which can tidy up brackets and fold constants. */
 const bare = (v: unknown) => String(v ?? '').replace(/[\s()]/g, '');
 
-const EXTRUDE_OPTIONS = { flip: false, symmetric: false, offsetOn: false, offset: '5', secondOn: false, second: '10', end: 'blind', endFace: null, endPart: null, endVertex: null, keepOpposite: false };
+const EXTRUDE_OPTIONS = { flip: false, symmetric: false, offsetOn: false, offset: '5', secondOn: false, second: '10', end: 'blind', endFace: null, endPart: null, endVertex: null, keepOpposite: false, both: false };
+/**
+ * Through all both ways is a cut from further behind the sketch than any part reaches, 10 m, as the kernel's through all
+ * goes one way from where it starts.
+ */
+const BEHIND = -10000;
 const END_TYPES = [
   { value: 'blind', label: 'Blind' },
   { value: 'up_to_next', label: 'Up to next' },
@@ -332,6 +337,9 @@ const END_TYPES = [
 ];
 const endType = (v: Values) => (surface(v) ? 'blind' : v.end ?? 'blind');
 const blind = (v: Values) => endType(v) === 'blind';
+/** Only a cut can go through all both ways: material would be added all the way from there. */
+const mayGoBoth = (v: Values) => endType(v) === 'through_all' && (v.mode === 'remove' || v.mode === 'intersect');
+const goesBoth = (v: Values) => mayGoBoth(v) && !!v.both;
 
 /** Where an extrude stops when it isn't blind, or null while what it stops at isn't picked yet. */
 function endJson(v: Values): unknown | null {
@@ -353,6 +361,7 @@ function readExtent(f: any): Values {
   const start = f.start ?? 0;
   const end = typeof f.end === 'string' ? f.end : f.end?.type ?? 'blind';
   if (end !== 'blind' || f.opposite) {
+    if (end === 'through_all' && start === BEHIND) return { ...base, end, both: true, flip: false };
     const ends = { end, endFace: f.end?.face ?? null, endPart: f.end?.part ?? null, endVertex: f.end?.vertex ?? null };
     return { ...base, ...ends, flip: !!f.opposite, keepOpposite: end === 'blind', offsetOn: start !== 0, offset: start !== 0 ? str(start) : base.offset };
   }
@@ -1297,7 +1306,7 @@ function readSize(text: string | { metric: unknown }): Values {
  * A point of a sketch, as a hole takes one: a point entity's id, or a curve's end or centre such as "9.center". Or a
  * place on a plane, which a file or an AI can give by its coordinates.
  */
-interface HolePoint { sketch?: number; point?: string; plane?: unknown; at?: unknown[] }
+interface HolePoint { sketch?: number; point?: string; plane?: unknown; at?: unknown[]; /** The middle of something round, which the hole follows. */ axis_of?: unknown }
 const holeOn = (p: HolePoint) => JSON.stringify(p.plane ?? p.sketch);
 /** Every point entity of a sketch, construction ones too, as a hole with no points listed takes them. */
 function sketchPointsOf(sketch: number | null, drawnOnly = false): HolePoint[] {
@@ -1312,6 +1321,8 @@ export const pointsForHoles = (sketch: number) => sketchPointsOf(sketch, true);
 export function failureWords(error: string, f?: any, at?: HolePoint[]): string {
   const flip = `Flip direction, beside ${f?.type === 'hole' ? 'Termination' : 'End type'}, goes the other way.`;
   if (f?.type === 'rib' && /runs on past the parts without meeting them/.test(error)) return 'The rib doesn’t meet the part. Flip direction, or draw its line so that the part closes it in.';
+  // The round just touches the plane of the face it replaces, and the last digits of the numbers decide whether the kernel sees that.
+  if (f?.type === 'full_round' && /outlines on one plane nearly touch/.test(error)) return 'The app can’t tell whether this round just touches the end of the part or just misses it. That’s a fault of the app, not of your model. A Fillet on the two edges, with half the distance between the sides as its radius, gives the same shape.';
   return tidyError(error)
     .replace(/^It’s too much for the part’s shape (.*?), where an edge would shrink away or turn round/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the part’s shape ${at}. Try a thinner one` : whole))
     .replace(/^The new surfaces no longer meet at the corner (near \([^)]*\))/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the corner ${at}. Try a thinner one` : whole))
@@ -1355,7 +1366,7 @@ const HOLE_DEF: FeatureDef = {
     { key: 'style', label: 'Style', kind: 'select', options: [{ value: 'simple', label: 'Simple' }, { value: 'counterbore', label: 'Counterbore' }, { value: 'countersink', label: 'Countersink' }, { value: 'spot_face', label: 'Spot face' }, { value: 'counterdrill', label: 'Counterdrill' }] },
     { key: 'on', label: 'Holes at', kind: 'segment', options: [{ value: 'sketch', label: 'Points' }, { value: 'face', label: 'Round side' }] },
     { key: 'places', label: 'Places on a round face', kind: 'places', when: onFace, hint: 'Along its axis and round it. Each hole goes in square to the face.' },
-    { key: 'at', label: 'Points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Points of one sketch, circle centres, line ends, or the sketch in the list for all its points. Or a boss’s round face or its rim: the hole goes in at its centre as it is now, and stays there if the boss is moved later.' },
+    { key: 'at', label: 'Points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Points of one sketch, circle centres, line ends, or the sketch in the list for all its points. Or a boss’s round face or its rim: the hole goes in at its centre, and goes along when that moves. One called Fixed place doesn’t, until you click what’s round there.' },
     { key: 'standard', label: 'Standard', kind: 'segment', options: [{ value: 'metric', label: 'Metric' }, { value: 'inch', label: 'Inch' }, { value: 'pipe', label: 'Pipe' }, { value: 'custom', label: 'Custom' }] },
     { key: 'sizeBy', label: 'Size by', kind: 'segment', when: (v) => v.standard === 'metric' && (sizeByExpression() || byExpression(v)), options: [{ value: 'table', label: 'Table' }, { value: 'expression', label: 'Expression' }] },
     { ...dim('sizeExpr', 'Metric size'), when: byExpression, hint: 'The number after the M, such as a variable that’s 6 for M6. It has to come to a size in the table.' },
@@ -1414,7 +1425,7 @@ const HOLE_DEF: FeatureDef = {
     const all = sketchPointsOf(sketch ?? null).map((p) => p.point);
     const names = at.map((p) => p.point);
     if (onFace(v)) Object.assign(out, { face: v.face, points: (v.places as HolePlace[]).map((p) => [num(p.along), num(p.around)]) });
-    else if (sketch === undefined) Object.assign(out, { plane: at[0].plane, points: at.map((p) => p.at) });
+    else if (sketch === undefined) Object.assign(out, { plane: at[0].plane, points: at.map((p) => (p.axis_of === undefined ? p.at : p.axis_of && typeof (p.axis_of as any).sketch === 'number' ? p.axis_of : { axis_of: p.axis_of })) });
     else out.sketch = sketch;
     if (sketch !== undefined && !(names.length === all.length && all.every((n) => names.includes(n)))) out.points = names;
     // One left empty is the kernel's to say, from the size's table or from the face.
@@ -1448,7 +1459,7 @@ const HOLE_DEF: FeatureDef = {
   },
   read(f) {
     askSize();
-    const at: HolePoint[] = f.plane !== undefined && f.plane !== null && Array.isArray(f.points) ? f.points.map((p: unknown[]) => ({ plane: f.plane, at: p }))
+    const at: HolePoint[] = f.plane !== undefined && f.plane !== null && Array.isArray(f.points) ? f.points.map((p: any) => (Array.isArray(p) ? { plane: f.plane, at: p } : { plane: f.plane, axis_of: p?.axis_of ?? p }))
       : f.face ? [] : Array.isArray(f.points) ? f.points.map((p: unknown) => ({ sketch: f.sketch, point: String(p) })) : sketchPointsOf(f.sketch ?? null);
     const v: Values = { ...HOLE_DEFAULTS, sketch: f.sketch ?? null, at, style: f.style ?? 'simple', opposite: !!f.opposite, fromSketch: !!f.from_sketch, bodies: f.bodies ?? [] };
     Object.assign(v, { end: typeof f.end === 'string' ? f.end : f.end?.type ?? 'blind', endFace: f.end?.face ?? null, endPart: f.end?.part ?? null, endVertex: f.end?.vertex ?? null });
@@ -1584,14 +1595,15 @@ export const DEFS: FeatureDef[] = ([
         label: 'End type',
         kind: 'select',
         options: END_TYPES.map((o) => ({ ...o, disabled: o.value === 'blind' ? undefined : surface })),
-        flip: { key: 'flip', label: 'Flip direction', disabled: (v) => blind(v) && !!v.symmetric },
+        flip: { key: 'flip', label: 'Flip direction', disabled: (v) => (blind(v) && !!v.symmetric) || goesBoth(v) },
       },
+      { key: 'both', label: 'Both directions', kind: 'check', when: mayGoBoth },
       { key: 'endFace', label: 'Up to face', kind: 'face', takesPlanes: true, when: (v) => endType(v) === 'up_to_face' },
       { key: 'endPart', label: 'Up to part', kind: 'part', when: (v) => endType(v) === 'up_to_part' },
       { key: 'endVertex', label: 'Up to vertex', kind: 'vertex', when: (v) => endType(v) === 'up_to_vertex' },
       { ...dim('length', 'Depth'), when: blind },
       { key: 'symmetric', label: 'Symmetric', kind: 'check', when: blind },
-      { key: 'offsetOn', label: 'Starting offset', kind: 'group', checkable: true, fields: [{ ...dim('offset', 'Offset'), scrub: 0.5 }] },
+      { key: 'offsetOn', label: 'Starting offset', kind: 'group', checkable: true, when: (v) => !goesBoth(v), fields: [{ ...dim('offset', 'Offset'), scrub: 0.5 }] },
       { key: 'secondOn', label: 'Second end position', kind: 'group', checkable: true, when: blind, disabled: (v) => !!v.symmetric, fields: [dim('second', 'Depth')] },
       THIN,
       THIN_SKETCH,
@@ -1607,7 +1619,8 @@ export const DEFS: FeatureDef[] = ([
       if (this.missing!(v)) return null;
       const out: any = { type: 'extrude', ...regionsJson(v), ...(pickedFaces(v).length ? { faces: pickedFaces(v) } : {}), mode: modeOf(v) };
       const offset = v.offsetOn ? num(v.offset) : 0;
-      if (!blind(v)) Object.assign(out, { start: offset, length: num(v.length), end: endJson(v), opposite: !!v.flip });
+      if (goesBoth(v)) Object.assign(out, { start: BEHIND, length: num(v.length), end: 'through_all' });
+      else if (!blind(v)) Object.assign(out, { start: offset, length: num(v.length), end: endJson(v), opposite: !!v.flip });
       // A feature from a file or an AI can be flipped the kernel's way, which names its end faces the other way round.
       else if (v.keepOpposite && v.flip && !v.symmetric && !v.secondOn) Object.assign(out, { start: offset, length: num(v.length), opposite: true });
       else Object.assign(out, extent(v));

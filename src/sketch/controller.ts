@@ -2,14 +2,14 @@ import { batch, createEffect, createRoot, createSignal, on, untrack } from 'soli
 import { activeDef, leaveDialog } from '../features/dialog';
 import { tabDocumentText, tabs, activeTabId } from '../store/tabs';
 import { partGeometry } from './parts';
-import { appWith, doc, faceList, lastingText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, tidyError, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
+import { appWith, doc, documentText, keepBeside, faceList, lastingText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, tidyError, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
 import { emptyLinks, readLinks, type SketchLinks } from './links';
 import type { V3 } from '../viewport/math';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
 import { view } from '../viewport/instance';
 import { gapText, loadPlaces, savePlaces } from './dimension';
 import { nearlyClosed } from './ends';
-import { emptySketch, placementOf, planeOnFace, PLANES, type Plane, type SketchData } from './geometry';
+import { emptySketch, placementOf, planeOnFace, PLANES, type Ent, type Plane, type SketchData } from './geometry';
 import { sketchPlane } from '../store/planes';
 import { SketchSession } from './session';
 
@@ -195,7 +195,7 @@ export async function finishSketch() {
     const step = doc.steps.find((x) => x.id === (s.featureId ?? selectedFeature()));
     // Said at once, rather than by whatever is made from it next.
     if (step?.state === 'failed') toast(`${s.name} can’t be used as it is. ${tidyError(step.error ?? '')}`, 'error');
-    else if (s.featureId === null && !s.regions.length && data.entities.length) {
+    else if (s.featureId === null && !s.regions.length && data.entities.length && !onlyPoints(data.entities)) {
       const [open] = nearlyClosed(data.entities);
       toast(open ? `This sketch isn’t closed. ${gapText(open.gaps)}.` : 'This sketch has no closed area. It’ll do for a path, a rib or a surface, but not for a solid extrude.');
     }
@@ -203,6 +203,9 @@ export async function finishSketch() {
     toast((e as ToolError).message, 'error');
   }
 }
+
+/** One drawn for its points, as Hole takes them, with nothing else in it but what they're placed by. */
+const onlyPoints = (entities: Ent[]) => entities.some((e) => e.type === 'point') && entities.every((e) => e.type === 'point' || e.construction || (e as { type: string }).type === 'projected');
 
 export function cancelSketch() {
   return leave();
@@ -249,7 +252,9 @@ export async function setSketchShown(id: number, shown: boolean) {
   else delete app.sketches_shown;
   if (off.length) app.sketches_hidden = off.sort((a, b) => a - b);
   else delete app.sketches_hidden;
+  const before = documentText();
   await mutate('app_set', Object.keys(app).length ? { app } : {});
+  keepBeside(before);
 }
 
 /** With `eyeWins`, a sketch hidden by its eye stays hidden while it's only selected, for what's under it to be clicked. */

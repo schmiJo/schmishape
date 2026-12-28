@@ -86,6 +86,7 @@ export function solidOf(m: PartShape, faces?: ReadonlySet<number>, close = 0): S
     close = Math.max(CLOSE, Math.hypot(...size) * CLOSE_OF);
   }
 
+  const walls = boundsOf(places, normals, tri, nor, face);
   // Edges that stand off are halved until none does.
   let stands = new Map<number, number>();
   for (let round = 0; ; round++) {
@@ -107,7 +108,7 @@ export function solidOf(m: PartShape, faces?: ReadonlySet<number>, close = 0): S
       if (!mid) continue;
       if (mid.off > close && room && face.length + more < MOST) {
         middle.set(k, places.length / 3);
-        places.push(...mid.at);
+        places.push(...kept(mid.at, walls));
         more += 2;
       } else stands.set(k, mid.off);
     }
@@ -162,6 +163,35 @@ export function solidOf(m: PartShape, faces?: ReadonlySet<number>, close = 0): S
   };
   s.creases = creasesOf(s);
   return s;
+}
+
+/** A flat face with the whole part on one side: which way it faces, and how far out it is. */
+type Bound = [number, number, number, number];
+/** The flat faces that the part ends at, leaving out slivers. */
+function boundsOf(p: number[], n: number[], tri: number[], nor: number[], face: number[]): Bound[] {
+  const flat = new Map<number, { n: Bound; area: number } | null>();
+  let all = 0;
+  for (let t = 0; t < face.length; t++) {
+    const g = across(p, tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2]), area = Math.hypot(...g) / 2, had = flat.get(face[t]);
+    all += area;
+    if (had === null) continue;
+    const i = nor[t * 3] * 3, a = tri[t * 3] * 3, f = had ?? { n: [n[i], n[i + 1], n[i + 2], n[i] * p[a] + n[i + 1] * p[a + 1] + n[i + 2] * p[a + 2]] as Bound, area: 0 };
+    f.area += area;
+    flat.set(face[t], [0, 1, 2].every((c) => { const j = nor[t * 3 + c] * 3; return n[j] * f.n[0] + n[j + 1] * f.n[1] + n[j + 2] * f.n[2] > 1 - 2e-7; }) ? f : null);
+  }
+  return [...flat.values()].filter((f) => f && f.area > all / 500).sort((a, b) => b!.area - a!.area).slice(0, 200).map((f) => f!.n)
+    .filter(([x, y, z, d]) => { for (let i = 0; i < p.length; i += 3) if (x * p[i] + y * p[i + 1] + z * p[i + 2] > d + 1e-4) return false; return true; });
+}
+/**
+ * A curve's middle, held within the flat faces the part ends at. Where a fillet runs out into one, a long edge beside it
+ * bends as the fillet does and would come out past it by a few hundredths, and the part would stand on that.
+ */
+function kept(at: V3, bounds: Bound[]): V3 {
+  for (const [x, y, z, d] of bounds) {
+    const past = x * at[0] + y * at[1] + z * at[2] - d;
+    if (past > 0) at = [at[0] - x * past, at[1] - y * past, at[2] - z * past];
+  }
+  return at;
 }
 
 function across(p: ArrayLike<number>, a: number, b: number, c: number): V3 {

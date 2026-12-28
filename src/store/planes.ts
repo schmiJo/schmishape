@@ -1,6 +1,8 @@
+import { createSignal } from 'solid-js';
 import { planeFromPlacement, type Plane } from '../sketch/geometry';
-import { doc, mutate, type PlaneInfo } from './doc';
-import { geometryHidden, setDefaultPlanesHidden } from './ui';
+import { doc, documentText, keepBeside, mutate, opens, type PlaneInfo } from './doc';
+import { activeTab } from './tabs';
+import { geometryHidden, setDefaultPlanesHidden, toggleGeometry } from './ui';
 
 /** Top, Front and Right as the kernel names them, in the order of their rows: Top is plane 1. */
 export const DEFAULT_PLANES = ['top', 'front', 'right'] as const;
@@ -68,14 +70,32 @@ export async function setPlanesHidden(ids: number[], hidden: boolean) {
   const live = [...now].filter((id) => doc.features.some((f) => f.id === id));
   if (live.length) app.hidden_planes = live.sort((a, b) => a - b);
   else delete app.hidden_planes;
+  const before = documentText();
   await mutate('app_set', Object.keys(app).length ? { app } : {});
+  keepBeside(before);
+}
+
+/** The empty Part Studio its planes were hidden in. */
+const [emptied, setEmptied] = createSignal<string | null>(null);
+/**
+ * Whether an empty Part Studio shows Top, Front and Right although they're hidden. That's how one likes the view of a
+ * model, and here there'd be nothing in it to start from. Hidden in there, they stay hidden.
+ */
+const barePlanes = () => !doc.features.length && !opens() && activeTab()?.kind === 'part-studio' && emptied() !== activeTab()!.id && [1, 2, 3].every((p) => geometryHidden().has(p));
+/** Whether one of Top, Front and Right, or the origin, isn't on show. */
+export const outOfSight = (id: 'origin' | number) => geometryHidden().has(id) && !(id !== 'origin' && barePlanes());
+/** Hides one of them, or shows it. */
+export function toggleShown(id: 'origin' | number) {
+  if (id !== 'origin' && barePlanes()) { setDefaultPlanesHidden(false); setEmptied(activeTab()!.id); }
+  toggleGeometry(id);
 }
 
 /** Hides every plane, Top, Front and Right and the plane features, or shows them all if none is on show. */
 export async function togglePlanes() {
   const features = doc.features.filter(isPlaneFeature).map((f) => f.id as number);
   const off = new Set(hiddenPlanes());
-  const anyShown = [1, 2, 3].some((p) => !geometryHidden().has(p)) || features.some((id) => !off.has(id));
+  const anyShown = [1, 2, 3].some((p) => !outOfSight(p)) || features.some((id) => !off.has(id));
+  if (barePlanes()) setEmptied(activeTab()!.id);
   setDefaultPlanesHidden(anyShown);
   if (features.length) await setPlanesHidden(features, anyShown);
 }

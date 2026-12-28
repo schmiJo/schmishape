@@ -129,6 +129,17 @@ export function DialogFrame(props: {
     });
   };
 
+  // The first click in a box selects what's in it, as Tab does, so what's typed takes its place. In a box that has the
+  // focus already a click places the cursor, and dragging over some of it selects that.
+  let entered: EventTarget | null = null;
+  const typedIn = (e: Event) => (e.target instanceof HTMLInputElement && /^(text|number)$/.test(e.target.type) ? e.target : null);
+  const enter = (e: PointerEvent) => { const box = typedIn(e); entered = box && document.activeElement !== box ? box : null; };
+  const select = (e: MouseEvent) => {
+    const box = typedIn(e);
+    if (box && box === entered && box.selectionStart === box.selectionEnd) box.select();
+    entered = null;
+  };
+
   const reset = (e: MouseEvent) => {
     if ((e.target as HTMLElement).closest('button, input, select, a')) return;
     setBox(null);
@@ -154,7 +165,7 @@ export function DialogFrame(props: {
         <h3>{props.title}</h3>
         {props.actions}
       </header>
-      <div class="dialog-body">{props.children}</div>
+      <div class="dialog-body" onPointerDown={enter} onClick={select}>{props.children}</div>
       {props.below}
       <Show when={foot()}><footer class="dialog-foot">{foot()}</footer></Show>
       <For each={GRIPS}>{(g) => <div class={`dialog-grip ${g}`} data-grip={g} onPointerDown={(e) => startResize(e, g)} />}</For>

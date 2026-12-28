@@ -23,7 +23,7 @@ export interface Change { text: string; how: 'added' | 'gone' | 'changed'; on?: 
 /** One tab's changes, or with no tab, those of the whole document. */
 export interface Group { tab: string | null; name: string; kind: Tab['kind'] | 'document'; changes: Change[] }
 /** Goes up when the words get better, as what's been worked out is kept. */
-export const WORDS = 4;
+export const WORDS = 5;
 
 const lower = (s: string) => (/^[A-Z][a-z]|^[A-Z] [a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 /** A value as it was typed, with a long number cut to what matters. */
@@ -117,7 +117,8 @@ function settings(a: any, b: any, name: (id: unknown) => string): string[] {
       done.add(f.key);
       if (f.kind === 'regions' && a.sketch !== b.sketch && b.sketch !== undefined) { out.push(`${a.sketch === undefined ? '' : `${name(a.sketch)} → `}${name(b.sketch)}`); continue; }
       const key = f.kind === 'points' && !Array.isArray(b.points) ? null : f.kind === 'places' ? 'points' : f.kind, [n, m] = key ? [a[key]?.length, b[key]?.length] : [];
-      out.push(n && m && n !== m ? `${label} ${n} → ${m}` : `other ${label}`);
+      const [stood, goes] = [a, b].map((f) => (key === 'points' && Array.isArray(f.points) && f.plane !== undefined ? f.points.filter((p: unknown) => !Array.isArray(p)).length : 0));
+      out.push(n && m && n !== m ? `${label} ${n} → ${m}` : goes > stood ? `${label} go along with what’s round` : goes < stood ? `${label} at fixed places` : `other ${label}`);
       continue;
     }
     if (same(was, is)) continue;
@@ -137,7 +138,12 @@ function featureChanges(a: any, b: any, followed: Set<string>): Change[] {
   const { added, gone, both } = partsOf<any>(then, now), word = (f: any) => f.name || `Feature ${f.id}`;
   const name = (id: unknown) => { const f = [...now, ...then].find((x) => x.id === Number(id)); return f ? word(f) : 'none'; };
   const other = both.filter(([x, y]) => !alike(x, y)).map(([x]) => x);
-  const uses = (f: any) => followed.size > 0 && [...followed].some((n) => new RegExp(`(^|[^\\p{L}\\p{N}_])${n}($|[^\\p{L}\\p{N}_])`, 'u').test(JSON.stringify(f)));
+  const names = (f: any) => followed.size > 0 && [...followed].some((n) => new RegExp(`(^|[^\\p{L}\\p{N}_])${n}($|[^\\p{L}\\p{N}_])`, 'u').test(JSON.stringify(f)));
+  /** Features that are different, or made from one that is: a sketch drawn from their edges or on their faces went along with them. */
+  const moved = new Set<number>();
+  const follows = (f: any) => { const t = JSON.stringify(f), ids = [...t.matchAll(/\bf(\d+)[:.]/g), ...t.matchAll(/"(?:sketch|on_plane|path|plane)":(\d+)/g)].map((m) => Number(m[1])); return [...ids, ...(Array.isArray(f.of) ? f.of : [])].some((id) => id !== f.id && moved.has(id)); };
+  for (const f of now) { const pair = both.find(([, y]) => y === f); if (names(f) || follows(f) || (pair && !same(...pair))) moved.add(f.id); }
+  const uses = (f: any) => names(f) || follows(f);
   for (const f of now) {
     const pair = both.find(([, y]) => y === f), on = { feature: f.id as number };
     if (added.includes(f) || (pair && !alike(...pair))) {

@@ -5,6 +5,7 @@ import { createStore, reconcile } from 'solid-js/store';
 import { sketchesCut } from '../sketch/cuts';
 import { changesSince, followPicks, loadRegions, putSolved, regionCopySource, type Cutting, type PickedAreas, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, replaceEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
+import { carried, without } from './beside';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { OwnMass } from '../features/mass';
@@ -956,6 +957,8 @@ const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/one of the (\d+) (edges|faces) picked, .*?, no longer exists in the model, and leaving it out would change what this does without saying: pick it again, or take it off the list/i, 'one of the $1 $2 picked isn’t in the model any more. Take it off the list, and pick another if you need one'],
   [/the edge (.*?) shrinks away or turns round: the change is too big for the part's shape/i, 'it’s too much for the part’s shape $1, where an edge would shrink away or turn round'],
   [/(?:entity \d+: )?(?:a spline has \d+ through-points for .*|the parameters of a spline's through-points .*|the first and last of a spline's through-points .*|a spline's through-points don't settle .*|a spline's "through_at" goes with .*)/is, 'a spline’s “through_at” doesn’t go with its curve. It takes one parameter for each control point, rising from the first knot to the last. Without it the spline goes by its control points'],
+  [/(?:invalid input: )?hole (\d+) goes at the middle of something round whose axis is ([\d.]+) degrees off square to the holes' plane: choose the flat face it stands on, or a plane square to it/i, 'a hole goes at the middle of something round that no longer stands square on the face it starts from. It’s $2° off. Pick the hole’s place again'],
+  [/(?:near-degenerate input: )?two outlines on one plane nearly touch at (\([^)]*\)): they leave it so close together that which is on which side can't be told/i, 'two edges nearly touch at $1, too close to tell which side of each other they’re on. Move or resize one of them a little'],
   [/^(f\d+) \((.+?)\): /, '$2: '],
 ];
 /** What failed, for the corner of the view: the step's name, and why. */
@@ -1077,9 +1080,9 @@ function stepsBetween(fromText: string, toText: string): Change[] | null {
  * Brings the document to a text it was a moment ago, as undo, redo and cancelling a dialog do. It changes only what
  * differs, so what's built stays built, and opens the text whole only when that can't be done or doesn't come out the same.
  */
-export function returnTo(text: string, from = -1): Promise<ToolResult> {
-  // Shared variables may have changed since it was that.
-  return change(() => returnNow(upToDate(text)), { touch: () => from, breakable: true });
+export function returnTo(text: string | (() => string), from = -1): Promise<ToolResult> {
+  // Shared variables may have changed since it was that. A function is asked once its turn comes, with all before it done.
+  return change(() => returnNow(upToDate(typeof text === 'string' ? text : text())), { touch: () => from, breakable: true });
 }
 
 /**
@@ -1623,14 +1626,49 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
   }
 }
 
-/** `sharing` is what going back does to the shared variables, for a step that changed them. */
-/** Takes back an undo step that was only just made, if it's still the last. */
-export function dropUndo(before: string) {
-  if (undoStack[undoStack.length - 1]?.text === before) undoStack.pop();
-  setCanUndo(undoStack.length > 0);
+/**
+ * The document without what an open dialog has in it, which is what its Cancel goes back to. Changes made beside the
+ * dialog go into it too, so they stay. `steps` are those of them that can be undone, and `undone` those that can be redone.
+ */
+let beside: { text: string; steps: number; undone: number; changed: () => void } | null = null;
+/** A dialog opens. `changed` is told of every change made beside it. */
+export const besideFrom = (text: string, changed: () => void) => { beside = { text, steps: 0, undone: 0, changed }; };
+/** It closes. The document without what it did. */
+export function besideDone(): string {
+  const text = beside!.text;
+  beside = null;
+  return text;
 }
+/** Takes a change that was made beside the dialog into the text its Cancel goes back to. */
+export function keepBeside(before: string) {
+  if (!beside) return;
+  beside.text = upToDate(carried(beside.text, before, lastGood));
+  beside.changed();
+}
+
+/**
+ * Takes back the undo step of a dialog that was closed and opens again, with its feature. Steps made since go back to
+ * the document without that feature, and so does the dialog's Cancel, to the text this gives.
+ */
+export function dropUndo(before: string, id: number): string {
+  let at = undoStack.length - 1;
+  while (at >= 0 && undoStack[at].text !== before) at--;
+  const since = at >= 0 && at < undoStack.length - 1;
+  if (at >= 0) undoStack.splice(at, 1);
+  if (since) for (const s of undoStack.slice(at)) s.text = upToDate(without(s.text, id));
+  setCanUndo(undoStack.length > 0);
+  return since ? upToDate(without(lastGood, id)) : before;
+}
+/** `sharing` is what going back does to the shared variables, for a step that changed them. */
 export function pushUndo(before: string, sharing?: SharedOp[]) {
-  pushStep(undoStack, before, sharing);
+  if (beside) {
+    // A shared variable's new name is in the document already, and in `before`.
+    beside.text = renamed(beside.text, inverse(sharing ?? []));
+    pushStep(undoStack, beside.text, sharing);
+    beside.steps++;
+    beside.undone = 0;
+    keepBeside(before);
+  } else pushStep(undoStack, before, sharing);
   redoStack = [];
   setCanUndo(true);
   setCanRedo(false);
@@ -1717,15 +1755,28 @@ function takeStep(from: () => UndoStep[], to: () => UndoStep[]) {
   return change(async () => {
     const step = from().pop();
     if (!step) return;
-    const here: UndoStep = { text: lastGood };
+    // With a dialog open, only what was done beside it goes back, and what's in the dialog stays.
+    const held = beside, now = lastGood;
+    const here: UndoStep = { text: held ? held.text : now };
+    const goal = (text: string) => (held ? carried(now, held.text, text) : text);
+    const arrived = () => {
+      if (!held || beside !== held) return;
+      const by = from() === undoStack ? 1 : -1;
+      held.steps -= by;
+      held.undone += by;
+      held.text = upToDate(renamed(step.text, step.shared ?? []));
+      held.changed();
+    };
     to().push(here);
     setCanUndo(undoStack.length > 0);
     setCanRedo(redoStack.length > 0);
     if (step.shared) {
       try {
-        await shareNow(step.shared, step.text);
+        await shareNow(step.shared, goal(step.text));
         // Its text took any new name along with the rest of the steps.
         here.shared = inverse(step.shared);
+        arrived();
+        if (held) return;
         setSelectedFeature(null);
         setSelectedRegions(null);
         return;
@@ -1736,10 +1787,13 @@ function takeStep(from: () => UndoStep[], to: () => UndoStep[]) {
     }
     const lost = step.text.includes('"shared"') ? copiesIn(JSON.parse(step.text)).filter((n) => !sharedByName(n)) : [];
     if (lost.length) toast(`${listed(lost)} ${lost.length > 1 ? 'aren’t' : 'isn’t'} shared any more, so this Part Studio has its own.`, 'info');
-    await returnNow(upToDate(step.text));
+    await returnNow(upToDate(goal(step.text)), !!held);
+    arrived();
   }, { touch: ALL, breakable: true });
 }
 
+/** With a dialog open, whether something done beside it can be undone, or redone. Null without one. */
+export const besideSteps = () => (beside ? { undo: beside.steps > 0, redo: beside.undone > 0 } : null);
 export const undo = () => takeStep(() => undoStack, () => redoStack);
 export const redo = () => takeStep(() => redoStack, () => undoStack);
 
