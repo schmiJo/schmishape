@@ -650,8 +650,14 @@ async function breakingOff(inDialog) {
   console.log('changed again before it’s built');
   rmSync(join(dir, 'profile'), { recursive: true, force: true });
   const a = await start(), page = a.page;
+  // On one core building takes longer than drawing does, so that there's something to break off.
+  await page.evaluate(() => localStorage.setItem('schmishape.cores', '1'));
+  await page.reload();
+  await up(page);
   await page.evaluate(async (n) => {
     const s = window.schmishape;
+    // Without a graphics card, drawing thousands of holes holds the page up for longer than building them takes.
+    s.view.renderer.invalidate = () => {};
     const holes = Array.from({ length: n }, (_, i) => ({ outer: { type: 'circle', cx: 10 + (i % 60) * 20, cy: 10 + Math.floor(i / 60) * 20, r: 'r' } }));
     const text = JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: 6, parameters: [{ name: 'r', value: 4 }, { name: 'top', value: 3 }], features: [
       { type: 'sketch', regions: [{ outer: { type: 'rect', w: 1200, h: 1000 } }] }, { type: 'extrude', sketch: 1, length: 10 }, { type: 'sketch', regions: holes }, { type: 'extrude', sketch: 3, length: 12, start: -1, mode: 'remove' },
@@ -672,7 +678,7 @@ async function breakingOff(inDialog) {
     // What it built for a value before would be taken again, and there'd be nothing to break off.
     await s.engine.send('earlier-limit', { feature: 0 }, [], true);
     await w.quiet();
-  }, inDialog ? 1200 : 700);
+  }, inDialog ? 1700 : 1300);
   const run = (fn, ...given) => page.evaluate(fn, ...given);
   /** What of the model isn't as it was. */
   const unlike = (is, was) => { if (is === was) return ''; const [x, y] = [is, was].map((v) => JSON.parse(v)); return Object.keys(y).filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k])).map((k) => `${k}: ${JSON.stringify(x[k]).slice(0, 220)} for ${JSON.stringify(y[k]).slice(0, 220)}`).join('; '); };
@@ -734,7 +740,7 @@ async function breakingOff(inDialog) {
       const x = await first, n = (await faces).length; await second; await t.quiet();
       return { x, n, now: t.now() };
     });
-    check('something that asks in between is told about the first', !asked.x.broken && asked.n > 700 && asked.now === waited[6].now, `${asked.n} faces`);
+    check('something that asks in between is told about the first', !asked.x.broken && asked.n > 1300 && asked.now === waited[6].now, `${asked.n} faces`);
 
     const claude = await run(async () => {
       const s = window.schmishape, first = s.runTool('parameter_set', { values: { r: 5 } }).then((r) => JSON.stringify(r), (e) => `threw ${e.message}`); await t.at(); const second = t.set({ r: 6 });
