@@ -27,7 +27,7 @@ type Slots = Map<string, any>;
 interface Split { slots: Slots; lists: Map<string, string[]> }
 /** The lists each kind of tab has, and what things in them go by. */
 const LISTS: Record<string, Record<string, string>> = {
-  'part-studio': { features: 'id', parameters: 'name', 'app.checks': 'id', 'app.configurations': 'name' },
+  'part-studio': { features: 'id', parameters: 'name', 'app.checks': 'id', 'app.remarks': 'id', 'app.configurations': 'name' },
   assembly: Object.fromEntries(['instances', 'subs', 'mates', 'groups', 'relations', 'patterns', 'replicates', 'explodes', 'positions', 'checks'].map((k) => [k, 'id'])),
   drawing: { 'drawing.views': 'id', 'drawing.dimensions': 'id', 'drawing.balloons': 'id' },
   document: { shared: 'name', tabs: 'id' },

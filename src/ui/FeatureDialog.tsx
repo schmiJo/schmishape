@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from 'solid-js';
 import { fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, axisJson, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
-import { edgeWords, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
+import { isAsk } from '../text/query';
+import { edgeWords, facesPicked, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
 import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
 import { doc, isHidden, isSketchFeature, numberOr, partLooks, sketchRegions } from '../store/doc';
@@ -277,8 +278,10 @@ function PickField(props: { field: FieldDef }) {
       if (kind === 'edge') return { ...edgeWords(item, base?.edges), remove };
       if (kind === 'path') return { ...pathWords(item, base?.edges), remove };
       // One name can cover several faces, such as a pattern's copies.
-      const faces = base?.faces.filter((x) => x.name === item || x.key === item) ?? [];
-      return { name: faceWord(faces[0]?.surface), size: faces.length ? `${fmtNum(faces.reduce((t, f) => t + f.area, 0))} mm²` : '', remove };
+      const faces = base ? facesPicked(item, base.faces).map((n) => base.faces[n]) : [];
+      if (faces.length > 1 && isAsk(item)) return { name: 'Faces', size: String(faces.length), remove };
+      // What it is isn't known before the model is there, nor of one that's gone.
+      return { name: faces.length ? faceWord(faces[0].surface) : 'Face', size: faces.length ? `${fmtNum(faces.reduce((t, f) => t + f.area, 0))} mm²` : '', remove };
     });
   });
   const many = props.field.max ? `${props.field.max} ` : '';
@@ -299,7 +302,7 @@ function RegionField(props: { field: FieldDef }) {
     if (nothingPicked()) return [];
     const base = pickBase();
     const faceRows = ((values.faces ?? []) as string[]).map((ref) => {
-      const faces = base?.faces.filter((x) => x.name === ref || x.key === ref) ?? [];
+      const faces = base ? facesPicked(ref, base.faces).map((n) => base.faces[n]) : [];
       return { name: faceWord(faces[0]?.surface), size: faces.length ? `${fmtNum(faces.reduce((t, f) => t + f.area, 0))} mm²` : '', remove: () => removeFace(ref) };
     });
     const picks = (values.regions ?? []) as RegionPick[];

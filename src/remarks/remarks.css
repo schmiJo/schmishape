@@ -1,0 +1,12 @@
+/* Notes on the model: a section, a small sign in the view and in the lists, and the dialog. */
+.remarks { flex: none; }
+.remark-list { max-height: 24vh; overflow-y: auto; }
+.remark-row .feature-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remark-row :is(.icon, svg) { flex: none; color: var(--text-2); }
+.remark-row.done .feature-name { color: var(--text-2); }
+.remark-state { flex: none; color: var(--text-2); }
+.remark-sign { display: grid; flex: none; place-items: center; color: var(--text-2); }
+.remark-marks { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+.remark-mark { position: absolute; left: -10px; top: -10px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; color: var(--text-2); background: var(--panel); border: 1px solid var(--panel-line); border-radius: 5px; pointer-events: auto; }
+.remark-mark:hover { color: var(--text); }
+.remark-text { width: 100%; box-sizing: border-box; resize: vertical; }

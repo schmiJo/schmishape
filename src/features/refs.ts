@@ -3,6 +3,7 @@ import { entitiesOf } from '../sketch/regions';
 import { doc, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { DEFAULT_PLANES, sketchPlane } from '../store/planes';
 import type { V3 } from '../viewport/math';
+import { answered } from './asked';
 import { edgeWord, faceWord, fmtNum } from './words';
 
 /**
@@ -191,6 +192,8 @@ export function edgesPicked(sel: any, edges: EdgeInfo[]): number[] {
   const where = (fits: (e: EdgeInfo) => boolean) => edges.flatMap((e, i) => (e && fits(e) ? [i] : []));
   if (sel === 'all') return where(() => true);
   if (!sel || typeof sel !== 'object') return [];
+  const asked = answered(sel, edges);
+  if (asked) return where((e) => asked.has(selectText(e)));
   if (Array.isArray(sel.any)) return [...new Set<number>(sel.any.flatMap((x: any) => edgesPicked(x, edges)))];
   if (Array.isArray(sel.both)) return sel.both.map((x: any) => edgesPicked(x, edges)).reduce((a: number[], b: number[]) => a.filter((i) => b.includes(i)));
   if (Array.isArray(sel.between)) return where((e) => sel.between.every((f: string) => faces(e).includes(f)));
@@ -203,6 +206,12 @@ export function edgesPicked(sel: any, edges: EdgeInfo[]): number[] {
     return where((e) => e.curve === 'line' && Math.abs(e.end.reduce((t, v, k) => t + (v - e.start[k]) * sel.parallel[k], 0)) > (1 - 1e-6) * n * e.length);
   }
   return [];
+}
+
+/** The faces a pick finds, by their place in the list: those of a name or key, or what a question found. */
+export function facesPicked(ref: unknown, faces: FaceInfo[]): number[] {
+  const asked = answered(ref, faces);
+  return faces.flatMap((f, i) => (f && (asked ? asked.has(f.key) : f.name === ref || f.key === ref) ? [i] : []));
 }
 
 /** A line reference in words. */
@@ -221,11 +230,11 @@ export function lineWords(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): { n
   return edgeWords(ref && 'edge' in ref ? ref.edge : ref, edges);
 }
 
-/** An edge in words. */
+/** An edge in words. Of a question's, a round edge in two halves is one, as the kernel counts it. */
 export function edgeWords(sel: unknown, edges?: EdgeInfo[]): { name: string; size: string } {
   const e = edgeOf(edges, sel);
   const picked = e || !edges ? [] : edgesPicked(sel, edges);
-  if (picked.length > 1) return { name: sel === 'all' ? 'Every edge' : sel && typeof sel === 'object' && 'on_face' in sel ? 'Edges of a face' : 'Edges', size: String(picked.length) };
+  if (picked.length > 1) return { name: sel === 'all' ? 'Every edge' : sel && typeof sel === 'object' && 'on_face' in sel ? 'Edges of a face' : 'Edges', size: String(answered(sel, edges)?.size ?? picked.length) };
   const one = e ?? edges?.[picked[0]];
   return { name: edgeWord(one?.curve), size: one ? `${fmtNum(one.length)} mm` : '' };
 }
