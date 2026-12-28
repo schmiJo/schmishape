@@ -19,6 +19,8 @@
 /* A variable's tools take their room only while they're wanted, so that long names have it. */
 .variable-uses, .variable-share { display: none; opacity: 1; }
 .variable-row:hover :is(.variable-uses, .variable-share), .variable-row:focus-within :is(.variable-uses, .variable-share) { display: grid; }
+/* And beside them the name keeps its own, out of the value's as far as that has some to spare. */
+.variable-list .variable-row:hover .variable-head { width: auto; min-width: calc((100% + var(--in, 0) * 11px) * var(--name) - var(--in, 0) * 11px); max-width: calc(100% - 88px); }
 
 /* Three columns: the name, the expression and what it comes to. The first and last have parts of the list's width, which
    ends 18px short of it for a row's padding, so they line up in folders too. A plain number goes over the last two. */

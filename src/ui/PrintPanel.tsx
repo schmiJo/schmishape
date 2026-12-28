@@ -20,7 +20,7 @@ const wayName = (up: V3) => { const a = AXIS_NAMES.find((k) => AXES[k].every((v,
 
 interface Shown { target: Target; found: Checked; up: { up: V3; lost: boolean; face: number | null } }
 /** A place clicked in a list: where it is, a line across it if it's a wall, and from where it can be seen. */
-interface Spot { id: string; from: V3; to: V3 | null; look: V3 | null }
+interface Spot { id: string; from: V3; to: V3 | null; look: V3 | null; marks?: Float32Array }
 
 /** A box for one number, which goes back to what it was if what's typed is no good. */
 function NumberBox(props: { value: number; label: string; tip?: string; unit?: string; testid: string; set: (v: number) => boolean }) {
@@ -99,7 +99,7 @@ export function PrintPanel() {
     const s = shown();
     if (!s || busy() || activeDef() || !inSight()) return void setPrintMarks(null);
     const at = pose(), put = (a: Float32Array) => (at ? placedAt(a, at) : a), x = spot();
-    setPrintMarks({ thin: put(s.found.walls.thin), over: put(s.found.lay.drawn), line: x?.to ? [world(x.from), world(x.to)] : null });
+    setPrintMarks({ thin: put(s.found.walls.thin), over: put(s.found.lay.drawn), line: x?.to ? [world(x.from), world(x.to)] : null, spot: x?.marks ? put(x.marks) : null, at: x ? world(x.to ? [0, 1, 2].map((k) => (x.from[k] + x.to![k]) / 2) as V3 : x.from) : null });
   });
   onCleanup(() => { turnOf++; setPrintMarks(null); });
 
@@ -244,7 +244,7 @@ export function PrintPanel() {
                       <For each={lay().overhangs.slice(0, 8)}>
                         {(o, i) => (
                           <tr classList={{ lit: spot()?.id === `o${i()}` }}>
-                            <td><button class="report-pair" data-tip="Show it" onClick={() => show({ id: `o${i()}`, from: o.at, to: null, look: o.look })}>{faceName(t(), o.face)}, {o.steepest > 89.5 ? 'flat ceiling' : `up to ${Math.round(o.steepest)}°`}</button></td>
+                            <td><button class="report-pair" data-tip="Show it" onClick={() => show({ id: `o${i()}`, from: o.at, to: null, look: o.look, marks: o.marks })}>{faceName(t(), o.face)}, {o.steepest > 89.5 ? 'flat ceiling' : `up to ${Math.round(o.steepest)}°`}</button></td>
                             <td>{area(o.area)}</td>
                           </tr>
                         )}

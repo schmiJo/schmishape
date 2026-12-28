@@ -17,7 +17,7 @@ export interface LaySettings {
   bridge: number;
   bed: V3;
 }
-export interface Overhang { face: number; area: number; /** How far it leans from the vertical at most, in degrees: 90 is a ceiling. */ steepest: number; at: V3 }
+export interface Overhang { face: number; area: number; /** How far it leans from the vertical at most, in degrees: 90 is a ceiling. */ steepest: number; at: V3; /** What of it overhangs, to draw. */ marks: Float32Array }
 export interface Lay {
   up: V3;
   overhangs: Overhang[];
@@ -61,7 +61,7 @@ export function layPart(s: Solid, way: V3, set: LaySettings, most = 6000): Lay {
 
   // The chamfer that's meant to be at the limit has to pass, however its numbers were rounded.
   const limit = Math.sin((Math.min(89.9, set.overhang + 0.5) * Math.PI) / 180);
-  const span = Math.max(1, Math.min(set.bridge / 6 || 1, s.size / 60)), found = new Map<number, Overhang & { mid: V3; near: number; cells: [V3, number][] }>();
+  const span = Math.max(1, Math.min(set.bridge / 6 || 1, s.size / 60)), found = new Map<number, Omit<Overhang, 'marks'> & { mid: V3; near: number; cells: [V3, number][]; own: number[] }>();
   const drawn: number[] = [];
   let bridged = 0, foot = 0;
   const on = new Set<number>(), stand: [number, number][] = [];
@@ -95,17 +95,18 @@ export function layPart(s: Solid, way: V3, set: LaySettings, most = 6000): Lay {
     const p: V3 = [(q[0] + q[3] + q[6]) / 3, (q[1] + q[4] + q[7]) / 3, (q[2] + q[5] + q[8]) / 3];
     if (held(s, p, up, bx, by, set.bridge)) { bridged += a; return; }
     for (const x of q) drawn.push(x);
-    const f = found.get(s.face[t]) ?? { face: s.face[t], area: 0, steepest: 0, at: p, mid: [0, 0, 0] as V3, near: Infinity, cells: [] };
+    const f = found.get(s.face[t]) ?? { face: s.face[t], area: 0, steepest: 0, at: p, mid: [0, 0, 0] as V3, near: Infinity, cells: [], own: [] };
     f.area += a;
     f.steepest = Math.max(f.steepest, (Math.asin(Math.min(1, steep)) * 180) / Math.PI);
     f.cells.push([p, a]);
+    for (const x of q) f.own.push(x);
     found.set(s.face[t], f);
   });
-  const overhangs = [...found.values()].map(({ mid: _, near: _n, cells, ...f }): Overhang => {
+  const overhangs = [...found.values()].map(({ mid: _, near: _n, cells, own, ...f }): Overhang => {
     // The place shown is one that overhangs, nearest the middle of all that does.
     const mid = [0, 1, 2].map((k) => cells.reduce((m, [p, a]) => m + p[k] * a, 0) / f.area);
     const far = (p: V3) => Math.hypot(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]);
-    return { ...f, at: cells.reduce((b, [p]) => (far(p) < far(b) ? p : b), cells[0][0]) };
+    return { ...f, marks: Float32Array.from(own), at: cells.reduce((b, [p]) => (far(p) < far(b) ? p : b), cells[0][0]) };
   }).sort((a, b) => b.area - a.area);
 
   const flat: [number, number][] = [];

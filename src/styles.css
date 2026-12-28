@@ -355,6 +355,12 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .dialog-tabs button:disabled { opacity: .4; }
 .field { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 6px; min-height: 24px; flex: none; }
 .field.bare { grid-template-columns: minmax(0, 1fr); }
+/* Choices wider than what's left beside their name go below it, and never past the panel. */
+.field.choice { display: flex; flex-wrap: wrap; column-gap: 6px; row-gap: 2px; }
+.field.choice > .field-label { min-width: 84px; width: auto; flex: none; white-space: nowrap; }
+.group-body .field.choice > .field-label { min-width: 66px; }
+.field.choice > .segment { flex: 1 1 0; min-width: max-content; }
+.field.choice > .field-hint { flex: 1 0 100%; }
 .field-label { color: var(--text-2); }
 .field-label.scrub { cursor: ew-resize; user-select: none; touch-action: none; }
 .field-label.scrub:hover { color: var(--text); }
@@ -426,6 +432,7 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .pick-rows { max-height: 111px; padding: 1px 0 3px; overflow-y: auto; }
 .dialog.sized .pick-rows { max-height: none; }
 .pick-row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 2px 0 6px; }
+.pick-also { padding: 0 6px 4px; color: var(--text-2); font-size: 11px; }
 .pick-row:hover { background: light-dark(#fdebc6, #4b3b1d); }
 .pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-size { flex: none; color: var(--text-2); font-size: 11px; }

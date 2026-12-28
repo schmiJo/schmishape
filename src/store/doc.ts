@@ -17,6 +17,7 @@ import { fromStl, soften } from '../viewport/soft';
 import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './sheetmetal';
 import { dismissToast, selection, setHiddenParts, selectedFeature, setSelectedFeature, setSelection, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
+import { plainWords } from './kernelWords';
 import { readItems, sameItems, type Item } from './folders';
 import { eachExpression, FOLDERS_KEY, foldersAfter, isAside, NOTES_KEY, notesAfter, notesFrom, readNotes, setSharedNotes, sharedNotes, type Notes, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
@@ -60,10 +61,12 @@ export interface PlaneInfo {
 
 export class ToolError extends Error {
   /** What the kernel said when it crashed, if it did. */
-  constructor(message: string, readonly crash?: string) {
+  constructor(message: string, readonly crash?: string, /** The same with the kernel's names for faces and edges, for an AI to go by. */ readonly exact?: string) {
     super(message);
   }
 }
+/** What went wrong, as an AI is told: with the kernel's own names, which it can use, where a person gets the features'. */
+export const exactly = (e: unknown) => (e instanceof ToolError && e.exact) || (e as Error).message;
 
 /** A change refused because the document it would be made to isn't open yet. */
 export class StillOpening extends ToolError {
@@ -744,7 +747,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
     setEdition((n) => n + 1);
   });
   for (const f of synced) f(doc.ms);
-  if (m.error) toast(`The solid couldn't be meshed: ${m.error}`, 'error');
+  if (m.error) toast(`The solid couldn’t be drawn. ${tidyError(m.error)}`, 'error');
   saveSoon();
 }
 // Nothing is built again, but what's on show was measured the other way. With an assembly or a drawing open there's nothing
@@ -877,9 +880,11 @@ const onCrash = (message: string) => {
 listenToEngine({ busy: onBusy, progress: onProgress, crash: onCrash, aside: (tab, p) => { if (arrivals().has(tab)) sayAside(tab, p); } });
 
 /** The kernel's words, without the category it files them under. */
-export function tidyError(text: string) {
+/** With `exact`, the kernel keeps its names for faces and edges and its own word for a fault. */
+export function tidyError(text: string, exact = false) {
   let t = plainUnits(text).replace(/^invalid (input|profile): /i, '').replace(/\bon body [\w.]+: (?:invalid (?:input|profile): )?/i, '');
   for (const [what, words] of PLAIN) t = t.replace(what, words as string);
+  if (!exact) t = plainWords(t, (id) => doc.features.find((f) => f.id === id)?.name ?? null);
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 const place = (x: string, y: string) => `(${Number(Number(x).toFixed(3))}, ${Number(Number(y).toFixed(3))})`;
@@ -893,6 +898,10 @@ const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/(?:invalid input: )?a fillet of radius ([\d.]+) runs into an edge that's to give way, and that can't be done here.*/is, 'with a radius of $1 mm it can’t stay round, as an edge beside it can’t give way. Set “Where it’s tight” to Automatic or Keep edges, or try a smaller radius'],
   [/(?:unsupported: )?(?:a face that ends part of the way along a fillet can only give way .*|the ball never touches this face, so its edges can't give way.*)/is, 'an edge beside it can’t give way. Set “Where it’s tight” to Automatic or Keep edges, or try a smaller radius'],
   [/(?:invalid input: )?a fillet of radius ([\d.]+) doesn't fit on this edge at \([^)]*\)(?:, on the edge between [\w.:{}#]+ and [\w.:{}#]*[\w{}#])?/i, 'a radius of $1 doesn’t fit here. Try a smaller one. Where it meets an earlier fillet, pick both edges in one Fillet instead: edit that one and click this edge too'],
+  // The same for any other reason it has: that it runs off a face, and where. The place is marked in the view.
+  [/(?:(?:invalid input|unsupported): )?a (fillet of radius|chamfer of) ([\d.]+) doesn't fit on this edge(: (?:it|where it) (?:runs off|can't ride)[^,(]*)?(?:: [^,(]*)?(?:,? at \([^)]*\))?(?:, on (the edge between \S+ and [^\s,]*[\w{}#\]]))?/i, (_, what, size, off, edge) => `${/^f/i.test(what) ? 'a radius' : 'a chamfer'} of ${size} mm doesn’t fit on ${edge ?? 'this edge'}${off ? ': it would run past the end of a face beside it' : ''}. Try a smaller one, or take this edge off the list`],
+  [/(?:(?:invalid input|unsupported): )?a (fillet|chamfer) of this size doesn't fit: (?:both|one) of the faces beside this edge (?:are|is) too short for it(?:,? at \([^)]*\))?(?:, on (the edge between \S+ and [^\s,]*[\w{}#\]]))?/i, (_, what, edge) => `this ${what.toLowerCase()} is too large for ${edge ?? 'its edge'}: the faces beside it are too short for it. Try a smaller size, or take this edge off the list`],
+  [/(?:(?:invalid input|unsupported): )?a (fillet|chamfer)(?: of this size runs off the neighbouring| that runs off a neighbouring face)[^,(]*.*/is, 'this $1 runs past the end of a face beside its edge, part of the way along. Try a smaller size, or take that edge off the list'],
   [/(?:(?:invalid input|unsupported): )?part of an edge from [-\d.]+ to [-\d.]+ along it, which goes past its ends: it's ([\d.]+) long(?:,? at \([^)]*\))?(?:, on the edge between [\w.:{}#]+ and [\w.:{}#]*[\w{}#])?/i, 'the part to fillet goes past the end of the edge, which is $1 mm long. Give smaller gaps'],
   [/(?:(?:invalid input|unsupported): )?part of an edge from [-\d.]+ to [-\d.]+ along it, where there's nothing between the two(?:,? at \([^)]*\))?(?:, on the edge between [\w.:{}#]+ and [\w.:{}#]*[\w{}#])?/i, 'the two ends leave nothing to fillet between them. Give smaller gaps, or an end that comes after the start'],
   [/(?:(?:invalid input|unsupported): )?a fillet on part of an edge that's neither straight nor round isn't available yet(?:,? at \([^)]*\))?(?:, on the edge between [\w.:{}#]+ and [\w.:{}#]*[\w{}#])?/i, 'a partial fillet only works on straight and round edges so far. Take the whole edge, or pick another'],
@@ -1554,7 +1563,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
           clearTimeout(slow);
           if (notice !== null) dismissToast(notice);
         }
-        if (!r.ok) throw new ToolError(tidyError(r.text));
+        if (!r.ok) throw new ToolError(tidyError(r.text), undefined, tidyError(r.text, true));
         await called?.(r);
         if (tool === 'feature_edit' && doc.features.some(copiesFeatures)) {
           const now = JSON.parse((await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text).features ?? [];
@@ -1951,8 +1960,10 @@ export async function edgeList(): Promise<EdgeInfo[]> {
 }
 
 /** What the kernel finds in the model as it's built now, or before a feature. An empty list if nothing fits, and null if it can't look, or finds another number than `count` says. `wrong` gets why. */
-export const findNow = (ask: { edges: unknown } | { faces: unknown }, before?: number, count?: [number, number], wrong?: (why: string) => void): Promise<{ key?: string; select?: unknown; name: string; body?: string; midpoint?: V3; center?: V3 }[] | null> => serial(async () => {
-  const r = await engine.call('find', { ...ask, ...(before === undefined ? {} : { before }), ...(count ? { count } : {}) });
+export const findNow = (ask: { edges: unknown } | { faces: unknown }, before?: number | (() => number | undefined), count?: [number, number], wrong?: (why: string) => void): Promise<{ key?: string; select?: unknown; name: string; body?: string; midpoint?: V3; center?: V3 }[] | null> => serial(async () => {
+  // Which feature that is can depend on what was changed until its turn came.
+  const at = typeof before === 'function' ? before() : before;
+  const r = await engine.call('find', { ...ask, ...(at === undefined ? {} : { before: at }), ...(count ? { count } : {}) });
   if (r.ok) return JSON.parse(r.text);
   wrong?.(r.text);
   return null;

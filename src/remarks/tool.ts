@@ -25,7 +25,7 @@ async function picked(text: unknown, faces: boolean, before?: number) {
   const q = faces ? { faces: asked.faces } : { edges: asked.query }, say = (fault: object, error: string) => faultText({ query: faces ? asked.faces : asked.query, ...fault }, error, all) ?? error;
   let why = '';
   const found = await findNow(q as any, before, undefined, (t) => { why = t; });
-  if (!found) throw new Error(`${what}: ${tidyError(why)}`);
+  if (!found) throw new Error(`${what}: ${tidyError(why, true)}`);
   if (!found.length) {
     // Asked for one at least, it says why there's none.
     await findNow(q as any, before, [1, 1e6], (t) => { why = t; });

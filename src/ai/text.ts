@@ -2,7 +2,7 @@
 // docs/text-format.md has the format, and src/text/ reads and writes it.
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { ToolResult } from '../engine/client';
-import { doc, takeWritten, tidyError, ToolError, type Step } from '../store/doc';
+import { doc, exactly, takeWritten, tidyError, ToolError, type Step } from '../store/doc';
 import { activateTab, activeTabId, tabById, tabDocumentText, type Tab } from '../store/tabs';
 import { shared, sharedNotes } from '../store/variables';
 import { changes, merged, readText, sum, told, withNumbers, writeBlocks, type Around, type Read } from '../text';
@@ -101,7 +101,7 @@ export async function writeTab(a: TextArgs): Promise<{ did: string[]; result: To
       plan = planned(tab, a, text);
       const { goal, now, read } = plan, wanted = writeBlocks(goal, now.around).text;
       const line = (id: number) => { const b = read.blocks.get(`f${id}`); return b ? `Line ${b.line}, ${quote(b.text)}` : null; }, where = (s: Step) => line(s.id) ?? s.name;
-      const why = (s: Step) => `${where(s)}: ${tidyError(s.error ?? 'it can’t be built.')}`;
+      const why = (s: Step) => `${where(s)}: ${tidyError(s.error ?? 'it can’t be built.', true)}`;
       return {
         text: JSON.stringify(goal, null, 2),
         where: (id) => line(id) ?? goal.features.find((f: any) => f.id === id)?.name ?? `#${id}`,
@@ -118,7 +118,7 @@ export async function writeTab(a: TextArgs): Promise<{ did: string[]; result: To
     });
   } catch (e) {
     if (e instanceof ToolError && e.crash) throw e;
-    throw new Error(`Nothing was changed. ${(e as Error).message}`);
+    throw new Error(`Nothing was changed. ${exactly(e)}`);
   }
   const { now, old, same, read } = plan, after = seen(id), did: string[] = [], few = (list: string[]) => [...list.slice(0, 40), ...(list.length > 40 ? [`and ${list.length - 40} more`] : [])].join('; ');
   if (!result) did.push(`That’s what the model is already, so nothing changed. The stamp is ${after.stamp}.`);

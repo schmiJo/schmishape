@@ -8,6 +8,8 @@ import { add, cross, mat4Of, normalize, quatRotate, scale, type Quat, type V3 } 
 
 const TEX_W = 2048;
 const MARK_RGBA = [0.91, 0.55, 0.03, 1];
+/** Under the pointer, or going along with what's picked: the same amber, lighter. */
+const LIGHT_MARK = [0.91, 0.55, 0.03, 0.62];
 
 /** What's drawn with, on a light ground and on a dark one. What's marked is amber on both. */
 export interface Shades {
@@ -282,12 +284,13 @@ in vec3 vW;
 uniform vec4 uClip;
 uniform float uClipOn;
 uniform float uStripe;
+uniform float uStrength;
 out vec4 o;
 void main(){
   if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
   float a = 0.8;
   if (uStripe > 0.0) a = mix(0.2, 0.62, smoothstep(0.4, 0.6, abs(fract((gl_FragCoord.x + gl_FragCoord.y) / uStripe) * 2.0 - 1.0)));
-  o = vec4(0.91, 0.55, 0.03, a);
+  o = vec4(0.91, 0.55, 0.03, a * uStrength);
 }`;
 
 const REGION_VS = `#version 300 es
@@ -437,7 +440,7 @@ export class Renderer {
   gl: WebGL2RenderingContext;
   camera = new Camera();
   private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked; private byThickness;
-  private marks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; thin: number; over: number } | null = null;
+  private marks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; thin: number; over: number; spot: number } | null = null;
   private regions: GpuRegions | null = null;
   private quad: WebGLBuffer;
   private fillVao: WebGLVertexArrayObject;
@@ -901,24 +904,26 @@ export class Renderer {
   }
 
   /** Areas marked on the parts, three world points to a triangle, wound to face outward: thin walls and overhangs. */
-  setMarks(m: { thin: Float32Array; over: Float32Array } | null) {
+  setMarks(m: { thin: Float32Array; over: Float32Array; spot?: Float32Array | null } | null) {
     const gl = this.gl;
     if (this.marks) {
       gl.deleteVertexArray(this.marks.vao);
       gl.deleteBuffer(this.marks.buffer);
       this.marks = null;
     }
-    if (m && m.thin.length + m.over.length) {
+    const spot = m?.spot ?? new Float32Array(0);
+    if (m && m.thin.length + m.over.length + spot.length) {
       const vao = gl.createVertexArray()!, buffer = gl.createBuffer()!;
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, (m.thin.length + m.over.length) * 4, gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, (m.thin.length + m.over.length + spot.length) * 4, gl.STATIC_DRAW);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.thin);
       gl.bufferSubData(gl.ARRAY_BUFFER, m.thin.length * 4, m.over);
+      gl.bufferSubData(gl.ARRAY_BUFFER, (m.thin.length + m.over.length) * 4, spot);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       gl.bindVertexArray(null);
-      this.marks = { vao, buffer, thin: m.thin.length / 3, over: m.over.length / 3 };
+      this.marks = { vao, buffer, thin: m.thin.length / 3, over: m.over.length / 3, spot: spot.length / 3 };
     }
     this.invalidate();
   }
@@ -996,6 +1001,7 @@ export class Renderer {
     this.setClip(p, true);
     gl.uniformMatrix4fv(p.u.uVP, false, vp);
     gl.uniform1f(p.u.uBias, 3e-4 + (1e-3 * this.meshSize) / this.camera.depthRange());
+    gl.uniform1f(p.u.uStrength, 1);
     gl.enable(gl.CULL_FACE);
     gl.bindVertexArray(this.marks.vao);
     gl.uniform1f(p.u.uStripe, 9 * this.dpr);
@@ -1003,6 +1009,22 @@ export class Renderer {
     gl.uniform1f(p.u.uStripe, 0);
     gl.drawArrays(gl.TRIANGLES, 0, this.marks.thin);
     gl.disable(gl.CULL_FACE);
+  }
+
+  /** The place clicked, through whatever is before it. */
+  private drawSpot(vp: Float32Array) {
+    if (!this.marks?.spot) return;
+    const gl = this.gl, p = this.marked;
+    gl.useProgram(p.p);
+    this.setClip(p, true);
+    gl.uniformMatrix4fv(p.u.uVP, false, vp);
+    gl.uniform1f(p.u.uBias, 0);
+    gl.uniform1f(p.u.uStripe, 0);
+    gl.uniform1f(p.u.uStrength, 0.45);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(this.marks.vao);
+    gl.drawArrays(gl.TRIANGLES, this.marks.thin + this.marks.over, this.marks.spot);
+    gl.enable(gl.DEPTH_TEST);
   }
 
   setPlanes(planes: PlaneQuad[]) {
@@ -1441,6 +1463,7 @@ export class Renderer {
 
     if (this.showsThickness) this.drawThickness(vp, r, u, b);
     else this.drawMarks(vp);
+    this.drawSpot(vp);
 
     if (this.mesh) {
       gl.useProgram(this.line.p);
@@ -1467,7 +1490,7 @@ export class Renderer {
       gl.uniform1f(this.solid.u.uAlpha, 1);
       this.drawMeshSolid(this.solid, this.pickMesh, vp);
       gl.useProgram(this.line.p);
-      this.drawLines(this.line, this.pickMesh.lines, vp, [1.1, 2.25, 2.25], [[0.91, 0.55, 0.03, 0.42], MARK_RGBA, MARK_RGBA], 8e-4);
+      this.drawLines(this.line, this.pickMesh.lines, vp, [1.1, 2.25, 2.25], [[0.91, 0.55, 0.03, 0.42], LIGHT_MARK, MARK_RGBA], 8e-4);
     }
 
     this.drawPictures(vp);
@@ -1571,7 +1594,7 @@ export class Renderer {
       this.drawMeshSolid(this.solid, this.pickMesh, vp);
       gl.uniform1f(this.solid.u.uOverlay, 0);
       gl.useProgram(this.line.p);
-      this.drawLines(this.line, this.pickMesh.lines, vp, [1.1, 2.25, 2.25], [[0.91, 0.55, 0.03, 0.42], MARK_RGBA, MARK_RGBA], 8e-4);
+      this.drawLines(this.line, this.pickMesh.lines, vp, [1.1, 2.25, 2.25], [[0.91, 0.55, 0.03, 0.42], LIGHT_MARK, MARK_RGBA], 8e-4);
     }
     this.drawPictures(vp);
     if (this.regions) {

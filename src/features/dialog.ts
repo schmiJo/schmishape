@@ -3,21 +3,24 @@ import type { Ent } from '../sketch/geometry';
 import { batch, createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
-import { buildAhead, caughtUp, changeComing, doc, documentText, dropUndo, edgeList, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { buildAhead, caughtUp, changeComing, doc, documentText, dropUndo, edgeList, findNow, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { chosenFeature, clearSelection, mode, selectedFeature, selectedGeometry, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
-import { lastSketchId, failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
+import { edgeField, lastSketchId, failureWords, pointsForHoles, defById, defForFeature, LOFT_STARTS, setModelBefore, PICK_KINDS, regionsChosen, setHasBase, SINGLE_KINDS, type FeatureDef, type FieldDef, type FieldKind, type HolePlace, type Section, type Values } from './defs';
 import { asksIn, setAnswers } from './asked';
 import { copiesFeatures } from './copies';
 import { asPart, bodiesOf, madeBy, piece } from './apart';
-import { oneEdge, canonical, isSketchPath, type SketchPath } from './refs';
+import { edgesPicked, oneEdge, canonical, isSketchPath, type SketchPath } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
+import { placeIn } from '../store/kernelWords';
 import { midUnit, unitProblem, type UnitKind } from '../store/units';
 
 export const [activeDef, setActiveDef] = createSignal<FeatureDef | null>(null);
 export const [values, setValues] = createStore<Values>({});
 export const [dialogError, setDialogError] = createSignal<string | null>(null);
+/** Where in the model that is, if the kernel says, for the view to mark it. */
+export const errorPlace = () => (dialogError() && dialogFeature() !== null ? placeIn(doc.steps.find((s) => s.id === dialogFeature())?.error ?? '') : null);
 export const [dialogBusy, setDialogBusy] = createSignal(false);
 export const [editingId, setEditingId] = createSignal<number | null>(null);
 /** The name at the top of the dialog: the feature's own, or what it will be called. */
@@ -47,6 +50,33 @@ setModelBefore(() => {
   const b = pickBase();
   return b ? { faces: b.faces, edges: b.edges, parts: b.mesh.parts } : null;
 });
+
+/** Edges of the model before the feature that a fillet or chamfer takes along with those picked, as they run on smoothly from them. */
+export const [smoothOn, setSmoothOn] = createSignal<Set<number>>(new Set());
+/** How many features there were when the dialog opened, which says whether the one it adds is there yet. */
+let countBefore = 0;
+let smoothFor = '';
+/**
+ * Asks the kernel what goes along with the edges picked. Asked before the feature is built with them, so they show at once,
+ * however long that takes, or when it can't be built.
+ */
+function findSmooth() {
+  const def = activeDef(), base = pickBase();
+  const now: Values | null = def && (def.id === 'fillet' || def.id === 'chamfer') && base && values.edges?.length ? JSON.parse(JSON.stringify(values)) : null;
+  // What the feature itself would do: some kinds of fillet always follow them.
+  const json = now && def!.make(now);
+  const picked = json && json.propagate !== false ? edgeField(now!.edges) : null, ask = JSON.stringify(picked);
+  if (ask === smoothFor) return;
+  smoothFor = ask;
+  if (!picked) return void setSmoothOn(new Set<number>());
+  const stands = () => (editingId() !== null || doc.features.length > countBefore ? doc.features[position]?.id : undefined);
+  void findNow({ edges: { tangent_to: picked } }, stands).catch(() => null).then((found) => {
+    if (smoothFor !== ask || pickBase() !== base) return;
+    const all = new Set((found ?? []).map((x) => canonical(x.select)));
+    const own = new Set((now!.edges as unknown[]).flatMap((x) => edgesPicked(x, base!.edges)));
+    setSmoothOn(new Set(base!.edges.flatMap((e, i) => (all.has(canonical(e.select)) && !own.has(i) ? [i] : []))));
+  });
+}
 
 let featureId: number | null = null;
 /** What was selected when the dialog opened, for Cancel to put back. */
@@ -467,6 +497,7 @@ export function setValue(key: string, value: unknown) {
   // Put in whole: the store would merge an object into the one there, and a line picked after another would be both.
   setValues(produce((v) => { v[key] = value; }));
   followPickFields();
+  findSmooth();
   void applyPreview();
 }
 
@@ -489,6 +520,8 @@ function close() {
   setDialogError(null);
   setMerged([]);
   setPickBase(null);
+  smoothFor = '';
+  setSmoothOn(new Set<number>());
   setPreviewBase(null);
   setOwnShape(null);
   setLentColor(null);
@@ -551,6 +584,7 @@ export async function openDialog(defId: string, editId: number | null = null, pr
   before = lastingText();
   touched = false;
   setHasLaterFeatures(doc.features.slice(existing ? position + 1 : position).some((f) => !isHidden(f)));
+  countBefore = doc.features.length;
   featureId = editId;
   setDialogFeatureId(editId);
   setEditingId(editId);
@@ -588,6 +622,7 @@ export async function openDialog(defId: string, editId: number | null = null, pr
         setAnswers(snap, snap.answers, canonical);
         setPickBase({ faces: snap.faces, edges: snap.edges, mesh: snap.mesh });
         applyPickMask();
+        findSmooth();
       }
     } finally {
       if (reading === mine) reading = null;

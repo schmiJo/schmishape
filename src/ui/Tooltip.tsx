@@ -27,6 +27,8 @@ export function Tooltip() {
     timer = window.setTimeout(() => {
       const r = el.getBoundingClientRect();
       const data = (el as HTMLElement).dataset;
+      // Empty until the pointer is on it, and still if there's nothing to say.
+      if (!data.tip) return;
       // Above anything low in the window, which is where the tools are.
       const above = r.bottom > innerHeight - 90;
       const x = r.left + r.width / 2;

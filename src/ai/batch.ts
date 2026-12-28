@@ -1,6 +1,6 @@
 import { asmFreedom, asm, everything, instanceName, instanceProblem, mateFailures } from '../assembly/store';
 import { drawingError, rendered } from '../drawing/store';
-import { doc, tidyError, volumeNow } from '../store/doc';
+import { doc, exactly, tidyError, volumeNow } from '../store/doc';
 import { activateTab, activeTab, activeTabId, deleteTab, renameTab, tabById, tabs, unpackFolder } from '../store/tabs';
 import { endBatch, shared, startBatch } from '../store/variables';
 import type { Answer } from './tools';
@@ -64,7 +64,7 @@ function stateHere() {
 function notBuilt(tool: string, args: any, made: (string | number)[]): string | null {
   if (activeTab()?.kind !== 'part-studio' || !/^feature_(add|edit|suppress)$/.test(tool)) return null;
   const s = doc.steps.find((x) => x.id === (tool === 'feature_add' ? made[0] : args.id));
-  if (s?.state === 'failed') return `${s.name} can’t be built: ${tidyError(s.error ?? '')}`;
+  if (s?.state === 'failed') return `${s.name} can’t be built: ${tidyError(s.error ?? '', true)}`;
   return s?.state === 'blocked' ? `${s.name} isn’t built, because of one before it. ${doc.failed ?? ''}` : null;
 }
 
@@ -93,7 +93,7 @@ export async function runBatch(a: { steps: Step[]; all_or_nothing?: boolean }, r
         });
         answer = await run(s.tool, args);
       } catch (e) {
-        fail((e as Error).message);
+        fail(exactly(e));
         break;
       }
       const text = answer.content.map((c) => c.text ?? '').join('\n');

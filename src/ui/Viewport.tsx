@@ -4,9 +4,9 @@ import { beginSketch, fitView, setView } from '../commands';
 import { importFile } from '../files';
 import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
-import { lentColor, shapeAlone, planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
+import { errorPlace, smoothOn, lentColor, shapeAlone, planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
-import { corners, edgesPicked, facesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
+import { centerSpot, corners, edgesPicked, facesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { drawn, toLocal, PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
@@ -301,6 +301,19 @@ function drawMarks(ctx: CanvasRenderingContext2D, renderer: Renderer, marks: Mar
   }
 }
 
+/** Where something is, ringed, however much of the part is before it: what's wrong with a feature, or a place of a print check. */
+function drawRing(ctx: CanvasRenderingContext2D, renderer: Renderer, p: V3) {
+  const d = renderer.dpr, [x, y] = renderer.camera.project(p);
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  for (const [color, width] of [[HALO, 5], [MARK, 2.5]] as const) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.arc(x, y, 11, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
 /** A measured distance, dotted between its two nearest points, as Onshape draws it. */
 function drawMeasureLine(ctx: CanvasRenderingContext2D, renderer: Renderer, [a, b]: [V3, V3]) {
   const d = renderer.dpr;
@@ -587,7 +600,8 @@ export function Viewport() {
       if (wasSketching && !s) overlay.width = Math.round(renderer.camera.width * renderer.dpr);
       wasSketching = !!s;
       const measured = !s && !activeDef() ? printMarks()?.line ?? measureLine() : null;
-      if (s || labels.length || origin || inAssembly() || marks || arrow || turn || measured || litDimensions().length) {
+      const ringed = s ? null : activeDef() ? errorPlace() : printMarks()?.at ?? null;
+      if (s || ringed || labels.length || origin || inAssembly() || marks || arrow || turn || measured || litDimensions().length) {
         const d = renderer.dpr;
         overlay.style.display = '';
         ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -604,6 +618,7 @@ export function Viewport() {
         if (turn && !s) drawTurn(ctx, renderer, { ...turn, hot: turnHot });
         if (!s) drawLitDimensions(ctx);
         if (measured) drawMeasureLine(ctx, renderer, measured);
+        if (ringed) drawRing(ctx, renderer, ringed);
         if (inAssembly()) drawAssemblyOverlay(ctx);
         painted = true;
       } else if (painted) {
@@ -687,6 +702,8 @@ export function Viewport() {
           });
           // Those a file or an AI asked for by a rule, such as every edge of a face.
           if (found.size < chosen.size) for (const x of list) if (!found.has(canonical(x)) && !(x && typeof x.sketch === 'number')) for (const i of edgesPicked(x, base.edges)) edges.set(i, 2);
+          // Those that go along with them, lighter.
+          if (key === 'edges') for (const i of smoothOn()) if (!edges.has(i)) edges.set(i, 1);
         } else if (kind === 'places') {
           base.faces.forEach((f, i) => { if (f.name === values.face || f.key === values.face) faces.set(i, 2); });
         } else if (kind === 'part' || kind === 'parts') {
@@ -836,7 +853,7 @@ export function Viewport() {
       else {
         const list = [values[key]].flat().filter((x) => x !== null && x !== undefined);
         marks = {
-          points: kind === 'line' ? [] : list.map(pointWhere).filter((p): p is V3 => !!p),
+          points: kind === 'line' ? [] : list.map((x) => pointWhere(x, pickBase()?.faces)).filter((p): p is V3 => !!p),
           numbered: kind === 'points',
           lines: kind === 'line' ? list.map(lineWhere).filter((l): l is [V3, V3] => !!l) : [],
           hoverPoint: hover?.point ?? null,
@@ -922,6 +939,7 @@ export function Viewport() {
 
     createEffect(() => {
       measureLine();
+      errorPlace();
       renderer.invalidate();
     });
 
@@ -1270,7 +1288,10 @@ export function Viewport() {
         best = spot;
       }
     }
-    return best;
+    if (best || !sketchOnly || !base) return best;
+    // A hole can go in at the middle of what's round, wherever on it is clicked.
+    const on = pickBeside(x, y);
+    return on && centerSpot(on, base.faces, base.edges, (i) => surfaceRef(base, i));
   };
 
   /**
@@ -1448,7 +1469,7 @@ export function Viewport() {
       setHoverRef(spot ? { point: spot.at } : null);
       setHoverHit(null);
       setHoverPlane(null);
-      const w = spot ? pointWords(spot.ref) : null;
+      const w = spot ? pointWords(spot.ref, pickBase()?.faces, pickBase()?.edges) : null;
       setHoverText(w ? `${w.name}${w.size ? `  ${w.size}` : ''}` : '');
       return;
     }

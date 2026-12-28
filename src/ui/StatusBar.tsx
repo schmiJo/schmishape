@@ -9,7 +9,7 @@ import { session } from '../sketch/controller';
 import { CONSTRAINT_NEEDS } from '../sketch/session';
 import { asmHint } from '../assembly/interaction';
 import { activeTabId, going, inAssembly, inDrawing, tabById } from '../store/tabs';
-import { activeDef, pickKind, regionsTakeFaces } from '../features/dialog';
+import { activeDef, dialogError, pickKind, regionsTakeFaces } from '../features/dialog';
 import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
 import { previewOpen } from '../preview/store';
 import { mayComeBack, notNative } from '../engine/place';
@@ -99,7 +99,8 @@ export function Readout() {
   };
   return (
     <footer class="readout" data-testid="status">
-      <Show when={doc.failed}><span class="status-failed" title={doc.failed!}><Icon name="warn" size={13} />{doc.failed}</span></Show>
+      {/* A dialog says itself what's wrong with its feature. */}
+      <Show when={doc.failed && !(activeDef() && dialogError())}><span class="status-failed" title={doc.failed!}><Icon name="warn" size={13} />{doc.failed}</span></Show>
       <Show when={doc.solid && !doc.solid.valid}><span class="status-failed"><Icon name="warn" size={13} />This solid failed its checks</span></Show>
       <Show when={slow() || lastTime() || joining()}>
         <div class="status-busy">
@@ -133,10 +134,11 @@ export function Readout() {
         </Show>
         {/* Those of the model as it is, so not beside a preview of another. */}
         <Show when={doc.solid && !previewOpen()}>
-          <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
+          {/* Measured once the dialog is closed, so there's nothing to wait for while it's open. */}
+          <Show when={!activeDef() || doc.solid!.volume !== undefined}><span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
             <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{doc.solid!.volume === undefined ? '…' : n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
-          </span>
-          <span><b>{doc.solid!.area === undefined ? '…' : n(doc.solid!.area)}</b> mm²</span>
+          </span></Show>
+          <Show when={!activeDef() || doc.solid!.area !== undefined}><span><b>{doc.solid!.area === undefined ? '…' : n(doc.solid!.area)}</b> mm²</span></Show>
           <span><b>{size()}</b> mm</span>
           <span><b>{doc.solid!.faces}</b> faces</span>
         </Show>
