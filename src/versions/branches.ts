@@ -6,10 +6,10 @@ import { desktop } from '../desktop';
 import { storeBlob } from '../engine/blobs';
 import { inTheWay } from '../ai/tools';
 import { booted, busy, storage } from '../store/doc';
-import { finish, notSaved, saveAgain, stayHere, withTab } from '../store/filed';
+import { finish, notSaved, saveAgain, stayHere } from '../store/filed';
 import { activeTabId, tabsSettled } from '../store/tabs';
 import { toast } from '../store/ui';
-import { createVersion, fingerprint, forgetVersions, letBe, loadVersions, openedFrom, replaced, replaceWith, sayLater, settleLeft, snapshot, stayOpen, toSay, versionEntries, versionsOpen } from '../store/versions';
+import { createVersion, fingerprint, forgetVersions, letBe, loadVersions, openedFrom, replaced, replaceWith, sayLater, restoreVersion, settleLeft, snapshot, stayOpen, toGoBack, toSay, versionEntries, versionsOpen, withTab } from '../store/versions';
 import { allVersions, branchById, branchesOf, dropBranch, dropLeft, fileOf, isMain, keepLeft, leftOf, mainOf, newId, offshoots, onOthers, place, putBranch, readGraph, readPlace, seePlace, setFileOf, setPlace, tellOthers, tipOf, versionsOn, type Branch, type VersionInfo } from './graph';
 
 /** The branch that's open, or null until it's known. */
@@ -165,7 +165,8 @@ async function tellCopies() {
 /** Once the document is open. */
 export async function bootBranches() {
   const said = toSay();
-  if (said) toast(said, 'info');
+  const back = toGoBack();
+  if (said) toast(said, 'info', back ? { label: 'Go back', run: () => void restoreVersion(back).catch((e) => toast((e as Error).message, 'error')) } : undefined);
   onOthers(() => void loadVersions());
   // Every page of a browser has the same document. When one of them opens something else, the others go along.
   await loadVersions();

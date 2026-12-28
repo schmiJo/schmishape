@@ -400,6 +400,11 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .field-hint { color: var(--text-2); font-size: 11px; }
 .field-hint.wrong { color: var(--oxide); }
 .field-hint.wide { grid-column: 1 / -1; }
+.make-variable { display: flex; grid-column: 1 / -1; flex: 1 0 100%; align-items: center; gap: 5px; min-width: 0; font-size: 11px; }
+.make-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.make-variable .field-input { flex: 0 1 76px; }
+.make-variable .link { flex: none; margin: 0; color: var(--text-2); }
+.make-variable .link:hover { color: var(--text); }
 .sketch-list { display: flex; flex: none; flex-direction: column; gap: 2px; }
 .sketch-list > .field-label { margin-bottom: 2px; }
 .sketch-pick { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 2px; border-radius: 2px; }

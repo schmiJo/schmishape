@@ -347,7 +347,7 @@ if (doing(5)) {
   // The numbers of a hole's holes, against what the kernel's own edit makes of them.
   let state = SEED * 31 + 7, off = [], tried = 0;
   const random = (n) => { state = (state * 1103515245 + 12345) % 2147483648; return Math.floor((state / 2147483648) * n); };
-  const dots = document([{ ...box(60), name: 'Block' }, { name: 'Dots', type: 'constrained_sketch', plane: { origin: [0, 0, 60] }, sketch: { format: 'coreshape-sketch', version: 1, constraints: [], entities: [1, 2, 3, 4, 5, 6].map((id) => ({ id, type: 'point', at: [id * 8, 10 + (id % 2) * 20] })) } },
+  const dots = document([{ ...box(60), name: 'Block' }, { name: 'Dots', type: 'constrained_sketch', plane: { origin: [0, 0, 60] }, sketch: { format: 'coreshape-sketch', version: 1, constraints: [], entities: [...[1, 2, 3, 4, 5, 6].map((id) => ({ id, type: 'point', at: [id * 8, 10 + (id % 2) * 20] })), { id: 7, type: 'circle', center: [55, 38], radius: 2 }] } },
     { name: 'On a plane', type: 'hole', plane: 'f1:end', points: [[10, 50], [20, 50]], diameter: 3, end: 'blind', depth: 4 }, { name: 'At points', type: 'hole', sketch: 2, points: ['1', '2', '3'], diameter: 3, end: 'blind', depth: 4 }, { name: 'At all', type: 'hole', sketch: 2, diameter: 1, end: 'blind', depth: 9 }]);
   await spare.call('document_new');
   await spare.call('document_open', { text: JSON.stringify(dots) });
@@ -355,7 +355,7 @@ if (doing(5)) {
     const was = JSON.parse(await spare.call('document_show')), f = was.features[2 + random(3)], next = structuredClone(f);
     delete next.numbers; delete next.gone;
     if (f.sketch) { const all = ['1', '2', '3', '4', '5', '6'].filter(() => random(3)); if (all.length && (f.id !== 5 || random(4))) next.points = all.sort(() => random(3) - 1); else delete next.points; }
-    else { next.points = (f.points ?? []).filter(() => random(4)); while (!next.points.length || !random(3)) next.points.push([5 + random(9) * 6, 45 + random(2) * 5]); if (!random(3)) next.points[0] = [33, 47]; next.points = [...new Map(next.points.map((p) => [String(p), p])).values()]; }
+    else { next.points = (f.points ?? []).filter(() => random(4)); while (!next.points.length || !random(3)) next.points.push([5 + random(9) * 6, 45 + random(2) * 5]); if (!random(3)) next.points[0] = [33, 47]; if (!random(3)) next.points.splice(random(3), 0, { sketch: 2, line: 7 }); next.points = [...new Map(next.points.map((p) => [JSON.stringify(p), p])).values()]; }
     const { id, name, ...op } = next, mine = withNumbers(was, { ...was, features: was.features.map((x) => (x.id === f.id ? next : x)) }).features.find((x) => x.id === f.id);
     try { await spare.call('feature_edit', { id, feature: op }); } catch { continue; }
     tried++;
@@ -363,6 +363,26 @@ if (doing(5)) {
     if (by(its) !== by(mine)) off.push(`${by(f)} to\n${by(its)}, and here\n${by(mine)}`);
   }
   check(`holes keep their numbers by the kernel's own rules, in ${tried} edits`, !off.length && tried > 30, off.join('\n'));
+
+  // Holes in the middle of something round, named by a face, an edge or a sketch's circle.
+  const lug = document([{ ...box(60), name: 'Block' }, { name: 'Boss', type: 'solid', shape: 'cylinder', radius: 8, height: 12, mode: 'add', at: { origin: [30, 20, 60] } },
+    { name: 'Ring', type: 'constrained_sketch', plane: { origin: [0, 0, 60] }, sketch: { format: 'coreshape-sketch', version: 1, constraints: [], entities: [{ id: 1, type: 'circle', center: [50, 50], radius: 3 }] } },
+    { name: 'By the boss', type: 'hole', plane: 'f2:end', points: [{ axis_of: 'f2:side.0' }], diameter: 3, end: 'blind', depth: 4 },
+    { name: 'By an edge', type: 'hole', plane: 'f1:end', points: [{ sketch: 3, line: 1 }, [8, 8]], diameter: 3, end: 'blind', depth: 4 }]);
+  await spare.call('document_new');
+  await spare.call('document_open', { text: JSON.stringify(lug) });
+  const sides = JSON.parse(await spare.call('faces_list')).filter((f) => f.surface === 'cylinder' && f.radius === 8), rims = JSON.parse(await spare.call('edges_list')).filter((x) => x.radius === 8 && x.center?.[2] > 71);
+  lug.features[3].points = [{ axis_of: sides[0]?.name ?? 'f2:side.0' }];
+  const there = async (d) => { await spare.call('document_new'); await spare.call('document_open', { text: JSON.stringify(d) }); return JSON.parse(await spare.call('faces_list')).filter((f) => f.surface === 'cylinder' && f.radius === 1.5).map((f) => f.axis.point.slice(0, 2).map((v) => Math.round(v * 1e6) / 1e6).join()).sort().filter((x, i, l) => x !== l[i - 1]).join(' '); };
+  check('a hole goes in the middle of a boss, of a sketch’s circle, and at a place', (await there(lug)) === '30,20 50,50 8,8', await there(lug).catch((e) => e.message));
+  for (const [how, of] of [['a face', lug.features[3].points[0].axis_of], ['an edge', rims[0]?.select]]) {
+    const d = structuredClone(lug); d.features[3].points = [{ axis_of: of }];
+    const words = writeText(d), back = readText(words, d);
+    check(`by ${how} it’s in the text and comes back the same`, !back.problems.length && JSON.stringify(back.doc.features[3].points) === JSON.stringify(d.features[3].points) && JSON.stringify(back.doc.features[4].points) === JSON.stringify(d.features[4].points), `${words.slice(-700)} ${JSON.stringify(back.problems)}`);
+const fresh = readText(words, document([]));
+    // The rim is two halves here, and the kernel wants one edge, so only the face's is built.
+    check('and into an empty document too', !fresh.problems.length && JSON.stringify(fresh.doc.features[3].points) === JSON.stringify(d.features[3].points) && (how !== 'a face' || (await there(fresh.doc)) === '30,20 50,50 8,8'), JSON.stringify(fresh.problems));
+  }
 
   // Two edits from the same text.
   const both = (mine, theirs) => {

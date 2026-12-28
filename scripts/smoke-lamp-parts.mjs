@@ -152,13 +152,14 @@ await add('Boss', { type: 'solid', shape: 'cylinder', radius: 8, height: 12, mod
 await t.settle(300);
 await t.fit();
 const hole = () => page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.doc.features.at(-1))));
+const bored = () => page.evaluate(async () => JSON.parse((await window.schmishape.engine.call('faces_list')).text).find((f) => f.surface === 'cylinder' && f.radius < 7)?.axis?.point);
 for (const [how, x, y] of [['its round face, off centre', 40, 18], ['its rim', 37 + 8 * Math.SQRT1_2, 21 - 8 * Math.SQRT1_2]]) {
   await t.command('hole');
   const [a, b] = await t.toScreen(x, y, 12);
   await t.clickAt(a + (how === 'its rim' ? 1 : 0), b + (how === 'its rim' ? 2 : 0));
   await t.settle(600);
   const h = await hole();
-  check(`clicking ${how} drills at the centre`, h.type === 'hole' && near(h.points?.[0]?.[0], 37) && near(h.points?.[0]?.[1], 21), JSON.stringify([h.type, h.plane, h.points, await said()]));
+  check(`clicking ${how} drills at the centre`, h.type === 'hole' && !!h.points?.[0]?.axis_of && near((await bored())?.[0], 37) && near((await bored())?.[1], 21), JSON.stringify([h.type, h.plane, h.points, await said()]));
   check('and it’s listed as one', /Centre/.test(await page.$eval('[data-testid=dialog]', (x) => x.textContent)));
   await t.shot(`hole-${how.includes('rim') ? 'rim' : 'face'}`);
   if (how.includes('rim')) { await t.accept(); break; }

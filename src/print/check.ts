@@ -3,7 +3,7 @@ import { placedParts } from '../assembly/placed';
 import { asm, instanceById, partOf } from '../assembly/store';
 import type { PartMesh } from '../assembly/parts';
 import type { Pose } from '../assembly/solver';
-import { saveBlob } from '../files';
+import { saveBlob, toExport } from '../files';
 import { partLabel } from '../features/words';
 import { appWith, commit, doc, faceList, mesh, partLooks, type FaceInfo } from '../store/doc';
 import { activeTab, inAssembly, tabById, tabDocumentText } from '../store/tabs';
@@ -206,8 +206,8 @@ export function placedAt(points: Float32Array, { p, q }: Pose): Float32Array {
 
 const safe = (name: string) => name.replace(/[^\p{L}\p{N}_\- ]+/gu, '').trim() || 'part';
 
-/** A 3MF of one part, turned so that `up` is up if it's given, or of all that's open, laid out as it is. */
-export async function threeMfFile(one?: { target: Target; up?: V3 }): Promise<Uint8Array> {
+/** A 3MF of one part, turned so that `up` is up if it's given, or of all that's open, laid out as it is, or of some of a Part Studio's parts. */
+export async function threeMfFile(one?: { target: Target; up?: V3 }, only?: string[]): Promise<Uint8Array> {
   if (one) return ask({ do: '3mf', parts: [{ name: one.target.name, color: one.target.color, shape: one.target.shape, up: one.up }] });
   if (inAssembly()) {
     const placed = await placedParts(asm()), solid = placed.parts.map((p, i) => ({ p, i })).filter(({ p }) => !p.mesh.sheet);
@@ -215,15 +215,15 @@ export async function threeMfFile(one?: { target: Target; up?: V3 }): Promise<Ui
     if (!parts.length) throw new Error('There are no parts on show to export.');
     return ask({ do: '3mf', parts });
   }
-  const m = mesh(), looks = partLooks(), solids = solidParts();
+  const m = mesh(), looks = partLooks(), solids = solidParts().filter((p) => !only || only.includes(p.name));
   if (!m || !solids.length) throw new Error('There is no solid to export yet.');
   return ask({ do: '3mf', parts: solids.map((p) => ({ name: partLabel(m.parts, p.name, looks), color: looks[p.name]?.color, shape: cutOut(m, p.name, p.faces).shape })) });
 }
 
-export async function export3mf(one?: { target: Target; up?: V3 }) {
+export async function export3mf(one?: { target: Target; up?: V3 }, only?: string[]) {
   try {
-    const bytes = await threeMfFile(one);
-    await saveBlob(new Blob([bytes as BlobPart], { type: 'model/3mf' }), `${safe(one ? one.target.name : [doc.title === 'Untitled document' ? '' : doc.title, activeTab()?.name].filter(Boolean).join(' - '))}.3mf`, '3MF file', '.3mf');
+    const of = one || inAssembly() ? null : toExport(only), bytes = await threeMfFile(one, of?.bodies);
+    await saveBlob(new Blob([bytes as BlobPart], { type: 'model/3mf' }), `${of?.file ?? safe(one ? one.target.name : [doc.title === 'Untitled document' ? '' : doc.title, activeTab()?.name].filter(Boolean).join(' - '))}.3mf`, '3MF file', '.3mf', of?.more);
   } catch (e) {
     toast(`The 3MF couldn't be saved. ${(e as Error).message}`, 'error');
   }

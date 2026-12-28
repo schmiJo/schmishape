@@ -3126,6 +3126,20 @@ export class SketchSession {
     this.invalidate();
   }
 
+  /** The mark of what the next click would take goes with the pointer, unless something's being drawn to it. */
+  pointerLeft() {
+    if (this.draft) return;
+    this.snap = null;
+    this.hover = null;
+    this.invalidate();
+  }
+  /** Whether the view has been moved under the pointer since: then the mark isn't where the pointer is any more. */
+  pointerOff() {
+    if (!this.pointer) return false;
+    const [x, y] = this.screen(this.cursor);
+    return Math.hypot(x - this.pointer[0], y - this.pointer[1]) > 2;
+  }
+
   pointerMove(sx: number, sy: number, shift = false) {
     this.cursor = this.local(sx, sy);
     this.pointer = [sx, sy];

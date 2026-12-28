@@ -10,7 +10,7 @@ import { toast } from './ui';
 import { storeBlob } from '../engine/blobs';
 import { keepHere, keepOutside } from '../versions/branches';
 import { noteInFile, place } from '../versions/graph';
-import { createVersion, documentFile, fingerprint, plain, readDocument, replaced, replaceWith, sayLater, snapshot, unsaved, WAS_SAVED } from './versions';
+import { createVersion, documentFile, fingerprint, plain, readDocument, replaced, replaceWith, sayLater, snapshot, unsaved, WAS_SAVED, withTab } from './versions';
 import { finishSketch, session } from '../sketch/controller';
 import { inTheWay } from '../ai/tools';
 import { view } from '../viewport/instance';
@@ -134,12 +134,6 @@ async function take(entries: Record<string, string>, blobs: Record<string, strin
 export function stayHere() {
   const cam = view.renderer?.camera;
   if (cam) try { sessionStorage.setItem(STAY, JSON.stringify({ tab: activeTabId(), camera: { target: cam.target, rot: cam.rot, halfH: cam.halfH } })); } catch { /* Then the view fits the model. */ }
-}
-export function withTab(text: string | undefined, id: string) {
-  try {
-    const t = JSON.parse(text!);
-    return JSON.stringify({ ...t, active: !id || t.tabs.some((x: any) => x.id === id) ? id : t.active });
-  } catch { return text ?? ''; }
 }
 const STAY = 'schmishape.stay';
 /** Writes the file although nothing in the document changed, as another branch of it is open. */

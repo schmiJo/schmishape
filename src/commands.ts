@@ -15,10 +15,10 @@ import { MATE_TYPES } from './assembly/model';
 import { selectInstances, setHidden, showAll, showOnly, asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
 import { openStandard } from './standard/picker';
 import { mateTypeName } from './assembly/solver';
-import { setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, namedValues, opens, redo, sayOpening, undo } from './store/doc';
+import { besideSteps, setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, namedValues, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
 import { drawingCanRedo, drawingCanUndo, drawingRedo, drawingUndo } from './drawing/store';
-import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, tabFinderOpen, setTabFinderOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setMode, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
+import { hiddenParts, setHiddenParts, showAllParts, displayMode, setDisplayMode, type DisplayMode, clearSelection, glProblem, mode, paletteOpen, tabFinderOpen, setTabFinderOpen, selectedFeature, selectedFeatures, selectedGeometry, selectedParts, selectedRegions, selection, setMode, setRenamingPart, setPaletteOpen, documentsOpen, setSettingsOpen, setShortcutsOpen, setSketchesHidden, shortcutsOpen, sketchesHidden, toast, toggleSnaps } from './store/ui';
 import { isPlaneFeature, planeFrame, sketchPlane, togglePlanes } from './store/planes';
 import { flatOpen, isSheetMetalFeature, setFlatOpen, shownSheet } from './store/sheetmetal';
 import { section, setSection, throughMiddle } from './store/section';
@@ -205,8 +205,8 @@ export const COMMANDS: Command[] = [
   { id: 'trim-surface', title: 'Trim surface', icon: 'trim-surface', group: 'Surface', enabled: () => inPart() && hasSheet(), run: () => startFeature('trim') },
   { id: 'mutual-trim', title: 'Mutual trim', icon: 'mutual-trim', group: 'Surface', enabled: () => inPart() && (mesh()?.parts.filter((p) => p.sheet).length ?? 0) >= 2, run: () => startFeature('mutual-trim') },
   { id: 'extend-surface', title: 'Extend surface', icon: 'extend-surface', group: 'Surface', enabled: () => inPart() && hasSheet(), run: () => startFeature('extend') },
-  { id: 'undo', title: 'Undo', icon: 'undo', keys: 'Ctrl Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanUndo() : inAssembly() ? asmCanUndo() : session() ? session()!.canUndo[0]() : canUndo() && !lastTime()), run: () => (inDrawing() ? drawingUndo() : inAssembly() ? asmUndo() : session() ? session()!.undo() : undo()) },
-  { id: 'redo', title: 'Redo', icon: 'redo', keys: 'Ctrl Shift Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanRedo() : inAssembly() ? asmCanRedo() : session() ? session()!.canRedo[0]() : canRedo() && !lastTime()), run: () => (inDrawing() ? drawingRedo() : inAssembly() ? asmRedo() : session() ? session()!.redo() : redo()) },
+  { id: 'undo', title: 'Undo', icon: 'undo', keys: 'Ctrl Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanUndo() : inAssembly() ? asmCanUndo() : session() ? session()!.canUndo[0]() : !!activeDef() || (canUndo() && !lastTime())), run: () => (inDrawing() ? drawingUndo() : inAssembly() ? asmUndo() : session() ? session()!.undo() : activeDef() && !besideSteps()?.undo ? escapeDialog() : undo()) },
+  { id: 'redo', title: 'Redo', icon: 'redo', keys: 'Ctrl Shift Z', group: 'Edit', enabled: () => (inDrawing() ? drawingCanRedo() : inAssembly() ? asmCanRedo() : session() ? session()!.canRedo[0]() : canRedo() && !lastTime()), run: () => (inDrawing() ? drawingRedo() : inAssembly() ? asmRedo() : session() ? session()!.redo() : activeDef() && !besideSteps()?.redo ? undefined : redo()) },
   { id: 'new', title: 'Create Part Studio', icon: 'part-studio', group: 'File', enabled: notSketching, run: () => createTab('part-studio') },
   { id: 'tab.assembly', title: 'Create Assembly', icon: 'assembly', group: 'File', enabled: notSketching, run: () => createTab('assembly') },
   { id: 'tab.drawing', title: 'Create Drawing', icon: 'drawing', group: 'File', enabled: () => notSketching() && tabs().some((t) => t.kind === 'part-studio'), run: () => createTab('drawing') },
@@ -355,7 +355,12 @@ Object.assign(does, {
   'hide.others': () => hidePicked(true),
   'hide.none': () => (inAssembly() ? showAll() : showAllParts()),
   'select.clear': () => { if (!activeDef()) { if (inAssembly()) selectInstances([]); else clearSelection(); } },
-  rename: () => { if (!activeDef() && selectedFeature() !== null) setRenaming(selectedFeature()); },
+  rename: () => {
+    if (activeDef()) return;
+    const part = inPart() && selectedParts().length === 1 ? mesh()?.parts[selectedParts()[0]] : undefined;
+    if (selectedFeature() !== null) setRenaming(selectedFeature());
+    else if (part) setRenamingPart(part.name);
+  },
   'mate.flip': () => void asmKey('a'),
   'mate.turn': () => void asmKey('q'),
   'sketch.construction': () => session()?.toggleConstruction(),

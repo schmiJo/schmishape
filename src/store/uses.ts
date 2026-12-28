@@ -30,6 +30,9 @@ export interface Uses { uses: Use[]; followers: Follower[] }
 const words = (key: string) => { const t = key.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
 const flat = (fields: FieldDef[]): FieldDef[] => fields.flatMap((f) => (f.fields ? [f, ...flat(f.fields)] : [f]));
 
+/** Lengths by the kernel's name for them, for what a dialog works out from its fields and shows in none, as where a symmetric extrude starts. */
+const LENGTHS = /(^|_)(start|length|distance|radius|thickness|width|height|depth|diameter|offset|pitch|spacing|d[xyz]|r[12])$/;
+
 /** What the feature's own dialog calls each number, by the text in it. */
 function labels(f: any): (e: string, key: string) => { what: string; unit: string } {
   let fields: { field: FieldDef; text: string }[] = [];
@@ -44,7 +47,7 @@ function labels(f: any): (e: string, key: string) => { what: string; unit: strin
     const fits = fields.filter((x) => x.text === e), found = fits.find((x) => x.field.key === key) ?? fits[0];
     // Two with the same text are taken one after the other.
     if (found) fields.splice(fields.indexOf(found), 1);
-    return found ? { what: found.field.label, unit: found.field.unit ?? '' } : { what: words(key), unit: /angle|degrees/.test(key) ? '°' : '' };
+    return found ? { what: found.field.label, unit: found.field.unit ?? '' } : { what: words(key), unit: /angle|degrees/.test(key) || (f.type === 'revolve' && key === 'start') ? '°' : LENGTHS.test(key) ? 'mm' : '' };
   };
 }
 

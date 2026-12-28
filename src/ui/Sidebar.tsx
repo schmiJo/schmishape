@@ -6,7 +6,7 @@ import { activeDef, editFeature, featurePickable, featurePicks, partPicked, pick
 import { followSelection, madeSelected } from '../features/made';
 import { failureWords } from '../features/defs';
 import { inDrawing, notStudio } from '../store/tabs';
-import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, planeFrame, setPlanesHidden } from '../store/planes';
+import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, outOfSight, planeFrame, setPlanesHidden, toggleShown } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
 import { clickRow, keyInList, type PickList } from './listPick';
@@ -14,7 +14,7 @@ import { tintsOf } from '../features/tints';
 import { madeBy } from '../features/apart';
 import { lentColor } from '../features/dialog';
 import { renaming, setRenaming, activeConfiguration, applyConfiguration, changeShared, configurations, deleteConfiguration, isShared, ownParameters, saveConfiguration, sharedUsers, useSharedFor, commit, deleteFeatures, deleteParts, doc, isHidden, holes, isSketchFeature, mesh, moveFeature, numberOr, partLooks, sayOpening, setPartLook, setRollback, setSuppressed, StillOpening, type ToolError } from '../store/doc';
-import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, geometryHidden, hiddenParts, mode, selectedFeatures, selectedGeometry, selectedParts, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedFeatures, setSelectedPart, setSelectedParts, setSelection, showAllParts, toast, toggleGeometry, togglePart } from '../store/ui';
+import { setHoveredFeature, setHiddenParts, renamingPart, setAppearanceFor, setRenamingPart, clearSelection, hiddenParts, mode, selectedFeatures, selectedGeometry, selectedParts, setHoverPlane, setMode, setSelectedFeature, setSelectedGeometry, setSelectedFeatures, setSelectedPart, setSelectedParts, setSelection, showAllParts, toast, togglePart } from '../store/ui';
 import { shared, sharedByName, variablesUsing, type Shared } from '../store/variables';
 import { openPreview } from '../preview/store';
 import { openUses, setUsesShown } from '../store/uses';
@@ -23,7 +23,8 @@ import { addVariable, removeVariable, setVariable, shareVariable, type Scope } f
 import { newFolder, pickRenamed, placeItems, severalFor, VariableTree } from './VariableTree';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
-import { exportFlatDxf } from '../files';
+import { exportFlatDxf, exportStep, exportStl } from '../files';
+import { export3mf } from '../print/check';
 import { Icon, iconForFeature } from './icons';
 import { setMassOpen } from './MassPanel';
 import { keysOf } from '../shortcuts';
@@ -49,6 +50,16 @@ function rowTip(id: number, step: { state: string; error?: string; notes?: strin
   for (const n of step?.notes ?? []) lines.push(sentence(n));
   return lines.length ? lines.join('\n') : undefined;
 }
+
+/** The files to save parts as. A print needs a solid, which a surface isn't. */
+const exportItems = (parts: { name: string; sheet: boolean }[]): MenuItem[] => {
+  const names = parts.map((p) => p.name), solid = parts.some((p) => !p.sheet);
+  return [
+    { label: 'Export STL', disabled: !solid, run: () => void exportStl(names) },
+    { label: 'Export 3MF', disabled: !solid, run: () => void export3mf(undefined, names) },
+    { label: 'Export STEP', run: () => void exportStep(names) },
+  ];
+};
 
 const fail = (e: unknown) => (e instanceof StillOpening ? sayOpening() : toast((e as ToolError).message, 'error'));
 
@@ -97,7 +108,7 @@ function DefaultGeometry(props: { openMenu: (m: Menu) => void }) {
         { label: 'New sketch', keys: keysOf('sketch'), command: 'menu.sketch', run: () => startSketch(p.plane) },
         { label: 'Normal to plane', keys: keysOf('view.normal'), run: () => normalTo(p.plane) },
         null,
-        { label: geometryHidden().has(p.id) ? 'Show plane' : 'Hide plane', run: () => toggleGeometry(p.id) },
+        { label: outOfSight(p.id) ? 'Show plane' : 'Hide plane', run: () => toggleShown(p.id) },
       ],
     });
   };
@@ -110,24 +121,24 @@ function DefaultGeometry(props: { openMenu: (m: Menu) => void }) {
       <Show when={expanded()}>
         <div
           class="geo-row"
-          classList={{ selected: selectedGeometry() === 'origin', off: geometryHidden().has('origin') }}
+          classList={{ selected: selectedGeometry() === 'origin', off: outOfSight('origin') }}
           data-geometry="origin"
           tabIndex={0}
           onClick={() => { clearSelection(); setSelectedGeometry('origin'); }}
           onContextMenu={(e) => {
             e.preventDefault();
-            props.openMenu({ x: e.clientX, y: e.clientY, items: [{ label: geometryHidden().has('origin') ? 'Show origin' : 'Hide origin', run: () => toggleGeometry('origin') }] });
+            props.openMenu({ x: e.clientX, y: e.clientY, items: [{ label: outOfSight('origin') ? 'Show origin' : 'Hide origin', run: () => toggleShown('origin') }] });
           }}
         >
           <Icon name="origin" />
           <span class="feature-name">Origin</span>
-          <Eye hidden={geometryHidden().has('origin')} name="origin" toggle={() => toggleGeometry('origin')} />
+          <Eye hidden={outOfSight('origin')} name="origin" toggle={() => toggleShown('origin')} />
         </div>
         <For each={PLANES}>
           {(p) => (
             <div
               class="geo-row"
-              classList={{ selected: pickTakesPlanes() ? refPicked(DEFAULT_PLANES[p.id - 1]) : selectedGeometry() === p.id, off: geometryHidden().has(p.id) }}
+              classList={{ selected: pickTakesPlanes() ? refPicked(DEFAULT_PLANES[p.id - 1]) : selectedGeometry() === p.id, off: outOfSight(p.id) }}
               data-plane={p.id}
               tabIndex={0}
               onPointerEnter={() => setHoverPlane(p.id)}
@@ -149,7 +160,7 @@ function DefaultGeometry(props: { openMenu: (m: Menu) => void }) {
             >
               <Icon name="plane" />
               <span class="feature-name">{p.name}</span>
-              <Eye hidden={geometryHidden().has(p.id)} name={`${p.name} plane`} toggle={() => toggleGeometry(p.id)} />
+              <Eye hidden={outOfSight(p.id)} name={`${p.name} plane`} toggle={() => toggleShown(p.id)} />
             </div>
           )}
         </For>
@@ -528,6 +539,8 @@ export function Parts() {
                 { label: 'Show all parts', disabled: hiddenParts().size === 0, run: showAllParts },
                 { label: 'Material and mass…', run: () => setMassOpen(true) },
                 null,
+                ...exportItems(several.map((i) => parts()[i])),
+                null,
                 { label: `Delete ${n} parts`, keys: 'Delete', danger: true, disabled: busy(), run: () => deleteParts(several.map((i) => parts()[i].name)).then(clearSelection) },
               ],
             });
@@ -552,6 +565,8 @@ export function Parts() {
                 { label: 'Export flat pattern as DXF', run: () => { setFlatBody(item.p.name); void exportFlatDxf(); } },
                 null,
               ] : []),
+              ...exportItems([item.p]),
+              null,
               { label: hidden() ? 'Show part' : 'Hide part', run: () => togglePart(item.i) },
               { label: 'Hide other parts', disabled: parts().length < 2, run: () => setHiddenParts(new Set(parts().map((_, i) => i).filter((i) => i !== item.i))) },
               { label: 'Show all parts', disabled: hiddenParts().size === 0, run: showAllParts },
@@ -864,7 +879,7 @@ export function Variables() {
           <Show when={ownParameters().length}><button class="mini" aria-label="Preview other values" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-own"><Icon name="preview" size={13} /></button></Show>
           {conf.button()}
           <button class="mini" aria-label="New folder for variables" data-tip="New folder" disabled={midway()} onClick={() => newFolder('own')} data-testid="own-folder"><Icon name="folder" size={14} /></button>
-          <button class="mini" aria-label="Add a variable" data-tip="Add a variable" onClick={() => setAdding(true)}><Icon name="plus" size={13} /></button>
+          <button class="mini" aria-label="Add a variable" data-tip="Add a variable" onClick={() => { setAdding(false); setAdding(true); }}><Icon name="plus" size={13} /></button>
         </span>
       </h2>
       {conf.list()}
@@ -892,7 +907,7 @@ function SharedList(props: { folds?: boolean }) {
           <button class="mini" aria-label="Variable studio of the shared ones" data-tip="Open in the whole view" onClick={() => openStudio('shared')} data-testid="studio-shared"><Icon name="variables" size={14} /></button>
           <Show when={shared().length && !inDrawing()}><button class="mini" aria-label="Preview other values of shared variables" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-shared"><Icon name="preview" size={13} /></button></Show>
           <button class="mini" aria-label="New folder for shared variables" data-tip="New folder" disabled={midway()} onClick={() => { setSharedOpen(true); newFolder('shared'); }} data-testid="shared-folder"><Icon name="folder" size={14} /></button>
-          <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => { setSharedOpen(true); setAdding(true); }}><Icon name="plus" size={13} /></button>
+          <button class="mini" aria-label="Add a shared variable" data-tip="Add a variable for every Part Studio" onClick={() => { setSharedOpen(true); setAdding(false); setAdding(true); }}><Icon name="plus" size={13} /></button>
         </span>
       </h2>
       <Show when={open()}><VariableTree scope="shared" worked={shared().some((v) => typeof v.value === 'string')} locked={midway} row={sharedRow} /></Show>

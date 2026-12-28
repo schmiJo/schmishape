@@ -3,7 +3,7 @@ import { engine } from './engine/client';
 import { expectBlob, wholeText } from './engine/blobs';
 import { partLabel } from './features/words';
 import { fitView } from './commands';
-import { doc, lastingText, insertPosition, lastTime, mesh, mutate, opens, openText, partLooks, pushUndo, sayOpening, stopEngine, tidyError, ToolError, unaddInKernel, UNTITLED } from './store/doc';
+import { doc, documentText, lastingText, insertPosition, lastTime, mesh, mutate, opens, openText, partLooks, pushUndo, sayOpening, stopEngine, tidyError, ToolError, unaddInKernel, UNTITLED } from './store/doc';
 import { importJob, importRunning, setImportJob, updateImport } from './store/imports';
 import { flatDxf, sheetParts, shownSheet } from './store/sheetmetal';
 import { activeTab, activeTabId, openBlankStudio, openInTab } from './store/tabs';
@@ -13,7 +13,7 @@ import { MOST_READ } from './stl/read';
 import { session } from './sketch/controller';
 import { withoutPictures } from './sketch/picture-file';
 import { view } from './viewport/instance';
-import { toast } from './store/ui';
+import { hiddenParts, selectedParts, toast } from './store/ui';
 import { documentFile, isDocumentFile, markSaved, markStudioSaved, openDocumentFile, untouched } from './store/versions';
 
 /** The file each Part Studio was opened from or saved to, so saving one never writes over another's. */
@@ -25,8 +25,8 @@ const safeName = () => [doc.title === UNTITLED ? '' : doc.title, activeTab()?.na
 /** What the engine writes as base64 inside a JSON answer. */
 export const base64Bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-/** Saves a file where the person says, or as a download, and says so once it's done. Null if there's no telling where it went, or it was called off. */
-export async function saveBlob(blob: Blob, name: string, description: string, ext: string) {
+/** Saves a file where the person says, or as a download, and says so once it's done, with `more` after it. Null if there's no telling where it went, or it was called off. */
+export async function saveBlob(blob: Blob, name: string, description: string, ext: string, more = '') {
   const picker = savePicker();
   if (picker) {
     try {
@@ -34,7 +34,7 @@ export async function saveBlob(blob: Blob, name: string, description: string, ex
       const w = await h.createWritable();
       await w.write(blob);
       await w.close();
-      toast(`Saved ${h.name}`);
+      toast(more ? `Saved ${h.name}. ${more}` : `Saved ${h.name}`);
       return h;
     } catch (e) {
       if ((e as Error).name === 'AbortError') return null;
@@ -46,7 +46,7 @@ export async function saveBlob(blob: Blob, name: string, description: string, ex
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  toast(`Saved ${name} to your downloads`);
+  toast(`Saved ${name} to your downloads${more ? `. ${more}` : ''}`);
   return null;
 }
 
@@ -487,6 +487,31 @@ async function importStep(f: File) {
   finishImport(before, [r.id], { leftOut: said(r.notes, /^left out /), repaired: said(r.notes, /^repaired /) });
 }
 
+export interface Exported { /** By the kernel's names. */ bodies: string[]; /** Every part there is. */ all: boolean; file: string; /** What isn't in it, in words. */ more: string }
+/** What of the open Part Studio an export is of: the parts asked for, or else those selected, or else all that are shown. */
+export function toExport(only?: string[]): Exported {
+  const parts = mesh()?.parts ?? [], looks = partLooks(), chosen = only ?? selectedParts().map((i) => parts[i]?.name).filter(Boolean);
+  const label = (name: string) => partLabel(parts, name, looks), hidden = parts.filter((_, i) => hiddenParts().has(i));
+  const of = chosen.length ? parts.filter((p) => chosen.includes(p.name)) : parts.filter((p) => !hidden.includes(p));
+  if (parts.length && !of.length) throw new Error('Every part is hidden. Show those that are to be in the file, or select them.');
+  const plain = label(of[0]?.name ?? '').replace(/[^\p{L}\p{N}_\- ]+/gu, '').trim(), all = of.length === parts.length;
+  const more = all ? '' : chosen.length ? (of.length === 1 ? `Only ${label(of[0].name)} is in it.` : `Only the ${of.length} selected parts are in it.`)
+    : hidden.length === 1 ? `${label(hidden[0].name)} is hidden, so it isn’t in it.` : `${hidden.length} parts are hidden, so they aren’t in it.`;
+  return { bodies: of.map((p) => p.name), all, file: of.length === 1 && !all && plain ? `${safeName()} - ${plain}` : safeName(), more };
+}
+
+/** Some of the open Part Studio's parts, where they are: STEP text, or an STL in base64. */
+async function someParts(format: 'step' | 'stl', bodies: string[]): Promise<string> {
+  const looks = partLooks(), parts = mesh()?.parts ?? [], name = (b: string) => partLabel(parts, b, looks);
+  const r = await engine.assembly({
+    do: format, name: safeName(), docs: [await wholeText(documentText())],
+    parts: bodies.map((body) => ({ doc: 0, body, name: name(body), ...(looks[body]?.color ? { color: looks[body].color } : {}) })),
+    uses: bodies.map((body, part) => ({ part, name: name(body), at: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } })),
+  });
+  if (!r.ok) throw new Error(r.error);
+  return r.data!;
+}
+
 /** The open Part Studio's parts as STEP, each with the name and color it has here. */
 export async function stepText(): Promise<string> {
   const looks = partLooks(), parts = mesh()?.parts ?? [];
@@ -496,10 +521,11 @@ export async function stepText(): Promise<string> {
   return r.data!;
 }
 
-export async function exportStep() {
+export async function exportStep(only?: string[]) {
   if (lastTime()) return sayOpening();
   try {
-    await saveBlob(new Blob([await stepText()], { type: 'application/step' }), `${safeName()}.step`, 'STEP file', '.step');
+    const of = toExport(only);
+    await saveBlob(new Blob([of.all ? await stepText() : await someParts('step', of.bodies)], { type: 'application/step' }), `${of.file}.step`, 'STEP file', '.step', of.more);
   } catch (e) {
     toast((e as Error).message, 'error');
   }
@@ -515,11 +541,15 @@ export async function exportFlatDxf() {
   await saveBlob(new Blob([flatDxf(part.flat)], { type: 'image/vnd.dxf' }), `${name}.dxf`, 'DXF file', '.dxf');
 }
 
-export async function exportStl() {
+export async function exportStl(only?: string[]) {
   if (lastTime()) return sayOpening();
-  const bytes = await engine.stl();
-  if (!bytes.length) return toast('There is no solid to export yet.', 'error');
-  await saveBlob(new Blob([bytes as BlobPart], { type: 'model/stl' }), `${safeName()}.stl`, 'STL file', '.stl');
+  try {
+    const of = toExport(only), bytes = of.all ? await engine.stl() : base64Bytes(await someParts('stl', of.bodies));
+    if (!bytes.length) return toast('There is no solid to export yet.', 'error');
+    await saveBlob(new Blob([bytes as BlobPart], { type: 'model/stl' }), `${of.file}.stl`, 'STL file', '.stl', of.more);
+  } catch (e) {
+    toast((e as Error).message, 'error');
+  }
 }
 
 /** A small part built only through the tool layer, the same way an AI would build it. */

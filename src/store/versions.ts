@@ -161,6 +161,16 @@ export async function renameVersion(id: string, name: string, description?: stri
 /** Something to say once the page is up again. */
 const SAY = 'schmishape.say';
 export const sayLater = (text: string) => { try { sessionStorage.setItem(SAY, text); } catch { /* Then it isn't said. */ } };
+/** The version that has what was there before, for a way back beside that. */
+const BACK = 'schmishape.back';
+export const toGoBack = () => { try { const id = sessionStorage.getItem(BACK); sessionStorage.removeItem(BACK); return id; } catch { return null; } };
+/** The tabs with this one open, if it's among them. */
+export function withTab(text: string | undefined, id: string) {
+  try {
+    const t = JSON.parse(text!);
+    return JSON.stringify({ ...t, active: !id || t.tabs.some((x: any) => x.id === id) ? id : t.active });
+  } catch { return text ?? ''; }
+}
 export const toSay = () => { try { const t = sessionStorage.getItem(SAY); sessionStorage.removeItem(SAY); return t; } catch { return null; } };
 
 /** Keeps how a branch was left as a version of it, before something else takes its place, unless that's the same or a version has it. */
@@ -178,9 +188,9 @@ export async function settleLeft(b: Branch, entries: Record<string, string>, nam
  * never a loss. Opening it fresh, as the page does at the start, is what makes every tab read it. `to` is where it's of:
  * the same branch if it's left out, and with null it's found out.
  */
-export async function replaceWith(entries: Record<string, string>, before: string | null, blobs: Record<string, string> = {}, from?: string, saved = false, to?: Omit<Place, 'open'> | null) {
+export async function replaceWith(entries: Record<string, string>, before: string | null, blobs: Record<string, string> = {}, from?: string, saved = false, to?: Omit<Place, 'open'> | null, back = false) {
   // An empty one that was only there for want of another is nothing to keep.
-  if (before !== null && !untouched()) await createVersion(before, '', true);
+  if (before !== null && !untouched()) { const kept = await createVersion(before, '', true); if (back) try { sessionStorage.setItem(BACK, kept.id); } catch { /* Then it's only in the list. */ } }
   for (const [hash, text] of Object.entries(blobs)) await storeBlob(hash, text);
   // Nothing of the old document may be written back over the new one before the page opens it.
   letBe();
@@ -196,6 +206,7 @@ export async function replaceWith(entries: Record<string, string>, before: strin
     // Half of it is worse than none.
     for (const [k] of wanted) storage.remove(k);
     for (const [k, v] of was) storage.set(k, v);
+    toGoBack();
     sayLater('It couldn’t be opened, as the browser’s storage is full. What was open is as it was.');
     location.reload();
     return;
@@ -278,7 +289,13 @@ export async function restoreVersion(id: string) {
   // Of another document, it's that one that's open then, on the branch the version is on.
   if (there) await settleLeft(there, v.entries);
   // One kept automatically is named for what it was before, so its own name would only nest.
-  await replaceWith(v.entries, v.auto ? 'Before going back' : `Before restoring ${v.name}`, {}, undefined, false, there ? { doc: there.doc, branch: there.id, name: there.name } : undefined);
+  const before = v.auto ? 'Before going back' : `Before restoring ${v.name}`, had = !untouched();
+  let tab = '';
+  try { tab = JSON.parse(storage.get('schmishape.tabs')!).active; } catch { /* Then the version's own is open. */ }
+  // The page opens anew: the panel stays open over that, and so does the tab, if the version has it.
+  if (versionsOpen()) stayOpen();
+  sayLater(`The document is as it was in “${v.name}”.${had ? ` What was here before is kept as “${before}”.` : ''}`);
+  await replaceWith({ ...v.entries, 'schmishape.tabs': withTab(v.entries['schmishape.tabs'], tab) }, before, {}, undefined, false, there ? { doc: there.doc, branch: there.id, name: there.name } : undefined, true);
 }
 
 /** What a version holds, or the document as it is now. */

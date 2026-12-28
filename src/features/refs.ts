@@ -110,30 +110,56 @@ const onFaceEdge = (e: EdgeInfo, f: FaceInfo) => e.name.split('|').some((n) => n
 
 /**
  * The centre a hole can go in at, of what's round: a flat face with a round outline, such as a boss's end, or a round
- * edge of a flat face. It's a place on the face, in its coordinates.
+ * edge of a flat face. Clicked on its round side, or on the seam where two fillets make one round end, it's the end
+ * facing whoever looks, `toward` them. It goes by the round side or edge itself, so the hole follows when that moves, and
+ * only where neither can be named is it a place on the face, in its coordinates.
  */
-export function centerSpot(hit: { kind: string; id: number }, faces: FaceInfo[], edges: EdgeInfo[], nameOf: (face: number) => string | null): PointSpot | null {
-  let face = -1, at: V3 | null = null;
-  if (hit.kind === 'edge') {
+export function centerSpot(hit: { kind: string; id: number }, faces: FaceInfo[], edges: EdgeInfo[], nameOf: (face: number) => string | null, toward?: V3): PointSpot | null {
+  let face = -1, at: V3 | null = null, round: EdgeInfo | null = null;
+  const seam = hit.kind === 'edge' && edges[hit.id]?.curve !== 'circle' ? faces.filter((f) => onFaceEdge(edges[hit.id], f)) : hit.kind === 'face' ? [faces[hit.id]] : [];
+  if (toward && seam.length && seam.every((f) => f?.surface === 'cylinder' && Math.abs(f.radius! - seam[0].radius!) < 1e-6)) {
+    let best = 0.02;
+    for (const e of edges) {
+      if (e.curve !== 'circle' || !seam.some((f) => onFaceEdge(e, f))) continue;
+      const i = faces.findIndex((f) => f.surface === 'plane' && onFaceEdge(e, f)), faced = i < 0 ? 0 : dot(normalize(faces[i].normal), toward);
+      if (faced > best) { best = faced; face = i; at = roundCenter(e); round = e; }
+    }
+  } else if (hit.kind === 'edge') {
     const e = edges[hit.id];
     face = e ? faces.findIndex((f) => f.surface === 'plane' && onFaceEdge(e, f)) : -1;
     at = e ? roundCenter(e) : null;
+    round = e ?? null;
   } else if (hit.kind === 'face' && faces[hit.id]?.surface === 'plane') {
     const f = faces[(face = hit.id)];
     // The outline is the widest of its round edges, if the face lies within it: a plate with a hole in it doesn't.
     const rim = edges.filter((e) => e.curve === 'circle' && e.radius && onFaceEdge(e, f)).reduce<EdgeInfo | null>((a, b) => (a && a.radius! >= b.radius! ? a : b), null);
-    if (rim && f.area <= Math.PI * rim.radius! ** 2 * (1 + 1e-6)) at = roundCenter(rim);
+    if (rim && f.area <= Math.PI * rim.radius! ** 2 * (1 + 1e-6)) { at = roundCenter(rim); round = rim; }
     // Nor does a corner that's only rounded.
     if (at && Math.abs(edges.filter((e) => e.curve === 'circle' && onFaceEdge(e, f) && Math.abs((e.radius ?? 0) - rim!.radius!) < 1e-6 && Math.hypot(...sub(roundCenter(e)!, at!)) < 1e-4).reduce((t, e) => t + e.length, 0) / (2 * Math.PI * rim!.radius!) - 1) > 1e-4) at = null;
   }
   const plane = face >= 0 && at ? nameOf(face) : null;
   if (!plane || !at) return null;
-  const { origin, x, y } = faceFrame(faces[face]), off = sub(at, origin), round = (v: number) => Number(v.toFixed(6)) + 0;
-  return { ref: { plane, at: [round(dot(off, x)), round(dot(off, y))] }, at };
+  // A round side that turns about that very middle, square to the face, says it as well as the edge does.
+  const n = normalize(faces[face].normal), about = (f: FaceInfo) => { if (!f.axis || !onFaceEdge(round!, f)) return false; const d = normalize(f.axis.direction), o = sub(at, f.axis.point); return Math.abs(dot(d, n)) > 1 - 1e-9 && Math.hypot(...cross(o, d)) < 1e-4; };
+  const side = faces.findIndex(about), named = side < 0 ? null : nameOf(side);
+  if (named) return { ref: { plane, axis_of: named }, at };
+  if (edges.filter((e) => selectText(e) === selectText(round!)).length === 1) return { ref: { plane, axis_of: round!.select }, at };
+  const { origin, x, y } = faceFrame(faces[face]), off = sub(at, origin), short = (v: number) => Number(v.toFixed(6)) + 0;
+  return { ref: { plane, at: [short(dot(off, x)), short(dot(off, y))] }, at };
 }
 
 /** Where a point reference is, for drawing it. */
-export function pointWhere(ref: any, faces?: FaceInfo[]): V3 | null {
+export function pointWhere(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): V3 | null {
+  if (ref?.axis_of !== undefined) {
+    // Where the axis of what's round goes through the plane.
+    const f = facesNamed(faces, ref.plane)[0], of = ref.axis_of, s = of && typeof of.sketch === 'number' ? doc.features.find((x) => x.id === of.sketch) : null;
+    if (s) { const c = entitiesOf(s).find((e: any) => e.id === of.line) as any; return Array.isArray(c?.center) ? toWorld(sketchPlane(s), c.center) : null; }
+    const e = typeof of === 'string' ? null : edgeOf(edges, of);
+    const axis = typeof of === 'string' ? facesNamed(faces, of)[0]?.axis : null, p = axis?.point ?? (e ? roundCenter(e) : null);
+    if (!p) return null;
+    const n = f && normalize(f.normal), d = axis?.direction ?? n;
+    return f && n && d && Math.abs(dot(n, d)) > 1e-6 ? add(p, scale(d, dot(sub(faceFrame(f).origin, p), n) / dot(d, n))) : p;
+  }
   if (ref && typeof ref.plane === 'string' && Array.isArray(ref.at) && ref.at.every((c: unknown) => typeof c === 'number')) {
     const f = faces?.find((x) => x.surface === 'plane' && (x.name === ref.plane || x.key === ref.plane));
     if (!f) return null;
@@ -185,10 +211,11 @@ const POINT_PART: Record<string, string> = { start: 'Start', end: 'End', center:
 export function pointWords(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): { name: string; size: string } {
   if (ref === 'origin') return { name: 'Origin', size: '' };
   if (Array.isArray(ref)) return { name: 'Point', size: fmtPoint(ref) };
-  const at = ref && Array.isArray(ref.at) && edges ? pointWhere(ref, faces) : null;
-  const rim = at && edges!.find((e) => { const c = roundCenter(e); return !!c && Math.hypot(...sub(c, at)) < 1e-4; });
-  if (rim) return { name: 'Centre', size: `⌀${fmtNum(2 * (rim.radius ?? 0))}` };
-  if (ref && Array.isArray(ref.at)) return { name: 'Point', size: `(${ref.at.map((c: unknown) => (typeof c === 'number' ? fmtNum(c) : c)).join(', ')})` };
+  if (ref?.axis_of !== undefined) {
+    const of = ref.axis_of, r = typeof of === 'string' ? facesNamed(faces, of)[0]?.radius : typeof of?.sketch === 'number' ? 0 : edgeOf(edges, of)?.radius;
+    return { name: 'Centre', size: r ? `⌀${fmtNum(2 * r)}` : typeof of?.sketch === 'number' ? sketchName(of.sketch) : '' };
+  }
+  if (ref && Array.isArray(ref.at)) return { name: 'Fixed place', size: `(${ref.at.map((c: unknown) => (typeof c === 'number' ? fmtNum(c) : c)).join(', ')})` };
   if (ref && Array.isArray(ref.faces)) return { name: 'Vertex', size: ref.near ? fmtPoint(ref.near) : '' };
   if (ref && typeof ref.sketch === 'number') {
     const part = String(ref.point ?? '').split('.')[1];

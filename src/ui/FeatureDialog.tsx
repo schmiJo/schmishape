@@ -5,7 +5,10 @@ import { isAsk } from '../text/query';
 import { edgeWords, facesPicked, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
 import { edgeWord, faceWord, fmtNum, partLabel } from '../features/words';
 import { sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
-import { doc, isHidden, isSketchFeature, numberOr, partLooks, sketchRegions } from '../store/doc';
+import { addVariable } from '../store/varfolders';
+import { namesIn } from '../store/variables';
+import { toast } from '../store/ui';
+import { doc, isHidden, isSketchFeature, namedValues, numberOr, partLooks, sketchRegions } from '../store/doc';
 import { view } from '../viewport/instance';
 import { DialogFrame } from './DialogFrame';
 import { Icon } from './icons';
@@ -62,6 +65,45 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
       </div>
       <Show when={props.field.hint}><p class="field-hint wide">{props.field.hint}</p></Show>
       <Show when={fieldProblem()?.key === key}><p class="field-hint wide wrong" role="alert" data-testid="field-problem">{fieldProblem()!.why}</p></Show>
+      <Show when={!props.off && missingName(values[key])}>{(name) => <MakeVariable name={name()} unit={props.field.unit} />}</Show>
+    </div>
+  );
+}
+
+/** A name in what's typed that no variable has, once the feature couldn't be built for it. */
+function missingName(typed: unknown): string | undefined {
+  const said = dialogError();
+  if (!said || typeof typed !== 'string') return undefined;
+  return namesIn(typed).find((n) => said.includes(`no variable named ${n}`) && !(n in namedValues()));
+}
+
+/** Makes the variable a field uses and there isn't yet, right below it. */
+function MakeVariable(props: { name: string; unit?: string }) {
+  let box!: HTMLInputElement;
+  const make = () => {
+    const value = numberOr(box.value);
+    if (value === '') return box.focus();
+    addVariable('own', props.name, value).catch((e) => toast((e as Error).message, 'error'));
+  };
+  return (
+    <div class="make-variable" data-testid="make-variable">
+      <span class="make-name" data-tip={props.name}>{props.name}</span>
+      <span>=</span>
+      <label class="field-input">
+        <input
+          ref={box}
+          aria-label={`Value of the new variable ${props.name}`}
+          spellcheck={false}
+          autocomplete="off"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') make();
+            if (e.key === 'Escape') void escapeDialog();
+          }}
+        />
+        <Show when={props.unit}><span class="unit">{props.unit}</span></Show>
+      </label>
+      <button class="link" onClick={make}>Add variable</button>
     </div>
   );
 }

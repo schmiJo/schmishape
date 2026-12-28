@@ -511,7 +511,7 @@ function drawLooseEnds(ctx: CanvasRenderingContext2D, s: SketchSession) {
 
 function drawSnap(ctx: CanvasRenderingContext2D, s: SketchSession) {
   const n = s.snap;
-  if (!n) return;
+  if (!n || s.pointerOff()) return;
   const [x, y] = s.screen(n.p);
   ctx.strokeStyle = MARKER;
   ctx.fillStyle = MARKER;
@@ -696,6 +696,8 @@ function drawPicture(ctx: CanvasRenderingContext2D, s: SketchSession) {
 }
 
 export function drawSketch(ctx: CanvasRenderingContext2D, s: SketchSession) {
+  // What was under the pointer isn't any more once the view has gone elsewhere, as when F fits it.
+  if (!s.draft && s.pointerOff()) s.snap = s.hover = null;
   s.labels = [];
   const selected = new Set(s.selection[0]());
   const free = new Set(s.analysis[0]().free);
