@@ -760,6 +760,10 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .import-line { margin: 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .import-note { margin: 0; color: var(--text-2); font-size: 11px; line-height: 1.4; }
 .import-error { margin: 0; line-height: 1.4; user-select: text; }
+.import-note b { font-weight: 500; color: var(--text); }
+.import-units { display: flex; gap: 4px; }
+.import-units .btn { flex: 1; min-width: 0; padding: 0; justify-content: center; text-align: center; }
+.import-units .btn[aria-checked=true] { border-color: var(--accent); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
 .import-left { font-size: 11px; line-height: 1.4; }
 .status-work { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); white-space: nowrap; }
 .status-work-bar { width: 64px; height: 4px; border-radius: 2px; background: var(--alloy-2); overflow: hidden; }

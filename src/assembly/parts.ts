@@ -1,3 +1,4 @@
+import { fromStl, soften } from '../viewport/soft';
 import { onMeasuring } from '../engine/measuring';
 import { Bench } from '../engine/bench';
 import { engine, engineTab, heavyText, type Engine, type MeshData } from '../engine/client';
@@ -134,7 +135,7 @@ export async function readStudio(from: Engine, text: string): Promise<StudioPart
   const summary = built.text.includes('{') ? JSON.parse(built.text.slice(built.text.indexOf('{'))) : {};
   const bodies = measured ? await from.call('bodies_list') : null;
   const rough = (summary.notes ?? []).map((n: string) => /^the volume is only good to within ([\d.eE+-]+)/.exec(n)?.[1]).find(Boolean);
-  const mesh = await from.mesh(null);
+  const mesh = soften(await from.mesh(null), /"stl"/.test(text) ? fromStl(JSON.parse(text).features ?? []) : new Set());
   return { text, parts: splitParts(mesh, faces.ok ? JSON.parse(faces.text) : [], edges.ok ? JSON.parse(edges.text) : [], looksIn(text)), planes: planes.ok ? JSON.parse(planes.text) : [], holes: holes?.ok ? JSON.parse(holes.text) : [], ...(summary.failed ? { failed: String(summary.failed) } : {}), ...(bodies?.ok ? { volumes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, b.volume])) } : {}), ...(bodies?.ok && asked.boxes ? { boxes: Object.fromEntries(JSON.parse(bodies.text).map((b: any) => [b.body, [b.box_min, b.box_max]])) } : {}), ...(rough ? { roughly: Number(rough) } : {}) };
 }
 

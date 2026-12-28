@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
-import { cancelImport, importStep } from '../files';
-import { importJob, importRunning, progressWords, setImportJob, type ImportJob } from '../store/imports';
+import { cancelImport, importFile, importStl } from '../files';
+import { importJob, importRunning, progressWords, setImportJob, updateImport, type ImportJob } from '../store/imports';
+import { UNITS, type Unit } from '../stl/prepare';
 import { Icon } from './icons';
 
 const size = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(bytes >= 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
@@ -12,12 +13,51 @@ const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString(
 
 const TITLE: Record<ImportJob['stage'], string> = {
   reading: 'Importing',
+  asking: 'Which unit is it in?',
+  preparing: 'Importing',
   translating: 'Importing',
   drawing: 'Importing',
   done: 'Imported',
   failed: 'Couldn’t import',
   stopped: 'Import stopped',
 };
+
+const length = (mm: number) => (mm >= 1 ? mm.toLocaleString('en', { maximumFractionDigits: 1 }) : mm.toLocaleString('en', { maximumSignificantDigits: 2 }));
+
+/** An STL file has only numbers, so it asks what they're in, and shows how large the part would be. */
+function UnitQuestion(props: { look: NonNullable<ImportJob['look']>; unit: Unit }) {
+  const all = Object.keys(UNITS) as Unit[];
+  const step = (e: KeyboardEvent, by: number) => {
+    e.preventDefault();
+    updateImport({ unit: all[(all.indexOf(props.unit) + by + all.length) % all.length] });
+  };
+  return (
+    <>
+      <p class="import-note">STL files don’t say. {count(props.look.triangles, 'triangle')}.</p>
+      <div class="import-units" role="radiogroup" aria-label="Unit" onKeyDown={(e) => { if (e.key === 'ArrowRight') step(e, 1); if (e.key === 'ArrowLeft') step(e, -1); }}>
+        {all.map((u) => <button class="btn" role="radio" aria-checked={props.unit === u} data-unit={u} onClick={() => updateImport({ unit: u })}>{u}</button>)}
+      </div>
+      <p class="import-line" data-testid="import-measures">{props.look.size.map((x) => length(x * UNITS[props.unit])).join(' × ')} mm</p>
+      <div class="import-actions">
+        <button class="btn" onClick={cancelImport}>Cancel</button>
+        <button class="btn primary" data-testid="import-go" ref={(el) => queueMicrotask(() => el.focus({ preventScroll: true }))} onClick={() => void importStl()}>Import</button>
+      </div>
+    </>
+  );
+}
+
+/** What became of an STL file's mesh, and what can't be done with it. */
+function MeshNotes(props: { mesh: NonNullable<ImportJob['mesh']>; gapsLeft: boolean }) {
+  return (
+    <div class="import-note" data-testid="import-mesh">
+      {count(props.mesh.triangles, 'triangle')} made {count(props.mesh.faces, 'flat face')}. Round shapes stay made of flat pieces, so they have no radius or axis to pick.
+      <Show when={props.mesh.filled}> {count(props.mesh.filled, 'small gap')} closed.</Show>
+      <Show when={props.mesh.dropped}> {count(props.mesh.dropped, 'triangle')} left out, being empty, unreadable or there twice.</Show>
+      <Show when={props.mesh.surfaces && !props.gapsLeft}> <b>{props.mesh.solids ? `${count(props.mesh.surfaces, 'piece')} with gaps came in as surfaces` : 'It has gaps, so it came in as a surface'}</b>, which can be shown, measured and moved, but not cut or joined. A mesh repair tool can close the gaps.</Show>
+      <Show when={props.gapsLeft}> <b>{count(props.mesh.surfaces, 'piece')} with gaps couldn’t be brought in.</b> A mesh repair tool can close the gaps.</Show>
+    </div>
+  );
+}
 
 /**
  * How an import is going, as Onshape shows a translation: the file, a bar, what it's on and for how long, and a way to
@@ -35,7 +75,7 @@ export function ImportCard() {
   createEffect(() => {
     const j = importJob();
     // One that left solids out stays, so what's missing can be read.
-    if (!j || (j.stage !== 'done' && j.stage !== 'stopped') || j.leftOut?.length) return;
+    if (!j || (j.stage !== 'done' && j.stage !== 'stopped') || j.leftOut?.length || j.gapsLeft || j.mesh?.surfaces) return;
     const t = setTimeout(() => setImportJob((x) => (x === j ? null : x)), j.stage === 'done' ? 5000 : 2500);
     onCleanup(() => clearTimeout(t));
   });
@@ -48,6 +88,7 @@ export function ImportCard() {
   const line = (j: ImportJob) => {
     switch (j.stage) {
       case 'reading': return `Reading the file · ${Math.round(j.read * 100)}%`;
+      case 'preparing': return `Putting flat areas together · ${count(j.look?.triangles ?? 0, 'triangle')}`;
       case 'translating': return kernelLine(j);
       case 'drawing': return 'Drawing the parts';
       case 'done': {
@@ -59,7 +100,7 @@ export function ImportCard() {
     }
   };
   /** The bar, from what the kernel says. Before it has said anything about a file, a moving stripe. */
-  const fraction = (j: ImportJob) => (j.stage === 'translating' && !j.kernel ? null : j.bar);
+  const fraction = (j: ImportJob) => (j.stage === 'preparing' || j.stage === 'translating' && !j.kernel ? null : j.bar);
 
   return (
     <Show when={importJob()}>
@@ -70,7 +111,7 @@ export function ImportCard() {
               <Icon name="warn" size={14} />
             </Show>
             <h2>{TITLE[j().stage]}</h2>
-            <Show when={importRunning()} fallback={<button class="mini" aria-label="Close" data-tip="Close" onClick={() => setImportJob(null)}><Icon name="close" /></button>}>
+            <Show when={importRunning()} fallback={<button class="mini" aria-label="Close" data-tip="Close" onClick={() => { cancelImport(); setImportJob(null); }}><Icon name="close" /></button>}>
               <span class="import-time" data-testid="import-time">{clock(now() - j().started)}</span>
             </Show>
           </header>
@@ -79,7 +120,8 @@ export function ImportCard() {
               <span class="import-name">{j().name}</span>
               <span class="import-size">{size(j().bytes)}</span>
             </p>
-            <Show when={j().stage !== 'failed'}>
+            <Show when={j().stage === 'asking' && j().look}>{(look) => <UnitQuestion look={look()} unit={j().unit ?? 'mm'} />}</Show>
+            <Show when={j().stage !== 'failed' && j().stage !== 'asking'}>
               <Show when={j().stage !== 'stopped'}>
                 <div class="import-bar" classList={{ moving: fraction(j()) === null }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={fraction(j()) === null ? undefined : Math.round(fraction(j())! * 100)}>
                   <span style={{ width: fraction(j()) === null ? undefined : `${fraction(j())! * 100}%` }} />
@@ -96,6 +138,7 @@ export function ImportCard() {
                   <p class="import-note">Exporting those parts again from their own program often repairs them.</p>
                 </details>
               </Show>
+              <Show when={j().stage === 'done' && j().mesh}>{(m) => <MeshNotes mesh={m()} gapsLeft={!!j().gapsLeft} />}</Show>
               <Show when={j().stage === 'done' && j().repaired?.length}>
                 <p class="import-note" data-testid="import-repaired">{count(j().repaired!.length, 'solid')} had faces meeting at a single point, and came in with a corner for each.</p>
               </Show>
@@ -110,7 +153,7 @@ export function ImportCard() {
               </Show>
               <Show when={j().stage === 'failed'}>
                 <button class="btn" onClick={() => setImportJob(null)}>Close</button>
-                <button class="btn primary" onClick={() => void importStep()}>Choose another file</button>
+                <button class="btn primary" onClick={() => void importFile()}>Choose another file</button>
               </Show>
             </div>
           </div>

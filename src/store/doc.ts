@@ -11,6 +11,7 @@ import type { OwnMass } from '../features/mass';
 import type { V3 } from '../viewport/math';
 import type { LastShape } from './last';
 import { importRunning, updateImport } from './imports';
+import { fromStl, soften } from '../viewport/soft';
 import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './sheetmetal';
 import { dismissToast, setHiddenParts, setSelectedFeature, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
@@ -655,7 +656,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [];
   if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
   const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
-  const m = await unlessLeft(engine.mesh(rollback));
+  const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
   edgesCache = null;
@@ -1828,7 +1829,7 @@ export function snapshotAt(upto: number | null) {
     await engine.call('rebuild', upto !== null ? { upto } : {});
     const faces = await engine.call('faces_list');
     const edges = await engine.call('edges_list');
-    const m = await engine.mesh(upto);
+    const m = soften(await engine.mesh(upto), fromStl(doc.features));
     await engine.call('rebuild', rollbackArgs());
     return {
       faces: (faces.ok ? JSON.parse(faces.text) : []) as FaceInfo[],

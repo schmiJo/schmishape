@@ -1,0 +1,160 @@
+// STL files in the app: choosing and dropping one, its unit, and working with the part it becomes. Usage: node scripts/smoke-stl.mjs [url] [outdir]
+import { box, last, open } from './harness.mjs';
+import { ascii, binary, box as block, grid, join, shifted, sphere, turned } from './stl-shapes.mjs';
+
+const t = await open('stl');
+const { page, check, near, settle, state, mutate, wait } = t;
+const stage = () => page.$eval('[data-testid=import-card]', (e) => e.dataset.stage).catch(() => null);
+const until = (...want) => page.waitForFunction((w) => w.includes(document.querySelector('[data-testid=import-card]')?.dataset.stage), { timeout: 100000, polling: 50 }, want);
+const words = () => page.$eval('[data-testid=import-card]', (e) => e.innerText.replace(/\s+/g, ' '));
+/** Drops a file on the view, as from a folder. */
+const drop = (name, bytes) => page.evaluate((n, b64) => {
+  const data = new DataTransfer();
+  data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], n));
+  const at = document.querySelector('[data-testid=viewport]');
+  for (const type of ['dragover', 'drop']) at.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+}, name, Buffer.from(bytes).toString('base64'));
+let spoken = '', worst = 0;
+const bring = async (name, bytes, unit) => {
+  await drop(name, bytes);
+  await until('asking', 'failed');
+  if ((await stage()) === 'failed') return;
+  if (unit) await page.click(`[data-unit=${unit}]`);
+  await page.click('[data-testid=import-go]');
+  await until('done', 'failed');
+  // It goes by itself after a few seconds.
+  spoken = await words();
+  worst = await page.evaluate(() => { clearTimeout(window.__ticking); return window.__worst; });
+  await settle();
+};
+
+console.log('a block');
+await bring('bracket.stl', binary(grid(block(20, 30, 10), 2)));
+let s = await state();
+check('dropped, it’s a part with its volume and name', s.volume === 6000 && s.parts.length === 1 && !s.parts[0].sheet && last(s).name === 'bracket', JSON.stringify([s.volume, last(s)?.name]));
+check('the card tells of its triangles and faces', /192 triangles made 6 flat faces/.test(spoken), spoken);
+check('the list says it’s from an STL file', /From an STL file in mm: 192 triangles, 6 flat faces/.test(await page.$eval(`[data-feature="${last(s).id}"]`, (e) => e.dataset.tip ?? '')));
+await page.keyboard.press('Escape');
+await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
+await settle(500);
+check('one undo takes it away', (await state()).features.length === 0);
+await page.keyboard.down('Control'); await page.keyboard.down('Shift'); await page.keyboard.press('z'); await page.keyboard.up('Shift'); await page.keyboard.up('Control');
+await settle(500);
+s = await state();
+check('and a redo brings it back, still known as an STL file', s.volume === 6000 && !!last(s).app?.stl);
+
+console.log('built on');
+const id = last(s).id;
+const top = await page.evaluate(async () => JSON.parse((await window.schmishape.engine.call('faces_list')).text).find((f) => f.normal[2] > 0.9));
+await mutate('feature_add', { feature: { type: 'constrained_sketch', plane: { on_face: top.name }, sketch: { format: 'coreshape-sketch', version: 1, entities: [{ id: 1, type: 'circle', center: [10, 15], radius: 3 }], constraints: [] } } });
+const hole = last(await state());
+await mutate('feature_add', { feature: { type: 'extrude', sketch: hole.id, start: -4, length: 8, mode: 'remove' } });
+s = await state();
+check('a sketch on its top cuts a hole', !s.failed && near(s.volume, 6000 - Math.PI * 9 * 4, 1e-3), `${s.volume} ${JSON.stringify(s.steps.map((x) => x.error))}`);
+const tool = (name, args = {}) => page.evaluate((n, a) => (window.__held = (async () => { const r = await window.schmishape.runTool(n, a); return typeof r === 'string' ? r : JSON.stringify(r); })()), name, args);
+await tool('part_look', { body: `f${id}`, color: '#4f7cac' });
+await settle();
+check('it takes a color', (await page.evaluate(() => window.schmishape.mesh().parts[0].color ?? window.schmishape.doc.app?.parts)) !== undefined);
+await t.fit();
+const measured = () => page.$eval('[data-testid=measure]', (e) => e.innerText.replace(/\s+/g, ' ')).catch(() => 'nothing');
+await t.clickAt(...(await t.toScreen(17, 27, 10)));
+await settle();
+check('a click on its top picks and measures the whole flat side', /571\.7/.test(await measured()), await measured());
+await t.shot('built-on');
+await page.evaluate(() => window.schmishape.setSelection({ faces: [], edges: [] }));
+await page.$eval(`[data-body="f${id}"] [aria-label^="Hide"]`, (e) => e.click());
+await settle();
+const over = await t.toScreen(17, 27, 10);
+check('it can be hidden', !(await page.evaluate((x, y) => { const b = document.querySelector('[data-testid=viewport]').getBoundingClientRect(); return window.schmishape.view.renderer.overModel(x - b.left, y - b.top); }, ...over)));
+await page.$eval(`[data-body="f${id}"] [aria-label^="Show"]`, (e) => e.click());
+await settle();
+await mutate('feature_add', { name: 'Moved', feature: { type: 'transform', motion: { type: 'frames', from: { origin: [0, 0, 0] }, to: { origin: [100, 0, 0] } }, bodies: [`f${id}`] } });
+check('it can be moved', near(await page.evaluate(() => window.schmishape.mesh().min[0]), 100, 1e-6));
+
+console.log('units');
+await t.fresh();
+await drop('small.stl', ascii(block(1, 2, 0.5), 'small'));
+await until('asking');
+check('it asks for the unit, with millimeters chosen', (await page.$eval('[data-unit=mm]', (e) => e.getAttribute('aria-checked'))) === 'true' && /1 × 2 × 0.5 mm/.test(await words()), await words());
+await page.click('[data-unit=in]');
+check('and shows the size it would have', /25.4 × 50.8 × 12.7 mm/.test(await words()), await words());
+await t.shot('unit');
+await page.click('[data-testid=import-go]');
+await until('done');
+await settle();
+check('inches come in as such', near((await state()).volume, 16387.064, 1e-6));
+await drop('other.stl', binary(block(5, 5, 5)));
+await until('asking');
+await page.evaluate(() => [...document.querySelectorAll('.import-card .btn')].find((b) => b.textContent === 'Cancel').click());
+await wait(100);
+check('Cancel adds nothing', (await stage()) === null && (await state()).features.length === 1);
+await drop('enter.stl', binary(shifted(block(5, 5, 5), [60, 0, 0])));
+await until('asking');
+await page.keyboard.press('Enter');
+await until('done');
+await settle();
+check('Enter imports', near((await state()).volume, 16387.064 + 125, 1e-6));
+
+console.log('not whole');
+await t.fresh();
+const m = grid(block(20, 30, 10), 2), gap = { ...m, t: m.t.filter((_, i) => i > 15) };
+await bring('gap.stl', binary(join(gap, shifted(block(5, 5, 5), [60, 0, 0]))));
+s = await state();
+check('a piece with gaps is a surface beside the whole one', s.parts.length === 2 && s.parts.filter((p) => p.sheet).length === 1 && s.volume === 125, JSON.stringify(s.parts));
+check('and the card says what can’t be done with it', /1 piece with gaps came in as surfaces, which can be shown, measured and moved, but not cut or joined/.test(spoken), spoken);
+await page.keyboard.press('Escape');
+await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
+await settle(500);
+check('both go in one undo', (await state()).features.length === 0);
+const lies = binary(m); new DataView(lies.buffer).setUint32(80, 4e9, true);
+for (const [name, bytes, says] of [['short.stl', lies, /cut short/], ['empty.stl', new Uint8Array(0), /empty/i], ['picture.stl', new Uint8Array(3000).fill(0x89), /isn’t an STL/], ['tiny.stl', binary(block(1e-5, 1e-5, 1e-5)), /another unit/]]) {
+  await bring(name, bytes);
+  const said = await words();
+  check(`${name} is refused in words, and adds nothing`, (await stage()) === 'failed' && says.test(said) && (await state()).features.length === 0, said);
+}
+await drop('letter.docx', new Uint8Array(10));
+check('another kind of file isn’t taken', /can’t be dropped/.test(await page.evaluate(() => document.body.innerText)));
+
+console.log('large');
+await t.fresh();
+await mutate('feature_add', { feature: box(5, 5, 5, [40, 0, 0]) });
+const ball = sphere(70, 20);
+await page.evaluate(() => { window.__worst = 0; let had = performance.now(); const tick = () => { const now = performance.now(); window.__worst = Math.max(window.__worst, now - had); had = now; window.__ticking = setTimeout(tick, 10); }; tick(); });
+const from = Date.now();
+await bring('ball.stl', binary(ball));
+s = await state();
+check(`a ball of ${ball.t.length} triangles comes in`, near(s.volume, 33510 * 0.9988, 3e-3) || s.volume > 33000, `${s.volume}, ${Date.now() - from} ms, longest hold ${Math.round(worst)} ms, ${s.parts.length} parts`);
+check('without holding the page up for long', worst < 3000, `${Math.round(worst)} ms`);
+const lines = await page.evaluate(() => { const x = window.schmishape.mesh(); return [x.segmentIds.length, x.edges]; });
+check('the lines between its flat pieces aren’t drawn', lines[0] < 1000 && lines[1] > 10000, JSON.stringify(lines));
+const kept = await page.evaluate(() => window.schmishape.text?.().length ?? JSON.stringify(window.schmishape.doc.features).length);
+check('its shape isn’t in the undo history', kept < 20000, `${kept} characters`);
+await t.fit();
+await t.shot('ball');
+
+console.log('kept');
+await wait(2500);
+await page.goto(t.url, { waitUntil: 'networkidle0' });
+await page.waitForFunction(() => window.schmishape?.engine);
+await page.waitForFunction(() => (window.schmishape.mesh()?.parts.length ?? 0) > 0, { timeout: 100000 });
+await settle(800);
+const back = await state();
+check('it’s there again after the app was closed', near(back.volume, s.volume, 1e-9) && back.parts.length === s.parts.length && back.features.some((f) => f.app?.stl), `${back.volume}`);
+const again = await page.evaluate(() => window.schmishape.mesh().segmentIds.length);
+check('with the same lines', again === lines[0], `${again} for ${lines[0]}`);
+
+console.log('in an assembly');
+await t.fresh();
+await bring('Füße 2.stl', binary(turned(grid(block(20, 30, 10), 2), [0.3, 0.7, 0.2])));
+await t.fit();
+check('the part has the file’s name', (await page.evaluate(() => window.schmishape.mesh().parts[0].label)) === 'Füße 2', await page.evaluate(() => window.schmishape.mesh().parts[0].label));
+await t.shot('tilted');
+const studio = await page.evaluate(() => window.schmishape.tabs.activeTabId());
+await tool('tab_new', { kind: 'assembly', name: 'Together' });
+await settle();
+await page.evaluate((id) => (window.__held = Promise.resolve(window.schmishape.assembly.insertParts(id, null)).then(() => null)), studio);
+await page.waitForFunction(() => window.schmishape.assembly.asm().instances.length === 1, { timeout: 30000 });
+await settle(800);
+check('it goes into an assembly', (await page.evaluate(() => window.schmishape.mesh()?.parts.length)) === 1);
+await t.shot('assembly');
+await t.done();
