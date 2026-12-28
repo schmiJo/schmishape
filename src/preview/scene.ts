@@ -2,11 +2,11 @@ import type { Watch } from '../ai/whatif';
 import { bakeParts } from '../assembly/bake';
 import { derivedCopies } from '../assembly/extras';
 import type { AssemblyData, InstanceData } from '../assembly/model';
-import { knownStudio, type PartMesh } from '../assembly/parts';
+import { knownStudio, type PartMesh, type SolvedSketch } from '../assembly/parts';
 import { asm } from '../assembly/store';
 import { apply, type Pose } from '../assembly/solver';
 import type { MeshData } from '../engine/client';
-import type { HoleInfo } from '../store/doc';
+import type { HoleInfo, PlaneInfo } from '../store/doc';
 import type { Tab } from '../store/tabs';
 import type { V3 } from '../viewport/math';
 
@@ -14,7 +14,8 @@ import type { V3 } from '../viewport/math';
 export interface Seen { part: PartMesh; pose: Pose }
 export interface Item { id: string; tab: string; kernel: string; was?: Seen; now?: Seen }
 /** `holes` has what the hole features of a Part Studio made, there or before. */
-export interface Scene { items: Item[]; assembly: AssemblyData | null; holes: (tab: string) => HoleInfo[] }
+export interface Scene { items: Item[]; assembly: AssemblyData | null; holes: (tab: string) => HoleInfo[]; /** Where a Part Studio's planes and sketches would be. */ placed?: Placed }
+export interface Placed { planes: PlaneInfo[]; sketches: SolvedSketch[] }
 
 const HERE: Pose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
 
@@ -26,7 +27,7 @@ export function sceneOf(t: Tab, w: Watch): Scene | null {
     if (!was || !now) return null;
     const names = [...new Set([...was, ...now].map((p) => p.kernel))];
     const seen = (list: PartMesh[], name: string) => { const part = list.find((p) => p.kernel === name); return part && { part, pose: HERE }; };
-    return { items: names.map((n) => ({ id: n, tab: t.id, kernel: n, was: seen(was, n), now: seen(now, n) })), assembly: null, holes };
+    return { items: names.map((n) => ({ id: n, tab: t.id, kernel: n, was: seen(was, n), now: seen(now, n) })), assembly: null, holes, placed: { planes: w.now.get(t.id)?.planes ?? [], sketches: w.now.get(t.id)?.sketches ?? [] } };
   }
   const after = w.assemblies.get(t.id);
   if (!after) return null;
@@ -57,14 +58,7 @@ export function meshOf(parts: Seen[]) {
   for (const p of mesh.parts) { const c = hex(p.color ?? p.tint ?? ''); if (c) for (const f of p.faces) colors.set(f, c); }
   return { mesh, colors };
 }
-/** What the renderer draws for it, without the parts that are hidden. */
-export function drawingOf(s: Scene, hidden: (i: Item) => boolean): { now: MeshData; was: MeshData; outline: MeshData; colors: Map<number, V3>; marked: number[] } {
-  const items = s.items.filter((i) => !hidden(i)), some = (x: (Seen | undefined)[]) => x.filter((y): y is Seen => !!y);
-  const { mesh: now, colors } = meshOf(some(items.map((i) => i.now)));
-  // One that's larger or smaller every way, as another size of screw, is new all over rather than in patches.
-  const marked = items.filter((i) => i.now).flatMap(({ was, now: n }, k) => (!was || [0, 1, 2].every((a) => !near(n!.part.max[a] - n!.part.min[a], was.part.max[a] - was.part.min[a], 1e-6)) ? now.parts[k].faces : []));
-  for (const f of marked) colors.set(f, [0.97, 0.72, 0.24]);
-  return { now, was: bakeParts(some(items.map((i) => i.was))).mesh, outline: bakeParts(some(items.filter((i) => !same(i)).map((i) => i.was))).mesh, colors, marked };
-}
+/** What the renderer draws for it, without the parts that are hidden: only how it would be, in its own colors. */
+export const drawingOf = (s: Scene, hidden: (i: Item) => boolean): { mesh: MeshData; colors: Map<number, V3> } => meshOf(s.items.filter((i) => i.now && !hidden(i)).map((i) => i.now!));
 /** The eight corners of a part's box where it is. */
 export const cornersOf = ({ part: { min, max }, pose }: Seen): V3[] => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => apply(pose, [k & 1 ? max[0] : min[0], k & 2 ? max[1] : min[1], k & 4 ? max[2] : min[2]]));

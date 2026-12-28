@@ -4,7 +4,7 @@ import type { AssemblyData } from '../assembly/model';
 import { simulating } from '../assembly/motion';
 import { asm, extraDraft, mateDraft } from '../assembly/store';
 import { activeDef } from '../features/dialog';
-import { session } from '../sketch/controller';
+import { session, visibleSketches } from '../sketch/controller';
 import { namesUnder, pathTo } from '../store/folders';
 import { itemsOf } from '../store/varfolders';
 import { changeShared, doc, mesh, ownParameters, storage } from '../store/doc';
@@ -316,7 +316,7 @@ async function start(values: Record<string, Value>, row?: Row) {
   if (signature !== signed()) return changedUnderneath();
   const since = performance.now(), mine: Run = { key: keyOf(values), stop: new AbortController(), since, ...(row ? { row: row.name, line: lineOf(row) } : {}) }, of = activeTab()!;
   run = mine;
-  const watch: Watch = { signal: mine.stop.signal, was: new Map(), now: new Map(), assemblies: new Map(), kept };
+  const watch: Watch = { signal: mine.stop.signal, was: new Map(), now: new Map(), assemblies: new Map(), kept, placing: { tab: of.id, sketches: visibleSketches().map((f) => f.id as number) } };
   // Nobody asked for this one, so it's given up when it turns out to be a lot of work.
   const late = row && !allowed.has(mine.line!) ? setTimeout(() => { if (run === mine && wanted() !== mine.key) { gaveUp = true; stop(); noteKnown(); schedule(0); } }, SLOW) : undefined;
   setWorking({ key: mine.key, values, since, ready: () => watch.now.size });

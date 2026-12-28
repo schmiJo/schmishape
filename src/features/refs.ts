@@ -1,4 +1,5 @@
 import { drawn, pointsOf, polyline, toWorld, type V2 } from '../sketch/geometry';
+import { entitiesOf } from '../sketch/regions';
 import { doc, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { DEFAULT_PLANES, sketchPlane } from '../store/planes';
 import type { V3 } from '../viewport/math';
@@ -21,7 +22,7 @@ export function sketchPointSpots(sketches: any[]): PointSpot[] {
   const out: PointSpot[] = [];
   for (const f of sketches) {
     const plane = sketchPlane(f);
-    for (const e of f.sketch?.entities ?? []) {
+    for (const e of entitiesOf(f)) {
       for (const p of pointsOf(e)) {
         // Only what constraints can name: a point, or a curve's start, end or centre.
         if (!/^\d+(\.(start|end|center))?$/.test(p.ref)) continue;
@@ -37,7 +38,7 @@ export function sketchLineSpots(sketches: any[]): LineSpot[] {
   const out: LineSpot[] = [];
   for (const f of sketches) {
     const plane = sketchPlane(f);
-    for (const e of f.sketch?.entities ?? []) {
+    for (const e of entitiesOf(f)) {
       const d = drawn(e);
       if (d.type === 'line' && d.start && d.end) out.push({ ref: { sketch: f.id, line: e.id }, a: toWorld(plane, d.start), b: toWorld(plane, d.end) });
     }
@@ -49,7 +50,7 @@ export function sketchLineSpots(sketches: any[]): LineSpot[] {
 export function sketchCurveSegments(f: any, only?: number[]): { entity: number; a: V3; b: V3 }[] {
   const plane = sketchPlane(f);
   const out: { entity: number; a: V3; b: V3 }[] = [];
-  for (const e of (f.sketch?.entities ?? []).map(drawn)) {
+  for (const e of entitiesOf(f).map(drawn)) {
     if (e.type === 'point' || e.type === 'none' || (only ? !only.includes(e.id) : e.construction)) continue;
     const pts = polyline(e);
     for (let i = 0; i + 1 < pts.length; i++) out.push({ entity: e.id, a: toWorld(plane, pts[i]), b: toWorld(plane, pts[i + 1]) });
@@ -97,7 +98,7 @@ export function pointWhere(ref: any): V3 | null {
   if (ref && typeof ref.sketch === 'number' && typeof ref.point === 'string') {
     const f = doc.features.find((x) => x.id === ref.sketch);
     if (!f) return null;
-    for (const e of f.sketch?.entities ?? []) {
+    for (const e of entitiesOf(f)) {
       const p = pointsOf(e).find((q) => q.ref === ref.point);
       if (p) return toWorld(sketchPlane(f), p.p);
     }
@@ -109,7 +110,7 @@ export function pointWhere(ref: any): V3 | null {
 export function lineWhere(ref: any): [V3, V3] | null {
   if (!ref || typeof ref.sketch !== 'number' || typeof ref.line !== 'number') return null;
   const f = doc.features.find((x) => x.id === ref.sketch);
-  const e = f?.sketch?.entities?.find((x: any) => x.id === ref.line);
+  const e = f && entitiesOf(f).find((x: any) => x.id === ref.line);
   const d = e && drawn(e);
   return d?.start && d.end ? [toWorld(sketchPlane(f), d.start as V2), toWorld(sketchPlane(f), d.end as V2)] : null;
 }

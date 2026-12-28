@@ -1,6 +1,6 @@
 import { parseAssembly, type AssemblyData, type InstanceData } from '../assembly/model';
 import { assemblyOf as keptAssembly, assemblyText } from '../assembly/source';
-import { loadStudio, readStudio, type PartMesh, type StudioParts } from '../assembly/parts';
+import { loadStudio, readStudio, type PartMesh, type SolvedSketch, type StudioParts } from '../assembly/parts';
 import { consequences, movedTogether, type Moved } from '../assembly/aftermath';
 import { suppose } from '../assembly/store';
 import { typedDoubt } from '../drawing/callout';
@@ -35,9 +35,21 @@ export function madeFrom(studios: Set<string>, also = new Set<string>()): Tab[] 
   return [...assemblies, ...ofKind('drawing').filter((t) => sources.has(drawingOf(t)?.source.tab ?? ''))];
 }
 
+/** Where sketches' constraints put them in the document an engine has built, as a size in one can be a variable. */
+async function solvedIn(e: Engine, text: string, ids: number[]): Promise<SolvedSketch[]> {
+  const features: any[] = JSON.parse(text).features ?? [], parameters = await e.env();
+  const all = features.map(async (f, position) => {
+    if (!ids.includes(f.id) || !f.sketch) return null;
+    const linked = (f.sketch.entities ?? []).some((x: any) => x.type === 'projected');
+    const r = await e.call('sketch_solve', { sketch: f.sketch, parameters, ...(linked ? { context: { plane: f.plane, position } } : {}) });
+    return r.ok ? { id: f.id as number, entities: JSON.parse(r.text).sketch.entities as any[] } : null;
+  });
+  return (await Promise.all(all)).filter((x) => x !== null);
+}
+
 export interface Built { failed: Map<number, { name: string; why: string }>; blocked: number; notes: string[]; bodies: Map<string, { volume: number; size: number[] }>; studio: StudioParts }
 /** With `strict`, one that has a failure isn't read any further, and has no parts. */
-export async function build(e: Engine, text: string, strict = false): Promise<Built> {
+export async function build(e: Engine, text: string, strict = false, placing?: number[]): Promise<Built> {
   const opened = await e.call('document_open', { text });
   if (!opened.ok) throw new Error(tidyError(opened.text));
   const summary = JSON.parse((await e.call('rebuild', { mass: true })).text);
@@ -46,6 +58,7 @@ export async function build(e: Engine, text: string, strict = false): Promise<Bu
   const listed = await e.call('bodies_list');
   const bodies = listed.ok ? JSON.parse(listed.text) as { body: string; volume?: number; box_min: number[]; box_max: number[] }[] : [];
   const studio = await readStudio(e, text);
+  if (placing?.length) studio.sketches = await solvedIn(e, text, placing);
   studio.volumes ??= Object.fromEntries(bodies.map((b) => [b.body, b.volume ?? NaN]));
   return {
     failed,
@@ -89,7 +102,7 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
 
 type Parts = Map<string, StudioParts>;
 /** For a preview, which draws what was worked out and stops asking when the values have moved on. It's filled in as far as the run gets. */
-export interface Watch { signal: AbortSignal; was: Parts; now: Parts; assemblies: Map<string, AssemblyData>; /** Engines to go on with from one run to the next, so that only what's different is built. */ kept?: Kept }
+export interface Watch { signal: AbortSignal; was: Parts; now: Parts; assemblies: Map<string, AssemblyData>; /** Engines to go on with from one run to the next, so that only what's different is built. */ kept?: Kept; /** The sketches of a Part Studio to say where they'd be. */ placing?: { tab: string; sketches: number[] } }
 /** They're made when they're first needed, and whoever keeps them lets go of them. Stopping a run ends them too. */
 export class Kept {
   private bench: Bench | null = null;
@@ -214,7 +227,7 @@ const importBytes = (text: string) => [...text.matchAll(/"bytes"\s*:\s*(\d+)/g)]
 export const enginesFor = (texts: string[]) => (texts.some((t) => importBytes(t) > LARGE) ? 1 : Math.max(1, Math.min(enginesAtMost(), texts.length)));
 
 /** Builds texts in a few engines of their own at once, the longest first, and draws the drawings of each while it's open there. */
-async function buildAll(jobs: { key: string; text: string; drawings: DrawingData[]; done: (r: Seen | Error) => void }[], signal?: AbortSignal, kept?: Kept) {
+async function buildAll(jobs: { key: string; text: string; drawings: DrawingData[]; placing?: number[]; done: (r: Seen | Error) => void }[], signal?: AbortSignal, kept?: Kept) {
   if (!jobs.length) return;
   signal?.throwIfAborted();
   const texts = jobs.map((j) => j.text), bench = kept?.of(texts) ?? new Bench(enginesFor(texts));
@@ -222,10 +235,10 @@ async function buildAll(jobs: { key: string; text: string; drawings: DrawingData
   const stop = () => (kept ?? bench).dispose();
   signal?.addEventListener('abort', stop);
   try {
-    await Promise.all([...jobs].sort((a, b) => b.text.length - a.text.length).map(async ({ key: of, text, drawings, done }) => {
+    await Promise.all([...jobs].sort((a, b) => b.text.length - a.text.length).map(async ({ key: of, text, drawings, placing, done }) => {
       try {
         done(await bench.use(of, async (p) => {
-          const seen: Seen = { text, built: await build(p.engine, text), drawn: new Map() };
+          const seen: Seen = { text, built: await build(p.engine, text, false, placing), drawn: new Map() };
           for (const d of drawings) {
             const key = JSON.stringify(d);
             try {
@@ -250,7 +263,7 @@ async function buildAll(jobs: { key: string; text: string; drawings: DrawingData
 }
 
 /** Builds each Part Studio as it is on two sides, but for what's known already. `ready` hears of each second side once it's built. */
-export async function seeBoth(list: { id: string; sides: { text: string; drawings: DrawingData[] }[] }[], signal?: AbortSignal, ready?: (id: string, seen: Seen) => void, kept?: Kept) {
+export async function seeBoth(list: { id: string; sides: { text: string; drawings: DrawingData[] }[] }[], signal?: AbortSignal, ready?: (id: string, seen: Seen) => void, kept?: Kept, placing?: Watch['placing']) {
   const jobs: Parameters<typeof buildAll>[0] = [], results = new Map<string, (Seen | Error)[]>();
   for (const id of asItIs.keys()) if (!tabById(id)) asItIs.delete(id);
   for (const { id, sides } of list) {
@@ -258,7 +271,7 @@ export async function seeBoth(list: { id: string; sides: { text: string; drawing
     results.set(id, got);
     for (const [n, { text, drawings }] of sides.entries()) {
       if (known?.text === text && drawings.every((d) => known.drawn.has(JSON.stringify(d)))) got[n] = known;
-      else jobs.push({ key: `${id} ${n}`, text, drawings, done: (r) => { got[n] = r; if (n === 1 && !(r instanceof Error)) ready?.(id, r); if (text === here && !(r instanceof Error)) asItIs.set(id, r); } });
+      else jobs.push({ key: `${id} ${n}`, text, drawings, ...(n === 1 && placing?.tab === id ? { placing: placing.sketches } : {}), done: (r) => { got[n] = r; if (n === 1 && !(r instanceof Error)) ready?.(id, r); if (text === here && !(r instanceof Error)) asItIs.set(id, r); } });
     }
   }
   await buildAll(jobs, signal, kept);
@@ -349,7 +362,7 @@ async function whatWould(values: Record<string, Value>, of: Tab | undefined, ker
   const results = await seeBoth(found.filter((x) => !x.wrong).map(({ t, before, after }) => {
     const drawings = ofKind('drawing').flatMap((x) => { const d = drawingOf(x); return d?.source.tab === t.id ? [d] : []; });
     return { id: t.id, sides: [{ text: before, drawings }, { text: after, drawings }] };
-  }), watch?.signal, (id, s) => now.set(id, s.built.studio), watch?.kept);
+  }), watch?.signal, (id, s) => now.set(id, s.built.studio), watch?.kept, watch?.placing);
   for (const { t, before, after, wrong } of found) {
     const [a, b] = results.get(t.id) ?? [], failed = [a, b].find((x) => x instanceof Error) as Error | undefined;
     if (wrong || failed) {

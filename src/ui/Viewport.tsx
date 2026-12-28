@@ -24,12 +24,12 @@ import { ThicknessTip } from './ThicknessBar';
 import { setSection } from '../store/section';
 import { setFlatBody, setFlatOpen, sheetParts } from '../store/sheetmetal';
 import { sketchesCut } from '../sketch/cuts';
-import { clickable, closesItself, cutBy, sketchLines, sketchTexts, wholeSketch, type RegionPick, type SketchRegion } from '../sketch/regions';
+import { clickable, closesItself, cutBy, entitiesOf, sketchLines, sketchTexts, wholeSketch, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { openAround } from '../sketch/ends';
 import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
 import { madeBy as bodyOf } from '../features/apart';
-import { deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { type PlaneInfo, deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
@@ -37,7 +37,8 @@ import { madeBy } from '../features/made';
 import { selectedCurve, selectedParts, setSelectedCurve, toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, geometryHidden, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden, toggleGeometry } from '../store/ui';
 import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
-import { previewOpen } from '../preview/store';
+import { previewOpen, shown as tried } from '../preview/store';
+import type { Placed } from '../preview/scene';
 import { setFrame, view } from '../viewport/instance';
 import { Refiner } from '../viewport/refine';
 import { DARK, LIGHT, Renderer, type PickHit } from '../viewport/renderer';
@@ -728,6 +729,43 @@ export function Viewport() {
     });
 
 
+    /** Where planes and sketches would be with the values being tried, while there's something to show of them. */
+    const placed = createMemo(() => (previewOpen() ? tried()?.scene?.placed ?? null : null));
+    /** The sketches on show as pieces of line, where they are or where they'd be with the values being tried. */
+    const sketchSegments = (other?: Placed) => {
+      // Solved together with the areas, which is what says they've moved.
+      sketchRegions();
+      const seg: number[] = [];
+      const editing = session()?.featureId;
+      for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
+        if (f.id === editing) continue;
+        const then = other?.sketches.find((x) => x.id === f.id), at = other?.planes.find((x) => x.id === f.id);
+        const plane = at ? frameOfInfo(at) : other ? null : sketchPlane(f);
+        // One that couldn't be placed with those values isn't anywhere.
+        if (!plane) continue;
+        const helpers = sketchLinksOf(f.id).helpers;
+        for (const e of (then?.entities ?? entitiesOf(f)).map((x) => drawn(x))) {
+          if (String(e.id) in helpers || e.type === 'none') continue;
+          const pts = polyline(e);
+          for (let i = 0; i + 1 < pts.length; i++) {
+            if (!e.construction) {
+              seg.push(...toWorld(plane, pts[i]), ...toWorld(plane, pts[i + 1]));
+              continue;
+            }
+            // Dotted, as in the sketch. The line shader draws solid lines, so the dots are short pieces of line.
+            const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+            const dash = renderer.camera.worldPerPixel * 4, gap = renderer.camera.worldPerPixel * 3;
+            for (let t = 0; t < len; t += dash + gap) {
+              const at = (d: number): V2 => [pts[i][0] + ((pts[i + 1][0] - pts[i][0]) * d) / len, pts[i][1] + ((pts[i + 1][1] - pts[i][1]) * d) / len];
+              seg.push(...toWorld(plane, at(t)), ...toWorld(plane, at(Math.min(len, t + dash))));
+            }
+          }
+        }
+        // A text's letters, which are curves of the sketch the kernel sets in its font.
+        for (const pts of sketchTexts(f.id)) for (let i = 0; i + 1 < pts.length; i++) seg.push(...toWorld(plane, pts[i]), ...toWorld(plane, pts[i + 1]));
+      }
+      return new Float32Array(seg);
+    };
     createEffect(() => {
       const over = hoverPlane(), used = lit()?.features ?? [];
       const chosen = selectedGeometry();
@@ -742,13 +780,15 @@ export function Viewport() {
       const key = planeKey();
       const picked = new Set<number>();
       if (key) for (const r of [values[key]].flat()) { const q = quadOfRef(r); if (q !== null) picked.add(q); }
-      const quads: { id: number; name: string; plane: Plane; half: number; pickable: boolean; lit: boolean }[] = [];
-      if (!inAssembly()) {
+      type Quad = { id: number; name: string; plane: Plane; half: number; pickable: boolean; lit: boolean };
+      const quadsOf = (planes: PlaneInfo[]) => {
+        const quads: Quad[] = [];
+        if (inAssembly()) return quads;
         for (const p of PLANES) if (picking || over === p.id || !hidden.has(p.id)) quads.push({ id: p.id, name: p.name, plane: p.plane, half: size, pickable: true, lit: over === p.id || chosen === p.id || picked.has(p.id) });
         const making = activeDef()?.id === 'plane' ? dialogFeature() : null;
         const off = new Set(hiddenPlanes());
         const center = m && m.indices.length ? scale(add(m.min, m.max), 0.5) : null;
-        for (const info of doc.planes) {
+        for (const info of planes) {
           const frame = info.type === 'plane' && info.id !== undefined ? frameOfInfo(info) : null;
           if (!frame || info.id === undefined) continue;
           const id = FEATURE_QUAD + info.id;
@@ -758,9 +798,13 @@ export function Viewport() {
           const own = Number(f.app?.size);
           quads.push({ id, name: f.name, plane: { ...frame, origin: planeCenter(f, frame, center) }, half: own > 0 ? own / 2 : size * 0.6, pickable: quadPickable(id) || !activeDef(), lit: over === id || used.includes(info.id) || selectedFeatures().includes(info.id) || picked.has(id) || info.id === making });
         }
-      }
-      renderer.setPlanes(quads.map((q) => ({ id: q.id, origin: q.plane.origin, u: q.plane.x, v: q.plane.y, half: q.half, lit: q.lit, pickable: q.pickable })));
-      labels = quads.map((q) => ({ name: q.name, plane: q.plane, half: q.half, anyCorner: q.id >= FEATURE_QUAD }));
+        return quads;
+      };
+      const quads = quadsOf(doc.planes), other = placed(), others = other && quadsOf(other.planes);
+      const drawnAs = (q: Quad) => ({ id: q.id, origin: q.plane.origin, u: q.plane.x, v: q.plane.y, half: q.half, lit: q.lit, pickable: q.pickable });
+      renderer.setPlanes(quads.map(drawnAs));
+      renderer.setOtherPlaced(others && others.map(drawnAs), other && sketchSegments(other));
+      labels = (others ?? quads).map((q) => ({ name: q.name, plane: q.plane, half: q.half, anyCorner: q.id >= FEATURE_QUAD }));
       renderer.pickMask = activeDef() ? renderer.pickMask : { faces: true, edges: !picking, planes: quads.length > 0, regions: !picking };
       renderer.invalidate();
     });
@@ -1002,33 +1046,7 @@ export function Viewport() {
       mesh();
       selectedFeature();
       sketchesHidden();
-      const seg: number[] = [];
-      const editing = session()?.featureId;
-      for (const f of visibleSketches(alsoShown(), regionsTakeFaces())) {
-        if (f.id === editing) continue;
-        const plane = sketchPlane(f);
-        const helpers = sketchLinksOf(f.id).helpers;
-        for (const e of ((f.sketch?.entities ?? []) as any[]).map((x) => drawn(x))) {
-          if (String(e.id) in helpers || e.type === 'none') continue;
-          const pts = polyline(e);
-          for (let i = 0; i + 1 < pts.length; i++) {
-            if (!e.construction) {
-              seg.push(...toWorld(plane, pts[i]), ...toWorld(plane, pts[i + 1]));
-              continue;
-            }
-            // Dotted, as in the sketch. The line shader draws solid lines, so the dots are short pieces of line.
-            const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-            const dash = renderer.camera.worldPerPixel * 4, gap = renderer.camera.worldPerPixel * 3;
-            for (let t = 0; t < len; t += dash + gap) {
-              const at = (d: number): V2 => [pts[i][0] + ((pts[i + 1][0] - pts[i][0]) * d) / len, pts[i][1] + ((pts[i + 1][1] - pts[i][1]) * d) / len];
-              seg.push(...toWorld(plane, at(t)), ...toWorld(plane, at(Math.min(len, t + dash))));
-            }
-          }
-        }
-        // A text's letters, which are curves of the sketch the kernel sets in its font.
-        for (const pts of sketchTexts(f.id)) for (let i = 0; i + 1 < pts.length; i++) seg.push(...toWorld(plane, pts[i]), ...toWorld(plane, pts[i + 1]));
-      }
-      renderer.setSketchLines(new Float32Array(seg));
+      renderer.setSketchLines(sketchSegments());
     });
 
     // A revolve's axis, drawn long and on top, and the sketch line under the pointer while the axis box takes clicks.
@@ -1331,7 +1349,7 @@ export function Viewport() {
   };
 
   /** The curves of the sketches on show, construction lines too, as drawn. */
-  const curvesShown = createMemo(() => (activeDef() || mode() !== 'part' || inAssembly() ? [] : visibleSketches(alsoShown(), regionsTakeFaces()).map((f) => ({ id: f.id as number, segs: sketchCurveSegments(f, (f.sketch?.entities ?? []).map((e: any) => e.id)) }))));
+  const curvesShown = createMemo(() => (activeDef() || mode() !== 'part' || inAssembly() ? [] : (sketchRegions(), visibleSketches(alsoShown(), regionsTakeFaces())).map((f) => ({ id: f.id as number, segs: sketchCurveSegments(f, entitiesOf(f).map((e) => e.id)) }))));
   /** A sketch's curve under the pointer with no dialog open. An edge of the part goes before it, and so does a face in front of it. */
   const curveAt = (hit: PickHit | null, x: number, y: number): { sketch: number; entity: number; lines: [V3, V3][] } | null => {
     if (hit?.kind === 'edge' || previewOpen()) return null;
@@ -1362,7 +1380,7 @@ export function Viewport() {
   const sayOpen = (x: number, y: number) => {
     for (const f of sketchesToPick()) {
       const plane = sketchPlane(f), at = renderer.camera.onPlane(x, y, plane.origin, plane.z);
-      const open = at && openAround(f.sketch?.entities ?? [], toLocal(plane, at));
+      const open = at && openAround(entitiesOf(f), toLocal(plane, at));
       if (open) return toast(`${f.name} isn’t closed here. ${gapText(open.gaps)}. Open the sketch to see where.`);
     }
   };

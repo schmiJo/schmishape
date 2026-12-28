@@ -18,19 +18,17 @@ export interface Shades {
   edge: number[]; bare: number[];
   /** How much of an edge shows behind faces, and on the glass of a preview. */
   behind: number; glass: number;
-  /** What was there before, round a preview of other values. */
-  outline: number[];
   sketch: number[];
   region: number[];
   plane: number[]; planeEdge: number[];
 }
 export const LIGHT: Shades = {
   ground: [0.985, 0.988, 0.99], alloy: [0.77, 0.8, 0.82], cut: [0.62, 0.66, 0.69], edge: [0.13, 0.16, 0.19], bare: [0.13, 0.16, 0.19], behind: 0.28, glass: 0.5,
-  outline: [0.3, 0.34, 0.38, 0.55], sketch: [0.72, 0.42, 0.02, 1], region: [0.157, 0.275, 0.431, 0.07], plane: [0.42, 0.52, 0.66, 0.035], planeEdge: [0.5, 0.63, 0.8, 0.5],
+  sketch: [0.72, 0.42, 0.02, 1], region: [0.157, 0.275, 0.431, 0.07], plane: [0.42, 0.52, 0.66, 0.035], planeEdge: [0.5, 0.63, 0.8, 0.5],
 };
 export const DARK: Shades = {
   ground: [0.086, 0.098, 0.106], alloy: [0.42, 0.447, 0.467], cut: [0.34, 0.365, 0.385], edge: [0.03, 0.04, 0.045], bare: [0.78, 0.81, 0.83], behind: 0.5, glass: 0.6,
-  outline: [0.72, 0.76, 0.8, 0.55], sketch: [0.94, 0.65, 0.24, 1], region: [0.55, 0.7, 0.92, 0.1], plane: [0.5, 0.63, 0.8, 0.035], planeEdge: [0.5, 0.63, 0.8, 0.5],
+  sketch: [0.94, 0.65, 0.24, 1], region: [0.55, 0.7, 0.92, 0.1], plane: [0.5, 0.63, 0.8, 0.035], planeEdge: [0.5, 0.63, 0.8, 0.5],
 };
 
 const SOLID_VS = `#version 300 es
@@ -99,29 +97,6 @@ void main(){
   if (vState == 1u) c = mix(c, MARK, 0.16);
   else if (vState >= 2u) c = mix(c, MARK, 0.4);
   o = vec4(c, uAlpha);
-}`;
-
-/** A preview of other values: tints what of the new model has come out in front of the old one, whose depth is in uWas. */
-const CHANGED_FS = `#version 300 es
-precision highp float;
-in vec3 vN;
-in vec3 vW;
-flat in uint vState;
-uniform vec3 uBack;
-uniform vec4 uClip;
-uniform float uClipOn;
-uniform highp sampler2D uWas;
-uniform float uNear;
-out vec4 o;
-void main(){
-  if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
-  // A part that's new all over has the colour already.
-  if (vState == 3u) discard;
-  // What lies behind the old surface was only uncovered, and isn't new.
-  float was = texelFetch(uWas, ivec2(gl_FragCoord.xy), 0).r;
-  if (was - gl_FragCoord.z < uNear + fwidth(gl_FragCoord.z) * 0.75) discard;
-  vec3 N = normalize(vN);
-  o = vec4(vec3(0.97, 0.68, 0.16) * (0.62 + 0.25 * abs(dot(N, uBack)) + 0.16 * abs(N.z)), 0.88);
 }`;
 
 /**
@@ -459,7 +434,7 @@ export interface PickHit { kind: 'face' | 'edge' | 'plane' | 'region'; id: numbe
 export class Renderer {
   gl: WebGL2RenderingContext;
   camera = new Camera();
-  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked; private changed; private byThickness;
+  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked; private byThickness;
   private marks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; thin: number; over: number } | null = null;
   private regions: GpuRegions | null = null;
   private quad: WebGLBuffer;
@@ -504,7 +479,6 @@ export class Renderer {
     this.count = program(gl, SOLID_VS, COUNT_FS);
     this.line = program(gl, LINE_VS, LINE_FS);
     this.pickSolid = program(gl, SOLID_VS, PICK_FS);
-    this.changed = program(gl, SOLID_VS, CHANGED_FS);
     this.pickLine = program(gl, LINE_VS, PICK_FS);
     this.fill = program(gl, FILL_VS, FILL_FS);
     this.region = program(gl, REGION_VS, REGION_FS);
@@ -665,76 +639,33 @@ export class Renderer {
     return m.finer.pieces.size ? m.finer : null;
   }
 
-  /** Other values being previewed: `now` is drawn in place of the model, with `outline`, what differs of the old one, as thin lines. */
-  private other: { now: GpuMesh | null; was: GpuMesh | null; outline: GpuMesh | null } | null = null;
-  private wasFbo: WebGLFramebuffer | null = null;
-  private wasDepth: WebGLTexture | null = null;
-  private wasSize = '';
+  /** Other values being previewed: how the model would be, drawn in place of the one there is, with its planes and sketches. */
+  private other: { now: GpuMesh | null } | null = null;
+  private otherPlanes: { planes: PlaneQuad[]; planeLines: GpuLines | null } | null = null;
+  private otherLines: GpuLines | null = null;
   /** The radius of the model itself, for when the preview ends. */
   private ownRadius = this.camera.sceneRadius;
   private otherRadius = 0;
   get previewing() {
     return !!this.other;
   }
-  setOther(m: { now: MeshData; was: MeshData; outline: MeshData; colors: Map<number, [number, number, number]>; marked: number[] } | null) {
-    if (this.other) for (const x of Object.values(this.other)) this.freeMesh(x);
-    const make = (x: MeshData) => (x.indices.length ? this.makeMesh(x) : null);
-    this.other = m && { now: make(m.now), was: make(m.was), outline: make(m.outline) };
+  setOther(m: { mesh: MeshData; colors: Map<number, [number, number, number]> } | null) {
+    this.freeMesh(this.other?.now ?? null);
+    this.other = m && { now: m.mesh.indices.length ? this.makeMesh(m.mesh) : null };
     this.other?.now?.faceColors.set(m!.colors);
-    this.other?.now?.faceStates.set(new Map(m!.marked.map((f) => [f, 3])));
     // How deep the view reaches goes by it, so a larger model isn't cut off.
-    const { min, max } = m?.now ?? { min: [0, 0, 0], max: [0, 0, 0] };
-    this.otherRadius = m?.now.indices.length ? Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 + Math.hypot(...min) : 0;
+    const { min, max } = m?.mesh ?? { min: [0, 0, 0], max: [0, 0, 0] };
+    this.otherRadius = m?.mesh.indices.length ? Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 + Math.hypot(...min) : 0;
     this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius);
     this.invalidate();
   }
-  /** The old model's depth, from here, into a texture of its own. */
-  private drawWas(vp: Float32Array) {
-    const gl = this.gl, w = this.canvas.width, h = this.canvas.height;
-    this.wasFbo ??= gl.createFramebuffer();
-    this.wasDepth ??= gl.createTexture();
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, this.wasDepth);
-    if (this.wasSize !== `${w} ${h}`) {
-      this.wasSize = `${w} ${h}`;
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    }
-    // While it's drawn into it can't be bound for reading.
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.wasFbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.wasDepth, 0);
-    gl.drawBuffers([gl.NONE]);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    if (this.other?.was) {
-      gl.useProgram(this.pickSolid.p);
-      this.drawMeshSolid(this.pickSolid, this.other.was, vp);
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  }
-  /** What's new tinted, and what was there before in outline. */
-  private drawChanged(vp: Float32Array, back: V3, opaque: boolean) {
-    const gl = this.gl;
-    if (opaque && this.other?.now) {
-      gl.useProgram(this.changed.p);
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, this.wasDepth);
-      gl.uniform1i(this.changed.u.uWas, 2);
-      gl.uniform3fv(this.changed.u.uBack, back);
-      // Two hundredths of a millimetre, in the depth buffer's terms.
-      gl.uniform1f(this.changed.u.uNear, 0.01 * Math.hypot(vp[2], vp[6], vp[10]));
-      gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(0.5, 0.5);
-      this.drawMeshSolid(this.changed, this.other.now, vp);
-      gl.disable(gl.POLYGON_OFFSET_FILL);
-      gl.bindTexture(gl.TEXTURE_2D, null);
-    }
-    if (this.other?.outline) {
-      gl.useProgram(this.line.p);
-      const c = this.shades.outline;
-      this.drawLines(this.line, this.other.outline.lines, vp, [1, 1, 1], [c, c, c]);
-    }
+  /** Where the planes and sketches would be, or null where they stay as they are, as in an assembly. */
+  setOtherPlaced(planes: PlaneQuad[] | null, segments: Float32Array | null) {
+    this.freeLines(this.otherLines);
+    this.freeLines(this.otherPlanes?.planeLines ?? null);
+    this.otherPlanes = planes && { planes, planeLines: this.outlinesOf(planes) };
+    this.otherLines = segments?.length ? this.makeLines(segments, new Uint32Array(segments.length / 6)) : null;
+    this.invalidate();
   }
 
   /** Puts the parts that were moved where they are now, as in a drag, and leaves the rest of the mesh as it is on the GPU. */
@@ -995,6 +926,10 @@ export class Renderer {
   setPlanes(planes: PlaneQuad[]) {
     this.planes = planes;
     this.freeLines(this.planeLines);
+    this.planeLines = this.outlinesOf(planes);
+    this.invalidate();
+  }
+  private outlinesOf(planes: PlaneQuad[]): GpuLines | null {
     const seg: number[] = [];
     const ids: number[] = [];
     const lit = new Map<number, number>();
@@ -1007,9 +942,9 @@ export class Renderer {
       if (p.lit) lit.set(n, 1);
     });
     // A lit plane's outline is lit too.
-    this.planeLines = seg.length ? this.makeLines(new Float32Array(seg), new Uint32Array(ids)) : null;
-    this.planeLines?.states.set(lit);
-    this.invalidate();
+    const lines = seg.length ? this.makeLines(new Float32Array(seg), new Uint32Array(ids)) : null;
+    lines?.states.set(lit);
+    return lines;
   }
 
   private corners(p: PlaneQuad): V3[] {
@@ -1358,14 +1293,11 @@ export class Renderer {
 
   private draw() {
     if (!this.other) return this.drawModel();
-    const own = this.mesh, sketches = this.sketchLines, regions = this.regions;
-    // Sketches are where the model as it is has them, and would lie across the other.
-    this.mesh = this.other.now;
-    this.sketchLines = this.regions = null;
+    const { mesh, sketchLines, regions, planes, planeLines } = this;
+    // The areas of sketches are where they are now, and would lie across the other.
+    Object.assign(this, { mesh: this.other.now, sketchLines: this.otherLines, regions: null, ...this.otherPlanes });
     this.drawModel();
-    this.mesh = own;
-    this.sketchLines = sketches;
-    this.regions = regions;
+    Object.assign(this, { mesh, sketchLines, regions, planes, planeLines });
   }
 
   private drawModel() {
@@ -1384,7 +1316,6 @@ export class Renderer {
     // Colors by thickness are for a solid part.
     const display = this.showsThickness && this.displayMode !== 'no-edges' && this.displayMode !== 'hidden-edges' ? 'shaded' : this.displayMode;
     const opaque = display !== 'translucent' && display !== 'wireframe';
-    if (this.other && opaque) this.drawWas(vp);
 
     if (this.ghostPreview && this.mesh) {
       this.drawGlass(vp, r, u, b);
@@ -1409,8 +1340,6 @@ export class Renderer {
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
-
-    if (this.other) this.drawChanged(vp, b, opaque);
 
     if (this.mesh && display === 'translucent') {
       // Glass: every face shows, the near ones over the far, and the edges show through.

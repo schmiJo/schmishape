@@ -84,6 +84,13 @@ interface Solved { sketch: any; regions: SketchRegion[]; lines: SketchLine[]; te
 let known = new Map<string, Solved>();
 let linesBySketch = new Map<number, SketchLine[]>();
 let textsBySketch = new Map<number, V2[][]>();
+let entitiesBySketch = new Map<number, any[]>();
+
+/**
+ * A sketch's curves and points where its constraints put them. What the document keeps of them is from when the sketch was
+ * last edited, so a size that's a variable may have moved them since.
+ */
+export const entitiesOf = (f: any): any[] => entitiesBySketch.get(f?.id) ?? f?.sketch?.entities ?? [];
 
 /** A sketch's texts, as pieces of line round their letters, where its constraints put them. */
 export const sketchTexts = (sketchId: number) => textsBySketch.get(sketchId) ?? [];
@@ -92,10 +99,12 @@ export const sketchTexts = (sketchId: number) => textsBySketch.get(sketchId) ?? 
 export const sketchLines = (sketchId: number) => linesBySketch.get(sketchId) ?? [];
 
 /** All of that as it is now, to keep, and put back as it was kept. */
-export const solvedNow = () => ({ lines: linesBySketch, texts: textsBySketch });
+export const solvedNow = () => ({ lines: linesBySketch, texts: textsBySketch, entities: entitiesBySketch });
 export function putSolved(s: ReturnType<typeof solvedNow>) {
   linesBySketch = s.lines;
   textsBySketch = s.texts;
+  // One kept by an earlier version has none.
+  entitiesBySketch = s.entities ?? new Map();
 }
 
 /** Lines, including a part's straight edges brought into the sketch, which a revolve can turn around too. */
@@ -276,6 +285,7 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
   const out = new Map<number, SketchRegion[]>();
   const lines = new Map<number, SketchLine[]>();
   const texts = new Map<number, V2[][]>();
+  const entities = new Map<number, any[]>();
   const before = stepsBefore(features, env);
   const drawn: Drawn[] = [];
   for (const [position, f] of features.entries()) {
@@ -300,11 +310,13 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
     out.set(f.id, got.regions);
     lines.set(f.id, got.lines);
     texts.set(f.id, got.texts);
+    entities.set(f.id, got.sketch?.entities ?? []);
     drawn.push({ f, position, sketch: got.sketch, ofPart: linked || onFace, own: got.regions });
   }
   for (const [id, more] of await cutAreas(features, drawn, at, cutting, env, before)) out.set(id, [...out.get(id)!, ...more]);
   linesBySketch = lines;
   textsBySketch = texts;
+  entitiesBySketch = entities;
   known = next;
   return out;
 }
