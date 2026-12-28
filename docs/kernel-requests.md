@@ -141,4 +141,10 @@ a feature is edited is built up to that feature, and the rest when the dialog cl
 
 Asked for on 2026-12-28. A plain 10 mm extrude on the grip takes 0.05 s as a part of its own, 0.5 s added to the one shell it's
 on, and 6.8 s added to both shells, though it's far from most of their faces. Found there on 2026-12-28: most of it isn't the seam between
-the shells but exact volumes, worked out only to count the separate solids left. Fixed on a branch, not checked or on master yet.
+the shells but exact volumes, worked out only to count the separate solids left. Fixed in c21f48e,
+used by the app since: 15.4 to 11.0 s the first time and 8.5 to 4.3 s again, on one thread.
+
+## Rebuilding only what a change affects
+
+Asked for on 2026-12-28: a step after a change is kept when nothing it reads has changed, so that a variable that drives one body
+doesn't rebuild the others. Results have to stay the same to the last bit.
