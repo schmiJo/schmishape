@@ -7,7 +7,7 @@
  * reaching the pointer, then as little turning of the grabbed part as possible. So a free part just translates, and a
  * part on a revolute swings.
  */
-import { add, cross, dot, quatAxis, quatFromBasis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
+import { add, cross, dot, normalize, quatAxis, quatFromBasis, quatMul, quatNormalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
 
 export interface Pose { p: V3; q: Quat }
 /** A connector in its part's own coordinates. */
@@ -1093,8 +1093,22 @@ export function solve(bodyList: SolverBody[], mateList: SolverMate[], options: {
 
 /** Something a drag is trying to do to one part. */
 export type DragGoal =
-  | { kind: 'point'; body: string; local: V3; target: V3 }
+  /** With `along`, the point is seen from there: it has to come onto the line through the target, and stays about as deep. */
+  | { kind: 'point'; body: string; local: V3; target: V3; along?: V3 }
   | { kind: 'pose'; body: string; pose: Pose };
+
+/**
+ * What a point's place along the line of sight counts against its place in view. Little, so that a joint seen at an angle
+ * brings the point under the pointer though it comes nearer or goes further off, to about a hundredth of the way it went.
+ * But something, as a joint seen from its end barely shows its way, and would shoot off for a pixel.
+ */
+const DEPTH = 0.03;
+/** The directions a point's distance to its target is told in, and what each counts. */
+function goalAxes(goal: { along?: V3 }): [V3, number][] {
+  if (!goal.along) return AXES.map((e) => [e, 1]);
+  const n = normalize(goal.along), u = normalize(cross(Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], n));
+  return [[u, 1], [cross(n, u), 1], [n, DEPTH]];
+}
 
 function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
   const rows: Row[] = [];
@@ -1109,11 +1123,11 @@ function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
   if (goal.kind === 'point') {
     const at = apply(pose, goal.local);
     const r = sub(at, c);
-    AXES.forEach((e, k) => {
-      const row: Row = { value: goal.target[k] - at[k], coef: new Map() };
+    for (const [axis, counts] of goalAxes(goal)) {
+      const e = scale(axis, counts), row: Row = { value: dot(sub(goal.target, at), e), coef: new Map() };
       addCoef(row, sys, goal.body, e, cross(r, e));
       rows.push(row);
-    });
+    }
   } else {
     const want = apply(goal.pose, own), r = sub(mine, c);
     AXES.forEach((e, k) => {
@@ -1138,8 +1152,8 @@ function goalRows(sys: System, goal: DragGoal): { rows: Row[]; turns: Row[] } {
 function goalError(sys: System, goal: DragGoal) {
   const pose = sys.poses.get(goal.body)!;
   if (goal.kind === 'point') {
-    const at = apply(pose, goal.local);
-    return Math.hypot(at[0] - goal.target[0], at[1] - goal.target[1], at[2] - goal.target[2]);
+    const off = sub(goal.target, apply(pose, goal.local));
+    return Math.hypot(...goalAxes(goal).map(([e, counts]) => dot(off, e) * counts));
   }
   const body = sys.bodies.get(goal.body)!;
   const c = apply(pose, body.center ?? [0, 0, 0]), want = apply(goal.pose, body.center ?? [0, 0, 0]);

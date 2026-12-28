@@ -69,7 +69,8 @@ export const hasSheetMetal = () => doc.features.some(isSheetMetalFeature);
 async function toggleSection() {
   if (section()) return setSection(null);
   const sel = selection();
-  if (sel.faces.length === 1) {
+  // In an assembly it's whole parts that are selected, and a flat face there is chosen by its right-click.
+  if (sel.faces.length === 1 && !inAssembly()) {
     const f = (await faceList())[sel.faces[0]];
     if (f?.surface === 'plane') {
       setSection({ by: 'face', point: f.center, normal: normalize(f.normal), offset: 0, flip: false, faceName: f.name });
@@ -233,7 +234,7 @@ export const COMMANDS: Command[] = [
   { id: 'variants', title: 'Find variants', icon: 'variants', group: 'Inspect', enabled: () => !inDrawing() && notSketching() && (shared().length > 0 || (!notStudio() && doc.parameters.length > 0)), run: startFinding },
   { id: 'check.add', title: 'Add a check', icon: 'check', group: 'Inspect', enabled: canCheck, run: () => startCheck() },
   { id: 'variables', title: 'Variable studio', icon: 'variables', group: 'View', enabled: notSketching, checked: () => !!studioShown(), run: () => { if (studioShown()) closeStudio(); else openStudio(shared().length || notStudio() ? 'shared' : 'own'); } },
-  { id: 'view.section', title: 'Section view', icon: 'section', keys: 'Shift X', group: 'View', enabled: () => !notStudio() && !!mesh()?.indices.length, run: toggleSection },
+  { id: 'view.section', title: 'Section view', icon: 'section', keys: 'Shift X', group: 'View', enabled: () => !inDrawing() && !!mesh()?.indices.length, run: toggleSection },
   { id: 'view.planes', title: 'Show or hide planes', icon: 'plane', keys: 'P', group: 'View', run: togglePlanes },
   { id: 'view.sketches', title: 'Show or hide sketches', icon: 'sketch', keys: 'Shift H', group: 'View', run: () => setSketchesHidden(!sketchesHidden()) },
   // Its key is watched in ui/TabFinder.tsx.

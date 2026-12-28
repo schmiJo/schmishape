@@ -12,7 +12,7 @@ import { knownStudio, loadStudio, type PartMesh, type StudioParts } from './part
 import { loopTies, mechanismOf, type Mechanism, type MechanismPart } from './mechanism';
 import { drive, driveJoints } from './drive';
 import { fmtNum } from '../features/words';
-import { add, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub } from '../viewport/math';
+import { add, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, dot, type V3 } from '../viewport/math';
 import { dragTo, freedom, IDENTITY, jointValue, loopedWith, MATE_LIMITS, MATE_OFFSETS, mateFrames, mateTypeName, poseFrom, poseOnto, secondFrame, snapFirst, snapPose, snapSecond, solve, type DragGoal, type JointRef, type Limits, type MateType, type Offset, type Pose, type Range, type SolverBody, type SolverMate, type SolverRelation, type SolveResult, turnedBy, unwound } from './solver';
 import { isTrial, standardOf } from '../standard/parts';
 import { nextSize, sizeTrouble } from '../standard/sized';
@@ -119,8 +119,12 @@ export function ownName(i: InstanceData) {
   const label = partOf(i)?.label ?? 'Part', standard = standardOf(i.tab);
   // Its size has to be in sight where there's little room, and the parts list has its whole name.
   if (standard) return `${shortName(standard)}${/,.*$/.exec(label)?.[0] ?? ''} <${i.number}>`;
-  const tab = tabById(i.tab);
-  return `${tab && studioCount() > 1 ? `${tab.name}: ` : ''}${label} <${i.number}>`;
+  return `${studioPrefix(i)}${label} <${i.number}>`;
+}
+/** The Part Studio's name as it stands before the part's, or nothing where there's no need of it. */
+export function studioPrefix(i: InstanceData) {
+  const tab = i.name || standardOf(i.tab) || studioCount() < 2 ? undefined : tabById(i.tab);
+  return tab ? `${tab.name}: ` : '';
 }
 
 /** Why an instance can't be shown, or hasn't the size it should have. */
@@ -434,6 +438,35 @@ function recouple(data: AssemblyData, list: RelationData[]) {
   for (const m of data.mates) if (to.get(m.id)?.turn !== undefined) m.turned = to.get(m.id)!.turn;
 }
 
+/** How each joint stands, and what its mate and the fastened ones go by, before the parts under them change. */
+type Stands = { joints: Map<string, JointValue>; by: Map<string, string>; x: Map<string, [V3, V3]> };
+const goesBy = (m: SolverMate) => JSON.stringify([m.fa, m.fb, m.offset]);
+function standsNow(data: AssemblyData): Stands {
+  const mates = data.mates.filter((m) => !m.suppressed && !wrongNumbers(m)).map(toSolverMate), poses = new Map(data.instances.map((i) => [i.id, i.pose]));
+  return {
+    joints: new Map(mates.filter((m) => MATE_LIMITS[m.type] && poses.has(m.a) && poses.has(m.b)).map((m) => { const now = jointValue(m, poses); return [m.id, Object.fromEntries(MATE_LIMITS[m.type]!.map((k) => [k, k === 'turn' ? turnedBy(m, poses) : now[k]])) as JointValue]; })),
+    by: new Map(mates.map((m) => [m.id, goesBy(m)])), x: new Map(mates.map((m) => [m.id, [m.fa.x, m.fb.x]])),
+  };
+}
+/**
+ * Has the joints stand as they did once parts have other sizes: a longer arm keeps its angle and what's on its end goes
+ * along, where the least movement would turn every joint of a chain a little. Those in a loop of parts have to give, and
+ * are left to the solver, as is all of it when it can't hold that way.
+ */
+function keepJoints(data: AssemblyData, was: Stands) {
+  const failures = new Map<string, string>(), live = liveMates(data, failures);
+  if (live.every((m) => was.by.get(m.id) === goesBy(m))) return;
+  livePlaces(data, new Map());
+  const bodies = solverBodies(data), mates = [...groupMates(data), ...live], relations = liveRelations(data, live, new Map()).filter((r) => r.phase !== undefined).map(toSolverRelation);
+  const parts = data.instances.flatMap((i): MechanismPart[] => { const part = partOf(i); return part ? [{ id: i.id, name: '', part, pose: i.pose, fixed: i.fixed }] : []; });
+  const loops = loopedWith(bodies, mates, relations, mechanismOf(parts, mates, relations).open);
+  // A connector whose X points elsewhere now has another zero, so its angle says nothing of how it stood.
+  const same = (m: SolverMate) => { const x = was.x.get(m.id); return !!x && dot(x[0], m.fa.x) > 0.7 && dot(x[1], m.fb.x) > 0.7; };
+  const held = mates.map((m) => { const at = loops.has(m.id) || !same(m) ? undefined : was.joints.get(m.id); return at ? { ...m, hold: { ...at }, ...(at.turn === undefined ? {} : { turned: at.turn }) } : m; });
+  const r = solve(bodies, held, { quick: true, whole: true });
+  if (!r.failed.length) for (const i of data.instances) i.pose = r.poses.get(i.id) ?? i.pose;
+}
+
 /** Puts every part where its mates say, and gives the mates that can't hold and how much can still move. */
 function settle(data: AssemblyData, light?: string[], was?: { data: AssemblyData; mate: string }) {
   const failures = new Map<string, string>();
@@ -482,7 +515,7 @@ function resolve(data: AssemblyData, light?: string[], was?: { data: AssemblyDat
 
 /** What the mates would make of an assembly if its parts and the shared variables were these. Only `data` is changed. */
 export async function suppose(data: AssemblyData, parts: (i: InstanceData) => PartMesh | undefined, variables: Shared[]) {
-  const why = new Map<string, string>();
+  const why = new Map<string, string>(), stood = standsNow(data);
   await freshen([data], variables, why);
   // Standard parts that go by a variable have other sizes then, whose parts aren't among those given.
   const brought = await standardHooks.follow(data, false);
@@ -491,6 +524,7 @@ export async function suppose(data: AssemblyData, parts: (i: InstanceData) => Pa
   supposedSubs = data.subs;
   untold = why;
   try {
+    keepJoints(data, stood);
     return { ...settle(data), untold: why, brought, patterns: new Map((data.patterns ?? []).flatMap((p) => { const wrong = p.suppressed ? null : patternProblem(p); return wrong ? [[p.id, wrong] as const] : []; })), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
   } finally {
     supposed = null;
@@ -790,9 +824,11 @@ async function enterAssembly(tab: string): Promise<boolean> {
     return await whileReading(true, async () => {
       if (text && !readable(text)) throw new Error('It was saved by another version of the app, or its text is damaged.');
       bringUp(data, (t) => (t === tab ? null : sourceOf(t)), tabName);
+      const stood = standsNow(data);
       if (!(await loadAll(data, true))) return false;
       await freshenAll(data, tab);
       here = tab;
+      keepJoints(data, stood);
       resolve(data);
       publish(data);
       const s = stack();
@@ -849,12 +885,13 @@ async function followShared(undoing: SharedOp[]) {
   if (undoing.every(isAside)) return commit(snapshot(), undoing);
   motionHooks.settle();
   const before = snapshot(), tab = here, was = sideOf(asm());
-  const data: AssemblyData = JSON.parse(before);
+  const data: AssemblyData = JSON.parse(before), stood = standsNow(data);
   await whileReading(false, async () => {
     await loadAll(data, false);
     await freshenAll(data, tab);
   });
   if (tab !== here) return;
+  keepJoints(data, stood);
   resolve(data);
   publish(data);
   rebake();
@@ -1504,6 +1541,8 @@ function previewDraft() {
 }
 
 /** Where the joint in the dialog is now, along its axis and about it, to set its limits from. */
+/** The offset whose box in the mate dialog has the keyboard, so that its arrow is lit. */
+export const [offsetAt, setOffsetAt] = createSignal<string | null>(null);
 export function draftJoint() {
   const draft = mateDraft();
   const m = draft && asm().mates.find((x) => x.id === draft.id);
@@ -1515,8 +1554,9 @@ export function updateDraft(change: Partial<MateDraft>) {
   const draft = mateDraft();
   if (!draft) return;
   const next = { ...draft, ...change };
+  // A name that was never typed says the type, and goes with it.
   if (draft.inner && change.limits && !change.inner) next.inner = { own: true };
-  if (change.type && !draft.editing) next.name = firstFreeMateName(parseAssembly(draft.before), change.type);
+  if (change.type && change.type !== draft.type && (!draft.editing || new RegExp(`^${mateTypeName(draft.type)} \\d+$`).test(draft.name))) next.name = firstFreeMateName(parseAssembly(draft.before), change.type);
   if (change.type) next.half = null;
   setMateDraft(next);
   previewDraft();

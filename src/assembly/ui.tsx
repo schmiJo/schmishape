@@ -15,7 +15,7 @@ import { sourceOf } from './source';
 import { ExplodeFields, PlayButton, PlaySlider } from './ExplodeDialog';
 import { toggleShown } from './exploding';
 import {
-  editSub, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
+  editSub, ownName, studioPrefix, setOffsetAt, selectedSub, selectSub, subById, subFixed, subName, subProblem,
   acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertingStandard, insertOpen, limitedHere, theirLimits, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectedMates, selectMates, setMatesSuppressed, deleteMates, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
@@ -235,7 +235,10 @@ function InstanceRow(props: { id: string; openMenu: (m: Menu) => void }) {
             when={renamingInstance() === i().id}
             fallback={
               <>
-                <span class="feature-name" data-tip={instanceName(i())}>{/^(.*) <\d+>$/.exec(ownName(i()))?.[1] ?? ownName(i())}</span>
+                <span class="feature-name asm-name" data-tip={instanceName(i())}>
+                  <Show when={studioPrefix(i())}>{(s) => <span class="asm-studio">{s()}</span>}</Show>
+                  <span class="asm-part">{(/^(.*) <\d+>$/.exec(ownName(i()))?.[1] ?? ownName(i())).slice(studioPrefix(i()).length)}</span>
+                </span>
                 <Show when={/<\d+>$/.exec(ownName(i()))}>{(n) => <span class="asm-number">{n()[0]}</span>}</Show>
               </>
             }
@@ -716,7 +719,7 @@ function MateDialog() {
         <Show when={MATE_OFFSETS[d().type]}>
           {(keys) => (
             <For each={keys()}>
-              {(k) => <TypedField label={k === 'turn' ? 'Turned by' : `Offset ${k.toUpperCase()}`} value={d().offset[k] ?? 0} typed={d().typed[`offset.${k}`]} unit={k === 'turn' ? '°' : 'mm'} testid={`mate-offset-${k}`} set={(text) => typeInMate(`offset.${k}`, text)} />}
+              {(k) => <TypedField label={k === 'turn' ? 'Turned by' : `Offset ${k.toUpperCase()}`} value={d().offset[k] ?? 0} typed={d().typed[`offset.${k}`]} unit={k === 'turn' ? '°' : 'mm'} testid={`mate-offset-${k}`} at={k} tip={offsetTip(k)} set={(text) => typeInMate(`offset.${k}`, text)} />}
             </For>
           )}
         </Show>
@@ -761,9 +764,14 @@ function TypedBox(props: { value: number | null; typed?: string; unit: string; t
     </span>
   );
 }
-function TypedField(props: { label: string; value: number; typed?: string; unit: string; testid: string; set: (text: string) => Promise<boolean> }) {
+const offsetTip = (k: string) => {
+  const i = mateDraft()?.first && instanceById(mateDraft()!.first!.instance);
+  if (!i) return undefined;
+  return k === 'turn' ? `Turns ${instanceName(i)} about the blue axis` : `Moves ${instanceName(i)} the way the +${k.toUpperCase()} arrow points, and back with a minus`;
+};
+function TypedField(props: { at?: string; tip?: string; label: string; value: number; typed?: string; unit: string; testid: string; set: (text: string) => Promise<boolean> }) {
   return (
-    <label class="field">
+    <label class="field" data-tip={props.tip} onFocusIn={() => props.at && setOffsetAt(props.at)} onFocusOut={() => setOffsetAt(null)}>
       <span class="field-label">{props.label}</span>
       <TypedBox value={props.value} typed={props.typed} unit={props.unit} testid={props.testid} set={props.set} />
     </label>

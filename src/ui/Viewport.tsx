@@ -32,7 +32,9 @@ import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
 import { madeBy as bodyOf } from '../features/apart';
 import { type PlaneInfo, deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
-import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
+import { placing } from '../assembly/placing';
+import { extraDraft, mateDraft, offsetAt, selectedMate } from '../assembly/store';
+import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, clearSpots, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
 import { placingLeft } from '../assembly/placing';
 import { inAssembly, inDrawing } from '../store/tabs';
 import { answered } from '../ai/bridge';
@@ -923,6 +925,8 @@ export function Viewport() {
       renderer.invalidate();
     });
 
+    // The marks of a mate's dialog and of a part that's being put down go when those close, also where no part moved.
+    createEffect(on([mateDraft, extraDraft, placing, selectedMate, offsetAt], () => { clearSpots(); renderer.invalidate(); }));
     createEffect(() => renderer.setMarks(printMarks()));
     createEffect(() => renderer.setThickness(thickness()));
 

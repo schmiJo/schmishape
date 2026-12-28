@@ -8,6 +8,11 @@
 .asm-row.failed .feature-name { color: var(--oxide); }
 .asm-row .row-eye { opacity: 0; }
 .asm-row:hover .row-eye, .asm-row .row-eye.off, .asm-row .row-eye:focus-visible { opacity: 1; }
+/* Where there's no room for both, the studio's name is cut before the part's, which tells the rows apart. */
+.asm-name { display: flex; min-width: 0; }
+.asm-name > span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.asm-studio { flex: 0 1000 auto; min-width: 0; }
+.asm-part { flex: 0 1 auto; min-width: 0; }
 .asm-number { flex: none; margin-left: -3px; }
 .asm-row.failed .asm-number { color: var(--oxide); }
 .asm-fixed { display: grid; place-items: center; flex: none; color: var(--text-2); }
@@ -73,6 +78,8 @@
 .travel .select { width: 100%; min-width: 0; height: 24px; padding: 0 3px; background: var(--alloy-1); border: 1px solid transparent; border-radius: var(--radius); outline: none; }
 .travel .btn { align-self: flex-start; }
 .travel .report-note { margin: 0; }
+/* What was found of another pose is still there to read, but not as what holds now. */
+.outdated > :not(.report-warn[role=status]:first-child) { opacity: 0.55; }
 .travel .report-table { margin: 6px 0; }
 .travel-run { display: flex; align-items: center; gap: 8px; }
 .travel-run progress { flex: 1; min-width: 0; height: 4px; accent-color: var(--accent); }

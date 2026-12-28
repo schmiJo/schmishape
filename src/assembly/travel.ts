@@ -5,6 +5,7 @@ import { derivedCopies } from './extras';
 import { boxGap, fineTreeOf, gapBetween, mayBeInside, reachOf, roundWithin, treeOf, type Axis, type Gap } from './gap';
 import type { JointValue, MateData, PositionData } from './model';
 import { wayTo } from './motion';
+import { askShared } from './nudged';
 import type { PartMesh } from './parts';
 import { placedParts } from './placed';
 import { ask } from './report';
@@ -18,7 +19,7 @@ import { asm, coupledNow, heldPoses, jointPoses, jointValues, partOf, positionPo
 // finer first, and a pair that turns about an axis one of them is round about is only looked at once, as it stays as it is.
 
 /** The places on the way, each with where the parts are, and the joints that move with their values there. */
-export interface Way { what: string; /** The joints that had to go along with the one it's of, by their mates' ids. */ along?: string[]; places: { poses: Map<string, Pose>; joints: Record<string, JointValue> }[] }
+export interface Way { what: string; /** Along one joint from where the parts were, and not between two positions. */ ofJoint?: boolean; /** The joints that had to go along with the one it's of, by their mates' ids. */ along?: string[]; places: { poses: Map<string, Pose>; joints: Record<string, JointValue> }[] }
 
 const breathe = () => new Promise((r) => setTimeout(r));
 const spread = (n: number) => Array.from({ length: n }, (_, i) => i / (n - 1));
@@ -39,7 +40,7 @@ export async function jointWay(mate: MateData, key: keyof JointValue, from: numb
     places.push({ poses: next.poses, joints: { [mate.id]: { [key]: v } } });
     await breathe();
   }
-  return { what: mate.name, ...(along.size ? { along: [...along] } : {}), places };
+  return { what: mate.name, ofJoint: true, ...(along.size ? { along: [...along] } : {}), places };
 }
 
 /** The way the parts go when a position is clicked, from another one. */
@@ -72,14 +73,33 @@ export interface Close extends Pair { gap: number; offBy: number; place: number 
 export const touching = (c: Close) => c.gap - c.offBy < 1e-6;
 /** Which pairs a check is of, by their instances, copies going with what they're of: ones with any of `parts`, or just `pairs`. */
 export interface Only { parts?: string[]; pairs?: [string, string][] }
-export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[]; /** Pairs that turn in place, so that what's between them stays the same, with their gaps. */ inPlace: Close[]; /** What it was held to. */ only: Only; /** How many pairs it's of. */ pairs: number; /** Pairs left out somewhere as a screw in its thread. */ threaded: number }
+export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; still: Still[]; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[]; /** Pairs that turn in place, so that what's between them stays the same, with their gaps. */ inPlace: Close[]; /** What it was held to. */ only: Only; /** How many pairs it's of. */ pairs: number; /** Pairs left out somewhere as a screw in its thread. */ threaded: number }
 
 /** What a check holds for: the parts and what joins them, but not where they are, as showing a place it found moves them. */
 const madeOf = () => ({ text: JSON.stringify([asm().instances.map((i) => [i.id, i.hidden, i.fixed]), asm().mates.map((m) => [m.id, m.suppressed, m.flip, m.quarter, m.offset, m.limits]), asm().groups?.map((g) => [g.id, g.suppressed]), asm().relations, asm().patterns, asm().replicates]), parts: asm().instances.map(partOf) });
 
 const [found, setFound] = createSignal<Travel | null>(null);
 export const travel = () => (found()?.tab === activeTabId() ? found() : null);
-export const travelStale = () => { const t = travel(), now = madeOf(); return !!t && (t.of.text !== now.text || t.of.parts.some((p, i) => p !== now.parts[i])); };
+/** Two parts that keep still against each other all along a joint's way, and where the second is from the first. */
+interface Still { a: string; b: string; at: Pose; size: number }
+/**
+ * What the way leaves as it is, by which a result is told to be of another pose: once another joint has been turned, the
+ * way of this one leads somewhere else. The joint itself may be anywhere, as showing a place that was found moves it.
+ * Between named positions there's nothing of the kind, as those stay where they are.
+ */
+function stillOn(way: Way): Still[] {
+  if (!way.ofJoint) return [];
+  const { instances } = asm(), size = (id: string) => partOf(instances.find((i) => i.id === id)!)?.size ?? 1, firsts: string[] = [], out: Still[] = [];
+  for (const { id: b } of instances) {
+    const from = (a: string, k: number) => poseFrom(way.places[k].poses.get(a)!, way.places[k].poses.get(b)!);
+    const a = firsts.find((f) => { const at = from(f, 0), reach = size(f) * 2 + size(b) + Math.hypot(...at.p); return way.places.every((_, k) => apart(from(f, k), at, reach) < 1e-6); });
+    if (a) out.push({ a, b, at: from(a, 0), size: size(b) }); else firsts.push(b);
+  }
+  return out;
+}
+const movedSince = (still: Still[]) => { const now = posesNow(); return still.some((s) => { const a = now.get(s.a), b = now.get(s.b); return !!a && !!b && apart(poseFrom(a, b), s.at, s.size) > 1e-3; }); };
+/** Whether what was found is of parts, joints or a pose that aren't there any more. */
+export const travelStale = () => { const t = travel(), now = madeOf(); return !!t && (t.of.text !== now.text || t.of.parts.some((p, i) => p !== now.parts[i]) || movedSince(t.still)); };
 /** How far a check has got, 0 to 1, or null when there's none. */
 export const [travelling, setTravelling] = createSignal<number | null>(null);
 let stopping = false;
@@ -95,10 +115,12 @@ const IN_PLACE = 0.2;
 const ASK = 500;
 
 const conj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
-const stillSame = (a: Pose, b: Pose, size: number) => {
+/** How far two poses of a part that size are apart, at most. */
+const apart = (a: Pose, b: Pose, size: number) => {
   const turned = 2 * Math.hypot(a.q[0] - b.q[0], a.q[1] - b.q[1], a.q[2] - b.q[2], a.q[3] - b.q[3]), other = 2 * Math.hypot(a.q[0] + b.q[0], a.q[1] + b.q[1], a.q[2] + b.q[2], a.q[3] + b.q[3]);
-  return Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) + size * Math.min(turned, other) < 1e-6;
+  return Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) + size * Math.min(turned, other);
 };
+const stillSame = (a: Pose, b: Pose, size: number) => apart(a, b, size) < 1e-6;
 
 type Result = Pick<Travel, 'checked' | 'clashes' | 'unsure' | 'closest' | 'inPlace' | 'threaded' | 'pairs'>;
 /** The last check, if it ended early, to go on with. */
@@ -107,15 +129,15 @@ let begun: { of: Travel; run: Sweep } | null = null;
 export const canGoOn = () => { const t = travel(); return !!t && begun?.of === t && t.checked < t.way.places.length && !travelStale(); };
 
 /** Checks a way, with what it found in `travel`. It ends early if it's stopped, or after `most` ms. Gives why it couldn't, if so. */
-export const checkTravel = (way: Way, most = Infinity, only: Only = {}) => check(most, async () => ({ way, only, tab: activeTabId(), of: madeOf(), run: await startSweep(way, only) }));
+export const checkTravel = (way: Way, most = Infinity, only: Only = {}) => check(most, async () => ({ way, only, tab: activeTabId(), of: madeOf(), still: stillOn(way), run: await startSweep(way, only) }));
 /** Goes on with one that ended early, and adds to what it found. */
 export async function goOn(most = Infinity): Promise<string | null> {
   if (!canGoOn()) return travel() && travelStale() ? 'The assembly has changed since, so the check has to start again.' : 'There’s no check that ended early to go on with.';
   const { of: t, run } = begun!;
-  return check(most, async () => ({ way: t.way, only: t.only, tab: t.tab, of: t.of, run }));
+  return check(most, async () => ({ way: t.way, only: t.only, tab: t.tab, of: t.of, still: t.still, run }));
 }
 
-async function check(most: number, start: () => Promise<Pick<Travel, 'way' | 'only' | 'tab' | 'of'> & { run: Sweep }>): Promise<string | null> {
+async function check(most: number, start: () => Promise<Pick<Travel, 'way' | 'only' | 'tab' | 'of' | 'still'> & { run: Sweep }>): Promise<string | null> {
   if (travelling() !== null) return 'A travel is being checked already.';
   stopping = false;
   setTravelling(0);
@@ -205,7 +227,7 @@ async function startSweep(way: Way, only: Only): Promise<Sweep> {
   const pause = async () => { if (performance.now() - last > 12) { await breathe(); last = performance.now(); } };
   const askKernel = async (some: Question[]) => {
     const started = performance.now();
-    const asked = cells(some), r = await ask('interference', asked);
+    const asked = cells(some), r = await askShared(ask, asked);
     // Reading the parts takes a while whatever is asked, so it goes up and down in steps.
     size = Math.max(1, Math.min(200, Math.round(size * Math.max(0.25, Math.min(4, ASK / (performance.now() - started))))));
     const hit = new Set<number>();

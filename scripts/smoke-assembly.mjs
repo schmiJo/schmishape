@@ -440,7 +440,7 @@ console.log('every type gives its freedoms');
   await page.$eval('[data-testid=mate-ok]', (e) => e.click());
   await settle(300);
   s = await state();
-  check('saving an edit keeps its name and changes its type', s.mates.length === 1 && s.mates[0].type === 'slider' && s.mates[0].name === 'Revolute 1', JSON.stringify(s.mates.map((m) => [m.name, m.type])));
+  check('saving an edit changes its type, and its name with it as nobody typed one', s.mates.length === 1 && s.mates[0].type === 'slider' && s.mates[0].name === 'Slider 1', JSON.stringify(s.mates.map((m) => [m.name, m.type])));
   const a = s.instances[1];
   const q0 = a.q;
   const from = await toScreen(worldOf(a, [45, 65, 2.5]));
