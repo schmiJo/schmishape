@@ -172,4 +172,4 @@ dimensioned and dragged by the solver. Splines without the list stay as they are
 
 Found by the kernel session on 2026-12-28 and confirmed here with e7a50a8: a 60 x 30 x 8 foot with an 8 x 30 x 50 upright on it, the
 foot's top opened, wall 2. The upright's wall ends at z 10 instead of 8, so 104 mm³ are missing (12568 instead of 12672). The user
-agreed the same day that it's corrected, though existing parts of this kind change. Compare the real documents before taking it.
+agreed the same day that it's corrected; that existing parts of this kind change doesn't matter to them.
