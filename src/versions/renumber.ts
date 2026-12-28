@@ -9,7 +9,7 @@ export type Names = ReadonlyMap<string, string>;
 /** Fields that hold a feature's number by itself, or a list of them. */
 const FEATURE = new Set(['sketch', 'made_by', 'guide', 'guides', 'of', 'with', 'sections', 'plane', 'planes', 'on_plane', 'neutral', 'reference', 'face', 'up_to_face', 'sketches_shown']);
 /** What people wrote. It may look like a feature's name and be none. */
-const WRITTEN = new Set(['name', 'note', 'notes', 'text', 'description', 'title', 'label', 'variable_notes', 'variable_folders', 'shared']);
+const WRITTEN = new Set(['name', 'note', 'notes', 'about', 'answer', 'text', 'description', 'title', 'label', 'variable_notes', 'variable_folders', 'shared']);
 /** Where a part is named by itself, as `f8`, which could be a variable's name anywhere else. */
 const PART = new Set(['body', 'bodies', 'tool', 'tools', 'part', 'parts', 'targets', 'target', 'keep', 'on', 'face', 'faces']);
 const NAMED = /(^|[^\p{L}\p{N}_])f(\d+)(?![\p{L}\p{N}_])/gu;

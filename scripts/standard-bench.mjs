@@ -7,7 +7,6 @@ export async function bench(name) {
   const { page, check, settle, shot, wait } = t;
   const does = async (tool, args = {}) => {
     const r = await page.evaluate((n, a) => window.schmishape.runTool(n, a), tool, args);
-    await settle(100);
     if (r.isError) check(`${tool} works`, false, r.content.map((c) => c.text ?? '').join('\n').slice(0, 300));
   };
   const solid = (shape, over, mode = 'new_body', bodies) => ({ type: 'solid', shape, ...over, mode, ...(bodies ? { bodies } : {}) });
@@ -43,17 +42,17 @@ export async function bench(name) {
     await settle(150);
     return state();
   };
-  const undo = async () => { await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control'); await settle(200); return state(); };
+  const undo = async () => { const was = await page.evaluate(() => JSON.stringify(window.schmishape.assembly.asm())); await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control'); await page.waitForFunction((w) => JSON.stringify(window.schmishape.assembly.asm()) !== w, { timeout: 15000 }, was).catch(() => {}); await settle(60); return state(); };
   const set = async (id, v) => { await page.select(`[data-testid=${id}]`, String(v)); await made(); };
   const tick = async (id) => { await page.$eval(`[data-testid=${id}]`, (e) => e.click()); await made(); };
   const begin = async (kind) => {
-    if (await page.$('[data-testid=standard-dialog]')) { await page.keyboard.press('Escape'); await settle(60); }
+    if (await page.$('[data-testid=standard-dialog]')) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('[data-testid=standard-dialog]'), { timeout: 15000 }); }
     await t.command('asm.standard');
     await page.waitForSelector('[data-testid=standard-dialog]', { timeout: 8000 });
     await page.waitForFunction(() => window.schmishape.placing.placing(), { timeout: 15000 });
     if (kind) await set('standard-kind', kind);
   };
-  const look = async (way, target, halfH) => { await page.evaluate((w, target, halfH) => { const c = window.schmishape.view.renderer.camera; c.animateTo({ target, rot: c.viewRot(w), halfH }, 0); }, way, target, halfH); await settle(250); };
+  const look = async (way, target, halfH) => { await page.evaluate((w, target, halfH) => { const c = window.schmishape.view.renderer.camera; c.animateTo({ target, rot: c.viewRot(w), halfH }, 0); }, way, target, halfH); await frame(); await settle(60); };
 
   const hole = (points, over) => ({ type: 'hole', plane: 'f1:end', points, end: 'through_all', bodies: ['f1'], ...over });
   await does('feature_add', { name: 'Slab', feature: box(120, 80, 12) });
@@ -71,6 +70,7 @@ export async function bench(name) {
   await does('feature_add', { feature: solid('sphere', { radius: 6, at: { origin: [0, 0, 0] } }) });
   await does('tab_new', { kind: 'assembly', name: 'Asm' });
   await does('instance_add', { tab: 'Plate' });
+  await settle(100);
   const s = await state();
   const plate = s.instances[0].id;
   await does('instance_edit', { instance: plate, fixed: true });

@@ -361,6 +361,8 @@ const closedText = await page.evaluate(() => { const f = window.schmishape.doc.f
 check('the sketch keeps its text when closed', closedText.texts === 1, JSON.stringify(closedText));
 await page.evaluate(() => window.schmishape.mutate('feature_add', { feature: { type: 'extrude', sketch: window.schmishape.doc.features.at(-1).id, length: 2, mode: 'new_body' } }));
 await settle(800);
+// Volumes come from a kernel in the background, on a busy computer a good while later.
+await page.waitForFunction(() => (window.schmishape.doc.solid?.volume ?? 0) > 0, { timeout: 20000 }).catch(() => {});
 const vol = await page.evaluate(() => window.schmishape.doc.solid?.volume ?? 0);
 check('and extruding it raises the letters', vol > 50, String(vol));
 await shot('sketch-text-extruded');

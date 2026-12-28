@@ -30,7 +30,7 @@ import { MATERIALS, ownMassProblem, readOwnMass, type OwnMass } from '../feature
 import { partLabel } from '../features/words';
 import { regionJson } from '../sketch/regions';
 import { session } from '../sketch/controller';
-import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, volumeNow, work } from '../store/doc';
+import { besidesIdle, busy, canUndo, changeShared, commit, doc, documentText, edgeList, faceList, insertPosition, massNow, mesh, namedValues, numberOr, ownParameters, partLooks, serial, setParameters, setPartLook, storage, stopEngine, tidyNote, undo, volumeNow, work, plainRegionErrors } from '../store/doc';
 import { importRunning } from '../store/imports';
 import { clipPlane, SECTION_PLANES } from '../store/section';
 import { flatDxf, sheetParts } from '../store/sheetmetal';
@@ -49,6 +49,8 @@ import { checkNow, checksFor, deleteCheck } from '../checks/store';
 import { findCheck, listChecks, newsOfChecks, setFrom } from '../checks/tool';
 import { allVersions, versionsOn } from '../versions/graph';
 import { checkDraft } from '../checks/ui';
+import { dropRemark, listRemarks, measured, newsOfRemarks, openIn, openRemarks, setRemark } from '../remarks/tool';
+import { noteDraft } from '../remarks/ui';
 import { runBatch, wrongSteps } from './batch';
 import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
@@ -59,6 +61,7 @@ import { SOME } from '../assembly/aftermath';
 import { replacePart } from '../assembly/replace';
 import { blockedBy } from '../standard/clear';
 import { lookingAt } from '../assembly/notice';
+import { readTab, writeTab } from './text';
 import { madeFrom, matedBy, supposing, whatIf } from './whatif';
 
 /** What an AI gets back, as an MCP server gives it, and a file for the bridge to save, which isn't sent on. */
@@ -83,6 +86,7 @@ export function inTheWay(): string | null {
   if (s) return `The person is editing ${s.name}. They have to finish that sketch first.`;
   if (activeDef()) return `The person has the ${activeDef()!.title} dialog open. They have to close it first.`;
   if (simulating()) return 'The person has the simulator open. They have to close it first.';
+  if (noteDraft()) return 'The person is writing a note in a dialog. They have to close it first.';
   if (checkDraft()) return 'The person has a check open in a dialog. They have to close it first.';
   if (mateDraft() || extraDraft()) return 'The person has a dialog open in the assembly. They have to close it first.';
   return null;
@@ -813,7 +817,7 @@ const ASIDE = ['Text', 'Projected geometry', 'Fillets with two radii, and conic 
 const NOT_HERE = ['Projects and assemblies', 'Drawings', 'Rules a reader enforces'];
 let guide: { title: string; text: string }[] | null = null;
 async function formatGuide(section?: string) {
-  guide ??= (await serial(() => engine.call('format_guide'))).text.replace(/\[([^\]\n]+)\]\(#[^)\n]*\)/g, '$1').split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves });
+  guide ??= (await serial(() => engine.call('format_guide'))).text.replace(/\[([^\]\n]+)\]\(#[^)\n]*\)/g, '$1').split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves }, { title: 'The model as text', text: defs.kernel.text });
   // The app's own is named in the tool's description, as this is as long as it may be.
   const others = guide.filter((x) => !BASICS.includes(x.title) && x.text !== defs.kernel.curves).map((x) => x.title);
   if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text.split(/^(?=### )/m).filter((t) => !ASIDE.includes(/^### (.*)/.exec(t)?.[1].trim() ?? '')).join('').trim()).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${[...ASIDE, ...others].join(', ')}.`;
@@ -1122,7 +1126,20 @@ async function runApp(name: string, a: any): Promise<Answer> {
   switch (name) {
     case 'tabs_list': {
       const busy = inTheWay();
-      return say({ document: doc.title, open: activeTabId(), tabs: tabs().filter((t) => t.kind !== 'folder').map((t) => ({ id: t.id, name: t.name, kind: t.kind })), ...(busy ? { busy } : {}) });
+      return say({ document: doc.title, open: activeTabId(), tabs: tabs().filter((t) => t.kind !== 'folder').map((t) => ({ id: t.id, name: t.name, kind: t.kind })), ...(openRemarks() ? { notes_on_the_model: openRemarks() } : {}), ...(busy ? { busy } : {}) });
+    }
+    case 'text_read': {
+      const t = a.tab === undefined ? activeTab()! : findTab(a.tab);
+      if (t.kind !== 'part-studio') throw new Refused(`${t.name} is ${KINDS[t.kind]}, and only a Part Studio has a text.`);
+      const { about, text } = readTab(t);
+      const n = openIn(t.id);
+      return { content: [{ type: 'text', text: n ? `${about}${/[.]$/.test(about) ? '' : '.'} ${n} ${n === 1 ? 'note is' : 'notes are'} on the model: notes_list` : about }, { type: 'text', text }] };
+    }
+    case 'text_write': {
+      const before = seen(), notes = modelNotes(doc.notes), { did, result } = await writeTab(a);
+      showNew(before);
+      // What the last step says of itself isn't what was asked for.
+      return result ? changed({ ...result, content: result.content.filter((c) => c.text?.trimStart().startsWith('{')) }, did.join('\n'), notes) : say(did.join('\n'));
     }
     case 'format_guide': return say(await formatGuide(a.section));
     case 'tab_open': {
@@ -1314,6 +1331,10 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'check_set': return say(await setFrom(a));
     case 'check_delete': { const c = findCheck(a.check); await deleteCheck(c.tab.id, c.check.id); return say('Done.'); }
+    case 'measure': needs('part-studio'); return say(await measured(a));
+    case 'notes_list': return say(await listRemarks(a.tab === undefined ? undefined : findTab(a.tab).id, !!a.done));
+    case 'note_set': return say(await setRemark(a));
+    case 'note_delete': await dropRemark(a.note); return say('Done.');
     case 'assembly_show': needs('assembly'); return say(showAssembly());
     case 'instance_add': {
       needs('assembly');
@@ -1494,7 +1515,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
 }
 
 /** These change nothing, so they work whatever the person is doing. */
-const LOOKING = new Set(['checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'branches_list', 'merge_prepare', 'drawing_show', 'document_save', 'export_file']);
+const LOOKING = new Set(['text_read', 'measure', 'notes_list', 'checks_list', 'tabs_list', 'format_guide', 'selection', 'look', 'assembly_show', 'connectors_list', 'standard_parts_list', 'distance', 'assembly_check', 'assembly_loads', 'print_check', 'what_if', 'variable_range', 'variants_find', 'diff', 'version_save', 'branches_list', 'merge_prepare', 'drawing_show', 'document_save', 'export_file']);
 
 /** These don't wait for an assembly that's still reading its parts. */
 const AT_ONCE = new Set(['tabs_list', 'format_guide', 'tab_open', 'document_save']);
@@ -1575,7 +1596,10 @@ async function changed(r: ToolResult, did: string, before: string[], also: strin
   const summary = said.map((x) => { try { return JSON.parse(x); } catch { return null; } }).find((v) => Array.isArray(v?.features));
   if (!summary) return { content: r.content };
   const words = said.filter((x) => x.trim() && !x.trimStart().startsWith('{'));
-  const { solid } = summary;
+  const { solid } = summary, raw = summary.failed;
+  plainRegionErrors(doc, summary);
+  // With its number, as other tools take it.
+  if (summary.failed !== raw) { const f = doc.features.find((x) => String(raw).startsWith(`f${x.id} `)); summary.failed = `${f ? `f${f.id} ` : ''}${summary.failed}${/ The solid shown is from before it\.$/.test(raw) ? '. The solid shown is from before it.' : ''}`; }
   if (solid && solid.volume === undefined) Object.assign(solid, { volume: await wholeVolume() });
   // The kernel leaves the built part as it was before the first feature that failed.
   const waiting = summary.features.filter((s: any) => s.state === 'blocked').length;
@@ -1620,7 +1644,8 @@ export async function runTool(name: string, args: any): Promise<Answer> {
   const answer = await runOne(name, args);
   const looks = defs.kernel.read.includes(name) || LOOKING.has(name);
   const news = await newsOfChecks(!looks && !answer.isError, name === 'checks_list' || name === 'check_set').catch(() => null);
-  return news ? { ...answer, content: [...answer.content, { type: 'text', text: news }] } : answer;
+  const lost = await newsOfRemarks(!looks && !answer.isError).catch(() => null), more = [news, lost].filter((x): x is string => !!x);
+  return more.length ? { ...answer, content: [...answer.content, ...more.map((text) => ({ type: 'text' as const, text }))] } : answer;
 }
 
 /** Stops a rebuild that takes longer than was allowed, and says so in what the call is answered. */
@@ -1651,7 +1676,7 @@ async function runOne(name: string, args: any): Promise<Answer> {
     stopEngine();
     return say(`Stopped, on ${on}.`);
   }
-  if (a.max_seconds !== undefined && (defs.kernel.limited.includes(name) || name === 'shared_variables')) {
+  if (a.max_seconds !== undefined && (defs.kernel.limited.includes(name) || name === 'shared_variables' || name === 'text_write')) {
     const { max_seconds, ...rest } = a;
     // What's allowed is for the change, and stopping before that would stop a tab from opening.
     await tabsSettled();

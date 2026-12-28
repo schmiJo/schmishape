@@ -60,13 +60,14 @@ await shot('picked');
 await tick('standard-fit');
 s = await over([20, 20, 12], -5, 4);
 check('Size from the hole takes the hole’s again, and the length picked stays', s.size === 'M6' && s.length === '25', say([s.size, s.length]));
+// In turns of the page's loop and not in time, which a busy computer would stretch.
 const swap = await page.evaluate(async () => {
   const S = window.schmishape, e = document.querySelector('[data-testid=standard-size]'), times = [];
-  const put = async (v) => { const from = performance.now(); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); let gone = 0; while (!S.placing.placing().what.name.includes(`${v}×`)) { if (!S.view.renderer.carrying?.at) gone++; await new Promise((r) => setTimeout(r)); } times.push([v, performance.now() - from, gone]); };
+  const put = async (v) => { let turns = 0; e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); let gone = 0; while (!S.placing.placing().what.name.includes(`${v}×`)) { if (!S.view.renderer.carrying?.at) gone++; turns++; await new Promise((r) => setTimeout(r)); } times.push([v, turns, gone]); };
   for (const v of ['M8', 'M10', 'M8', 'M10', 'M8']) await put(v);
   return times;
 });
-check('what was shown stays until another size is there, and one seen before is there at once', swap.every((x) => x[2] === 0) && swap.slice(2).every((x) => x[1] < 60), say(swap));
+check('what was shown stays until another size is there, and one seen before is there at once', swap.every((x) => x[2] === 0) && swap.slice(2).every((x) => x[1] <= 3), say(swap));
 
 console.log('Keys, and every hole like it');
 await begin('iso4762');
@@ -102,7 +103,8 @@ s = await undo();
 check('and one undo takes all of them back', s.instances.length === 1 && !s.copies.length);
 await tick('standard-every');
 await page.keyboard.press('Enter');
-await settle(300);
+await page.waitForFunction(() => window.schmishape.assembly.asm().instances.length > 1, { timeout: 15000 }).catch(() => {});
+await settle(60);
 s = await state();
 check('Enter puts it at the origin', s.instances.length === 2 && same(s.instances[1].p, [0, 0, 0]) && s.on, say(s.instances));
 await undo();
@@ -121,7 +123,8 @@ await undo();
 
 console.log('Leaving off');
 await page.keyboard.press('Escape');
-await settle(100);
+await page.waitForFunction(() => !document.querySelector('[data-testid=standard-dialog]'), { timeout: 15000 }).catch(() => {});
+await frame();
 s = await state();
 check('Esc closes it, with nothing left behind', !s.on && !s.ghost && !(await page.$('[data-testid=standard-dialog]')) && s.instances.length === 1);
 await t.done();
