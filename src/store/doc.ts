@@ -12,7 +12,7 @@ import type { V3 } from '../viewport/math';
 import type { LastShape } from './last';
 import { importRunning, updateImport } from './imports';
 import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './sheetmetal';
-import { dismissToast, setHiddenParts, setSelectedFeature, setSelectedRegions, toast, toasts } from './ui';
+import { dismissToast, setHiddenParts, selectedFeature, setSelectedFeature, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
 import { readItems, sameItems, type Item } from './folders';
 import { eachExpression, FOLDERS_KEY, foldersAfter, isAside, NOTES_KEY, notesAfter, notesFrom, readNotes, setSharedNotes, sharedNotes, type Notes, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
@@ -1002,8 +1002,8 @@ function quickSteps(from: string, to: string) {
   return found && found.filter((s) => s.rebuilds).length <= 12 ? found : null;
 }
 
-/** Takes an engine's document through some steps. Null if one was refused, or it didn't come out as `text`. */
-async function takeSteps(on: Engine, steps: Change[], text: string): Promise<{ last: ToolResult | null; shown: ToolResult } | null> {
+/** Takes an engine's document through some steps. Null if one was refused, or it didn't come out as `text`, nor, if that's given, `alike`. */
+async function takeSteps(on: Engine, steps: Change[], text: string, alike?: (shown: string) => boolean): Promise<{ last: ToolResult | null; shown: ToolResult } | null> {
   let last: ToolResult | null = null;
   for (const s of steps) {
     const may = on === engine && !!making?.breakable && BREAKABLE.has(s.tool);
@@ -1021,7 +1021,7 @@ async function takeSteps(on: Engine, steps: Change[], text: string): Promise<{ l
   }
   const shown = await on.call('document_show', { omit_texts_over: BIG_TEXT });
   try {
-    return comparable(JSON.parse(shown.text)) === comparable(JSON.parse(text)) ? { last, shown } : null;
+    return comparable(JSON.parse(shown.text)) === comparable(JSON.parse(text)) || alike?.(shown.text) ? { last, shown } : null;
   } catch {
     return null;
   }
@@ -1085,6 +1085,49 @@ async function returnNow(text: string, selected = false): Promise<ToolResult> {
     }
   }
   return mutateNow('document_open', { text });
+}
+
+/** What a whole new text of the open Part Studio is checked by. `alike` says whether what the kernel made of it is it, however the kernel writes it. */
+export interface Written { text: string; alike: (shown: string) => boolean; /** Why it can't stay, from how each feature came out before and with it, or null. */ refuse: (was: Step[], now: Step[]) => string | null }
+/**
+ * Takes the open Part Studio to a text made from the one it has, as one step to undo. Only what differs is built. If that
+ * isn't possible, or it's refused, the kernel is taken back before anything on the page has moved. Null if nothing differs.
+ */
+export function takeWritten(next: (now: string) => Written): Promise<ToolResult | null> {
+  return change(async () => {
+    const before = lastGood, t0 = performance.now(), { text, alike, refuse } = next(before), goal = upToDate(text);
+    if (comparable(JSON.parse(goal)) === comparable(JSON.parse(before))) return null;
+    try {
+      // The page only knows how those above the rollback bar came out.
+      const was = doc.rollback === null ? doc.steps : readSummary((await engine.call('rebuild')).text)?.features ?? [], steps = quickSteps(before, goal);
+      let done = steps && (await takeSteps(engine, steps, goal, alike)), why: string | null = null;
+      if (!done) {
+        const last = await engine.call('document_open', { text: goal });
+        if (last.ok) done = { last, shown: await engine.call('document_show', { omit_texts_over: BIG_TEXT }) };
+        else why = tidyError(last.text);
+      }
+      const said = done && (done.last ?? (await engine.call('rebuild')));
+      why ??= refuse(was, readSummary(said!.text)?.features ?? []);
+      if (why !== null) {
+        const now = (await engine.call('document_show', { omit_texts_over: BIG_TEXT })).text, back = quickSteps(now, before);
+        if (now !== before && !(back && (await takeSteps(engine, back, before)))) await engine.call('document_open', { text: before });
+        // The lists for picking are of the model up to the bar.
+        if (doc.rollback !== null) await engine.call('rebuild', rollbackArgs());
+        throw new ToolError(why);
+      }
+      const features = JSON.parse(done!.shown.text).features ?? [], bar = doc.rollback === null ? null : doc.features[doc.rollback]?.id;
+      if (!features.some((f: any) => f.id === selectedFeature())) setSelectedFeature(null);
+      setSelectedRegions(null);
+      // The rollback bar stays behind the feature it was behind.
+      if (bar !== null) { const at = features.findIndex((f: any) => f.id === bar); setDoc('rollback', at >= 0 ? at : Math.min(doc.rollback!, features.length - 1)); }
+      await syncFrom(said, t0, done!.shown);
+      pushUndo(before);
+      return said;
+    } catch (e) {
+      if (e instanceof EngineCrash) throw new ToolError(e.message === 'Stopped' ? 'Stopped. The model is back to its last good state.' : 'The kernel crashed on this step, so that change was undone.', e.message);
+      throw e;
+    }
+  });
 }
 
 /** An engine set aside is being brought up to date. Its Part Studio waits for that before it opens. */
