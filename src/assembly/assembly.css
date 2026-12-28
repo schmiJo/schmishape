@@ -113,7 +113,9 @@ h2.with-action { display: flex; align-items: center; justify-content: space-betw
 .standard-sizes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; margin: 0; }
 .standard-sizes dt { color: var(--text-2); font-size: 11px; }
 .standard-sizes dd { margin: 0; font-variant-numeric: tabular-nums; }
-.standard-where { padding: 2px 6px 5px; overflow-wrap: anywhere; }
+/* As high with a hole in it as without, so nothing below it moves while the pointer goes over the parts. */
+.standard-over { box-sizing: border-box; min-height: 40px; padding: 4px 8px; background: var(--alloy-1); border-radius: var(--radius); overflow-wrap: anywhere; }
+.standard-over.idle { color: var(--text-2); }
 /* A subassembly's own parts, under it. */
 .sub-fold { width: 14px; height: 18px; margin: 0 -4px 0 -6px; display: grid; place-items: center; flex: none; color: var(--text-2); transform: rotate(-90deg); }
 .sub-fold.open { transform: none; }

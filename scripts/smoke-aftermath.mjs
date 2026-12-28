@@ -164,9 +164,12 @@ await t.command('asm.standard');
 await page.waitForSelector('[data-testid=standard-place]');
 await page.evaluate(() => window.schmishape.view.renderer.camera.animateTo({ target: [30, 15, 0], rot: window.schmishape.view.renderer.camera.viewRot('top'), halfH: 30 }, 0));
 await settle(300);
-await t.clickWorld(10 + 2.4, 15, 5);
 await noToasts();
-await page.keyboard.press('Enter');
+{
+  const [x, y] = await t.toScreen(10 + 2.4, 15, 5);
+  await page.mouse.move(x + 30, y + 30);
+  await t.clickAt(x, y);
+}
 await page.waitForSelector('.toast', { timeout: 20000 }).catch(() => {});
 said = await toasts();
 check('the person is told, and not of what was there before', said.length === 1 && /M3.* now runs into .*Body|Body.* now runs into .*M3/.test(said[0]) && !/more pair/.test(said[0]), JSON.stringify(said));

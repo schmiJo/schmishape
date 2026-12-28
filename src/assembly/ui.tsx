@@ -16,7 +16,7 @@ import { ExplodeFields, PlayButton, PlaySlider } from './ExplodeDialog';
 import { toggleShown } from './exploding';
 import {
   editSub, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
-  acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, limitedHere, theirLimits, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
+  acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertingStandard, insertOpen, limitedHere, theirLimits, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectedMates, selectMates, setMatesSuppressed, deleteMates, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, shownExplode,
@@ -26,8 +26,8 @@ import { asideWork } from '../store/doc';
 import { progressWords } from '../store/imports';
 import { activateTab, activeTab, tabById } from '../store/tabs';
 import { replicateFrom } from './extras';
-import { StandardDialog } from '../standard/Dialog';
-import { openResize, openStandard } from '../standard/store';
+import { StandardDialog, StandardInsert } from '../standard/Dialog';
+import { openResize, openStandard } from '../standard/picker';
 import { standardOf } from '../standard/parts';
 import type { ConnectorRef } from './model';
 import { MATE_DOF, MATE_LIMITS, MATE_OFFSETS, mateTypeName, tangentFreedom, type MateType, type Range } from './solver';
@@ -560,7 +560,7 @@ export function AssemblyStatus() {
 }
 
 /** How it's put down, always there so that the list stays where it is once something's picked. */
-function PlacingBar() {
+export function PlacingBar() {
   const p = () => placing(), off = () => !p();
   // The keys go to the view, as the mouse does next.
   const act = (run: () => void) => (e: MouseEvent) => { (e.currentTarget as HTMLElement).blur(); run(); };
@@ -963,7 +963,7 @@ export function AssemblyDialogs() {
     <>
       <Show when={mateDraft()}><MateDialog /></Show>
       <Show when={extraDraft() && !mateDraft()}><Show when={extraDraft()?.kind === 'standard'} fallback={<ExtraDialog />}><StandardDialog /></Show></Show>
-      <Show when={insertOpen() && !mateDraft() && !extraDraft()}><InsertDialog /></Show>
+      <Show when={insertOpen() && !mateDraft() && !extraDraft()}><Show when={insertingStandard()} fallback={<InsertDialog />}><StandardInsert /></Show></Show>
     </>
   );
 }
