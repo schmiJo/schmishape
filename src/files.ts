@@ -7,6 +7,10 @@ import { doc, lastingText, insertPosition, lastTime, mesh, mutate, opens, openTe
 import { importJob, importRunning, setImportJob, updateImport } from './store/imports';
 import { flatDxf, sheetParts, shownSheet } from './store/sheetmetal';
 import { activeTab, activeTabId, openBlankStudio, openInTab } from './store/tabs';
+import { StlFile } from './stl/open';
+import { UNITS } from './stl/prepare';
+import { MOST_READ } from './stl/read';
+import { session } from './sketch/controller';
 import { toast } from './store/ui';
 import { documentFile, isDocumentFile, markSaved, markStudioSaved, openDocumentFile, untouched } from './store/versions';
 
@@ -137,7 +141,7 @@ export async function openWholeDocument() {
 
 export async function openFile() {
   lastPicked = null;
-  const f = await pickFile('.coreshape,.schmishape,.json', [{ description: 'CoreShape or schmishape document', accept: { 'application/json': ['.coreshape', '.schmishape', '.json'] } }]);
+  const f = await pickFile('.coreshape,.schmishape,.json,.step,.stp,.p21,.stl', [{ description: 'Document, STEP or STL file', accept: { 'application/json': ['.coreshape', '.schmishape', '.json'], 'application/octet-stream': ['.step', '.stp', '.p21', '.stl'] } }]);
   if (f) await openGiven(f, lastPicked);
 }
 
@@ -152,6 +156,7 @@ export function takeOpened() {
 
 /** Opens a document or a Part Studio from its file. `from` is where the list of documents has it, and `here` keeps it to this window. */
 export async function openGiven(f: File, handle: any, from?: string, here = false) {
+  if (IMPORTED.test(f.name)) return void (await importGiven(f));
   try {
     const text = await f.text();
     // A whole document, not one Part Studio, opens in place of this one.
@@ -193,12 +198,17 @@ async function readText(f: File, progress: (fraction: number) => void, stopped: 
 }
 
 let stopImport = false;
-/** Stops the import: while the file is coming off the disk, or by stopping the kernel, which puts the model back. */
+/** The STL file being opened, whose unit is being asked for or whose triangles are being put together. */
+let stl: StlFile | null = null;
+const leaveStl = () => { stl?.end(); stl = null; };
+/** Stops the import: while the file is coming off the disk or being put together, or by stopping the kernel, which puts the model back. */
 export function cancelImport() {
   const stage = importJob()?.stage;
-  if (stage !== 'reading' && stage !== 'translating' && stage !== 'drawing') return;
+  if (stage === 'asking') { leaveStl(); setImportJob(null); return; }
+  if (!importRunning()) return;
   stopImport = true;
-  if (stage !== 'reading') stopEngine();
+  if (stage === 'preparing') leaveStl();
+  else if (stage !== 'reading') stopEngine();
 }
 
 /** A STEP file this big takes minutes and gigabytes to build. */
@@ -206,52 +216,66 @@ const BIG_IMPORT = 20e6;
 
 const mb = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(bytes >= 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
 
-/**
- * Brings a STEP file in as a feature, each solid a part of its own, as Onshape does. A card shows how it's going, and
- * says why if it doesn't work. A failed import leaves nothing behind in the history.
- */
-export async function importStep() {
+/** Files that are imported into a Part Studio, not opened as a document. */
+const IMPORTED = /\.(step|stp|p21|stl)$/i;
+
+const failImport = (error: string, hint?: string) => { leaveStl(); updateImport({ stage: 'failed', error, hint, ended: performance.now() }); };
+const importStopped = () => updateImport({ stage: 'stopped', ended: performance.now() });
+
+/** Asks for a STEP or STL file and brings it in. */
+export async function importFile() {
   if (importRunning()) return toast('A file is already being imported.');
   if (opens()) return sayOpening();
-  const f = await pickFile('.step,.stp,.p21', [{ description: 'STEP file', accept: { 'application/octet-stream': ['.step', '.stp', '.p21'] } }]);
-  if (!f) return;
+  const f = await pickFile('.step,.stp,.p21,.stl', [{ description: 'STEP or STL file', accept: { 'application/octet-stream': ['.step', '.stp', '.p21', '.stl'] } }]);
+  if (f) await importGiven(f);
+}
+
+/** Brings in a file that was chosen, or dropped onto the window. */
+export async function importGiven(f: File) {
+  if (importRunning()) return toast('A file is already being imported.');
+  if (opens()) return sayOpening();
+  if (activeTab()?.kind !== 'part-studio') return toast(`Go to a Part Studio to import ${f.name}.`);
+  if (session()) return toast(`Finish the sketch first, then import ${f.name}.`);
+  // One whose unit was being asked for makes room for this one.
+  leaveStl();
   stopImport = false;
-  const started = performance.now();
-  setImportJob({ name: f.name, bytes: f.size, stage: 'reading', read: 0, started, bar: 0 });
-  const fail = (error: string, hint?: string) => updateImport({ stage: 'failed', error, hint, ended: performance.now() });
-  const stopped = () => updateImport({ stage: 'stopped', ended: performance.now() });
+  setImportJob({ name: f.name, bytes: f.size, stage: 'reading', read: 0, started: performance.now(), bar: 0 });
+  await (/\.stl$/i.test(f.name) ? readStlFile(f) : importStep(f));
+}
 
-  let text: string | null;
-  try {
-    text = await readText(f, (read) => updateImport({ read }), () => stopImport);
-  } catch (e) {
-    return fail(`The file couldn't be read from the disk. ${(e as Error).message}`);
-  }
-  if (text === null) return stopped();
-  if (!text.trim()) return fail('The file is empty.');
-  if (!/^\s*ISO-10303-21\s*;/.test(text.slice(0, 400))) {
-    return fail('This isn’t a STEP file. A STEP file starts with “ISO-10303-21”, and this one doesn’t.', 'In the program it came from, export it as STEP (AP203, AP214 or AP242).');
-  }
-  if (/^\s*ISO-10303-28|<\?xml/i.test(text.slice(0, 400))) return fail('This is a STEP XML file, which can’t be read. Only ordinary STEP files can.');
-  const solids = (text.match(/MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS/g) ?? []).length;
-  const surfaces = (text.match(/SHELL_BASED_SURFACE_MODEL/g) ?? []).length;
-  const name = f.name.replace(/\.[^.]+$/, '');
-  // A large file goes into a Part Studio of its own, as Onshape imports one, so the one being worked in stays quick to
-  // change and undo, and has its own engine.
-  if (f.size > BIG_IMPORT && doc.features.length > 0) {
-    await openBlankStudio(name);
-    if (activeTab()?.kind !== 'part-studio' || doc.features.length > 0) return fail('A Part Studio for it couldn’t be opened.');
-    toast(`${name} is ${mb(f.size)}, so it’s imported into a Part Studio of its own.`, 'info');
-  }
-  updateImport({ stage: 'translating', read: 1, translating: performance.now(), solids });
+/** Files dropped anywhere on the window. Without this a browser would leave the app to show one. */
+export function takeDropped(e: DragEvent) {
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault();
+  if (e.type !== 'drop') { e.dataTransfer.dropEffect = 'copy'; return; }
+  const files = [...e.dataTransfer.files], f = files.find((x) => IMPORTED.test(x.name));
+  if (!f) return toast(files.length ? `${files[0].name} can’t be dropped here. STEP and STL files can.` : 'Only files can be dropped here.');
+  if (files.length > 1) toast(`One file at a time: only ${f.name} is imported.`);
+  void importGiven(f);
+}
 
-  const before = lastingText();
+/**
+ * A large file goes into a Part Studio of its own, as Onshape imports one, so the one being worked in stays quick to
+ * change and undo, and has its own engine. False if that couldn't be opened.
+ */
+async function roomFor(name: string, bytes: number, size: string) {
+  if (bytes <= BIG_IMPORT || !doc.features.length) return true;
+  await openBlankStudio(name);
+  if (activeTab()?.kind !== 'part-studio' || doc.features.length > 0) { failImport('A Part Studio for it couldn’t be opened.'); return false; }
+  toast(`${name} ${size}, so it’s imported into a Part Studio of its own.`, 'info');
+  return true;
+}
+
+type Brought = { id: number; notes: string[] } | { refused: string } | { failed: [string, string?] } | 'stopped';
+/** Adds a STEP text as a feature. One the kernel refuses leaves nothing behind. `app` is kept with the feature. */
+async function bring(text: string, name: string, mode: 'new_body' | 'surface', app?: object): Promise<Brought> {
+  const no = (...failed: [string, string?]): Brought => ({ failed });
   /** What the kernel said when it refused the file, which then never reaches the page. */
   let refused: string | null = null;
-  let id = NaN;
+  let id = NaN, notes: string[] = [];
   try {
     // Each solid its own part, as Onshape imports them: merging an assembly's touching parts would be slow, and wrong.
-    const feature = { type: 'import_step', text, mode: 'new_body' };
+    const feature = { type: 'import_step', text, mode };
     expectBlob(text);
     await mutate('feature_add', { feature, name, position: insertPosition() }, async (r) => {
       id = Number(/\(id (\d+)\)/.exec(r.text)?.[1]);
@@ -259,12 +283,9 @@ export async function importStep() {
       const step = summary ? JSON.parse(summary).features?.find((x: { id: number }) => x.id === id) : null;
       if (Number.isFinite(id) && step?.state !== 'failed') {
         // It built, perhaps without some solids: the kernel names each one it left out, and why.
-        const notes: string[] = (step?.notes ?? []).map(String);
-        updateImport({
-          stage: 'drawing',
-          leftOut: notes.filter((n) => /^left out /.test(n)).map((n) => tidyError(n.replace(/^left out /, ''))),
-          repaired: notes.filter((n) => /^repaired /.test(n)).map((n) => tidyError(n.replace(/^repaired /, ''))),
-        });
+        notes = (step?.notes ?? []).map(String);
+        if (app) await engine.call('app_set', { id, app });
+        updateImport({ stage: 'drawing' });
         return;
       }
       // Nothing is kept of a file that couldn't be read, and there's nothing to undo. Taken out before the page
@@ -275,23 +296,120 @@ export async function importStep() {
     });
   } catch (e) {
     expectBlob(null);
-    if (stopImport) return stopped();
+    if (stopImport) return 'stopped';
     const crash = e instanceof ToolError ? e.crash : undefined;
     if (crash) {
       const memory = /memory|alloc|unreachable|out of bounds/i.test(crash);
-      return fail(
+      return no(
         memory
-          ? `The kernel ran out of memory reading this ${mb(f.size)} file, so it wasn’t added.`
+          ? `The kernel ran out of memory reading this ${mb(importJob()!.bytes)} file, so it wasn’t added.`
           : `The kernel crashed reading this file, so it wasn’t added. It said: ${crash}`,
         memory ? 'Export fewer parts at a time, or the parts as separate files, and import those.' : undefined,
       );
     }
-    if (refused === null) return fail(`It couldn’t be added. ${(e as Error).message}`);
+    if (refused === null) return no(`It couldn’t be added. ${(e as Error).message}`);
   }
-  if (stopImport) return stopped();
-  if (refused !== null) {
-    const raw = (refused as string).replace(/^(near-degenerate|invalid) input: /i, '');
-    const said = tidyError(raw.replace(/^this STEP file can.t be read: /i, '')).replace(/\.?$/, '.');
+  if (stopImport) return 'stopped';
+  return refused === null ? { id, notes } : { refused };
+}
+
+const said = (notes: string[], start: RegExp) => notes.filter((n) => start.test(n)).map((n) => tidyError(n.replace(start, '')));
+
+/** One step to undo, and the parts these features made in view. */
+function finishImport(before: string, ids: number[], more: object = {}) {
+  pushUndo(before);
+  const tags = ids.map((id) => `f${id}`);
+  const parts = (mesh()?.parts ?? []).filter((p) => tags.includes(p.name.split('.')[0])).length;
+  updateImport({ stage: 'done', parts, ended: performance.now(), ...more });
+  fitView();
+}
+
+/** Reads an STL file, then asks for its unit, which it doesn't say. */
+async function readStlFile(f: File) {
+  // Written as text a triangle takes a few times what it does in numbers.
+  if (f.size > MOST_READ * 300) return failImport(`The file is ${mb(f.size)}, and up to ${MOST_READ.toLocaleString('en')} triangles can be read.`, 'Export it more coarsely, or reduce its triangles in a mesh tool first.');
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await f.arrayBuffer());
+  } catch (e) {
+    return failImport(`The file couldn't be read from the disk. ${(e as Error).message}`);
+  }
+  if (stopImport) return importStopped();
+  updateImport({ read: 1 });
+  const file = (stl = new StlFile());
+  try {
+    const look = await file.look(bytes);
+    if (stl !== file) return;
+    if (stopImport) { leaveStl(); return importStopped(); }
+    updateImport({ stage: 'asking', look, unit: 'mm' });
+  } catch (e) {
+    if (stl === file) failImport((e as Error).message);
+  }
+}
+
+/** Brings in the STL file whose unit was asked for, in the one chosen. */
+export async function importStl() {
+  const file = stl, job = importJob();
+  if (!file || job?.stage !== 'asking') return;
+  if (opens()) return sayOpening();
+  if (activeTab()?.kind !== 'part-studio' || session()) return toast('Go to a Part Studio, with no sketch open, to import it.');
+  const name = job.name.replace(/\.[^.]+$/, ''), unit = job.unit ?? 'mm';
+  updateImport({ stage: 'preparing', started: performance.now() });
+  let made;
+  try {
+    made = await file.make(UNITS[unit], name);
+  } catch (e) {
+    return stopImport ? importStopped() : failImport((e as Error).message);
+  }
+  leaveStl();
+  const { count } = made;
+  if (!(await roomFor(name, (made.solids?.length ?? 0) + (made.surfaces?.length ?? 0), `has ${count.faces.toLocaleString('en')} faces`))) return;
+  updateImport({ stage: 'translating', translating: performance.now(), solids: count.solids + count.surfaces, mesh: count });
+  const before = lastingText(), ids: number[] = [], notes: string[] = [];
+  let gapsLeft = false;
+  for (const [text, mode, title] of [[made.solids, 'new_body', name], [made.surfaces, 'surface', made.solids ? `${name} (surfaces)` : name]] as const) {
+    if (!text) continue;
+    const r = await bring(text, title, mode, { stl: { triangles: count.triangles, faces: count.faces, unit, ...(mode === 'surface' ? { gaps: count.rims } : {}) } });
+    if (r !== 'stopped' && 'id' in r) { ids.push(r.id); notes.push(...r.notes); continue; }
+    // The whole pieces are in already, and stay.
+    if (ids.length) { gapsLeft = true; break; }
+    if (r === 'stopped') return importStopped();
+    if ('failed' in r) return failImport(...r.failed);
+    return failImport('No part could be made of this mesh. Its triangles cross or touch each other in ways a solid can’t have.', 'A mesh repair tool can often mend that. Or export the part as STEP, if its program can.');
+  }
+  finishImport(before, ids, { gapsLeft, leftOut: said(notes, /^left out /) });
+}
+
+/**
+ * Brings a STEP file in as a feature, each solid a part of its own, as Onshape does. A card shows how it's going, and
+ * says why if it doesn't work. A failed import leaves nothing behind in the history.
+ */
+async function importStep(f: File) {
+  const fail = failImport;
+  let text: string | null;
+  try {
+    text = await readText(f, (read) => updateImport({ read }), () => stopImport);
+  } catch (e) {
+    return fail(`The file couldn't be read from the disk. ${(e as Error).message}`);
+  }
+  if (text === null) return importStopped();
+  if (!text.trim()) return fail('The file is empty.');
+  if (!/^\s*ISO-10303-21\s*;/.test(text.slice(0, 400))) {
+    return fail('This isn’t a STEP file. A STEP file starts with “ISO-10303-21”, and this one doesn’t.', 'In the program it came from, export it as STEP (AP203, AP214 or AP242).');
+  }
+  if (/^\s*ISO-10303-28|<\?xml/i.test(text.slice(0, 400))) return fail('This is a STEP XML file, which can’t be read. Only ordinary STEP files can.');
+  const solids = (text.match(/MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS/g) ?? []).length;
+  const surfaces = (text.match(/SHELL_BASED_SURFACE_MODEL/g) ?? []).length;
+  const name = f.name.replace(/\.[^.]+$/, '');
+  if (!(await roomFor(name, f.size, `is ${mb(f.size)}`))) return;
+  updateImport({ stage: 'translating', read: 1, translating: performance.now(), solids });
+
+  const before = lastingText(), r = await bring(text, name, 'new_body');
+  if (r === 'stopped') return importStopped();
+  if ('failed' in r) return fail(...r.failed);
+  if ('refused' in r) {
+    const raw = r.refused.replace(/^(near-degenerate|invalid) input: /i, '');
+    const why = tidyError(raw.replace(/^this STEP file can.t be read: /i, '')).replace(/\.?$/, '.');
     if (/imported solid isn.t valid/i.test(raw)) {
       const detail = tidyError(raw.replace(/^.*imported solid isn.t valid:\s*/i, '')).replace(/\.?$/, '.');
       return fail(
@@ -300,18 +418,14 @@ export async function importStep() {
       );
     }
     if (/^this STEP file can.t be read/i.test(raw)) {
-      return fail(`The file couldn’t be read. It may be damaged, or cut short. The kernel stopped at: ${said.charAt(0).toLowerCase()}${said.slice(1)}`, 'Download it or export it again, and import the new copy.');
+      return fail(`The file couldn’t be read. It may be damaged, or cut short. The kernel stopped at: ${why.charAt(0).toLowerCase()}${why.slice(1)}`, 'Download it or export it again, and import the new copy.');
     }
     const hint = !solids && !surfaces
       ? 'The file has no solids or surfaces in it. It may hold only a mesh, or drawings.'
       : undefined;
-    return fail(raw ? said : 'The kernel didn’t say why.', hint);
+    return fail(raw ? why : 'The kernel didn’t say why.', hint);
   }
-  pushUndo(before);
-  const tag = `f${id}`;
-  const parts = (mesh()?.parts ?? []).filter((p) => p.name === tag || p.name.startsWith(`${tag}.`)).length;
-  updateImport({ stage: 'done', parts, ended: performance.now() });
-  fitView();
+  finishImport(before, [r.id], { leftOut: said(r.notes, /^left out /), repaired: said(r.notes, /^repaired /) });
 }
 
 /** The open Part Studio's parts as STEP, each with the name and color it has here. */

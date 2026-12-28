@@ -1,7 +1,7 @@
 import './variables.css';
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack, createMemo, on } from 'solid-js';
 import { beginSketch, fitView, setView } from '../commands';
-import { importStep } from '../files';
+import { importFile } from '../files';
 import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
 import { lentColor, shapeAlone, planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
@@ -1867,7 +1867,7 @@ export function Viewport() {
         items: [
           { label: 'New sketch', keys: keysOf('sketch'), run: beginSketch },
           { label: 'Plane', run: () => { clearSelection(); return startFeature('plane'); } },
-          { label: 'Import STEP', run: importStep },
+          { label: 'Import STEP or STL', run: importFile },
           null,
           fit,
           iso,

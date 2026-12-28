@@ -2,7 +2,7 @@ import { onCleanup, onMount, Show } from 'solid-js';
 import { escapeTyping, handleKey, command } from '../commands';
 import { SIDE_EVENTS, sideButton } from './backforward';
 import { letGo, watchPointer } from './focus';
-import { takeOpened } from '../files';
+import { takeDropped, takeOpened } from '../files';
 import { AssemblyDialogs, AssemblyEmpty } from '../assembly/ui';
 import { report } from '../assembly/report';
 import { robotOpen, simulating } from '../assembly/motion';
@@ -86,6 +86,7 @@ export function App() {
     window.addEventListener('pointerdown', watchPointer, true);
     window.addEventListener('keydown', watchPointer, true);
     for (const type of SIDE_EVENTS) window.addEventListener(type, sideButton, true);
+    for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, takeDropped);
     window.addEventListener('click', letGo);
     window.addEventListener('change', letGo);
     bootTabs().then(bootBridge).then(takeOpened).then(bootFiled).then(bootBranches).catch((e) => toast(`The kernel couldn't start. ${(e as Error).message}`, 'error'));
@@ -95,6 +96,7 @@ export function App() {
       window.removeEventListener('pointerdown', watchPointer, true);
       window.removeEventListener('keydown', watchPointer, true);
       for (const type of SIDE_EVENTS) window.removeEventListener(type, sideButton, true);
+      for (const type of ['dragover', 'drop'] as const) window.removeEventListener(type, takeDropped);
       window.removeEventListener('click', letGo);
       window.removeEventListener('change', letGo);
     });

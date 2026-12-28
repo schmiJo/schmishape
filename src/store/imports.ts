@@ -1,11 +1,12 @@
 import { createSignal } from 'solid-js';
 import type { Progress } from '../engine/client';
+import type { Look, Made, Unit } from '../stl/prepare';
 
 /**
  * A file being brought into the Part Studio, as Onshape shows a translation: what it's doing, for how long, and what
  * went wrong if it didn't work. The kernel says how far it's got as it goes, stage by stage.
  */
-export type ImportStage = 'reading' | 'translating' | 'drawing' | 'done' | 'failed' | 'stopped';
+export type ImportStage = 'reading' | 'asking' | 'preparing' | 'translating' | 'drawing' | 'done' | 'failed' | 'stopped';
 export interface ImportJob {
   name: string;
   bytes: number;
@@ -29,6 +30,12 @@ export interface ImportJob {
   /** Solids the kernel left out, each with why, and those it had to repair. */
   leftOut?: string[];
   repaired?: string[];
+  /** An STL file's mesh, which has to be asked for its unit, and what became of it. */
+  look?: Look;
+  unit?: Unit;
+  mesh?: Made['count'];
+  /** Set when the pieces with gaps couldn't be brought in beside the whole ones. */
+  gapsLeft?: boolean;
 }
 
 /**
@@ -42,7 +49,7 @@ const SPAN: Record<string, [number, number]> = {
   measuring: [0.7, 0.9],
 };
 export function barFor(j: ImportJob, p?: Progress) {
-  if (j.stage === 'reading') return j.read * 0.05;
+  if (j.stage === 'reading' || j.stage === 'asking') return j.read * 0.05;
   if (j.stage === 'drawing') return Math.max(j.bar, 0.9);
   if (j.stage === 'done') return 1;
   const span = p && SPAN[p.stage];
@@ -54,7 +61,7 @@ export function barFor(j: ImportJob, p?: Progress) {
 export const [importJob, setImportJob] = createSignal<ImportJob | null>(null);
 export const importRunning = () => {
   const s = importJob()?.stage;
-  return s === 'reading' || s === 'translating' || s === 'drawing';
+  return s === 'reading' || s === 'preparing' || s === 'translating' || s === 'drawing';
 };
 export const updateImport = (patch: Partial<ImportJob>) =>
   setImportJob((j) => {

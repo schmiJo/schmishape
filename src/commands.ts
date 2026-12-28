@@ -1,7 +1,7 @@
 import { canCheck, startCheck } from './checks/ui';
 import { acceptDialog, activeDef, escapeDialog, leaveDialog, startFeature } from './features/dialog';
 import { checkInterference, exportAssembly, report, setReport } from './assembly/report';
-import { exportFlatDxf, exportStep, exportStl, importStep, loadExample, openFile, openWholeDocument, saveDocument, saveWholeDocument } from './files';
+import { exportFlatDxf, exportStep, exportStl, importFile, loadExample, openFile, openWholeDocument, saveDocument, saveWholeDocument } from './files';
 import { desktop } from './desktop';
 import { loadVersions, setVersionsOpen, versionsOpen } from './store/versions';
 import { claudeOpen, setClaudeOpen } from './ai/bridge';
@@ -205,7 +205,7 @@ export const COMMANDS: Command[] = [
   { id: 'versions', title: 'Versions', icon: 'versions', group: 'File', enabled: notSketching, run: () => { if (!versionsOpen()) void loadVersions(); setVersionsOpen(!versionsOpen()); } },
   { id: 'claude', title: 'Connect Claude Code', icon: 'claude', group: 'File', checked: claudeOpen, run: () => { setClaudeOpen(!claudeOpen()); } },
   { id: 'import.onshape', title: 'Import from Onshape', icon: 'import', group: 'File', enabled: notSketching, checked: onshapeOpen, run: () => { setOnshapeOpen(!onshapeOpen()); } },
-  { id: 'import', title: 'Import STEP', icon: 'import', group: 'File', enabled: inPart, run: importStep },
+  { id: 'import', title: 'Import STEP or STL', icon: 'import', group: 'File', enabled: inPart, run: importFile },
   { id: 'export.step', title: 'Export STEP', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('step') : exportStep()) },
   { id: 'export.stl', title: 'Export STL', icon: 'download', group: 'File', enabled: canExport, run: () => (inAssembly() ? exportAssembly('stl') : exportStl()) },
   { id: 'export.3mf', title: 'Export 3MF', icon: 'download', group: 'File', enabled: canExport, run: () => export3mf() },
