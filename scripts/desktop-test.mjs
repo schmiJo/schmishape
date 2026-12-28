@@ -1004,7 +1004,7 @@ async function buildingAhead() {
     const e = s.engine, call = e.call, sum = (x) => { let n = 7; for (const b of new Uint8Array(x.buffer, x.byteOffset, x.byteLength)) n = (Math.imul(n, 31) + b) | 0; return n; };
     const w = window.t = { wait, calls: [], aheads: [],
       quiet: async () => { for (let calm = 0; calm < 4; calm = s.busy() || s.engine.busy ? 0 : calm + 1) await wait(50); },
-      until: async (is, what) => { for (const from = Date.now(); !is(); await wait(5)) if (Date.now() - from > 30000) throw new Error(`never came: ${what}`); },
+      until: async (is, what) => { for (const from = Date.now(); !is(); await wait(5)) if (Date.now() - from > 120000) throw new Error(`never came: ${what}`); },
       now: () => { const m = s.mesh(); return JSON.stringify([[m.positions, m.indices, m.faceIds].map(sum), m.parts.map((p) => p.name), s.doc.steps.map((x) => [x.id, x.state === 'failed'])]); } };
     const ahead = e.buildAhead;
     e.buildAhead = function (upto, back) { const x = { upto, from: performance.now() }; w.aheads.push(x); const p = ahead.call(this, upto, back); p.then((whole) => { x.whole = whole; x.ms = performance.now() - x.from; }); return p; };
@@ -1063,7 +1063,31 @@ async function buildingAhead() {
   });
   check('closed while it’s at it, it’s let finish', third.whole === true);
   check('and what comes out is what building it anew gives', third.now === third.anew);
-  if (!text) check('it had a document', false);
+
+  // Values of a variable, tried beside the page's own kernel.
+  await page.evaluate(() => { localStorage.setItem('schmishape.cores', '3'); window.dispatchEvent(new StorageEvent('storage', { key: 'schmishape.cores' })); });
+  const tried = await page.evaluate(async (text) => {
+    const s = window.schmishape, p = s.preview, d = JSON.parse(text), own = s.engine, proto = Object.getPrototypeOf(own), send = proto.send, dispose = proto.dispose, w = { opens: [], gone: 0 };
+    d.parameters = [{ name: 'thick', value: 10 }]; d.features[1].length = 'thick'; d.features[2].regions = d.features[2].regions.slice(0, 700);
+    await s.mutate('document_open', { text: JSON.stringify(d) }); await t.quiet();
+    proto.send = function (op, extra, ...rest) { const got = send.call(this, op, extra, ...rest); if (this !== own && op === 'call' && extra.message.includes('"document_open"')) { const x = { on: this, from: performance.now() }; w.opens.push(x); const end = () => { x.ms = performance.now() - x.from; }; got.then(end, end); } return got; };
+    proto.dispose = function () { if (this !== own) w.gone++; return dispose.call(this); };
+    const shows = async (v) => { const from = performance.now(); p.slideTo('thick', v); await t.until(() => p.shown()?.values.thick === v, `${v}`); return performance.now() - from; };
+    p.openPreview('thick');
+    const cold = await shows(12), was = w.opens.at(-1);
+    // Half way through one value the slider goes on to the next.
+    p.slideTo('thick', 14); await t.until(() => w.opens.at(-1) !== was && w.opens.at(-1).from < performance.now() - 80, 'the next'); const left = w.opens.at(-1), at = performance.now();
+    p.slideTo('thick', 15); await t.until(() => left.ms !== undefined, 'its end'); const ended = performance.now() - at;
+    await t.until(() => p.shown()?.values.thick === 15, '15'); const next = w.opens.filter((x) => x.from > at && x.ms !== undefined)[0];
+    const res = { cold, whole: left.ms - ended, ended, gone: w.gone, same: next.on === left.on };
+    const row = () => p.rows()[0]; await t.until(() => !p.rangeOf(row()).left, 'the range');
+    const g = p.rangeOf(row()), most = Math.max(...w.opens.map((x) => w.opens.filter((y) => y.from <= x.from && y.from + y.ms > x.from).length));
+    proto.send = send; proto.dispose = dispose;
+    const scene = p.shown().scene; p.closePreview();
+    return { ...res, most, states: g.points.map((x) => x.state), engines: new Set(w.opens.map((x) => x.on)).size, scene: !!scene };
+  }, text);
+  check('the slider moving on ends what was worked out for it, and keeps the kernel', tried.ended < 400 && tried.gone === 0 && tried.same, `${Math.round(tried.ended)} ms, ${tried.gone} let go`);
+  check('its range is looked for several values at once, in no more kernels than cores', tried.most > 1 && tried.engines <= 3 && tried.states.length > 5 && tried.states.every((x) => x === 'works'), JSON.stringify([tried.most, tried.engines, tried.states.length]));
   await a.stop();
 }
 

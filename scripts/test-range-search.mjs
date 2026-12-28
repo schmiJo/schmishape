@@ -56,6 +56,28 @@ check('unsure ones aren’t limits, nor said to work', s.span.below.at === 0.98 
 s = search(() => 'unsure', wall);
 check('where all are unsure nothing is sure', s.span.sure === null && !stretches(s.tried).length);
 
+console.log('several at once');
+/** The same with some under way beside one another, done in an order of their own. */
+function beside(of, r, lanes, pick) {
+  const tried = [{ at: r.now, state: of(r.now) }], out = [], order = [];
+  for (;;) {
+    while (out.length < lanes) { const { at } = nextValue(tried, r, out); if (at === null) break; if (out.includes(at) || tried.some((p) => p.at === at)) return { order, twice: true }; out.push(at); order.push(at); }
+    if (!out.length) return { order, tried };
+    const [at] = out.splice(pick(out.length), 1);
+    tried.push({ at, state: of(at) });
+  }
+}
+let seed = 7;
+const random = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+const kinds = { 'two limits': between(1.234, 3.71), 'one limit': between(1.234, Infinity), 'no limit': () => 'works', 'nothing works': () => 'breaks', 'works again': (v) => (v > 2.9 && v < 3.6 ? 'breaks' : 'works'), 'now breaks': between(2.6, 4.1), 'unsure': (v) => (v < 1 ? 'breaks' : v < 1.6 ? 'unsure' : 'works') };
+for (const [name, of] of Object.entries(kinds)) {
+  const alone = [...search(of, wall).order].sort((a, b) => a - b).join();
+  let same = 0;
+  for (let k = 0; k < 60; k++) { const b = beside(of, wall, 2 + (k % 5), random); if (!b.twice && [...b.order].sort((a, b) => a - b).join() === alone) same++; }
+  check(`${name}: the very values that are tried one after the other`, same === 60, `${same} of 60`);
+}
+check('and never more than there are', nextValue([{ at: 2, state: 'works' }], { lo: 1, hi: 3, step: 1, now: 2 }, [1, 3]).at === null);
+
 console.log('counting');
 s = search(between(3, 9), { lo: 2, hi: 12, step: 1, now: 6 });
 check('whole numbers stay whole', s.tried.every((x) => Number.isInteger(x.at)) && s.span.below.at === 2 && s.span.low.at === 3 && s.span.high.at === 9 && s.span.above.at === 10, said(s));

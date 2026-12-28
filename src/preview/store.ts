@@ -245,14 +245,19 @@ export function setReach(name: string, end: 'lo' | 'hi', v: number) {
 
 let held = false;
 /** `row` is the variable whose range it's for, and `line` the values of the others with it, if nobody is waiting for it in the view. */
-interface Run { key: string; stop: AbortController; row?: string; line?: string; since: number }
-let run: Run | null = null;
+interface Run { key: string; values: Record<string, Value>; stop: AbortController; row?: string; line?: string; since: number; /** Another went on beside it, so its time isn't what one takes. */ shared: boolean; watch: Watch }
+/** One for what's on the sliders, or as many as there may be for the ranges. */
+let runs: Run[] = [];
 /** The engines go on from one value to the next, so that only what's different is built. */
-const kept = new Kept();
+const kept = new Kept(true);
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** How long the last few took, to say how long the next will. */
 const times: number[] = [];
-export const usualTime = () => { knownCount(); const t = [...times].sort((a, b) => a - b); return t.length ? t[t.length >> 1] : 0; };
+/** The same for those that went on side by side. */
+const besides: number[] = [];
+const middle = (list: number[]) => { const t = [...list].sort((a, b) => a - b); return t.length ? t[t.length >> 1] : 0; };
+const note = (list: number[], ms: number) => { list.push(ms); if (list.length > 7) list.shift(); };
+export const usualTime = () => { knownCount(); return besides.length ? Math.min(middle(times), middle(besides)) : middle(times); };
 /** Taking longer than this for one value, a range is only checked when someone asks for it. */
 const SLOW = 15_000;
 /** One was given up for that before it was done, so how long it takes isn't known. */
@@ -260,12 +265,12 @@ let gaveUp = false;
 export const slow = () => { knownCount(); return gaveUp || usualTime() > SLOW; };
 /** So long is spent on a range before it waits to be asked to go on, in ms. Someone who asked gets what it's thought to take, but no more than the second. */
 export const BUDGET = 60_000, ASKED = 15 * 60_000;
-/** What's been spent on a range, and what may be, by its variable and where the others stand. */
-const spent = new Map<string, number>(), allowed = new Map<string, number>();
+/** What's been spent on a range, and what may be, by its variable and where the others stand. Side by side it's spent once. */
+const spent = new Map<string, number>(), allowed = new Map<string, number>(), spending = new Map<string, number>();
 /** Rows whose range was stopped by hand. */
 const halted = new Set<string>();
 function forgetTimes() {
-  times.length = 0;
+  times.length = besides.length = 0;
   gaveUp = false;
   spent.clear();
   allowed.clear();
@@ -273,12 +278,20 @@ function forgetTimes() {
 /** Drawings of this many points are kept. Those let go are worked out again if they're wanted. */
 const SCENES = 40;
 
-function stop() {
-  if (run?.line) spent.set(run.line, (spent.get(run.line) ?? 0) + performance.now() - run.since);
-  run?.stop.abort();
-  run = null;
-  setWorking(null);
+/** Takes one off the list, done or not. */
+function ended(r: Run) {
+  runs = runs.filter((x) => x !== r);
+  if (r.line && !runs.some((x) => x.line === r.line)) {
+    spent.set(r.line, (spent.get(r.line) ?? 0) + performance.now() - spending.get(r.line)!);
+    spending.delete(r.line);
+  }
+  if (working()?.key === r.key) setWorking(null);
 }
+function stop(which: (r: Run) => boolean = () => true) {
+  for (const r of runs.filter(which)) { ended(r); r.stop.abort(); }
+}
+/** Says in the panel that this one is being waited for. */
+const awaited = (r: Run) => setWorking({ key: r.key, values: r.values, since: r.since, ready: () => r.watch.now.size });
 /** A slider is being held: nothing starts until it rests, so the view stays smooth. */
 export function hold(on: boolean) {
   held = on;
@@ -291,7 +304,11 @@ function moved() {
   if (key === keyOf({})) setShown(null);
   else if (at && !at.dropped) setShown(at);
   else if (held) setShown(nearest());
-  if (run && run.key !== key) stop();
+  // Those for a range that's still looked for may go on, unless something else has to be worked out or the slider is held.
+  const lines = new Set(rows().map(lineOf)), other = held || (!at && key !== keyOf({}));
+  stop((r) => r.key !== key && (other || !r.line || !lines.has(r.line)));
+  const mine = runs.find((r) => r.key === key);
+  if (mine) awaited(mine);
   schedule(held ? 200 : 40);
 }
 /** While a slider moves, the nearest value worked out stands in, and the panel says which that is. */
@@ -303,40 +320,49 @@ function nearest(): Point | null {
 }
 
 function next() {
-  if (!previewOpen() || run || applying() || searching()) return;
+  if (!previewOpen() || applying() || searching()) return;
   const key = wanted(), at = known.get(key);
-  if (key !== keyOf({}) && (!at || at.dropped)) return void start(changed());
+  if (key !== keyOf({}) && (!at || at.dropped)) {
+    if (runs.some((r) => r.key === key)) return;
+    // What's on the sliders goes first, with all the cores.
+    stop();
+    return void start(changed());
+  }
   if (held) return;
-  const too = also.find((v) => keyOf(v) !== keyOf({}) && !known.has(keyOf(v)));
-  if (too) return void start(too);
-  const more = nextToCheck();
-  if (more) void start(more.values, more.row);
+  if (signature !== signed()) return changedUnderneath();
+  // How long one takes is found out by itself. More at once would say nothing about it.
+  while (runs.length < (times.length ? kept.most : 1)) {
+    const too = also.find((v) => keyOf(v) !== keyOf({}) && !known.has(keyOf(v)) && !runs.some((r) => r.key === keyOf(v)));
+    const more = too ? null : nextToCheck();
+    if (!too && !more) return;
+    void start(too ?? more!.values, more?.row);
+  }
 }
 async function start(values: Record<string, Value>, row?: Row) {
   if (signature !== signed()) return changedUnderneath();
-  const since = performance.now(), mine: Run = { key: keyOf(values), stop: new AbortController(), since, ...(row ? { row: row.name, line: lineOf(row) } : {}) }, of = activeTab()!;
-  run = mine;
-  const watch: Watch = { signal: mine.stop.signal, was: new Map(), now: new Map(), assemblies: new Map(), kept, placing: { tab: of.id, sketches: visibleSketches().map((f) => f.id as number) } };
-  // Nobody asked for this one, so it's given up when it turns out to be a lot of work.
-  const late = row && !allowed.has(mine.line!) ? setTimeout(() => { if (run === mine && wanted() !== mine.key) { gaveUp = true; stop(); noteKnown(); schedule(0); } }, SLOW) : undefined;
-  setWorking({ key: mine.key, values, since, ready: () => watch.now.size });
+  const since = performance.now(), key = keyOf(values), halt = new AbortController(), of = activeTab()!;
+  const watch: Watch = { signal: halt.signal, was: new Map(), now: new Map(), assemblies: new Map(), kept, side: key !== wanted(), placing: { tab: of.id, sketches: visibleSketches().map((f) => f.id as number) } };
+  const mine: Run = { key, values, stop: halt, since, shared: runs.length > 0, watch, ...(row ? { row: row.name, line: lineOf(row) } : {}) };
+  for (const r of runs) r.shared = true;
+  runs.push(mine);
+  if (mine.line && !spending.has(mine.line)) spending.set(mine.line, since);
+  // Nobody asked for this one, so it's given up when it turns out to be a lot of work. Beside others each takes longer.
+  const late = row && !allowed.has(mine.line!) ? setTimeout(() => { if (runs.includes(mine) && wanted() !== mine.key) { gaveUp = true; stop((r) => r.key !== wanted() && !(r.line && allowed.has(r.line))); noteKnown(); schedule(0); } }, times.length && kept.most > 1 ? Math.max(SLOW, 3 * usualTime()) : SLOW) : undefined;
+  if (key === wanted()) awaited(mine);
   const stopped = new Promise<never>((_, no) => mine.stop.signal.addEventListener('abort', () => no(mine.stop.signal.reason)));
   let point: Point;
   try {
     const result = await Promise.race([whatIf(values, of, watch), stopped]);
-    if (run !== mine) return;
-    times.push(performance.now() - since);
-    if (times.length > 7) times.shift();
+    if (!runs.includes(mine)) return;
+    note(mine.shared ? besides : times, performance.now() - since);
     point = { key: mine.key, values, result, breaks: breaksOf(result), open: openChecks(result).length, scene: sceneOf(of, watch) };
   } catch (e) {
-    if (run !== mine) return;
+    if (!runs.includes(mine)) return;
     point = { key: mine.key, values, result: null, breaks: [], open: 0, scene: null, error: (e as Error).message };
   } finally {
     clearTimeout(late);
   }
-  if (mine.line) spent.set(mine.line, (spent.get(mine.line) ?? 0) + performance.now() - since);
-  run = null;
-  setWorking(null);
+  ended(mine);
   if (signature !== signed()) return changedUnderneath();
   known.delete(point.key);
   known.set(point.key, point);
@@ -380,7 +406,7 @@ function nextToCheck(): { row: Row; values: Record<string, Value> } | null {
   const list = [...rows()].sort((a, b) => Number(b.name === touched()) - Number(a.name === touched()));
   for (const row of list) {
     if (waitsFor(row)) continue;
-    const { at } = nextValue(pointsOf(row), row);
+    const line = lineOf(row), { at } = nextValue(pointsOf(row), row, runs.flatMap((r) => (r.line === line ? [r.values[row.name] as number] : [])));
     if (at !== null) return { row, values: { ...changed(), [row.name]: at } };
   }
   return null;
@@ -392,7 +418,7 @@ export function rangeOf(r: Row): Range {
   return { points, already, unseen, span: spanOf(points, r.now), left, waits: left ? waitsFor(r) : null };
 }
 /** How long the rest of a range is thought to take, in ms, or no less than that if one value was given up before it was done. */
-export const timeLeft = (left: number) => ({ ms: Math.max(usualTime(), gaveUp ? SLOW : 0) * left, least: gaveUp && usualTime() < SLOW });
+export const timeLeft = (left: number) => ({ ms: Math.max(besides.length ? middle(besides) / Math.min(kept.most, left || 1) : usualTime(), gaveUp ? SLOW : 0) * left, least: gaveUp && usualTime() < SLOW });
 /** Works a range out although it's slow, or goes on with one that was stopped or had its time. */
 export function checkRange(name: string) {
   const r = rows().find((x) => x.name === name)!, line = lineOf(r);
@@ -405,7 +431,7 @@ export function checkRange(name: string) {
 /** Leaves a range at what's known of it. */
 export function stopRange(name: string) {
   halted.add(name);
-  if (run?.row === name) stop();
+  stop((r) => r.row === name && r.key !== wanted());
   noteKnown();
   schedule(0);
 }

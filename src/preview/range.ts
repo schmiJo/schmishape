@@ -61,17 +61,21 @@ function halfway(a: Tried, b: Tried | null, step: number): number | null {
 /**
  * What to try next, and about how many are left. From now outward over the spread ones until one breaks on each side, then
  * halving the way to those two, and at last the spread ones beyond, as it may work again there.
+ * Some may be `underway` already. Then it's one beside them that has to be tried whatever comes of those, or null.
  */
-export function nextValue(tried: Tried[], r: Reach): { at: number | null; left: number } {
+export function nextValue(tried: Tried[], r: Reach, underway: number[] = []): { at: number | null; left: number } {
   const missing = spread(r).filter((v) => !tried.some((p) => Math.abs(p.at - v) < r.step / 2));
   const s = spanOf(tried, r.now), from = s ? (Math.min(Math.max(r.now, s.low.at), s.high.at)) : r.now;
   missing.sort((a, b) => Math.abs(a - from) - Math.abs(b - from));
   const edges = s ? [[s.low, s.below], [s.high, s.above]] as const : [];
-  const inside = missing.filter((v) => (!s?.below || v > s.below.at) && (!s?.above || v < s.above.at));
+  const within = (v: number) => (!s?.below || v > s.below.at) && (!s?.above || v < s.above.at), busy = (v: number) => underway.some((u) => Math.abs(u - v) < r.step / 2);
+  const inside = missing.filter(within), open = (list: number[]) => list.find((v) => !busy(v));
   // The wider of the two first, so that both ends get as near as the time allows.
   const halves = edges.map(([a, b]) => ({ at: halfway(a, b, r.step), wide: b ? Math.abs(a.at - b.at) : 0 })).filter((x) => x.at !== null).sort((a, b) => b.wide - a.wide);
   const left = missing.length + halves.reduce((n, h) => n + Math.ceil(Math.log2(h.wide / r.step) - 1e-6), 0);
-  return { at: inside[0] ?? halves[0]?.at ?? missing[0] ?? null, left };
+  // Where to halve isn't known before those that could still move the two ends are done.
+  const sure = !missing.some((v) => busy(v) && (within(v) || (s && Math.abs(v - r.now) < Math.min(Math.abs(s.low.at - r.now), Math.abs(s.high.at - r.now)))));
+  return { at: open(inside) ?? (sure ? open(halves.map((h) => h.at!)) : undefined) ?? open(missing) ?? null, left };
 }
 
 /** The stretches between neighbours that were both tried and came out the same. What's between others isn't known. */
