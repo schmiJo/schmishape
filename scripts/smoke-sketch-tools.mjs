@@ -366,7 +366,8 @@ await page.waitForFunction(() => (window.schmishape.doc.solid?.volume ?? 0) > 0,
 const vol = await page.evaluate(() => window.schmishape.doc.solid?.volume ?? 0);
 check('and extruding it raises the letters', vol > 50, String(vol));
 await shot('sketch-text-extruded');
-await page.evaluate(() => window.schmishape.undo?.());
+// Out of the way, as a line drawn over the letters would snap to them.
+await page.evaluate(() => window.schmishape.mutate('feature_delete', { id: window.schmishape.doc.features.at(-1).id }));
 await settle(500);
 
 console.log('a quick drag');

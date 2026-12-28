@@ -227,7 +227,7 @@ if (part(3)) {
   check('editing it shows the line', (await rows('axis')).join().startsWith('Construction line'), JSON.stringify(await rows('axis')));
   await page.$eval('[data-pick=axis]', (e) => e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
   await settle(200);
-  await clickWorld(-22, 0, 0);
+  await clickWorld(-16, 0, 0);
   s = await state();
   check('the horizontal axis can be chosen instead', JSON.stringify(last(s).axis) === JSON.stringify({ point: [0, 0], direction: [1, 0] }), JSON.stringify(last(s).axis));
   await page.keyboard.press('Escape');

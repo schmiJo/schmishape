@@ -1,6 +1,6 @@
 import './variables.css';
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack, createMemo, on } from 'solid-js';
-import { beginSketch, fitView, setView } from '../commands';
+import { beginSketch, fitView, letHeldGo, setView } from '../commands';
 import { importFile } from '../files';
 import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
@@ -1717,7 +1717,7 @@ export function Viewport() {
             tool('Dimension', 'dimension'),
             null,
             ...(drawnOnes ? [{ label: 'Construction', keys: keysOf('sketch.construction'), run: () => s.toggleConstruction() }] : []),
-            ...(s.canUse() ? [{ label: 'Use in this sketch', keys: keysOf('sketch.use'), run: () => s.useSelection() }] : []),
+            ...(s.hasPartPicked() ? [{ label: 'Use in this sketch', keys: keysOf('sketch.use'), run: () => s.useSelection() }] : []),
             ...(drawnOnes ? [{ label: 'Copy', keys: 'Ctrl C', run: () => { s.copySelection(); } }] : []),
             { label: 'Delete', keys: 'Delete', danger: true, run: () => s.deleteSelection() },
           ] : [
@@ -1897,6 +1897,7 @@ export function Viewport() {
   const onDown = (e: PointerEvent) => {
     if (glProblem()) return;
     host.setPointerCapture(e.pointerId);
+    letHeldGo();
     const [x, y] = rel(e);
     // A click elsewhere takes what was typed, and the keyboard goes back to the view with it.
     const ed = session()?.editing[0]();
@@ -2079,6 +2080,8 @@ export function Viewport() {
                 e.stopPropagation();
                 if (e.key === 'Enter') session()?.setDimension(ed().id, e.currentTarget.value);
                 if (e.key === 'Escape') session()?.closeEditor();
+                // There's only this one, so Tab stays in it, ready to be typed over.
+                if (e.key === 'Tab') { e.preventDefault(); e.currentTarget.select(); }
               }}
             />
             <Show when={typedWorth()}><span class="dim-worth" data-testid="dim-worth">{typedWorth()}</span></Show>

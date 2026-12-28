@@ -1,6 +1,8 @@
 import { batch, createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
+import { activeDef, leaveDialog } from '../features/dialog';
+import { tabDocumentText, tabs, activeTabId } from '../store/tabs';
 import { partGeometry } from './parts';
-import { appWith, doc, lastingText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, tidyError, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
+import { appWith, doc, faceList, lastingText, edgeList, mesh, holdBar, insertPosition, isHidden, mutate, namedValues, nextName, opens, pushUndo, returnBar, sayOpening, setRollback, sketchRegions, tidyError, ToolError, type FaceInfo, type HeldBar } from '../store/doc';
 import { emptyLinks, readLinks, type SketchLinks } from './links';
 import type { V3 } from '../viewport/math';
 import { clearSelection, selectedFeature, setHoverPlane, setMode, setSelectedFeature, sketchesHidden, toast } from '../store/ui';
@@ -38,11 +40,21 @@ export function onFace(f: FaceInfo): { plane: Plane; placement: unknown } {
   return { plane, placement: { ...placementOf(plane), on_face: f.key } };
 }
 
+/** A sketch and a feature's dialog are never open together: the dialog closes first, and keeps what was typed in it, as it does for any other tool. */
+function afterDialog(go: () => void) {
+  void leaveDialog().then(() => { if (!activeDef() && !session()) go(); });
+}
+
 /** Starts a sketch on a plane. `placement` is what the file will say it's on, such as a plane or face it follows. */
 export function startSketch(plane: Plane, placement: unknown = null) {
   const r = view.renderer;
   if (!r) return;
   if (opens()) return sayOpening();
+  if (activeDef()) return afterDialog(() => {
+    // A plane that was only being made may be gone with its dialog.
+    const on = (placement as { on_plane?: unknown } | null)?.on_plane;
+    if (typeof on !== 'number' || doc.features.some((f) => f.id === on)) startSketch(plane, placement);
+  });
   const name = nextName('Sketch');
   const s = new SketchSession(null, plane, name, emptySketch(), r.camera, view.redraw, loadPlaces(null));
   s.placement = placement;
@@ -58,8 +70,10 @@ export function startSketch(plane: Plane, placement: unknown = null) {
 async function loadParts(s: SketchSession) {
   s.pickModel = (x, y) => view.renderer?.pick(x, y) ?? null;
   s.edgeNear = (x, y, reach) => view.renderer?.edgeNear(x, y, reach) ?? null;
-  const g = partGeometry(await edgeList(), mesh());
-  if (session() === s) s.setPart(g);
+  const g = partGeometry(await edgeList(), mesh()), faces = g ? await faceList() : [];
+  if (session() !== s) return;
+  s.faceKey = (i) => faces[i]?.name ?? null;
+  s.setPart(g);
 }
 
 /** Entering a sketch only swaps the toolbar. The camera and the model stay exactly as they were. */
@@ -111,6 +125,7 @@ export function editSketch(id: number) {
     toast('This sketch was written as regions rather than drawn, so it can only be changed as data.');
     return;
   }
+  if (activeDef()) return afterDialog(() => editSketch(id));
   const plane = sketchPlane(f);
   const data: SketchData = JSON.parse(JSON.stringify(f.sketch));
   heldBar = holdBar();
@@ -118,10 +133,23 @@ export function editSketch(id: number) {
   // It stays on whatever it was on, a plane it follows or its own numbers, expressions and all.
   s.placement = f.plane ?? null;
   s.context = { plane: f.plane, position: doc.features.findIndex((x) => x.id === id) };
+  s.namedElsewhere = (ent) => namedFrom(id, ent);
   s.inUse = usedSketches(doc.features.length - 1).has(id);
   enter(s);
   // Once the model has gone back to how it stood at this sketch, that's what there is to pick.
   void setRollback(doc.features.findIndex((x) => x.id === id)).then(() => loadParts(s));
+}
+
+/** Whether a later feature or another tab goes by a face or a point made from this curve of a sketch, which then keeps its name. */
+function namedFrom(sketch: number, ent: number) {
+  const uses = (x: unknown): boolean => !!x && typeof x === 'object' && Object.entries(x).some(([k, v]) => (k === 'sketch' || k === 'path') && v === sketch || uses(v));
+  const point = (x: unknown): boolean => !!x && typeof x === 'object' && (((x as any).sketch === sketch && ['point', 'line', 'curve'].some((k) => String((x as any)[k] ?? '').split('.')[0] === String(ent))) || Object.values(x).some(point));
+  const from = doc.features.filter((f) => f.id !== sketch && uses(f)).map((f) => f.id);
+  if (doc.features.some((f) => f.id !== sketch && point(f))) return true;
+  if (!from.length) return false;
+  // Faces are named by the feature that made them and the curve they come from: f5:side.6.
+  const name = new RegExp(`f(${from.join('|')}):[^"|\\s]*\\.${ent}(?!\\d)`);
+  return [JSON.stringify([doc.features.filter((f) => f.id !== sketch), doc.app ?? {}]), ...tabs().filter((t) => t.id !== activeTabId() && t.kind !== 'folder').map((t) => tabDocumentText(t.id) ?? '')].some((text) => name.test(text));
 }
 
 function leave() {
@@ -152,7 +180,7 @@ export async function finishSketch() {
         savePlaces(id, s.places);
         await saveLinks(id, s.links);
       }
-    } else if (s.canUndo[0]() && s.drawnAnew()) {
+    } else if ((s.canUndo[0]() && s.drawnAnew()) || s.healed || s.alongside) {
       // Moving a picture is no reason to build everything after it again.
       await mutate('feature_edit', { id: s.featureId, feature });
     }
@@ -161,8 +189,9 @@ export async function finishSketch() {
       savePlaces(s.featureId, s.places);
       setSelectedFeature(s.featureId);
     }
-    if (s.featureId === null || s.canUndo[0]()) pushUndo(before);
+    if (s.featureId === null || s.canUndo[0]() || s.healed || s.alongside) pushUndo(before);
     await leave();
+    if (s.healed) toast(`In ${s.name}, ${s.healed === 1 ? 'the rim of a hole is' : `the rims of ${s.healed} holes are`} one circle now instead of halves held in place, so the sketch follows ${s.healed === 1 ? 'it' : 'them'} when the part changes. Nothing has moved.`, 'info');
     const step = doc.steps.find((x) => x.id === (s.featureId ?? selectedFeature()));
     // Said at once, rather than by whatever is made from it next.
     if (step?.state === 'failed') toast(`${s.name} can’t be used as it is. ${tidyError(step.error ?? '')}`, 'error');

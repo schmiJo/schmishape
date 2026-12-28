@@ -28,7 +28,7 @@ function Boxes(props: { s: Sizing }) {
       {(x, i) => {
         const spot = () => session()?.sizeSpots[0]()[i] ?? [0, 0];
         return (
-          <label class="size-field" classList={{ waiting: waiting() }} style={{ left: `${spot()[0]}px`, top: `${spot()[1]}px` }} data-size={x().label.toLowerCase()} data-tip={`${x().label}: type a number, then Enter`} onPointerDown={(e) => e.stopPropagation()}>
+          <label class="size-field" classList={{ waiting: waiting() }} style={{ left: `${spot()[0]}px`, top: `${spot()[1]}px` }} data-size={x().label.toLowerCase()} data-tip={`${x().label}: type a number or a variable’s name, then Enter`} onPointerDown={(e) => e.stopPropagation()}>
             <input
               ref={inputs[i]}
               placeholder={fmtNum(x().now)}
