@@ -243,8 +243,10 @@ const speed = await page.evaluate(async () => {
   return out.sort((a, b) => a - b)[10];
 });
 check('200 variables: a step takes no time', speed < 16, `${speed.toFixed(1)} ms`);
-await ctrl('End'); await wait(100);
-check('the last row is in sight', await page.evaluate(() => { const b = document.querySelector('[data-studio-add=""]').getBoundingClientRect(), s = document.querySelector('.studio-scroll').getBoundingClientRect(); return b.top >= s.top && b.bottom <= s.bottom + 1; }));
+await ctrl('End');
+const lastSeen = () => { const b = document.querySelector('[data-studio-add=""]').getBoundingClientRect(), s = document.querySelector('.studio-scroll').getBoundingClientRect(); return b.top >= s.top && b.bottom <= s.bottom + 1; };
+for (let i = 0; i < 100 && !(await page.evaluate(lastSeen)); i++) await wait(50);
+check('the last row is in sight', await page.evaluate(lastSeen));
 await t.shot('many');
 
 console.log('Coming back');

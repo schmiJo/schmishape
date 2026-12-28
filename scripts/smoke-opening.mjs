@@ -329,7 +329,9 @@ await wait(600);
 check('gone in the middle of that, both are kept as they were', (await kept(second)) === secondText && (await kept(fourth)) === fourthText, (await kept(second)).slice(0, 60));
 await release();
 await settle();
-check('it opens, once, and stays in view', (await seen()).features === 2 && !(await seen()).last && (await view()) === away && (await S(() => window.asked)) === 1);
+await until(async () => { const n = await seen(); return n.features === 2 && !n.last; });
+const after = await seen(), looks = await view(), asked = await S(() => window.asked);
+check('it opens, once, and stays in view', after.features === 2 && !after.last && looks === away && asked === 1, `${asked} opened, ${after.features} features, last ${after.last}, ${looks} | ${away}`);
 await hold(false);
 
 await letGo();

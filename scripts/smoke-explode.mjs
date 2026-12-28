@@ -206,7 +206,7 @@ await settle(400);
 at = await drawnAt();
 check('its row puts the parts back together', (await state()).shown === null && near(at[lid][0][2], homeAt[lid][0][2], 1e-4));
 await press('[data-testid=explode-row-play]');
-await wait(500);
+for (let i = 0; i < 100 && !((await state()).shown?.amount > 0); i++) await wait(50);
 check('its play button takes them apart again', (await state()).shown?.amount > 0);
 await page.waitForFunction(() => window.schmishape.assembly.shownExplode()?.amount === 1, { timeout: 60000 });
 await undo();
