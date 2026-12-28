@@ -19,6 +19,8 @@ const AS: Record<string, (feature: number) => { op: string; a: number; b: number
   measuring: (quick) => ({ op: 'saved-version', a: quick, b: 2 }),
 };
 
+const OLD_PATIENCE = 19_000;
+
 /** What an engine needs of a kernel, wherever that runs. */
 export interface Kernel {
   onmessage: ((e: { data: Reply }) => void) | null;
@@ -35,6 +37,7 @@ export class NativeKernel implements Kernel {
   /** What each request waiting for its answer asked for. */
   private asked = new Map<number, string>();
   private over = false;
+  private readonly from = performance.now();
   /** How many requests the program has been sent, and which of them each one waiting was. */
   private sent = 0;
   private places = new Map<number, number>();
@@ -52,7 +55,7 @@ export class NativeKernel implements Kernel {
         port.start();
         port.postMessage({ build, cores });
       },
-      (e) => this.last({ unavailable: (e as Error).message }),
+      (e) => this.last({ unavailable: (e as Error).message, slow: false }),
     );
   }
 
@@ -81,7 +84,9 @@ export class NativeKernel implements Kernel {
 
   private hear(m: any) {
     if (this.over) return;
-    if (m.unavailable || m.lost) return this.last(m);
+    // An older package gives up on a slow one after 20 seconds, and doesn't say that it was only slow.
+    if (m.unavailable) return this.last({ ...m, slow: m.slow ?? performance.now() - this.from > OLD_PATIENCE });
+    if (m.lost) return this.last(m);
     if (m.ready || m.progress) return this.onmessage?.({ data: m });
     const op = this.asked.get(m.id);
     this.asked.delete(m.id);

@@ -10,6 +10,8 @@ import { activeTabId, going, inAssembly, inDrawing, tabById } from '../store/tab
 import { activeDef, pickKind, regionsTakeFaces } from '../features/dialog';
 import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
 import { previewOpen } from '../preview/store';
+import { mayComeBack, notNative } from '../engine/place';
+import { slowerKernel } from '../store/kernel';
 import { ChecksWord } from '../checks/ui';
 import { Icon } from './icons';
 import { keysOf } from '../shortcuts';
@@ -122,6 +124,9 @@ export function Readout() {
       <span class="status-left">{hoverText() || hint()}</span>
       <span class="status-right">
         <ChecksWord />
+        <Show when={slowerKernel()}>
+          <span data-testid="status-kernel" data-tip={mayComeBack() ? 'The app’s own kernel couldn’t start while the computer was busy, so a slower one stands in. It changes back by itself.' : `The app’s own kernel isn’t used: ${notNative()}`}>Slower kernel</span>
+        </Show>
         {/* Those of the model as it is, so not beside a preview of another. */}
         <Show when={doc.solid && !previewOpen()}>
           <span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>

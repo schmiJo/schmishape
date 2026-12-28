@@ -94,8 +94,8 @@ for (const n of [1, 3]) {
   asked.push(await S(() => ({ g: window.t.points('wall'), most: window.t.most(), looked: window.t.open.filter((x) => x.op === 'assembly').length, there: window.t.open.filter((x) => x.there).length })));
 }
 check('it’s looked at for the values', asked.every((x) => x.looked > 3), JSON.stringify(asked.map((x) => x.looked)));
-// How it is now is asked too, which none of them has open.
-check('by the engine that has the part with that value already', asked.every((x) => x.there >= x.looked - 2 && x.there > 2), JSON.stringify(asked.map((x) => [x.there, x.looked])));
+// How it is now is asked too, which none of them has open. With several at work it can be at the next value by then.
+check('by the engine that has the part with that value already', asked[0].there >= asked[0].looked - 2 && asked[1].there > asked[1].looked / 2, JSON.stringify(asked.map((x) => [x.there, x.looked])));
 check('and its engines count among those at work', asked[0].most === 1 && asked[1].most > 1 && asked[1].most <= 3, JSON.stringify(asked.map((x) => x.most)));
 check('with the same answers', JSON.stringify(asked[0].g) === JSON.stringify(asked[1].g), `${asked[1].g.points.length} values`);
 await cores(4);

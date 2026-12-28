@@ -4,7 +4,7 @@ import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { sketchesCut } from '../sketch/cuts';
 import { changesSince, followPicks, loadRegions, putSolved, regionCopySource, type Cutting, type PickedAreas, type RegionPick, type SketchRegion } from '../sketch/regions';
-import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
+import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, replaceEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
 import type { OwnMass } from '../features/mass';
@@ -15,7 +15,7 @@ import type { LastShape } from './last';
 import { importRunning, updateImport } from './imports';
 import { fromStl, soften } from '../viewport/soft';
 import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './sheetmetal';
-import { dismissToast, setHiddenParts, selectedFeature, setSelectedFeature, setSelectedRegions, toast, toasts } from './ui';
+import { dismissToast, selection, setHiddenParts, selectedFeature, setSelectedFeature, setSelection, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
 import { readItems, sameItems, type Item } from './folders';
 import { eachExpression, FOLDERS_KEY, foldersAfter, isAside, NOTES_KEY, notesAfter, notesFrom, readNotes, setSharedNotes, sharedNotes, type Notes, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
@@ -1808,6 +1808,41 @@ export const whyNot = (e: unknown) => (e as Error).message.replace(/ The model i
 
 /** How long the tab that was left stays in view while another opens without anything to show of it yet. */
 const STAYS = 700;
+/** What an engine to take the place of the one in use has to have open: the document and where the bar is. */
+export const openHere = () => ({ text: lastGood, bar: rollbackArgs() });
+/**
+ * Goes on in another engine, which has `openHere` open already. The document, what can be undone and what's selected stay as
+ * they are. False if it can't now, or the document is another by the time it's its turn.
+ */
+export const goOnIn = (by: Engine, has: ReturnType<typeof openHere>, may: () => boolean) => queue(null, async () => {
+  if (behind || lost || opens() || standsIn() || lastGood !== has.text || rollbackArgs().upto !== has.bar.upto || !may()) return false;
+  const measured = doc.solid && doc.solid.volume !== undefined ? { volume: doc.solid.volume, area: doc.solid.area } : null, { ms } = doc;
+  // The other kernel can list the same faces and edges in another order, and what's selected goes by their places in it.
+  const picked = selection();
+  let there = picked;
+  if (picked.faces.length || picked.edges.length) {
+    const lists = async (e: Engine) => {
+      const [f, g] = await Promise.all([e.call('faces_list'), e.call('edges_list')]);
+      return f.ok && g.ok ? { faces: JSON.parse(f.text) as FaceInfo[], edges: JSON.parse(g.text) as EdgeInfo[] } : null;
+    };
+    const was = await lists(engine), now = await lists(by);
+    if (!was || !now || !may()) return false;
+    // The pieces of an edge share a name, and are told apart by where they are.
+    const find = <T extends { name: string }>(x: T | undefined, list: T[], middle: (x: T) => V3) => {
+      const like = list.flatMap((y, i) => (x && y.name === x.name ? [{ i, d: Math.hypot(...middle(x).map((c, k) => c - middle(y)[k])) }] : []));
+      return like.length ? [like.reduce((a, b) => (b.d < a.d ? b : a)).i] : [];
+    };
+    there = { ...picked, faces: picked.faces.flatMap((i) => find(was.faces[i], now.faces, (x) => x.center)), edges: picked.edges.flatMap((i) => find(was.edges[i], now.edges, (x) => x.midpoint)) };
+  }
+  replaceEngine(by);
+  await syncFrom(null, performance.now(), undefined, true);
+  if (there !== picked && selection() === picked) setSelection(there);
+  setDoc('ms', ms);
+  // It's the same part.
+  const job = volumeWanted();
+  if (job && measured) giveVolume(job, measured as Measured);
+  return true;
+});
 /**
  * Replaces the open document with a tab's. If it can't be read this throws, and the kernel keeps what it had. `seen` is
  * called when its shape of last time is on show. `instead` is the document this one stands in for.
