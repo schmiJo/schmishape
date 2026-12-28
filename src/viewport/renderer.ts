@@ -2,7 +2,7 @@ import type { FineMesh, MeshData } from '../engine/client';
 import { Camera } from './camera';
 import { FADE, gather, inView, movedSince, runsOf, type PartRuns, type Run } from './cull';
 import { freeFine, lineArray, makeFine, spansOf, type Fine } from './fine';
-import { add, cross, normalize, quatRotate, scale, type Quat, type V3 } from './math';
+import { add, cross, mat4Of, normalize, quatRotate, scale, type Quat, type V3 } from './math';
 
 const TEX_W = 2048;
 const MARK_RGBA = [0.91, 0.55, 0.03, 1];
@@ -639,6 +639,75 @@ export class Renderer {
     return m.finer.pieces.size ? m.finer : null;
   }
 
+  /** What's being put down: drawn where the pointer has it, see-through, and never picked. */
+  private carried: GpuMesh | null = null;
+  private carriedAt: { p: V3; q: Quat; lit: boolean } | null = null;
+  /** How far it reaches from its own origin. */
+  private carriedReach = 0;
+  /** Whether only that has moved since the last frame, so what can be picked is where it was. */
+  private onlyCarried = false;
+  setCarried(m: { mesh: MeshData; colors: Map<number, V3> } | null) {
+    this.freeMesh(this.carried);
+    this.carried = m?.mesh.indices.length ? this.makeMesh(m.mesh) : null;
+    this.carriedAt = null;
+    this.carriedReach = 0;
+    if (this.carried) {
+      // Its parts are looked for in view where they are in it, and not where it's drawn, so all of it always is.
+      this.carried.runs = null;
+      this.carried.faceColors.set(m!.colors);
+      const { min, max } = m!.mesh;
+      this.carriedReach = Math.hypot(...min.map((v, i) => Math.max(Math.abs(v), Math.abs(max[i]))));
+    }
+    this.reach();
+    this.invalidate();
+  }
+  /** Puts it somewhere else, or out of sight. Nothing is made anew for it, however large it is. */
+  moveCarried(at: { p: V3; q: Quat; lit: boolean } | null) {
+    if (!this.carried || (!at && !this.carriedAt)) return;
+    this.carriedAt = at;
+    this.reach();
+    this.onlyCarried ||= !this.dirty;
+    this.dirty = true;
+  }
+  get carrying() { return this.carried && { at: this.carriedAt, triangles: this.carried.indexCount / 3 }; }
+  /** How deep the view has to reach, so nothing in it is cut off. */
+  private reach() {
+    const at = this.carriedAt;
+    this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius, at ? Math.hypot(...at.p) + this.carriedReach : 0);
+  }
+
+  /** Its nearest surface over what's behind it, so its back faces don't muddy that. */
+  private drawCarried(r: V3, u: V3, b: V3) {
+    const m = this.carried, at = this.carriedAt;
+    if (!m || !at || this.aside || this.other) return;
+    const gl = this.gl, { section, plain } = this, vp = mat4Of(this.camera.viewProj(), at);
+    const back: Quat = [-at.q[0], -at.q[1], -at.q[2], at.q[3]];
+    // A section cuts what's there. This isn't yet.
+    this.section = null;
+    this.plain = true;
+    gl.useProgram(this.solid.p);
+    gl.uniform3fv(this.solid.u.uRight, quatRotate(back, r));
+    gl.uniform3fv(this.solid.u.uUp, quatRotate(back, u));
+    gl.uniform3fv(this.solid.u.uBack, quatRotate(back, b));
+    gl.uniform1f(this.solid.u.uOverlay, 0);
+    gl.uniform1f(this.solid.u.uPaper, 0);
+    gl.uniform1f(this.solid.u.uAlpha, 0.66);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.5, 1.5);
+    gl.depthMask(true);
+    gl.colorMask(false, false, false, false);
+    this.drawMeshSolid(this.solid, m, vp);
+    gl.colorMask(true, true, true, true);
+    gl.depthMask(false);
+    this.drawMeshSolid(this.solid, m, vp);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.useProgram(this.line.p);
+    const edge = at.lit ? MARK_RGBA : [...this.shades.edge, 0.82];
+    this.drawLines(this.line, m.lines, vp, [at.lit ? 1.4 : 1, 2.25, 2.25], [edge, MARK_RGBA, MARK_RGBA]);
+    this.section = section;
+    this.plain = plain;
+  }
+
   /** Other values being previewed: how the model would be, drawn in place of the one there is, with its planes and sketches. */
   private other: { now: GpuMesh | null } | null = null;
   private otherPlanes: { planes: PlaneQuad[]; planeLines: GpuLines | null } | null = null;
@@ -656,7 +725,7 @@ export class Renderer {
     // How deep the view reaches goes by it, so a larger model isn't cut off.
     const { min, max } = m?.mesh ?? { min: [0, 0, 0], max: [0, 0, 0] };
     this.otherRadius = m?.mesh.indices.length ? Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 + Math.hypot(...min) : 0;
-    this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius);
+    this.reach();
     this.invalidate();
   }
   /** Where the planes and sketches would be, or null where they stay as they are, as in an assembly. */
@@ -700,7 +769,7 @@ export class Renderer {
       const r = Math.hypot(m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]) / 2;
       this.meshSize = r * 2;
       this.ownRadius = Math.max(r + Math.hypot(...m.min, 0), 10);
-      this.camera.sceneRadius = Math.max(this.ownRadius, this.otherRadius);
+      this.reach();
     }
     this.invalidate();
   }
@@ -955,6 +1024,7 @@ export class Renderer {
   invalidate() {
     this.dirty = true;
     this.pickDirty = true;
+    this.onlyCarried = false;
   }
 
   resize(w: number, h: number, dpr: number) {
@@ -1059,8 +1129,10 @@ export class Renderer {
     const now = performance.now();
     if (this.camera.tick(now)) this.invalidate();
     if (this.dirty) {
-      this.dirty = false;
+      const same = this.onlyCarried && !this.pickDirty;
+      this.dirty = this.onlyCarried = false;
       this.draw();
+      if (same) this.pickDirty = false;
       this.afterRender?.();
     }
   };
@@ -1399,6 +1471,7 @@ export class Renderer {
     this.drawSketchLines(vp);
 
     this.drawPlanes(vp);
+    this.drawCarried(r, u, b);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);

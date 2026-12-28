@@ -916,6 +916,56 @@ export async function insertAssembly(tab: string): Promise<string | null> {
   return null;
 }
 
+/** What's about to be put in: a Part Studio's part, all of its parts, or an assembly, with its parts where they are in it. */
+export interface Loose { tab: string; body: string | null; assembly: boolean; name: string; items: { /** The part's name for itself, or its id in the assembly. */ key: string; part: PartMesh; pose: Pose }[] }
+/** Reads it, or says why it can't go in. */
+export async function readLoose(tab: string, body: string | null, assembly: boolean): Promise<Loose | string> {
+  const into = here, name = tabById(tab)?.name ?? '';
+  if (!changeable()) return WAIT;
+  if (assembly) {
+    const source = sourceOf(tab);
+    if (wouldLoop(tab, here)) return tab === here ? 'An assembly can’t go into itself.' : `This assembly is in ${name}, so ${name} can’t go in here.`;
+    if (!source?.instances.length) return `${name} has no parts yet.`;
+    await whileReading(false, () => loadAll(source, false));
+    if (into !== here) return LEFT;
+    const seen = source.instances.some((i) => !i.hidden && partOf(i));
+    const items = source.instances.flatMap((i) => { const part = i.hidden && seen ? undefined : partOf(i); return part ? [{ key: i.id, part, pose: i.pose }] : []; });
+    return items.length ? { tab, body: null, assembly, name, items } : `None of the parts in ${name} could be read.`;
+  }
+  const studio = await loadStudio(tab, tabDocumentText(tab));
+  if (into !== here) return LEFT;
+  const parts = studio.parts.filter((p) => body === null || p.body === body);
+  if (!parts.length) return 'There are no parts in it.';
+  return { tab, body, assembly, name: body === null ? name : parts[0].label, items: parts.map((part) => ({ key: part.body, part, pose: IDENTITY })) };
+}
+
+/** Puts it down at `at`, as one step to undo, with a fastened mate if one's asked for, and selects it. False if it couldn't be. */
+export function putDown(what: Loose, at: Pose, fasten: { key: string; ca: ConnectorRef; b: string; cb: ConnectorRef; flip: boolean; quarter: number } | null): boolean {
+  if (!changeable()) return false;
+  const ids = new Map<string, string>(), pose = (): Pose => ({ p: [...at.p], q: [...at.q] });
+  const free = (used: Set<number>) => { let n = 1; while (used.has(n)) n++; return n; };
+  let sub = '';
+  change((data) => {
+    if (what.assembly) {
+      const number = free(new Set((data.subs ?? []).filter((s) => s.tab === what.tab && !isInner(s.id)).map((s) => s.number)));
+      sub = `i${data.next++}`;
+      (data.subs ??= []).push({ id: sub, tab: what.tab, number, name: null, locked: false, at: pose() });
+      bringUp(data, sourceOf, tabName);
+      for (const { key } of what.items) ids.set(key, `${sub}/${key}`);
+    } else for (const { key } of what.items) {
+      const number = free(new Set(data.instances.filter((i) => i.tab === what.tab && i.body === key).map((i) => i.number)));
+      const id = `i${data.next++}`;
+      ids.set(key, id);
+      data.instances.push({ id, tab: what.tab, body: key, number, name: null, pose: pose(), fixed: false, hidden: false });
+    }
+    const a = fasten && ids.get(fasten.key);
+    if (a) data.mates.push({ id: `m${data.next++}`, name: firstFreeMateName(data, 'fastened'), type: 'fastened', a, b: fasten.b, ca: fasten.ca, cb: fasten.cb, flip: fasten.flip, quarter: fasten.quarter, suppressed: false });
+  });
+  if (sub) selectSub(sub);
+  else selectInstances([...ids.values()]);
+  return true;
+}
+
 /** Selects all of a subassembly's parts. */
 export const selectSub = (id: string) => selectInstances(partsUnder(asm(), id).map((i) => i.id));
 /** The subassembly that's selected, if it's all of one and nothing else. */

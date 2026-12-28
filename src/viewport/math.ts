@@ -68,3 +68,11 @@ export function quatFromBasis(r: V3, u: V3, b: V3): Quat {
   }
   return quatNormalize(q);
 }
+
+/** A view of something that stands somewhere: `view` times where it is, both by columns. */
+export function mat4Of(view: Float32Array, at: { p: V3; q: Quat }): Float32Array {
+  const out = new Float32Array(16), put = (c: number, v: V3, w: number) => { for (let r = 0; r < 4; r++) out[c * 4 + r] = view[r] * v[0] + view[4 + r] * v[1] + view[8 + r] * v[2] + view[12 + r] * w; };
+  ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as V3[]).forEach((axis, c) => put(c, quatRotate(at.q, axis), 0));
+  put(3, at.p, 1);
+  return out;
+}

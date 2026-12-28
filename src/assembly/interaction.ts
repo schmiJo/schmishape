@@ -14,7 +14,8 @@ import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standar
 import { drawExploded, explodeClick, explodeDown, explodeHint, explodeHover, explodeMove, explodeUp, exploding, onShow, removeStep } from './exploding';
 import { standardOf } from '../standard/parts';
 import { isInner } from './sub';
-import { adjustedFrame, apply, type DragGoal, type Frame } from './solver';
+import { canHoldElse, flipPlacing, nextHold, placeAtOrigin, placing, placingClick, placingHover, placingMarks, stopPlacing, turnPlacing } from './placing';
+import { adjustedFrame, apply, IDENTITY, type DragGoal, type Frame } from './solver';
 import { keysOf } from '../shortcuts';
 
 export const ARROW = 62, GRAB = 7;
@@ -33,7 +34,7 @@ let hovered: Handle | null = null;
 /** The manipulator, on a single selected part that can move. */
 function triad() {
   const ids = selectedInstances();
-  if (ids.length !== 1 || mateDraft() || onShow()) return null;
+  if (ids.length !== 1 || mateDraft() || placing() || onShow()) return null;
   const inst = instanceById(ids[0]);
   if (!inst || inst.hidden || inst.fixed) return null;
   const part = partOf(inst);
@@ -89,6 +90,7 @@ function handleAt(x: number, y: number): Handle | null {
 type Drag =
   | { kind: 'free'; id: string; local: V3; world: V3; x: number; y: number; moved: boolean; before: string; shift: boolean; warned: boolean }
   | { kind: 'move'; id: string; axis: V3; center: V3; localCenter: V3; x: number; y: number; moved: boolean; before: string }
+  | { kind: 'place' }
   | { kind: 'turn'; id: string; axis: V3; center: V3; start: number; q: InstanceData['pose']['q']; p: V3; localCenter: V3; moved: boolean; before: string };
 
 let drag: Drag | null = null;
@@ -113,6 +115,8 @@ function queue(goal: DragGoal) {
 /** A left press in an assembly. A manipulator's handle or a part takes it, and empty space leaves it to the selection box. */
 export function asmDown(renderer: { pick(x: number, y: number): { kind: string; id: number } | null }, x: number, y: number, shift: boolean) {
   if (mateDraft()) return false;
+  // Taken here, so a click that slips a little still puts it down, and it follows until the button is let go.
+  if (placing()) { drag = { kind: 'place' }; return true; }
   if (exploding()) return explodeDown(ownerOfHit(renderer.pick(x, y))?.instance.id ?? null, x, y, shift);
   const handle = handleAt(x, y);
   const t = triad();
@@ -138,6 +142,7 @@ export function asmDown(renderer: { pick(x: number, y: number): { kind: string; 
 export function asmMove(x: number, y: number) {
   if (exploding()) return explodeMove(x, y);
   if (!drag) return;
+  if (drag.kind === 'place') return placingHover(view.renderer!.pick(x, y), x, y, shiftHeld);
   if (drag.kind === 'free') {
     if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < 4) return;
     drag.moved = true;
@@ -182,6 +187,7 @@ export function asmUp(x: number, y: number, shift: boolean, hit: { kind: string;
   if (!drag) return;
   const d = drag;
   drag = null;
+  if (d.kind === 'place') return placingClick(hit, x, y, shift);
   flush();
   if (d.moved) finishDrag(d.before);
   else if (d.kind === 'free') asmClick(hit, x, y, shift);
@@ -223,6 +229,7 @@ const holeUnder = (hit: { kind: string; id: number } | null, x: number, y: numbe
 
 /** What the pointer's over, with no button down. With a mate open it offers connectors. Shift keeps it on the same face or edge. */
 export function asmHover(hit: { kind: string; id: number } | null, x: number, y: number) {
+  if (placing()) return placingHover(hit, x, y, shiftHeld);
   const owner = ownerOfHit(hit);
   if (exploding()) return setHoverText(explodeHover(x, y) ?? (owner ? instanceName(owner.instance) : ''));
   if (extraDraft()?.kind === 'standard') {
@@ -322,6 +329,7 @@ export function asmBox(found: { faces: number[]; edges: number[] } | null, addin
 }
 
 export function asmMenu(hit: { kind: string; id: number } | null, fit: MenuItem, iso: MenuItem): (MenuItem | null)[] {
+  if (placing()) return [{ label: 'Stop placing', keys: 'Esc', run: stopPlacing }, null, fit];
   if (mateDraft() || extraDraft()) return [fit];
   const said = (what: Promise<string | null>) => void what.then((p) => { if (p) toast(p, 'error'); });
   const owner = ownerOfHit(hit);
@@ -370,9 +378,14 @@ export function asmKey(key: string) {
   if (key === 'escape') {
     if (mateDraft()) cancelMate();
     else if (extraDraft()) cancelExtra();
+    else if (placing()) stopPlacing();
     else if (insertOpen()) setInsertOpen(false);
     selectInstances([]);
     return true;
+  }
+  if (placing()) {
+    const does = { enter: placeAtOrigin, tab: nextHold, a: flipPlacing, q: turnPlacing }[key];
+    if (does) { does(); return true; }
   }
   if (key === 'enter' && mateDraft()) {
     whenTyped(acceptMate);
@@ -406,6 +419,7 @@ export function asmKey(key: string) {
 export function asmHint() {
   if (reading()) return 'The assembly can be changed once its parts have been read.';
   if (unreadable()) return '';
+  if (placing()) return `Click to put down ${placing()!.what.name}. ${[keysOf('mate.flip') && `${keysOf('mate.flip')} flips it`, keysOf('mate.turn') && `${keysOf('mate.turn')} turns it`, canHoldElse() && 'Tab holds it elsewhere', 'Esc stops'].filter(Boolean).join(', ')}.`;
   const extra = extraDraft();
   if (extra?.kind === 'standard') return extra.item.of ? 'Pick another size. What it’s mated to stays as it is.' : extra.item.place ? 'Press Enter to insert it, or click another hole.' : 'Click a hole, or the face around one. Its size is picked to fit.';
   if (extra?.picking) return extra.kind === 'pattern' ? 'Click a face or edge for the axis: the pattern runs along its connector’s Z.' : 'Click the face the copies go at, on the part they go on, such as the hole a screw is in.';
@@ -454,7 +468,25 @@ function drawFrame(ctx: CanvasRenderingContext2D, o: V3, f: Frame, pose: Instanc
   ctx.stroke();
 }
 
+function drawDot(ctx: CanvasRenderingContext2D, o: V3) {
+  const [x, y] = cam().project(o);
+  ctx.fillStyle = PAPER;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
+
 function drawConnectors(ctx: CanvasRenderingContext2D) {
+  if (placing()) {
+    const marks = placingMarks();
+    if (!marks) return;
+    for (const o of marks.dots) drawDot(ctx, o);
+    drawFrame(ctx, marks.frame.o, marks.frame, IDENTITY, marks.lit, marks.lit ? 22 : 16);
+    return;
+  }
   const draft = mateDraft(), standard = extraDraft();
   if (standard?.kind === 'standard') {
     const i = hole && instanceById(hole.instance), seat = hole && seatOf({ spec: standard.item.spec, place: hole });
@@ -467,14 +499,7 @@ function drawConnectors(ctx: CanvasRenderingContext2D) {
     if (i) {
       for (const s of spots.list) {
         if (s === nearest) continue;
-        const [x, y] = cam().project(apply(i.pose, s.frame.o));
-        ctx.fillStyle = PAPER;
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        drawDot(ctx, apply(i.pose, s.frame.o));
       }
       if (nearest) drawFrame(ctx, apply(i.pose, nearest.frame.o), nearest.frame, i.pose, true);
     }
@@ -517,7 +542,7 @@ function drawMates(ctx: CanvasRenderingContext2D) {
 function drawTriad(ctx: CanvasRenderingContext2D) {
   const t = triad();
   if (!t) return;
-  const active = drag && drag.kind !== 'free' && drag.id === t.inst.id ? drag : null;
+  const active = drag && (drag.kind === 'move' || drag.kind === 'turn') && drag.id === t.inst.id ? drag : null;
   const c = cam().project(t.center);
   const k = cam().worldPerPixel * ARROW;
   const isOn = (kind: Handle['kind'], axis: number) => (hovered?.kind === kind && hovered.axis === axis) || (active?.kind === kind && Math.abs(dot(active.axis, t.axes[axis])) > 0.999);

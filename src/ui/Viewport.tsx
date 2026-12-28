@@ -31,6 +31,7 @@ import { ALLOY, tintsOf } from '../features/tints';
 import { madeBy as bodyOf } from '../features/apart';
 import { type PlaneInfo, deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
+import { placingLeft } from '../assembly/placing';
 import { inAssembly } from '../store/tabs';
 import { answered } from '../ai/bridge';
 import { madeBy } from '../features/made';
@@ -2025,6 +2026,7 @@ export function Viewport() {
 
   const onLeave = () => {
     pointerIn(false);
+    placingLeft();
     hoverQueued = null;
     hoverToken++;
     setHoverHit(null);

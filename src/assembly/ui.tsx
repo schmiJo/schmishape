@@ -1,21 +1,22 @@
 import { clickRow, keyInList, type PickList } from '../ui/listPick';
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
-import { createEffect, createSignal, For, Match, on, Show, Switch, type JSX } from 'solid-js';
+import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js';
 import { closeOnEscape, ContextMenu, type MenuItem } from '../ui/ContextMenu';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
 import './assembly.css';
 import { MATE_TYPES, type GroupData, type MateData, type PositionData, type RelationData } from './model';
 import { RELATION_ENDS, RELATION_NAMES, RELATION_TYPES, relationRests, relationWords } from './relations';
+import { canHoldElse, fastenToo, flipPlacing, nextHold, placeAtOrigin, placing, setFastenToo, startPlacing, stopPlacing, turnPlacing } from './placing';
 import { replaceWith, samePart } from './replace';
 import { isInner, isUnder, topOf } from './sub';
 import { sourceOf } from './source';
 import { ExplodeFields, PlayButton, PlaySlider } from './ExplodeDialog';
 import { toggleShown } from './exploding';
 import {
-  editSub, insertAssembly, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
-  acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, limitedHere, theirLimits, insertParts, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
+  editSub, ownName, selectedSub, selectSub, subById, subFixed, subName, subProblem,
+  acceptMate, asm, asmFreedom, everything, cancelMate, deleteInstances, deleteMate, editMate, insertOpen, limitedHere, theirLimits, insertRows, instanceById, instanceName, instanceProblem, mateDraft, mateFailures,
   openInsert, replacing, setReplacing, renameInstance, renameMate, renamingInstance, renamingMate, selectedInstances, selectedMate, selectedMates, selectMates, setMatesSuppressed, deleteMates, selectInstances, setFixed, setHidden, setInsertOpen, setMateSuppressed, setRenamingInstance,
   setRenamingMate, setSelectedMate, draftJoint, updateDraft, partOf, type PickedConnector,
   acceptExtra, cancelExtra, copies, deleteExtra, editExtra, extraDraft, extraMissing, setExtraSuppressed, shownExplode,
@@ -558,13 +559,34 @@ export function AssemblyStatus() {
   return <Show when={asm().instances.length > 0}><div class="sketch-status" classList={{ done: asmFreedom() === 0 }} data-testid="assembly-status">{text()}</div></Show>;
 }
 
+/** How it's put down, always there so that the list stays where it is once something's picked. */
+function PlacingBar() {
+  const p = () => placing(), off = () => !p();
+  // The keys go to the view, as the mouse does next.
+  const act = (run: () => void) => (e: MouseEvent) => { (e.currentTarget as HTMLElement).blur(); run(); };
+  return (
+    <div class="placing-bar" data-testid="placing-bar">
+      <div class="mate-actions">
+        <button class="mate-action" classList={{ on: !!p()?.flip }} disabled={off()} aria-label="Flip it" aria-pressed={!!p()?.flip} data-tip="Flip it" data-keys={keysOf('mate.flip')} data-testid="placing-flip" onClick={act(flipPlacing)}><Icon name="mate-flip" /></button>
+        <button class="mate-action" disabled={off()} aria-label="Turn it by 90°" data-tip="Turn it by 90°" data-keys={keysOf('mate.turn')} data-testid="placing-turn" onClick={act(turnPlacing)}><Icon name="mate-turn" /></button>
+        <button class="mate-action" disabled={!canHoldElse()} aria-label="Hold it by another connector" data-tip="Hold it by another connector" data-keys="Tab" data-testid="placing-hold" onClick={act(nextHold)}><Icon name="snap" /></button>
+        <button class="mate-action" disabled={off()} aria-label="Put it at the origin" data-tip="Put it at the origin, as it is in its own tab" data-keys="Enter" data-testid="placing-origin" onClick={act(placeAtOrigin)}><Icon name="origin" /></button>
+      </div>
+      <label class="check"><input type="checkbox" data-testid="placing-fasten" checked={fastenToo()} onChange={(e) => { setFastenToo(e.currentTarget.checked); e.currentTarget.blur(); }} />Fasten where it snaps</label>
+    </div>
+  );
+}
+
 function InsertDialog() {
-  closeOnEscape(() => insertOpen(), () => setInsertOpen(false));
+  closeOnEscape(() => insertOpen(), () => (placing() ? stopPlacing() : setInsertOpen(false)));
+  onCleanup(() => { stopPlacing(); setFastenToo(false); });
+  createEffect(() => { if (replacing()) stopPlacing(); });
+  const chosen = (tab: string, body: string | null) => placing()?.what.tab === tab && placing()!.what.body === body;
   // One deleted meanwhile, as by an undo, can't be replaced any more.
   const old = () => { const r = replacing(); return r ? instanceById(r.id) ?? null : null; };
   createEffect(() => { if (replacing() && !old()) setInsertOpen(false); });
   const like = () => (old() ? samePart(old()!.id).length : 0);
-  const pick = (tab: string, body: string | null) => void (replacing() ? body && replaceWith(tab, body) : insertParts(tab, body));
+  const pick = (tab: string, body: string | null) => void (replacing() ? body && replaceWith(tab, body) : startPlacing(tab, body));
   const title = () => (old() ? `Replace ${ownName(old()!)}` : 'Insert parts');
   return (
     <DialogFrame
@@ -574,6 +596,7 @@ function InsertDialog() {
       title={title()}
       actions={<button class="dialog-action" aria-label="Close" data-tip="Close" data-keys="Esc" onClick={() => setInsertOpen(false)}><Icon name="close" /></button>}
     >
+        <Show when={!replacing()}><PlacingBar /></Show>
         <Show when={insertRows()} fallback={<p class="field-hint">Reading the Part Studios…</p>}>
           {(rows) => (
             <>
@@ -585,13 +608,13 @@ function InsertDialog() {
               <For each={rows()}>
                 {(row) => (
                   <div class="insert-group" data-studio={row.tab}>
-                    <button class="insert-row studio" disabled={row.assembly ? !!row.error : replacing() ? row.parts.length !== 1 : !row.parts.length} data-tip={replacing() ? undefined : row.assembly ? 'Insert it as a subassembly' : row.parts.length ? 'Insert all of its parts' : undefined} onClick={() => void (row.assembly ? insertAssembly(row.tab) : pick(row.tab, replacing() ? row.parts[0].body : null))}>
+                    <button class="insert-row studio" classList={{ on: chosen(row.tab, null) }} disabled={row.assembly ? !!row.error : replacing() ? row.parts.length !== 1 : !row.parts.length} data-tip={replacing() ? undefined : row.assembly ? 'Insert it as a subassembly' : row.parts.length ? 'Insert all of its parts' : undefined} onClick={() => void (row.assembly ? startPlacing(row.tab, null, true) : pick(row.tab, replacing() ? row.parts[0].body : null))}>
                       <Icon name={row.assembly ? 'assembly' : 'part-studio'} />
                       <span class="feature-name">{row.name}</span>
                     </button>
                     <For each={row.parts}>
                       {(p) => (
-                        <button class="insert-row part" data-part-body={p.body} disabled={old()?.tab === row.tab && old()?.body === p.body} onClick={() => pick(row.tab, p.body)}>
+                        <button class="insert-row part" classList={{ on: chosen(row.tab, p.body) }} data-part-body={p.body} disabled={old()?.tab === row.tab && old()?.body === p.body} onClick={() => pick(row.tab, p.body)}>
                           <Icon name="part" />
                           <span class="feature-name">{p.label}</span>
                         </button>
