@@ -123,4 +123,14 @@ await paste(JSON.stringify({ ...answer, features: [drawn('Fp', 'Wave', 'Top', [{
 const wave = await page.evaluate(() => JSON.parse(window.schmishape.documentText()).features.find((f) => f.name === 'Wave')?.sketch.entities[0]);
 check('It stays on them here too', wave?.through_at?.length === 4 && near(wave.points[3][0], 35), JSON.stringify(wave));
 
+console.log('A closed spline through points');
+await page.click('[data-testid=onshape-panel] [aria-label^=Close]');
+await page.click('[data-testid=file-menu]');
+await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+await t.settle(300);
+const O = [[0, 0], [10, 8], [22, -3], [12, -14]], shut = (pts, id) => ({ btType: 'BTMSketchCurveSegment-155', entityId: id, startPointId: `${id}.start`, endPointId: `${id}.end`, startParam: 0, endParam: 1, geometry: { btType: 'BTCurveGeometryInterpolatedSpline-116', isPeriodic: true, interpolationPoints: pts.flat().map((v) => v / 1000) } });
+await paste(JSON.stringify({ ...answer, features: [drawn('Fo', 'Ring', 'Top', [shut(O, 'a'), shut([...O, O[0]].map(([x, y]) => [x + 40, y]), 'b')], [])] }));
+const rings = await page.evaluate(() => JSON.parse(window.schmishape.documentText()).features.find((f) => f.name === 'Ring')?.sketch.entities);
+check('It’s closed on them here, whether or not the first comes again at the end', rings?.length === 2 && rings.every((e) => e.type === 'spline' && e.closed === true && e.through_at.length === 4 && e.points.length === 7), JSON.stringify(rings));
+
 await t.done();

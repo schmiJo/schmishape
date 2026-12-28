@@ -955,7 +955,10 @@ const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/there is no parameter named "([^"]*)"/, 'there is no variable named $1'],
   [/one of the (\d+) (edges|faces) picked, .*?, no longer exists in the model, and leaving it out would change what this does without saying: pick it again, or take it off the list/i, 'one of the $1 $2 picked isn’t in the model any more. Take it off the list, and pick another if you need one'],
   [/the edge (.*?) shrinks away or turns round: the change is too big for the part's shape/i, 'it’s too much for the part’s shape $1, where an edge would shrink away or turn round'],
-  [/(?:entity \d+: )?(?:a spline has \d+ through-points for .*|the parameters of a spline's through-points .*|the first and last of a spline's through-points .*|a spline's through-points don't settle .*|a spline's "through_at" goes with .*)/is, 'a spline’s “through_at” doesn’t go with its curve. It takes one parameter for each control point, rising from the first knot to the last. Without it the spline goes by its control points'],
+  [/(?:entity \d+: )?(?:a spline has \d+ through-points for .*|the parameters of a spline's through-points .*|the first and last of a spline's through-points .*|a spline's through-points don't settle .*|a spline's "through_at" goes with .*|a closed spline can be kept through points if .*)/is, 'a spline’s “through_at” doesn’t go with its curve. It takes one parameter for each control point, rising from the first knot to the last. Without it the spline goes by its control points'],
+  [/a closed curve through points needs at least three of them/i, 'a closed spline needs at least three points'],
+  [/through-points \d+ and \d+ of a closed curve are in one place.*/i, 'two points of a closed spline in a row are in one place. Give its first point only once, as it goes back there by itself'],
+  [/a closed spline needs degree 2 or more and at least .*|a closed spline's weights must all be the same|a closed spline's first and last knots must each .*/i, 'a closed spline needs degree 2 or more, at least three more control points than that, and equal weights. {through: [[…], …], closed: true} makes one through points'],
   [/^(f\d+) \((.+?)\): /, '$2: '],
 ];
 /** What failed, for the corner of the view: the step's name, and why. */

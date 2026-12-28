@@ -98,6 +98,10 @@ function sketchChanges(a: any, b: any, followed: boolean): string[] {
   }
   const guides = e.both.filter(([x, y]) => !!x.construction !== !!y.construction);
   if (guides.length) out.push(`${countsOf(guides.map(([, y]) => y))} made ${guides[0][1].construction ? 'construction' : 'solid'}`);
+  for (const [now, word] of [[true, 'closed'], [false, 'opened']] as const) {
+    const turned = e.both.filter(([x, y]) => x.type === 'spline' && y.type === 'spline' && !!x.closed !== now && !!y.closed === now);
+    if (turned.length) out.push(`${countsOf(turned.map(([, y]) => y))} ${word}`);
+  }
   // Curves go along with dimensions and variables, so only what was dragged by itself is worth telling.
   if (!out.length && !followed && e.both.some(([x, y]) => !same(shape(x), shape(y)))) out.push('curves moved');
   return out;

@@ -13,11 +13,12 @@ export function knotsOf(n: number, p: number): number[] {
   return Array.from({ length: n + p + 1 }, (_, i) => (i <= p ? 0 : i >= n ? n - p : i - p));
 }
 
-export interface Shape { points: V2[]; degree: number; knots: number[]; weights?: number[] }
+/** `closed` where the solver holds it closed, going on from its end into its start as smoothly as it goes anywhere. */
+export interface Shape { points: V2[]; degree: number; knots: number[]; weights?: number[]; closed?: true }
 export function shapeOf(e: Ent): Shape | null {
-  if (!Array.isArray(e.points) || e.points.length < 2) return e.through?.length > 1 ? splineThrough(e.through) : null;
+  if (!Array.isArray(e.points) || e.points.length < 2) return e.through?.length > 1 ? (e.closed ? splineRound(e.through)?.shape ?? null : splineThrough(e.through)) : null;
   const degree = Math.min(e.degree ?? 3, e.points.length - 1);
-  return { points: e.points, degree, knots: e.knots ?? knotsOf(e.points.length, degree), weights: e.weights };
+  return { points: e.points, degree, knots: e.knots ?? knotsOf(e.points.length, degree), weights: e.weights, ...(e.closed === true ? { closed: true as const } : {}) };
 }
 
 const spanOf = (k: number[], n: number, p: number, t: number) => {
@@ -137,7 +138,8 @@ export function nearestOn(c: Curve, to: V2): { t: number; p: V2 } {
 
 /**
  * Where along a spline its handles are: where it was drawn through, if that's known, or spread along it by its knots. A
- * closed one has its first point again as its last, and four control points more than that.
+ * closed one has its first point again as its last, and two control points more than that, or four if the app closed it
+ * before the solver could.
  */
 export function handleSpots(s: Shape, known?: number[]): number[] {
   const { knots: k, degree: p, points } = s, n = points.length, lo = k[p], hi = k[n], tol = 1e-9 * Math.max(1, Math.abs(hi - lo));
@@ -200,8 +202,9 @@ export function splineThrough(at: V2[]): Shape | null {
   return points && { ...shape, points };
 }
 
-/** Whether a spline was drawn through its points round to the first one again. */
-export const closedBy = (s: Shape, u?: number[]) => !!u && u.length >= 4 && s.degree === 3 && s.points.length === u.length + 4;
+/** Whether a spline goes round to its first point again: held so by the solver, or by the app as it was before there was that. */
+export const closedBy = (s: Shape, u?: number[]) => !!s.closed || heldRound(s, u);
+export const heldRound = (s: Shape, u?: number[]) => !s.closed && !!u && u.length >= 4 && s.degree === 3 && s.points.length === u.length + 4;
 /** The parameters of the points a closed spline of this kind goes through, from its knots. */
 export const roundSpots = (knots: number[]) => knots.slice(3, -3).filter((_, i, all) => i !== 1 && i !== all.length - 2);
 
@@ -263,8 +266,14 @@ export function roundThrough(u: number[], at: V2[]): Shape {
   s.points[s.points.length - 1] = [...at[0]];
   return s;
 }
-/** The same curve without those two knots. */
+/** A closed curve through points at these parameters, the last of them the first again, for the solver to hold closed. */
+export function closedThrough(u: number[], at: V2[]): Shape {
+  const s = cubicThrough(u, [...at.slice(0, -1), at[0]], null);
+  return { ...s, closed: true };
+}
+/** The same curve as an open one that ends where it starts, without the two knots the app has put beside there. */
 export function plainRound(s: Shape): Shape {
+  if (s.closed) { const { closed: _, ...open } = s; return open; }
   let out = s;
   for (const k of [s.knots[4], s.knots[s.knots.length - 5]]) out = withoutKnot(out, k) ?? out;
   return out;
@@ -274,7 +283,7 @@ export function plainRound(s: Shape): Shape {
 export function splineRound(at: V2[]): { shape: Shape; u: number[] } | null {
   const all = [...at, at[0]], u = chordSpots(all);
   if (at.length < 3 || u.some((x, i) => i > 0 && x - u[i - 1] <= 1e-9)) return null;
-  return { shape: roundThrough(u, all), u };
+  return { shape: closedThrough(u, all), u };
 }
 
 /** What a spline has to keep to besides its points: a point it goes through at a parameter, or the way it leaves an end. */
@@ -363,7 +372,7 @@ export function moveThrough(s: Shape, u: number[], to: V2[], holds: Hold[] = [],
       if (now <= 1e-9) return null;
       next.push(next[i - 1] + (before > 1e-9 ? ((u[i] - u[i - 1]) * now) / before : now));
     }
-    if (round) return { shape: roundThrough(next, [...to.slice(0, -1), to[0]]), u: next };
+    if (round) return { shape: s.closed ? closedThrough(next, to) : roundThrough(next, [...to.slice(0, -1), to[0]]), u: next };
     shape = { ...s, knots: knotsFrom(next, s.degree) };
   }
   // Where a parameter goes as they stretch.
@@ -451,8 +460,17 @@ export function bendAt(c: Curve, t: number) {
 
 // ----- Splines the solver keeps on the points they were drawn through -----
 
-/** The parameters of the points a spline is kept through, one for each control point. None if it's only its control points. */
-export const keptAt = (e: Ent): number[] | null => (e.type === 'spline' && Array.isArray(e.through_at) && Array.isArray(e.points) && e.through_at.length === e.points.length ? e.through_at : null);
+/**
+ * The parameters of the points a spline is kept through, one for each control point. None if it's only its control points.
+ * A closed one's first point comes again at the end, though the file has it once.
+ */
+export const keptAt = (e: Ent): number[] | null => {
+  if (e.type !== 'spline' || !Array.isArray(e.through_at) || !Array.isArray(e.points)) return null;
+  if (e.closed) return e.through_at.length === e.points.length - 3 && Array.isArray(e.knots) ? [...e.through_at, e.knots[e.points.length]] : null;
+  return e.through_at.length === e.points.length ? e.through_at : null;
+};
+/** Such a list as the file has it. */
+export const listOf = (u: number[], closed?: unknown) => (closed ? u.slice(0, -1) : [...u]);
 /** The points a spline is kept through, by name: a place on it like an end is, and nothing beside it. */
 export const keptRef = (id: number, i: number, n: number) => (i === 0 ? `${id}.start` : i === n - 1 ? `${id}.end` : `${id}.t${i}`);
 
@@ -463,10 +481,11 @@ const LEAST_SAY = 1e-3;
 /** Whether a spline can be kept through its points at these parameters. */
 export function settles(s: Shape, u: number[]): boolean {
   const n = s.points.length;
+  if (s.closed) return s.degree === 3 && u.length === n - 2 && u.length >= 4 && u.every((t, i) => t === s.knots[i + 3] && (!i || t > u[i - 1]));
   return u.length === n && u[0] === s.knots[s.degree] && u[n - 1] === s.knots[n] && u.every((t, i) => (!i || t > u[i - 1]) && sayOf(s, i, t) >= LEAST_SAY);
 }
 /** What makes this curve one that's kept through its points at these parameters. */
-export const keptAs = (s: Shape, u: number[]) => ({ points: s.points, degree: s.degree, knots: s.knots, ...(s.weights ? { weights: s.weights } : {}), through_at: u });
+export const keptAs = (s: Shape, u: number[]) => ({ points: s.points, degree: s.degree, knots: s.knots, ...(s.weights ? { weights: s.weights } : {}), ...(s.closed ? { closed: true } : {}), through_at: listOf(u, s.closed) });
 
 /**
  * Parameters to keep a curve through that has more control points than points anyone wants, as a piece of a longer one
@@ -516,4 +535,31 @@ export function fitted(at: (t: number) => { p: V2; d: V2 }, breaks: number[], cl
     u = next;
   }
   return null;
+}
+
+// ----- Points put into a spline and taken out of it -----
+
+const between = (u: number[], t: number) => { const i = u.findIndex((x) => x > t), near = 1e-3; return i > 0 && t - u[i - 1] > near * (u[i] - u[i - 1]) && u[i] - t > near * (u[i] - u[i - 1]) ? i : -1; };
+/** The same curve kept through one more point, at a parameter between two of those it has, and which one that is. None if that's right on one. */
+export function withPoint(s: Shape, u: number[], t: number): { shape: Shape; u: number[]; k: number } | null {
+  const k = between(u, t);
+  if (k < 0) return null;
+  const want = [...u.slice(0, k), t, ...u.slice(k)];
+  // Smooth through all its points and those already on it, it can only be the same curve.
+  if (s.closed) return { shape: closedThrough(want, want.map((x) => splineAt(s, x).p)), u: want, k };
+  const shape = recut(s, u[0], u[u.length - 1], [t]), at = shape && settledAt(shape, want);
+  return shape && at && at.length === want.length ? { shape, u: at, k } : null;
+}
+/** The spline through the rest of its points without this one, drawn as those would be. None if too few are left. */
+export function withoutPoint(s: Shape, u: number[], k: number): { shape: Shape; u: number[] } | null {
+  const at = (s.closed ? u.slice(0, -1) : u).map((t) => splineAt(s, t).p).filter((_, i) => i !== k);
+  if (s.closed) return at.length < 3 ? null : splineRound(at);
+  const shape = at.length < 2 ? null : splineThrough(at), by = chordSpots(at);
+  return shape && settles(shape, by) ? { shape, u: by } : null;
+}
+/** A closed spline that closes at another of its points: the same curve, counted from there. */
+export function closingAt(s: Shape, u: number[], k: number): { shape: Shape; u: number[] } {
+  const wide = u[u.length - 1] - u[0], open = u.slice(0, -1), at = open.map((t) => splineAt(s, t).p), by = open[k];
+  const next = [...open.slice(k), ...open.slice(0, k).map((t) => t + wide), by + wide].map((t) => t - by), pts = [...at.slice(k), ...at.slice(0, k), at[k]];
+  return { shape: closedThrough(next, pts), u: next };
 }

@@ -342,6 +342,7 @@ function drawDraftShape(ctx: CanvasRenderingContext2D, s: SketchSession) {
     for (const p of d.pts) {
       const [x, y] = s.screen(p);
       dot(ctx, x, y, s.snap?.closes && p === d.pts[0] ? 4 : 2.4, MARKER);
+      if (s.snap?.closes && p === d.pts[0]) readout(ctx, x + 34, y - 16, 'Close');
     }
   } else if (d.kind === 'circle') {
     const r = dist2(d.c, end);

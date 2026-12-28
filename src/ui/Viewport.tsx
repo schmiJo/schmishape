@@ -1730,6 +1730,7 @@ export function Viewport() {
     const s = session();
     if (s) {
       s.selectAt(x, y);
+      const ofSpline = s.splineMenu(x, y);
       const chosen = s.selection[0](), drawnOnes = chosen.some((k) => /^\d+$/.test(k));
       const tool = (label: string, name: Parameters<typeof s.setTool>[0]) => ({ label, keys: name === 'select' ? 'Esc' : keysOf(`tool.${name}`), run: () => s.setTool(name) });
       setContext({
@@ -1741,6 +1742,7 @@ export function Viewport() {
             ...CONSTRAINTS.filter((c) => s.constraintsFor(c.type)).map((c) => ({ label: c.label, keys: keysOf(`constraint.${c.type}`), run: () => s.useConstraint(c.type) })),
             tool('Dimension', 'dimension'),
             null,
+            ...ofSpline,
             ...(drawnOnes ? [{ label: 'Construction', keys: keysOf('sketch.construction'), run: () => s.toggleConstruction() }] : []),
             ...(s.hasPartPicked() ? [{ label: 'Use in this sketch', keys: keysOf('sketch.use'), run: () => s.useSelection() }] : []),
             ...(drawnOnes ? [{ label: 'Copy', keys: 'Ctrl C', run: () => { s.copySelection(); } }] : []),

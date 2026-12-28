@@ -64,6 +64,14 @@ const feature = (e, name) => read(e).features.find((f) => f.name === name);
     const w = mergeOf(one(T), one(one1), one(two)), sk = feature(w.result(none), 'Sketch 1').sketch;
     ok('a spline kept through its points on one side is nothing drawn there', !w.items[0].clash && sk.entities.length === 3 && sk.constraints[1].value === 33, w.items);
   }
+  { // Closing a spline is drawing, though nothing else of it says so. It comes whole, with the other side's dimension.
+    const ring = { id: 3, type: 'spline', degree: 3, points: [[30, 0], [35, 5], [40, 9], [50, 0], [40, -9], [35, -5], [30, 0]], knots: [0, 0, 0, 0, 1, 2, 3, 4, 4, 4, 4] }, T = copy(S); T[0].sketch.entities.push(ring);
+    const shut = copy(T), sized = copy(T); Object.assign(shut[0].sketch.entities[1], { closed: true, through_at: [0, 1, 2, 3] }); sized[0].sketch.constraints[1].value = 33;
+    const w = mergeOf(one(T), one(sized), one(shut)), sk = feature(w.result(none), 'Sketch 1').sketch;
+    ok('a spline closed on one side comes closed, sized as on the other', !w.items[0].clash && sk.entities[1].closed === true && sk.entities[1].through_at.length === 4 && sk.constraints[1].value === 33, sk);
+    const more = copy(T); more[0].sketch.entities.push({ id: 4, type: 'point', at: [1, 1] });
+    ok('closed here and drawn in there clashes', mergeOf(one(T), one(shut), one(more)).items[0].clash);
+  }
   const f = copy(S); f[0].sketch.entities[0].radius = 10.0000004; ok('solved again is no change', mergeOf(one(S), one(S), one(f)).items.length === 0);
 }
 { // A number that was given to another feature on this side.

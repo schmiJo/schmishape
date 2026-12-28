@@ -97,7 +97,7 @@ sketch "Cheek outline" #5 on front {
 - Curves can have names, `line right #2:`. Faces are named by them, as in `Box:side.right`.
 - Other curves go by their fields: `spline 4: {through: [[0, 0], [5, 4], [10, 0]]}`. A spline written so stays on those points. It's
   read back with its control points, knots and `through_at`, where along it they are, and `4.t1` is the second of them, to hold or
-  measure like an end: `dy(origin, 4.t1) = 6`. Without `through_at` a spline goes by its control points, `4.p1`.
+  measure like an end: `dy(origin, 4.t1) = 6`. With `closed: true`, and the first point given once, it goes round smoothly. Without `through_at` a spline goes by its control points, `4.p1`.
 
 ## Grammar
 

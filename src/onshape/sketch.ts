@@ -1,5 +1,5 @@
 import { readExpression, tidy, type Amount } from './expression';
-import { chordSpots, keptAs, settles, splineThrough } from '../sketch/curves';
+import { chordSpots, keptAs, settles, splineRound, splineThrough } from '../sketch/curves';
 
 type V2 = [number, number];
 /** Anything in Onshape's JSON, which is read by what it turns out to hold. */
@@ -88,6 +88,19 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
       const step = !through && g.isRational ? 3 : 2;
       const pts: V2[] = [];
       for (let k = 0; k + 1 < flat.length; k += step) pts.push([flat[k] * MM, flat[k + 1] * MM]);
+      if (through && g.isPeriodic) {
+        // A closed one's first point may come again at its end.
+        const on = pts.map(r) as V2[], loop = splineRound(on.length > 1 && len(sub(on[0], on[on.length - 1])) < 1e-6 ? on.slice(0, -1) : on);
+        if (loop && settles(loop.shape, loop.u)) {
+          entities.push({ id, type: 'spline', ...keptAs(loop.shape, loop.u), ...construction });
+          for (const name of [e.startPointId, e.endPointId]) point(name, `${id}.start`, on[0]);
+          on.slice(0, loop.u.length - 1).forEach((p, k) => point(`${e.entityId}.${k}.internal`, `${id}.${k ? `t${k}` : 'start'}`, p));
+          ids.set(e.entityId, id);
+          refs.set(e.entityId, `${id}`);
+          next++;
+          continue;
+        }
+      }
       if (pts.length < 2 || g.isPeriodic || step === 3) {
         notes.push(`a ${g.isPeriodic ? 'closed' : 'weighted'} spline was left out`);
         continue;

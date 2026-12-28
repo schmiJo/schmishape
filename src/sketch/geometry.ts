@@ -328,7 +328,7 @@ export function pointsOf(e: Ent): { ref: string; p: V2 }[] {
       return [{ ref: `${e.id}`, p: e.at! }];
     case 'spline': {
       const pts: V2[] = e.points ?? [], u = keptAt(e), s = u && shapeOf(e);
-      if (u && s) return u.map((t, i) => ({ ref: keptRef(e.id, i, u.length), p: i === 0 || i === u.length - 1 ? pts[i] : splineAt(s, t).p }));
+      if (u && s) return (s.closed ? u.slice(0, -1) : u).map((t, i) => ({ ref: keptRef(e.id, i, u.length), p: i === 0 || i === u.length - 1 ? pts[i] : splineAt(s, t).p }));
       return pts.map((p, i) => ({ ref: i === 0 ? `${e.id}.start` : i === pts.length - 1 ? `${e.id}.end` : `${e.id}.p${i}`, p }));
     }
     default:

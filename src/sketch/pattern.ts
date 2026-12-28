@@ -66,7 +66,10 @@ function pinsOf(e: Ent): string[] {
     case 'point':
       return [''];
     case 'spline': {
-      const n = (e.points ?? e.through ?? []).length;
+      const u = e.closed ? keptAt(e) : null, n = (e.points ?? e.through ?? []).length;
+      // Where a closed one ends follows from the rest of it.
+      if (u) return u.slice(0, -1).map((_, i) => (i ? `t${i}` : 'start'));
+      if (e.closed && e.points) return Array.from({ length: n - Math.min(3, e.degree ?? 3) }, (_, i) => (i ? `p${i}` : 'start'));
       return Array.from({ length: n }, (_, i) => (i === 0 ? 'start' : i === n - 1 ? 'end' : keptAt(e) ? `t${i}` : `p${i}`));
     }
     default:

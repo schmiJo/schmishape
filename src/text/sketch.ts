@@ -5,7 +5,7 @@ import { evaluate, expression, isNumber, type Values } from './expression';
 import { type Names } from './names';
 import { pointText, quotedKey, valueText } from './fields';
 import { a as an, closing, meant, pieces, Wrong, type Source } from './scan';
-import { chordSpots, keptAs, settles, splineThrough } from '../sketch/curves';
+import { chordSpots, keptAs, settles, splineRound, splineThrough } from '../sketch/curves';
 import { asSelection, readQuery, selectionText } from './query';
 
 type P = [number, number];
@@ -15,7 +15,7 @@ const at = (p: P) => `[${p.map((v) => (typeof v === 'number' ? round(v) : v)).jo
 /** A spline written by the points it goes through stays on them, as one that's drawn does. */
 const onItsPoints = (e: any) => {
   if (e.type !== 'spline' || e.points || !Array.isArray(e.through) || !e.through.every((p: any) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return e;
-  const { through, ...rest } = e, s = splineThrough(through), u = chordSpots(through);
+  const { through, ...rest } = e, loop = e.closed === true ? splineRound(through) : null, s = e.closed === true ? loop?.shape : splineThrough(through), u = loop?.u ?? chordSpots(through);
   return s && settles(s, u) ? { ...rest, ...keptAs(s, u) } : e;
 };
 
