@@ -1306,6 +1306,8 @@ export function failureWords(error: string, f?: any, at?: HolePoint[]): string {
   return tidyError(error)
     .replace(/^It’s too much for the part’s shape (.*?), where an edge would shrink away or turn round/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the part’s shape ${at}. Try a thinner one` : whole))
     .replace(/^The new surfaces no longer meet at the corner (near \([^)]*\))/, (whole, at) => (f?.type === 'shell' ? `The wall is too thick for the corner ${at}. Try a thinner one` : whole))
+    // What the kernel can't build of a shell, however it words it: only a thinner wall or another opening helps.
+    .replace(/^(?:Walls cross|A face only partly gives way|Part of the result went missing) (near \([^)]*\)).*$/s, (whole, at) => (f?.type === 'shell' ? `The walls can’t be worked out ${at}. Try a thinner wall, or open another face too` : whole))
     .replace(/: "opposite" goes the other way\.?/, `. ${flip}`)
     .replace(/^Hole (\d+) at \(/i, (_, n) => {
       // The kernel counts points it was given from 0, and calls those of a whole sketch by their ids.
