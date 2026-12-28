@@ -33,6 +33,16 @@ const start = async () => {
 };
 const base = 24000, boss = (h) => base + Math.PI * 25 * h;
 
+console.log('A finished sketch');
+await start();
+await settle(300);
+/** The pieces of line the view draws sketches with. */
+const lines = () => page.evaluate(() => window.schmishape.view.renderer.sketchLines?.count ?? 0);
+check('its curves are drawn in the part', (await lines()) > 20, `${await lines()}`);
+await page.evaluate(() => window.schmishape.mutate('feature_delete', { id: 2 }).then(() => {}));
+await settle(300);
+check('and gone with it', (await lines()) === 0, `${await lines()}`);
+
 console.log('The shape first');
 await start();
 await hold();

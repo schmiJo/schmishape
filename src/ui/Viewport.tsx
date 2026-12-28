@@ -539,7 +539,7 @@ export function Viewport() {
   let lastMesh: unknown = null;
   let lastDrawn: unknown = null;
   /** The mesh the renderer has: the model, or only what a feature adds, over the model before it. */
-  const drawn = () => shapeAlone() ?? mesh();
+  const onShow = () => shapeAlone() ?? mesh();
   let hadSolid = false;
   let planeSize = 50;
   let partCount = 0;
@@ -632,7 +632,7 @@ export function Viewport() {
 
     // The solid, and what's lit on it. One effect, so a new mesh never misses its highlights.
     createEffect(() => {
-      const m = mesh(), d = drawn();
+      const m = mesh(), d = onShow();
       if (d !== lastDrawn) {
         lastDrawn = d;
         renderer.setMesh(d);
@@ -948,7 +948,7 @@ export function Viewport() {
       };
       // Whatever remakes either mesh on the GPU wipes its colors, so this follows all of it.
       hiddenParts();
-      renderer.setFaceColors(colorsOf(drawn()), colorsOf(previewBase()));
+      renderer.setFaceColors(colorsOf(onShow()), colorsOf(previewBase()));
     });
 
 
@@ -1008,7 +1008,7 @@ export function Viewport() {
         if (f.id === editing) continue;
         const plane = sketchPlane(f);
         const helpers = sketchLinksOf(f.id).helpers;
-        for (const e of (f.sketch?.entities ?? []).map(drawn)) {
+        for (const e of ((f.sketch?.entities ?? []) as any[]).map((x) => drawn(x))) {
           if (String(e.id) in helpers || e.type === 'none') continue;
           const pts = polyline(e);
           for (let i = 0; i + 1 < pts.length; i++) {
@@ -1348,7 +1348,7 @@ export function Viewport() {
       }
     }
     if (!best) return null;
-    const front = hit?.kind === 'face' ? surfaceHit(drawn(), renderer, x, y)?.point : null;
+    const front = hit?.kind === 'face' ? surfaceHit(onShow(), renderer, x, y)?.point : null;
     if (front && dot(sub(front, best.at), renderer.camera.back()) > renderer.camera.worldPerPixel * 8) return null;
     const { sketch, entity } = best;
     return { sketch, entity, lines: curvesShown().find((s) => s.id === sketch)!.segs.filter((g) => g.entity === entity).map((g) => [g.a, g.b]) };
@@ -1633,7 +1633,7 @@ export function Viewport() {
   const sketchPlaneAt = async (face: number, x: number, y: number): Promise<{ plane: Plane; placement?: unknown } | null> => {
     const f = (await faceList())[face];
     if (f?.surface === 'plane') return onFace(f);
-    const under = surfaceHit(drawn(), renderer, x, y);
+    const under = surfaceHit(onShow(), renderer, x, y);
     return under ? { plane: planeOnFace(under.point, under.normal) } : null;
   };
 
