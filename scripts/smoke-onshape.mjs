@@ -112,4 +112,15 @@ check('One whose edges can’t be matched keeps its distances, suppressed', c.ma
 c = await bring(pick('entities', edge('r.bottom')), choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '3 mm'));
 check('An equal one is as it was', !c.bad.length && c.made?.distance === 3 && !('distance2' in c.made) && !/Bevel/.test(c.says), JSON.stringify(c));
 
+console.log('A spline through points');
+await t.fresh();
+await page.click('[data-testid=onshape-panel] [aria-label^=Close]');
+await page.click('[data-testid=file-menu]');
+await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+await t.settle(300);
+const Q = [[0, 0], [10, 8], [22, -3], [35, 5]];
+await paste(JSON.stringify({ ...answer, features: [drawn('Fp', 'Wave', 'Top', [{ btType: 'BTMSketchCurveSegment-155', entityId: 'w', startPointId: 'w.start', endPointId: 'w.end', startParam: 0, endParam: 1, geometry: { btType: 'BTCurveGeometryInterpolatedSpline-116', interpolationPoints: Q.flat().map((v) => v / 1000) } }], [])] }));
+const wave = await page.evaluate(() => JSON.parse(window.schmishape.documentText()).features.find((f) => f.name === 'Wave')?.sketch.entities[0]);
+check('It stays on them here too', wave?.through_at?.length === 4 && near(wave.points[3][0], 35), JSON.stringify(wave));
+
 await t.done();

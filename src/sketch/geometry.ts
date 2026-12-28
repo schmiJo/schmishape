@@ -1,5 +1,5 @@
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
-import { curveOf, nearestOn, shapeOf } from './curves';
+import { curveOf, keptAt, keptRef, nearestOn, shapeOf, splineAt } from './curves';
 
 export type V2 = [number, number];
 export interface Plane { origin: V3; x: V3; y: V3; z: V3 }
@@ -327,7 +327,8 @@ export function pointsOf(e: Ent): { ref: string; p: V2 }[] {
     case 'point':
       return [{ ref: `${e.id}`, p: e.at! }];
     case 'spline': {
-      const pts: V2[] = e.points ?? [];
+      const pts: V2[] = e.points ?? [], u = keptAt(e), s = u && shapeOf(e);
+      if (u && s) return u.map((t, i) => ({ ref: keptRef(e.id, i, u.length), p: i === 0 || i === u.length - 1 ? pts[i] : splineAt(s, t).p }));
       return pts.map((p, i) => ({ ref: i === 0 ? `${e.id}.start` : i === pts.length - 1 ? `${e.id}.end` : `${e.id}.p${i}`, p }));
     }
     default:

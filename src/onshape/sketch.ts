@@ -1,4 +1,5 @@
 import { readExpression, tidy, type Amount } from './expression';
+import { chordSpots, keptAs, settles, splineThrough } from '../sketch/curves';
 
 type V2 = [number, number];
 /** Anything in Onshape's JSON, which is read by what it turns out to hold. */
@@ -91,12 +92,14 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
         notes.push(`a ${g.isPeriodic ? 'closed' : 'weighted'} spline was left out`);
         continue;
       }
+      const on = pts.map(r) as V2[], s = through ? splineThrough(on) : null, u = chordSpots(on);
+      // One drawn through points stays on them here as well.
       entities.push(through
-        ? { id, type: 'spline', through: pts.map(r), ...construction }
+        ? { id, type: 'spline', ...(s && settles(s, u) ? keptAs(s, u) : { through: on }), ...construction }
         : { id, type: 'spline', points: pts.map(r), degree: g.degree ?? 3, ...(g.knots ? { knots: g.knots } : {}), ...construction });
       point(e.startPointId, `${id}.start`, pts[0]);
       point(e.endPointId, `${id}.end`, pts[pts.length - 1]);
-      if (!through) pts.forEach((p, k) => point(`${e.entityId}.${k}.internal`, `${id}.p${k}`, p));
+      pts.forEach((p, k) => { if (!through || (k && k < pts.length - 1 && settles(s!, u))) point(`${e.entityId}.${k}.internal`, `${id}.${through ? 't' : 'p'}${k}`, p); });
     } else {
       notes.push(`${/Text/.test(kind) ? 'text' : `a curve of a kind that isn’t known (${kind || 'no kind given'})`} was left out`);
       continue;

@@ -2,6 +2,7 @@
 // from the original's, across and up for a row and by an angle around for a circle, so the copies follow when the
 // originals change, and the spacing is one dimension to type.
 import { headingAt, type Con, type Ent, type V2 } from './geometry';
+import { keptAt, shapeOf, splineAt } from './curves';
 import type { Built, Ids } from './offset';
 
 export interface PatternSetup {
@@ -66,7 +67,7 @@ function pinsOf(e: Ent): string[] {
       return [''];
     case 'spline': {
       const n = (e.points ?? e.through ?? []).length;
-      return Array.from({ length: n }, (_, i) => (i === 0 ? 'start' : i === n - 1 ? 'end' : `p${i}`));
+      return Array.from({ length: n }, (_, i) => (i === 0 ? 'start' : i === n - 1 ? 'end' : keptAt(e) ? `t${i}` : `p${i}`));
     }
     default:
       return [];
@@ -81,6 +82,8 @@ function pointOf(e: Ent, pin: string): V2 | null {
     const pts: V2[] = e.points ?? e.through ?? [];
     if (pin === 'start') return pts[0] ?? null;
     if (pin === 'end') return pts[pts.length - 1] ?? null;
+    const u = pin[0] === 't' ? keptAt(e) : null;
+    if (u) return splineAt(shapeOf(e)!, u[Number(pin.slice(1))]).p;
     return pts[Number(pin.slice(1))] ?? null;
   }
   return (e as any)[pin] ?? null;

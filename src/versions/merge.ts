@@ -113,8 +113,8 @@ function merged(b: any, o: any, t: any, key = '', same = plain): One {
   return { ours: o, theirs: t, clash: true };
 }
 
-/** What a sketch is made of, without where its curves are just now, as that follows from its dimensions. */
-const made = (s: any) => raw({ entities: s.entities.map((e: any) => { const { geometry: _, ...rest } = e; return bare(rest); }), constraints: (s.constraints ?? []).map((c: any) => { const { value, ...rest } = c; return { ...rest, driven: value === undefined }; }) });
+/** What a sketch is made of, without where its curves are just now, as that follows from its dimensions. A spline from before they were kept through their points gets that on opening. */
+const made = (s: any) => raw({ entities: s.entities.map((e: any) => { const { geometry: _, through_at: _at, ...rest } = e; return bare(rest); }), constraints: (s.constraints ?? []).map((c: any) => { const { value, ...rest } = c; return { ...rest, driven: value === undefined }; }) });
 const bare = (v: any, key = ''): any => (typeof v === 'number' ? (key === 'id' ? v : 0) : Array.isArray(v) ? (v.every((x) => typeof x === 'number') ? v.length : v.map((x) => bare(x))) : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, bare(x, k)])) : v);
 /**
  * A sketch that both changed. New curves on both sides have the same numbers and lean on each other, so if both drew in it,

@@ -152,7 +152,7 @@ const knotsFrom = (u: number[], p: number) => {
 };
 
 /** The control points that take a spline, with these knots, through a point at each of these parameters. */
-function solveThrough(s: Shape, u: number[], at: V2[]): V2[] | null {
+export function solveThrough(s: Shape, u: number[], at: V2[]): V2[] | null {
   const n = at.length;
   const rows = u.map((t, i) => {
     const row = new Float64Array(n + 2), { first, b } = basisAt(s, t);
@@ -447,6 +447,51 @@ function withoutKnot(s: Shape, u: number): Shape | null {
 export function bendAt(c: Curve, t: number) {
   const h = 1e-5 * (c.t1 - c.t0), { d } = c.at(t), a = c.at(t - h).d, b = c.at(t + h).d, v = Math.hypot(...d);
   return ((d[0] * (b[1] - a[1]) - d[1] * (b[0] - a[0])) / (2 * h)) / v ** 3;
+}
+
+// ----- Splines the solver keeps on the points they were drawn through -----
+
+/** The parameters of the points a spline is kept through, one for each control point. None if it's only its control points. */
+export const keptAt = (e: Ent): number[] | null => (e.type === 'spline' && Array.isArray(e.through_at) && Array.isArray(e.points) && e.through_at.length === e.points.length ? e.through_at : null);
+/** The points a spline is kept through, by name: a place on it like an end is, and nothing beside it. */
+export const keptRef = (id: number, i: number, n: number) => (i === 0 ? `${id}.start` : i === n - 1 ? `${id}.end` : `${id}.t${i}`);
+
+/** How much control point `i` counts at a parameter. */
+const sayOf = (s: Shape, i: number, t: number) => { const { first, b } = basisAt(s, t); return b[i - first] ?? 0; };
+/** The kernel wants a ten-thousandth for each control point at its own parameter, or the points don't say what the curve is. */
+const LEAST_SAY = 1e-3;
+/** Whether a spline can be kept through its points at these parameters. */
+export function settles(s: Shape, u: number[]): boolean {
+  const n = s.points.length;
+  return u.length === n && u[0] === s.knots[s.degree] && u[n - 1] === s.knots[n] && u.every((t, i) => (!i || t > u[i - 1]) && sayOf(s, i, t) >= LEAST_SAY);
+}
+/** What makes this curve one that's kept through its points at these parameters. */
+export const keptAs = (s: Shape, u: number[]) => ({ points: s.points, degree: s.degree, knots: s.knots, ...(s.weights ? { weights: s.weights } : {}), through_at: u });
+
+/**
+ * Parameters to keep a curve through that has more control points than points anyone wants, as a piece of a longer one
+ * does: those wanted, and as many more where the rest of its control points count most. None if the wanted ones don't fit.
+ */
+export function settledAt(s: Shape, wanted: number[]): number[] | null {
+  const n = s.points.length, lo = s.knots[s.degree], hi = s.knots[n], near = 1e-6 * (hi - lo);
+  const want = [lo, ...wanted.filter((t) => t > lo + near && t < hi - near), hi], spare = n - want.length;
+  if (spare < 0) return null;
+  // For each control point, with so many of the wanted ones used up: the best way so far, by the least anyone counts in it.
+  let ways = new Map<number, { u: number[]; least: number }>([[1, { u: [lo], least: 1 }]]);
+  for (let i = 1; i < n; i++) {
+    const next: typeof ways = new Map(), own = s.knots.slice(i + 1, i + s.degree + 1).reduce((a, b) => a + b, 0) / s.degree;
+    const put = (j: number, u: number[], least: number) => { if (least >= LEAST_SAY && least > (next.get(j)?.least ?? 0)) next.set(j, { u, least }); };
+    for (const [j, w] of ways) {
+      const last = w.u[i - 1], to = want[j];
+      if (j < want.length && (j < want.length - 1 || i === n - 1)) put(j + 1, [...w.u, to], Math.min(w.least, sayOf(s, i, to)));
+      if (i - j >= spare || j >= want.length || to - last < 4 * near) continue;
+      const t = Math.min(to - (to - last) / 4, Math.max(last + (to - last) / 4, own));
+      put(j, [...w.u, t], Math.min(w.least, sayOf(s, i, t)));
+    }
+    ways = next;
+  }
+  const u = ways.get(want.length)?.u;
+  return u && settles(s, u) ? u : null;
 }
 
 /** The most an offset of a free-form curve is off a true one, which no spline can be exactly. */

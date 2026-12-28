@@ -160,7 +160,15 @@ Asked for on 2026-12-28: the cases with free-form faces that are refused today. 
 ## Splines that keep the points they were drawn through
 
 Asked for on 2026-12-28: a list of parameters saved with a spline, counted from 0 with both ends, so that its points can be
-dimensioned and dragged by the solver. Splines without the list stay as they are.
+dimensioned and dragged by the solver. Splines without the list stay as they are. Done in 6cde2e4 (`through_at`, `7.t1`), and used by
+the app since: a drawn spline has the list, and one from before gets it when its sketch is opened.
+
+Found while taking it on, and still wanted:
+- A new tangent throws the other points far off. A spline through (-30, 5), (-14, 18), (10, -22) and (28, 17), its end on a fixed line from
+  there to (50, 17), then tangent to it: it comes back through (-91, 14), (119, -2), (-168, 4) and (28, 17). Nothing held those points, though
+  a curve close to them fits. The app solves without the list first and then fits the curve itself.
+- The same for a closed spline, which has more control points than points. A periodic form would do, or a list shorter than the
+  control points with the rest settled by smoothness where it closes. The app still does these by hand.
 
 ## Smaller wishes from 2026-12-28
 
