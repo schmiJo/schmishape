@@ -1042,7 +1042,8 @@ async function buildingAhead() {
     const next = performance.now() - from;
     await t.until(() => t.aheads[1], 'building ahead again'); await t.wait(60);
     const at = performance.now(), faces = JSON.parse((await s.engine.call('faces_list')).text).length, asked = performance.now() - at;
-    await t.until(() => t.aheads[2]?.ms !== undefined || t.aheads[1].whole, 'going on');
+    // Whatever else asks something breaks it off too, and it tries again a second later.
+    await t.until(() => t.aheads.some((x) => x.whole), 'going on');
     const gone = t.aheads.map((x) => x.whole);
     t.calls.length = 0; const back = performance.now(); await s.cancelDialog(); const cancel = performance.now() - back; await t.quiet();
     return { was, next, faces, asked, gone, cancel, now: t.now(), ahead: Math.max(...t.aheads.map((x) => x.ms)) };
