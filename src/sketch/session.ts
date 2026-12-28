@@ -1696,7 +1696,18 @@ export class SketchSession {
     return { e, before: undefined, after: undefined, polyline: polyline(e) };
   }
 
-  private trimAt(sx: number, sy: number) {
+  /** How many trims are still being solved. Until then the curves are as before, and nothing is outlined. */
+  private trimsLeft = 0;
+  /** The piece clicked away is no longer outlined, though the pointer is still where it was. */
+  private trimmed(solving: Promise<unknown> | undefined) {
+    if (!solving) return;
+    this.trimming = null;
+    this.trimsLeft++;
+    void solving.finally(() => { this.trimsLeft--; });
+  }
+
+  /** Takes away the piece of a curve here. Gives what's then being solved, or nothing where nothing goes. */
+  private trimAt(sx: number, sy: number): Promise<unknown> | undefined {
     const piece = this.trimPiece(sx, sy);
     if (!piece) return;
     const { e, before, after } = piece;
@@ -1704,26 +1715,24 @@ export class SketchSession {
     const uses = (c: Con, ref: string) => [c.a, c.b, c.of, c.about, c.point, c.line, c.what].includes(ref);
     const touches = (c: Con, prefix: string) => [c.a, c.b, c.of, c.about, c.point, c.line, c.what].some((r) => typeof r === 'string' && (r === prefix || r.startsWith(`${prefix}.`)));
     if (e.type === 'spline') {
-      if (before || after) return toast('Splines can only be trimmed away whole for now.');
+      if (before || after) return void toast('Splines can only be trimmed away whole for now.');
     }
     if (!before && !after) {
-      if ((piece as { keep?: boolean }).keep) return toast(`${e.type === 'ellipse' ? 'An ellipse' : 'A circle'} needs crossing in two places to trim it.`);
-      void this.change((d) => {
+      if ((piece as { keep?: boolean }).keep) return void toast(`${e.type === 'ellipse' ? 'An ellipse' : 'A circle'} needs crossing in two places to trim it.`);
+      return this.change((d) => {
         d.entities = d.entities.filter((x) => x.id !== e.id);
         d.constraints = d.constraints.filter((c) => !touches(c, id));
       });
-      return;
     }
     const soft: Omit<Con, 'id'>[] = [];
     if (e.type === 'circle' || e.type === 'ellipse') {
       soft.push({ type: 'coincident', a: `${id}.start`, b: after!.by }, { type: 'coincident', a: `${id}.end`, b: before!.by });
-      void this.editWithHints((d) => {
+      return this.editWithHints((d) => {
         const x = d.entities.find((v) => v.id === e.id)!;
         x.type = e.type === 'circle' ? 'arc' : 'elliptical_arc';
         x.start = [...after!.p] as V2;
         x.end = [...before!.p] as V2;
       }, soft);
-      return;
     }
     if (before && after) {
       // A piece out of the middle leaves two: this one up to the cut, and a new one carrying on after it.
@@ -1737,7 +1746,7 @@ export class SketchSession {
         const { u } = axesOf(e);
         soft.push({ type: Math.abs(u[0]) > Math.abs(u[1]) ? 'horizontal' : 'vertical', a: `${twin.id}.major`, b: `${id}.major` });
       }
-      void this.editWithHints((d) => {
+      return this.editWithHints((d) => {
         const x = d.entities.find((v) => v.id === e.id)!;
         x.end = [...before.p] as V2;
         d.entities.push(twin);
@@ -1747,12 +1756,11 @@ export class SketchSession {
           for (const key of ['a', 'b', 'of', 'about', 'point', 'line', 'what']) if (c[key] === `${id}.end`) c[key] = `${twin.id}.end`;
         }
       }, soft);
-      return;
     }
     const cut = (before ?? after)!;
     const end = before ? 'end' : 'start';
     soft.push({ type: 'coincident', a: `${id}.${end}`, b: cut.by });
-    void this.editWithHints((d) => {
+    return this.editWithHints((d) => {
       const x = d.entities.find((v) => v.id === e.id)!;
       x[end] = [...cut.p] as V2;
       d.constraints = d.constraints.filter((c) => !uses(c, `${id}.${end}`) && !(c.type === 'distance' && c.a === id && !c.b));
@@ -2214,7 +2222,7 @@ export class SketchSession {
         break;
       }
       case 'trim':
-        this.trimAt(sx, sy);
+        this.trimmed(this.trimAt(sx, sy));
         break;
       case 'mirror':
         this.mirrorClick(sx, sy);
@@ -2271,7 +2279,7 @@ export class SketchSession {
       const h = this.hit(sx, sy);
       this.hover = h && /^\d+$/.test(h) ? h : null;
     } else if (tool === 'trim') {
-      this.trimming = this.trimPiece(sx, sy)?.polyline ?? null;
+      this.trimming = this.trimsLeft ? null : this.trimPiece(sx, sy)?.polyline ?? null;
     } else if (tool === 'extend') {
       const piece = this.extendPiece(sx, sy);
       this.extending = piece?.polyline.length ? piece.polyline : null;
