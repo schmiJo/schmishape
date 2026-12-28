@@ -1,5 +1,5 @@
 import { For, onCleanup, Show } from 'solid-js';
-import { setFastenToo, stopPlacing } from '../assembly/placing';
+import { stopPlacing } from '../assembly/placing';
 import { PlacingBar } from '../assembly/ui';
 import { acceptExtra, cancelExtra, extraDraft, extraMissing, insertingStandard, insertOpen, setInsertOpen, whenTyped } from '../assembly/store';
 import { closeOnEscape } from '../ui/ContextMenu';
@@ -66,7 +66,7 @@ const letGo = (e: Event & { currentTarget: HTMLElement }) => { const box = e.cur
 export function StandardInsert() {
   // There's only one thing to put down here, so without it there's nothing left to do.
   closeOnEscape(() => insertOpen(), () => setInsertOpen(false));
-  onCleanup(() => { stopPlacing(); setFastenToo(false); closeStandard(); });
+  onCleanup(() => { stopPlacing(); closeStandard(); });
   return <Show when={insertingStandard()}><StandardDialog /></Show>;
 }
 

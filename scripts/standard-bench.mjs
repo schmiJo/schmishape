@@ -45,6 +45,9 @@ export async function bench(name) {
   const undo = async () => { const was = await page.evaluate(() => JSON.stringify(window.schmishape.assembly.asm())); await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control'); await page.waitForFunction((w) => JSON.stringify(window.schmishape.assembly.asm()) !== w, { timeout: 15000 }, was).catch(() => {}); await settle(60); return state(); };
   const set = async (id, v) => { await page.select(`[data-testid=${id}]`, String(v)); await made(); };
   const tick = async (id) => { await page.$eval(`[data-testid=${id}]`, (e) => e.click()); await made(); };
+  /** Whether Fasten where it snaps is ticked, and ticking or unticking it, whichever it was left at. */
+  const fastens = () => page.$eval('[data-testid=placing-fasten]', (e) => e.checked);
+  const fasten = async (on) => { if ((await fastens()) !== on) await tick('placing-fasten'); };
   const begin = async (kind) => {
     if (await page.$('[data-testid=standard-dialog]')) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('[data-testid=standard-dialog]'), { timeout: 15000 }); }
     await t.command('asm.standard');
@@ -75,5 +78,5 @@ export async function bench(name) {
   const plate = s.instances[0].id;
   await does('instance_edit', { instance: plate, fixed: true });
   await look('iso', [60, 40, 6], 70);
-  return { t, does, solid, cylinder, state, spin, same, up, say, frame, made, over, rough, undo, set, tick, begin, look, plate };
+  return { t, does, solid, cylinder, state, spin, same, up, say, frame, made, over, rough, undo, set, tick, fastens, fasten, begin, look, plate };
 }

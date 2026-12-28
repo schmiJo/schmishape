@@ -47,8 +47,16 @@ export interface OwnWay {
 }
 interface Placing { what: Loose; flip: boolean; quarter: number; /** Which of its connectors it's held by, or null for the one that suits what's under the pointer. */ held: number | null }
 export const [placing, setPlacing] = createSignal<Placing | null>(null);
-/** Whether a fastened mate is added where it snaps. Never unless it's asked for. */
-export const [fastenToo, setFastenToo] = createSignal(false);
+/** Whether a fastened mate is added where it snaps, for own parts and standard ones alike. Not until it's asked for, and then until it's unticked, whatever document is open. */
+const FASTEN_KEY = 'schmishape.fasten-where-it-snaps';
+const savedFasten = () => { try { return localStorage.getItem(FASTEN_KEY) === 'on'; } catch { return false; } };
+const [fastenToo, setFastenSignal] = createSignal(savedFasten());
+export { fastenToo };
+export function setFastenToo(on: boolean) {
+  setFastenSignal(on);
+  try { localStorage.setItem(FASTEN_KEY, on ? 'on' : 'off'); } catch { /* It only costs remembering this for next time. */ }
+}
+window.addEventListener('storage', (e) => { if (e.key === FASTEN_KEY || e.key === null) setFastenSignal(savedFasten()); });
 
 /** A connector of what's being put down. Without a spot it's only the middle of its underside, which no mate can name. */
 interface Hold {

@@ -579,7 +579,7 @@ export function PlacingBar() {
 
 function InsertDialog() {
   closeOnEscape(() => insertOpen(), () => (placing() ? stopPlacing() : setInsertOpen(false)));
-  onCleanup(() => { stopPlacing(); setFastenToo(false); });
+  onCleanup(stopPlacing);
   createEffect(() => { if (replacing()) stopPlacing(); });
   const chosen = (tab: string, body: string | null) => placing()?.what.tab === tab && placing()!.what.body === body;
   // One deleted meanwhile, as by an undo, can't be replaced any more.
