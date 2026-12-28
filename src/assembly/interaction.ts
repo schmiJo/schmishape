@@ -11,14 +11,15 @@ import type { PartMesh } from './parts';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMates, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
   updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectedMates, selectInstances, setFixed, setHidden, setInsertOpen, insertingStandard, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
-  offsetAt,
+  offsetAt, flipDraft,
 } from './store';
 import { openResize } from '../standard/picker';
 import { drawExploded, explodeClick, explodeDown, explodeHint, explodeHover, explodeMove, explodeUp, exploding, onShow, removeStep } from './exploding';
 import { standardOf } from '../standard/parts';
 import { isInner } from './sub';
+import { mouthsUnder, underPointer } from './pointer';
 import { canHoldElse, flipPlacing, nextHold, placeAtOrigin, placing, placingClick, placingHover, placingMarks, stopPlacing, turnPlacing } from './placing';
-import { adjustedFrame, apply, IDENTITY, MATE_OFFSETS, type DragGoal, type Frame, type Pose } from './solver';
+import { adjustedFrame, apply, IDENTITY, MATE_OFFSETS, type DragGoal, type Frame, type Near, type Pose } from './solver';
 import { keysOf } from '../shortcuts';
 
 export const ARROW = 62, GRAB = 7;
@@ -91,11 +92,17 @@ function handleAt(x: number, y: number): Handle | null {
 // Dragging
 
 type Drag =
-  | { kind: 'free'; id: string; local: V3; world: V3; x: number; y: number; moved: boolean; before: string; shift: boolean; warned: boolean }
+  | { kind: 'free'; id: string; local: V3; world: V3; x: number; y: number; moved: boolean; before: string; shift: boolean; warned: boolean; near: Near }
   | { kind: 'move'; id: string; axis: V3; center: V3; localCenter: V3; x: number; y: number; moved: boolean; before: string }
   | { kind: 'place' }
-  | { kind: 'turn'; id: string; axis: V3; center: V3; start: number; q: InstanceData['pose']['q']; p: V3; localCenter: V3; moved: boolean; before: string };
+  | { kind: 'turn'; id: string; axis: V3; center: V3; start: number; q: InstanceData['pose']['q']; p: V3; localCenter: V3; moved: boolean; before: string; near: Near };
 
+/** How many pixels off its own joint's way the pointer can be before the joints further on give, as no hand draws a perfect circle: the more the further out it is. */
+const SLACK = 14, SLACK_MOST = 40;
+function slackAt(id: string, pose: Pose, x: number, y: number) {
+  const out = asm().mates.filter((m) => !m.suppressed && m.type !== 'fastened' && (m.a === id || m.b === id)).map((m) => { const at = cam().project(apply(pose, (m.a === id ? m.ca : m.cb).frame.o)); return Math.hypot(at[0] - x, at[1] - y); });
+  return Math.min(SLACK_MOST, Math.max(SLACK, 0.15 * Math.max(0, ...out)));
+}
 let drag: Drag | null = null;
 let pending: DragGoal | null = null;
 let queued = false;
@@ -115,35 +122,6 @@ function queue(goal: DragGoal) {
   requestAnimationFrame(flush);
 }
 
-/**
- * The spot of a part that's seen under the pointer, in the part's own coordinates. It's what's taken hold of, so it's what
- * has to stay under the pointer when the part turns. Beside the faces, on an edge's line, it's as deep as the nearest corner.
- */
-function underPointer(part: PartMesh, pose: Pose, x: number, y: number): V3 {
-  const [qx, qy, qz, w] = pose.q, back: Quat = [-qx, -qy, -qz, w], cut = view.renderer!.section;
-  const o = quatRotate(back, sub(cam().unproject(x, y), pose.p)), toward = quatRotate(back, cam().back());
-  const u = normalize(cross(Math.abs(toward[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], toward)), v = cross(toward, u);
-  const { positions: p, indices } = part, n = p.length / 3, flat = new Float64Array(n * 3);
-  let corner = 0, least = Infinity;
-  for (let i = 0; i < n; i++) {
-    const at: V3 = [p[i * 3] - o[0], p[i * 3 + 1] - o[1], p[i * 3 + 2] - o[2]], a = dot(at, u), b = dot(at, v);
-    flat[i * 3] = a; flat[i * 3 + 1] = b; flat[i * 3 + 2] = dot(at, toward);
-    if (a * a + b * b < least) { least = a * a + b * b; corner = i; }
-  }
-  let best = -Infinity;
-  for (let t = 0; t < indices.length; t += 3) {
-    const i = indices[t] * 3, j = indices[t + 1] * 3, k = indices[t + 2] * 3;
-    const a = flat[j] * flat[k + 1] - flat[k] * flat[j + 1], b = flat[k] * flat[i + 1] - flat[i] * flat[k + 1], c = flat[i] * flat[j + 1] - flat[j] * flat[i + 1], all = a + b + c;
-    if (Math.abs(all) < 1e-12 || (a < 0 || b < 0 || c < 0) && (a > 0 || b > 0 || c > 0)) continue;
-    const depth = (a * flat[i + 2] + b * flat[j + 2] + c * flat[k + 2]) / all;
-    if (depth <= best) continue;
-    // What a section view takes away isn't what was grabbed.
-    if (cut && dot(apply(pose, add(o, scale(toward, depth))), cut.normal) > cut.offset) continue;
-    best = depth;
-  }
-  return add(o, scale(toward, Number.isFinite(best) ? best : flat[corner * 3 + 2]));
-}
-
 /** A left press in an assembly. A manipulator's handle or a part takes it, and empty space leaves it to the selection box. */
 export function asmDown(renderer: { pick(x: number, y: number): { kind: string; id: number } | null }, x: number, y: number, shift: boolean) {
   if (mateDraft()) return false;
@@ -157,14 +135,14 @@ export function asmDown(renderer: { pick(x: number, y: number): { kind: string; 
     if (handle.kind === 'move') drag = { kind: 'move', id: t.inst.id, axis, center: t.center, localCenter: t.part.center, x, y, moved: false, before: dragSnapshot() };
     else {
       const c = cam().project(t.center);
-      drag = { kind: 'turn', id: t.inst.id, axis, center: t.center, start: Math.atan2(y - c[1], x - c[0]), q: t.inst.pose.q, p: t.inst.pose.p, localCenter: t.part.center, moved: false, before: dragSnapshot() };
+      drag = { kind: 'turn', id: t.inst.id, axis, center: t.center, start: Math.atan2(y - c[1], x - c[0]), q: t.inst.pose.q, p: t.inst.pose.p, localCenter: t.part.center, moved: false, before: dragSnapshot(), near: { slack: 0.05 * t.part.size, loose: false } };
     }
     return true;
   }
   const owner = ownerOfHit(renderer.pick(x, y));
   if (!owner) return false;
   const local = underPointer(owner.part, owner.instance.pose, x, y), world = apply(owner.instance.pose, local);
-  drag = { kind: 'free', id: owner.instance.id, local, world, x, y, moved: false, before: dragSnapshot(), shift, warned: false };
+  drag = { kind: 'free', id: owner.instance.id, local, world, x, y, moved: false, before: dragSnapshot(), shift, warned: false, near: { slack: slackAt(owner.instance.id, owner.instance.pose, x, y) * cam().worldPerPixel, loose: false } };
   return true;
 }
 
@@ -185,7 +163,7 @@ export function asmMove(x: number, y: number) {
       return;
     }
     const target = cam().onPlane(x, y, drag.world, cam().back());
-    if (target) queue({ kind: 'point', body: drag.id, local: drag.local, target, along: cam().back() });
+    if (target) queue({ kind: 'point', body: drag.id, local: drag.local, target, along: cam().back(), near: drag.near });
     return;
   }
   if (drag.kind === 'move') {
@@ -207,7 +185,7 @@ export function asmMove(x: number, y: number) {
   const angle = -(a - drag.start) * facing;
   drag.moved = true;
   const q = quatNormalize(quatMul(quatAxis(normalize(drag.axis), angle), drag.q));
-  queue({ kind: 'pose', body: drag.id, pose: { q, p: sub(drag.center, quatRotate(q, drag.localCenter)) } });
+  queue({ kind: 'pose', body: drag.id, pose: { q, p: sub(drag.center, quatRotate(q, drag.localCenter)) }, turn: true, near: drag.near });
 }
 
 /** The end of a press that an assembly took. Without any movement, it's a click. */
@@ -253,6 +231,24 @@ function closest(x: number, y: number) {
   return best;
 }
 
+/** How far off a hole's middle, in pixels, the pointer still means that and not what's seen through the hole. */
+const MIDDLE = 24;
+/** The connectors on offer: of the face or edge under the pointer, or of a hole's rim where the pointer is in the hole and what it's over is behind that. */
+function spotsAt(hit: { kind: string; id: number } | null, x: number, y: number): typeof spots {
+  const owner = ownerOfHit(hit), key = owner && hit!.kind === 'face' ? owner.part.faces[owner.local]?.key : null;
+  const m = mouthsUnder(hit, x, y, ({ instance, part, mouth: { chain, way }, off }) => {
+    if (off > MIDDLE * cam().worldPerPixel || !instanceById(instance.id)) return false;
+    // A hole's own faces, and the floor of one that has one, have connectors themselves.
+    return owner?.instance.id !== instance.id || (!!chain.open[way > 0 ? 0 : 1] && !chain.segments.some((s) => s.face === key) && !(hit!.kind === 'edge' && part.edges[owner.local]?.center));
+  })[0];
+  if (m) {
+    const { chain, way } = m.mouth, o = add(chain.origin, scale(chain.axis, way > 0 ? chain.to : chain.from));
+    const rim = m.part.edges.findIndex((e) => !!e?.center && !!e.radius && Math.abs(e.radius - m.r) < 1e-4 && Math.hypot(...sub(e.center, o)) < 1e-4);
+    if (rim >= 0) return { instance: m.instance.id, list: edgeSpots(m.part, rim), label: instanceName(m.instance) };
+  }
+  return owner ? { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) } : null;
+}
+
 /** What the pointer's over, with no button down. With a mate open it offers connectors. Shift keeps it on the same face or edge. */
 export function asmHover(hit: { kind: string; id: number } | null, x: number, y: number) {
   if (placing()) return placingHover(hit, x, y, shiftHeld);
@@ -260,7 +256,7 @@ export function asmHover(hit: { kind: string; id: number } | null, x: number, y:
   if (exploding()) return setHoverText(explodeHover(x, y) ?? (owner ? instanceName(owner.instance) : ''));
   if ((mateDraft() && !mateDraft()!.inner) || extraDraft()?.picking) {
     if (!shiftHeld || !spots) {
-      spots = owner ? { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) } : null;
+      spots = spotsAt(hit, x, y);
     }
     const next = closest(x, y);
     if (next !== nearest || spots) {
@@ -284,8 +280,9 @@ export function asmHover(hit: { kind: string; id: number } | null, x: number, y:
 export function asmClick(hit: { kind: string; id: number } | null, x: number, y: number, shift: boolean) {
   const owner = ownerOfHit(hit);
   if (mateDraft()) {
-    if (!owner || mateDraft()!.inner) return;
-    if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
+    if (mateDraft()!.inner) return;
+    if (!shiftHeld || !spots) spots = spotsAt(hit, x, y);
+    if (!spots) return;
     const s = closest(x, y);
     if (!s) return;
     pickConnector({ instance: spots.instance, connector: pointedAt(s) });
@@ -295,8 +292,8 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
   const extra = extraDraft();
   if (extra?.kind === 'standard') return;
   if (extra?.picking) {
-    if (!owner) return;
-    if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
+    if (!shiftHeld || !spots) spots = spotsAt(hit, x, y);
+    if (!spots) return;
     const s = closest(x, y);
     if (!s) return;
     pickExtraConnector({ instance: spots.instance, connector: pointedAt(s) });
@@ -412,7 +409,7 @@ export function asmKey(key: string) {
   }
   const draft = mateDraft();
   if ((key === 'a' || key === 'q') && draft?.first && draft.second) {
-    updateDraft(key === 'a' ? { flip: !draft.flip } : { quarter: (draft.quarter + 1) % 4 });
+    if (key === 'a') flipDraft(); else updateDraft({ quarter: (draft.quarter + 1) % 4 });
     return true;
   }
   if ((key === 'delete' || key === 'backspace') && exploding()) {
@@ -524,13 +521,13 @@ function drawConnectors(ctx: CanvasRenderingContext2D) {
 }
 
 /** Which way each offset takes the first part: along the second connector's axes, as far as Flip and Reorient turned them. */
-function drawOffsets(ctx: CanvasRenderingContext2D, { type, first, second, flip, quarter, inner }: NonNullable<ReturnType<typeof mateDraft>>) {
+function drawOffsets(ctx: CanvasRenderingContext2D, { type, first, second, flip, quarter, back, inner }: NonNullable<ReturnType<typeof mateDraft>>) {
   const i = second && instanceById(second.instance);
   if (!first || !i || inner) return;
   const f = adjustedFrame(second.connector.frame, flip, quarter), o = apply(i.pose, f.o), c = cam().project(o);
   for (const k of MATE_OFFSETS[type] ?? []) {
     if (k === 'turn') continue;
-    const n = 'xyz'.indexOf(k), way = quatRotate(i.pose.q, [f.x, cross(f.z, f.x), f.z][n]), tip = cam().project(add(o, scale(way, cam().worldPerPixel * 44)));
+    const n = 'xyz'.indexOf(k), way = quatRotate(i.pose.q, [f.x, cross(f.z, f.x), back ? scale(f.z, -1) : f.z][n]), tip = cam().project(add(o, scale(way, cam().worldPerPixel * 44)));
     drawAxisArrow(ctx, c, tip, n, offsetAt() === k);
     const l = Math.hypot(tip[0] - c[0], tip[1] - c[1]);
     // Straight at you or away there's no arrow to see.

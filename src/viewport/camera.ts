@@ -183,15 +183,7 @@ export class Camera {
 
   /** Fills the view with points, x, y and z one after the other, but for a narrow margin. */
   fitPoints(points: Float32Array, rot: Quat = this.rot) {
-    const axes = [quatRotate(rot, [1, 0, 0]), quatRotate(rot, [0, 1, 0]), quatRotate(rot, [0, 0, 1])];
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < points.length; i += 3) {
-      for (let k = 0; k < 3; k++) {
-        const a = axes[k], d = points[i] * a[0] + points[i + 1] * a[1] + points[i + 2] * a[2];
-        if (d < lo[k]) lo[k] = d;
-        if (d > hi[k]) hi[k] = d;
-      }
-    }
+    const { axes, lo, hi } = this.spread([points], rot);
     this.rot = rot;
     this.target = axes.reduce<V3>((sum, a, k) => add(sum, scale(a, (lo[k] + hi[k]) / 2)), [0, 0, 0]);
     this.halfH = Math.max((hi[1] - lo[1]) / 2, (hi[0] - lo[0]) / 2 / (this.width / this.height), 1e-2) * 1.08;
@@ -199,17 +191,41 @@ export class Camera {
 
   /** Frames a box with a margin, in the part of the view no panel covers. */
   fitBox(min: V3, max: V3, ms = 320, rot?: Quat) {
-    const q = rot ?? this.anim?.to.rot ?? this.rot;
-    const r = quatRotate(q, [1, 0, 0]), u = quatRotate(q, [0, 1, 0]);
-    const c = scale(add(min, max), 0.5);
-    const half = scale(sub(max, min), 0.5);
+    const q = rot ?? this.goalRot(), half = scale(sub(max, min), 0.5);
     const extent = (axis: V3) => Math.abs(axis[0]) * half[0] + Math.abs(axis[1]) * half[1] + Math.abs(axis[2]) * half[2];
+    this.frame(scale(add(min, max), 0.5), extent(quatRotate(q, [1, 0, 0])), extent(quatRotate(q, [0, 1, 0])), 1.45, ms, q);
+  }
+
+  /** The same for points, x, y and z one after the other, by how they look from there: the box round something seen askew is mostly empty. */
+  fitShape(points: ArrayLike<number>[], ms = 320, rot?: Quat) {
+    const q = rot ?? this.goalRot(), { axes, lo, hi } = this.spread(points, q);
+    if (!(lo[0] <= hi[0])) return;
+    this.frame(axes.reduce<V3>((sum, a, k) => add(sum, scale(a, (lo[k] + hi[k]) / 2)), [0, 0, 0]), (hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, 1.12, ms, q);
+  }
+
+  /** How far points go to the right, up and towards you, seen some way. */
+  spread(points: ArrayLike<number>[], q: Quat) {
+    const axes = [quatRotate(q, [1, 0, 0]), quatRotate(q, [0, 1, 0]), quatRotate(q, [0, 0, 1])], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const list of points) {
+      for (let k = 0; k < 3; k++) {
+        const [x, y, z] = axes[k];
+        for (let i = 0; i < list.length; i += 3) {
+          const d = list[i] * x + list[i + 1] * y + list[i + 2] * z;
+          if (d < lo[k]) lo[k] = d;
+          if (d > hi[k]) hi[k] = d;
+        }
+      }
+    }
+    return { axes, lo, hi };
+  }
+
+  private frame(middle: V3, wide: number, high: number, room: number, ms: number, rot: Quat) {
+    const r = quatRotate(rot, [1, 0, 0]), u = quatRotate(rot, [0, 1, 0]);
     let [left, top, right, bottom] = this.margins();
     if (this.width - left - right < 120 || this.height - top - bottom < 120) left = top = right = bottom = 0;
     const w = this.width - left - right, h = Math.max(1, this.height - top - bottom);
-    const halfH = Math.max(extent(u), extent(r) / (w / h), 1) * 1.45 * (this.height / h);
+    const halfH = Math.max(high, wide / (w / h), 1) * room * (this.height / h);
     const k = (halfH * 2) / this.height;
-    const target = add(add(c, scale(r, ((right - left) / 2) * k)), scale(u, ((top - bottom) / 2) * k));
-    this.animateTo({ target, halfH, rot: q }, ms);
+    this.animateTo({ target: add(add(middle, scale(r, ((right - left) / 2) * k)), scale(u, ((top - bottom) / 2) * k)), halfH, rot }, ms);
   }
 }

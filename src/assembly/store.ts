@@ -1,3 +1,4 @@
+import { sideFor } from './sides';
 import { createSignal } from 'solid-js';
 import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
@@ -59,6 +60,7 @@ export interface MateDraft {
   second: PickedConnector | null;
   flip: boolean;
   quarter: number;
+  back?: true;
   offset: Offset;
   limits: Limits;
   /** What was typed for those that are expressions, as a mate keeps it. */
@@ -261,7 +263,9 @@ function wrongRelation(r: RelationData): string | null {
 }
 const withUnit = (k: string, v: number) => `${fmtNum(v)}${k === 'turn' ? '°' : ' mm'}`;
 
-const toSolverMate = (m: MateData): SolverMate => ({ id: m.id, name: m.name, type: m.type, a: m.a, b: m.b, fa: m.ca.frame, fb: m.cb.frame, flip: m.flip, quarter: m.quarter, ...jointOf(m), ...(m.turned !== undefined ? { turned: m.turned } : {}), ...(m.type === 'tangent' ? shapes.get(m.id) : {}) });
+/** The solver measures every offset along the second connector as it's flipped. */
+const turnedBack = (m: MateData, joint: ReturnType<typeof jointOf>) => (m.back && joint.offset?.z ? { ...joint, offset: { ...joint.offset, z: -joint.offset.z } } : joint);
+const toSolverMate = (m: MateData): SolverMate => ({ id: m.id, name: m.name, type: m.type, a: m.a, b: m.b, fa: m.ca.frame, fb: m.cb.frame, flip: m.flip, quarter: m.quarter, ...turnedBack(m, jointOf(m)), ...(m.turned !== undefined ? { turned: m.turned } : {}), ...(m.type === 'tangent' ? shapes.get(m.id) : {}) });
 
 /** Two parts of a group as the solver takes them: one fastened to the other, where they were when they were grouped. */
 function tie(g: GroupData, id: string, to: string): SolverMate {
@@ -629,6 +633,21 @@ export function ownerOfHit(hit: { kind: string; id: number } | null) {
   if (at < 0) return null;
   const instance = instanceById(bakedIds[at]);
   const part = instance && partOf(instance);
+  return instance && part ? { instance, part, local: hit.id - bases[at] } : null;
+}
+
+/** A copy as an instance standing where it does. It's only to look at: the copy itself goes by what it's of. */
+const asInstance = (c: ReturnType<typeof copies>[number]): InstanceData => ({ ...c.of, id: c.id, pose: c.pose });
+export const copyById = (id: string) => copies().find((c) => c.id === id);
+/** An instance, or a copy as one. */
+export const standingById = (id: string): InstanceData | undefined => { const i = instanceById(id), c = i ? undefined : copyById(id); return i ?? (c && asInstance(c)); };
+/** Everything on show, copies too, with its part. */
+export const standing = () => [...asm().instances.filter((i) => !i.hidden), ...copies().map(asInstance)].flatMap((instance) => { const part = partOf(instance); return part ? [{ instance, part }] : []; });
+/** What a picked face or edge belongs to, if it's a copy's too. */
+export function standingOf(hit: { kind: string; id: number } | null) {
+  const own = ownerOfHit(hit);
+  if (own || !hit || !baked || (hit.kind !== 'face' && hit.kind !== 'edge')) return own;
+  const bases = hit.kind === 'face' ? baked.faceBase : baked.edgeBase, at = ownerOf(bases, hit.id), instance = at < 0 ? undefined : standingById(bakedIds[at]), part = instance && partOf(instance);
   return instance && part ? { instance, part, local: hit.id - bases[at] } : null;
 }
 
@@ -1422,7 +1441,7 @@ export function editMate(id: string) {
   if (!m || (!limitedHere(m) && notHere(id))) return;
   setInsertOpen(false);
   selectInstances([]);
-  setMateDraft({ ...(isInner(id) ? { inner: { own: !!m.ownLimits } } : {}), id, editing: true, name: m.name, type: m.type, first: { instance: m.a, connector: m.ca }, second: { instance: m.b, connector: m.cb }, flip: m.flip, quarter: m.quarter, offset: m.offset ?? {}, limits: m.limits ?? {}, typed: m.typed ?? {}, suppressed: m.suppressed, before: snapshot(), error: null });
+  setMateDraft({ ...(isInner(id) ? { inner: { own: !!m.ownLimits } } : {}), id, editing: true, name: m.name, type: m.type, first: { instance: m.a, connector: m.ca }, second: { instance: m.b, connector: m.cb }, flip: m.flip, quarter: m.quarter, back: m.back, offset: m.offset ?? {}, limits: m.limits ?? {}, typed: m.typed ?? {}, suppressed: m.suppressed, before: snapshot(), error: null });
   previewDraft();
 }
 
@@ -1497,7 +1516,7 @@ function previewDraft() {
     resolve(data);
     error = mateFailures().get(draft.id) ?? null;
   } else if (draft.first && draft.second) {
-    const mate: MateData = { id: draft.id, name: draft.name, type: draft.type, a: draft.first.instance, b: draft.second.instance, ca: draft.first.connector, cb: draft.second.connector, flip: draft.flip, quarter: draft.quarter, ...jointOf(draft), ...typedOf(draft), suppressed: draft.suppressed };
+    const mate: MateData = { id: draft.id, name: draft.name, type: draft.type, a: draft.first.instance, b: draft.second.instance, ca: draft.first.connector, cb: draft.second.connector, flip: draft.flip, quarter: draft.quarter, ...(draft.back ? { back: true as const } : {}), ...jointOf(draft), ...typedOf(draft), suppressed: draft.suppressed };
     const a = data.instances.find((i) => i.id === mate.a), b = data.instances.find((i) => i.id === mate.b);
     const how = (m: MateData) => JSON.stringify([m.type, m.a, m.b, m.ca.ref, m.ca.how, m.cb.ref, m.cb.how, m.flip, m.quarter]);
     if (was && how(was) === how(mate)) mate.turned = was.turned;
@@ -1518,7 +1537,7 @@ function previewDraft() {
         const side = loose[mover === a ? 0 : 1];
         const go = (from: Pose, to: Pose) => { for (const i of data.instances) if (side!.has(i.id)) i.pose = poseOnto(to, poseFrom(from, i.pose)); };
         if (side && !(was && how(was) === how(mate))) go(mover.pose, mover === a ? snapFirst(toSolverMate(mate), b.pose) : snapSecond(toSolverMate(mate), a.pose));
-        else if (side && was && JSON.stringify(jointOf(was).offset) !== JSON.stringify(jointOf(mate).offset)) {
+        else if (side && was && JSON.stringify([jointOf(was).offset, was.back]) !== JSON.stringify([jointOf(mate).offset, mate.back])) {
           // An edit that leaves the connectors as they were leaves the joint where it has got to, only as far off as it's now meant to be.
           const place = (m: MateData, at: Pose) => { const f = secondFrame(toSolverMate(m)); return poseOnto(at, snapPose({ o: [0, 0, 0], x: [1, 0, 0], z: [0, 0, 1] }, f)); };
           if (mover === a) go(place(was, b.pose), place(mate, b.pose));
@@ -1567,6 +1586,19 @@ export async function numberFor(e: string): Promise<number | { why: string }> {
   const v = (await workOut([e])).get(e)!;
   if (typeof v === 'number') untold.delete(e);
   return v;
+}
+
+/** Takes a joint to what's typed for it, a number or an expression, as one change. The others stay as they are, but for those tied to it. */
+export async function typeInJoint(id: string, key: keyof JointValue, text: string): Promise<void> {
+  const e = String(numberOr(text)), v = e === '' ? null : Number.isFinite(Number(e)) ? Number(e) : await numberFor(e), m = asm().mates.find((x) => x.id === id);
+  if (v === null || !m || !changeable()) return;
+  if (typeof v !== 'number') return void toast(`“${e}” can’t be worked out. ${v.why}`, 'error');
+  const [least, most] = m.limits?.[key] ?? [null, null], unit = key === 'turn' ? '°' : ' mm', say = (x: number) => `${Math.round(x * 1000) / 1000}${unit}`;
+  if ((least !== null && v < least - 1e-6) || (most !== null && v > most + 1e-6)) return void toast(`${m.name} goes ${least === null ? `up to ${say(most!)}` : most === null ? `from ${say(least)} on` : `from ${say(least)} to ${say(most)}`}, and ${say(v)} is past that.`, 'info');
+  const done = setJoints(new Map([[id, { [key]: v }]]));
+  if (typeof done === 'string') return void toast(`${m.name} can’t get to ${say(v)}. ${done}`, 'info');
+  const along = [...new Set(done.along.map((j) => j.mate))].flatMap((x) => (x === id ? [] : asm().mates.find((y) => y.id === x)?.name ?? []));
+  if (along.length) toast(`${along.join(', ')} moved along, as the parts tie ${along.length === 1 ? 'it' : 'them'} to ${m.name}.`, 'info');
 }
 
 /** What's being worked out for a box in a dialog, which OK waits for. */
@@ -1638,7 +1670,23 @@ export function pickConnector(picked: PickedConnector) {
     toast('Pick a connector on a different part.');
     return;
   }
-  updateDraft({ second: picked });
+  // One that's there already stays the way round it is.
+  updateDraft({ second: picked, ...(draft.editing ? {} : sideOfDraft({ ...draft, second: picked }, false)) });
+}
+
+/** The side of the second connector a mate being made goes to, and which way its offset counts there. */
+function sideOfDraft({ first, second, type, quarter, flip }: MateDraft, keep: boolean): Pick<MateDraft, 'flip' | 'back'> | null {
+  const [a, b] = [first, second].map((x) => { const i = x && instanceById(x.instance), part = i && partOf(i); return part ? { part, frame: x!.connector.frame } : null; });
+  if (!a || !b || !['fastened', 'revolute', 'slider', 'cylindrical', 'planar', 'pin-slot'].includes(type)) return null;
+  const side = sideFor(a, b, type, quarter, keep ? flip : undefined);
+  return { flip: side.flip, back: side.back || undefined };
+}
+/** Turns a mate's first part over. Unless it has an offset that was there before, that goes on counting away from the other part. */
+export function flipDraft() {
+  const draft = mateDraft();
+  if (!draft) return;
+  const flip = !draft.flip, was = draft.editing && asm().mates.find((m) => m.id === draft.id)?.offset?.z;
+  updateDraft({ flip, ...(was ? {} : sideOfDraft({ ...draft, flip }, true)) });
 }
 
 export function acceptMate() {
@@ -1924,7 +1972,7 @@ export function acceptExtra() {
 function sayNew(text: string) {
   // What was there stands where it did, so before it is now without what's new.
   const data = asm(), before = parseAssembly(text), now = sideOf(data), had = new Set(before.instances.map((i) => i.id)), kept = (id: string) => isInner(id) || had.has(id);
-  changeHooks.followed({ ...now, data: { ...now.data, instances: now.data.instances.filter((i) => kept(i.id)), mates: now.data.mates.filter((m) => kept(m.a) && kept(m.b)), replicates: before.replicates } }, now);
+  changeHooks.followed({ ...now, data: { ...now.data, instances: now.data.instances.filter((i) => kept(i.id)), mates: now.data.mates.filter((m) => kept(m.a) && kept(m.b)), replicates: before.replicates, patterns: before.patterns } }, now);
 }
 
 export function cancelExtra() {

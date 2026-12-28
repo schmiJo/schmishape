@@ -64,6 +64,8 @@ export interface MateData {
   cb: ConnectorRef;
   flip: boolean;
   quarter: number;
+  /** Its Z offset counts against the second connector's Z as flipped, so that more of it takes the parts apart. Mates made before 2026-12-28 don't have it. */
+  back?: true;
   offset?: Offset;
   limits?: Limits;
   /** For a subassembly's mate: the limits, and what was typed for them, are this assembly's and not the subassembly's. */

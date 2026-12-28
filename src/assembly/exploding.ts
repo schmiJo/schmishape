@@ -17,7 +17,7 @@ import { smooth, still } from './motion';
 import type { PartMesh } from './parts';
 import { apply, type Pose } from './solver';
 import {
-  asm, copies, explodeHooks, extraDraft, instanceById, instanceName, mateDraft, ownName, partOf, rebake, selectedInstances, selectInstances, setAsm, setAsmCanRedo, setAsmCanUndo, setExtraDraft, setShownExplode, showExplode, shownExplode, subById, subName,
+  asm, cancelExtra, copies, explodeHooks, extraDraft, instanceById, instanceName, mateDraft, ownName, partOf, rebake, selectedInstances, selectInstances, setAsm, setAsmCanRedo, setAsmCanUndo, setExtraDraft, setShownExplode, showExplode, shownExplode, subById, subName,
 } from './store';
 import { isUnder, topOf } from './sub';
 
@@ -76,12 +76,12 @@ function put(to: State) {
 const whole = () => showExplode(exploding()!.id, 1);
 function travel(from: State[], to: State[]) {
   const s = exploding() && from.pop();
-  if (!s) return;
+  // With nothing left to take back, what's undone is opening it.
+  if (!s) { if (exploding() && from === back && !drag) cancelExtra(); return; }
   stopPlaying();
   drag = null;
   to.push(now());
   show(s);
-  setAsmCanUndo(back.length > 0);
   setAsmCanRedo(ahead.length > 0);
 }
 explodeHooks.undo = () => travel(back, ahead);
@@ -92,7 +92,7 @@ explodeHooks.opened = () => {
   ahead = [];
   drag = null;
   setPicked(null);
-  setAsmCanUndo(false);
+  setAsmCanUndo(true);
   setAsmCanRedo(false);
   // Everything selected is lit all over, and going together it would go nowhere.
   if (!selectedToMove().length) selectInstances([]);
@@ -247,25 +247,28 @@ type Look = { target: V3; rot: Quat; halfH: number };
 /** Where the view was before it was moved to have all of an exploded view in it, and where that put it. */
 let looked: { before: Look; after: Look } | null = null;
 const same = (a: Look, b: Look) => a.halfH === b.halfH && a.target.every((v, k) => v === b.target[k]) && a.rot.every((v, k) => v === b.rot[k]);
-/** Whether a box is in sight where the view is or is going: in the window, and not behind the panels or this dialog. */
-function inSight([min, max]: Box) {
-  const c = view.renderer!.camera, { target, rot, halfH } = c.goal, right = quatRotate(rot, [1, 0, 0]), up = quatRotate(rot, [0, 1, 0]), k = c.height / (2 * halfH);
+/** Whether points are in sight where the view is or is going: in the window, and not behind the panels or this dialog. */
+function inSight(points: ArrayLike<number>[]) {
+  const c = view.renderer!.camera, { target, rot, halfH } = c.goal, { axes, lo, hi } = c.spread(points, rot), k = c.height / (2 * halfH);
   let [l, t, r, b] = c.margins();
   // In a window that's hardly larger than its panels, fitting goes behind them too.
   if (c.width - l - r < 120 || c.height - t - b < 120) l = t = r = b = 0;
-  return [0, 1, 2, 3, 4, 5, 6, 7].every((n) => {
-    const d = sub([n & 1 ? max[0] : min[0], n & 2 ? max[1] : min[1], n & 4 ? max[2] : min[2]], target), x = c.width / 2 + dot(d, right) * k, y = c.height / 2 - dot(d, up) * k;
-    return x >= l && x <= c.width - r && y >= t && y <= c.height - b;
-  });
+  const x = (v: number) => c.width / 2 + (v - dot(target, axes[0])) * k, y = (v: number) => c.height / 2 - (v - dot(target, axes[1])) * k;
+  return x(lo[0]) >= l && x(hi[0]) <= c.width - r && y(hi[1]) >= t && y(lo[1]) <= c.height - b;
 }
 /** Zooms out if some of the exploded view on show, all the way out, would be out of sight. */
 export function seeAll() {
-  const camera = view.renderer?.camera, ids = visible().map((i) => i.id), a = shownBox(ids, 1), b = mesh();
-  if (!camera || !a || !b) return;
-  const box: Box = [0, 1].map((e) => a[e].map((v, k) => (e ? Math.max(v, b.max[k]) : Math.min(v, b.min[k])))) as Box;
-  if (inSight(box)) return;
+  const camera = view.renderer?.camera, m = mesh();
+  if (!camera || !m || !visible().length) return;
+  // On its way there, by the boxes of its parts where they're going.
+  const points: ArrayLike<number>[] = [m.positions];
+  if (shownExplode()?.amount !== 1) for (const i of visible()) {
+    const box = shownBox([i.id], 1);
+    if (box) points.push([0, 1, 2, 3, 4, 5, 6, 7].flatMap((n) => [box[n & 1][0], box[(n >> 1) & 1][1], box[n >> 2][2]]));
+  }
+  if (inSight(points)) return;
   const before = looked && same(looked.after, camera.goal) ? looked.before : camera.goal;
-  camera.fitBox(...box);
+  camera.fitShape(points);
   looked = { before, after: camera.goal };
   view.renderer?.invalidate();
 }
@@ -444,7 +447,7 @@ export function explodeUp() {
   if (!d.moved) return d.part ? explodeClick(d.part, d.shift) : undefined;
   // Put back where it was, it's no step.
   if (d.step !== null && now().steps[d.step]?.shift.every((v) => !v)) { show({ ...now(), steps: now().steps.filter((_, k) => k !== d.step) }); setPicked(null); }
-  if (JSON.stringify(now()) === JSON.stringify(d.was)) { back.pop(); setAsmCanUndo(back.length > 0); }
+  if (JSON.stringify(now()) === JSON.stringify(d.was)) back.pop();
   view.renderer?.invalidate();
 }
 

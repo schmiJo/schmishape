@@ -206,7 +206,7 @@ async function switchTo(id: string, opened?: string, stepping = false) {
     const saved = memory.get(id)?.camera;
     const m = mesh();
     if (saved && opened === undefined) cam.animateTo(saved, 0);
-    else if (m && m.indices.length) cam.fitBox(m.min, m.max, 0);
+    else if (m && m.indices.length) (t.kind === 'assembly' ? cam.fitShape([m.positions], 0) : cam.fitBox(m.min, m.max, 0));
     else cam.animateTo({ target: [0, 0, 0], rot: cam.viewRot('iso'), halfH: 70 }, 0);
     view.renderer?.invalidate();
   };

@@ -177,7 +177,7 @@ const jointWords = (s: Stand, joints: Record<string, JointValue>) => {
 
 /** Whether the open assembly has come to where this one stands, with the same numbers in its mates. */
 function asStands(s: Stand) {
-  const numbers = (d: AssemblyData) => JSON.stringify([d.instances.map((i) => i.id), d.mates.map((m) => [m.id, m.type, m.suppressed, m.flip, m.quarter, m.offset, m.limits]), (d.relations ?? []).map((r) => [r.id, r.suppressed, r.ratio, r.teeth, r.radius, r.perTurn]), (d.positions ?? []).map((p) => [p.id, p.joints])]);
+  const numbers = (d: AssemblyData) => JSON.stringify([d.instances.map((i) => i.id), d.mates.map((m) => [m.id, m.type, m.suppressed, m.flip, m.back, m.quarter, m.offset, m.limits]), (d.relations ?? []).map((r) => [r.id, r.suppressed, r.ratio, r.teeth, r.radius, r.perTurn]), (d.positions ?? []).map((p) => [p.id, p.joints])]);
   return numbers(asm()) === numbers(s.data) && asm().instances.every((i, n) => {
     const a = i.pose, b = s.data.instances[n].pose;
     return partOf(i) === s.partOf(i) && a.p.every((v, k) => Math.abs(v - b.p[k]) < 1e-3) && Math.abs(a.q.reduce((t, v, k) => t + v * b.q[k], 0)) > 1 - 1e-9;

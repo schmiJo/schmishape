@@ -237,7 +237,10 @@ export function workOutSteps(parts: ExplodePart[], links: ExplodeLink[], togethe
   while (left.size) {
     const bare = [...left].filter((at) => !children[at].some((c) => left.has(c))).map((at) => units[at]);
     const could = bare.flatMap((u) => { const w = way(u); return w ? [{ u, d: w.d, well: w.mated || w.against <= 0.4 }] : []; });
-    if (could.length) {
+    // One that's held between two others, such as a washer, waits for one of them to leave rather than slip out sideways.
+    const laden = could.some((x) => x.well) ? [] : [...left].map((at) => units[at]).filter((u) => !bare.includes(u)).flatMap((u) => { const w = wayWith(u); return w ? [{ u, d: w.d, mated: w.mated }] : []; });
+    const apart = could.every((x) => joints[x.u.at].get(parent[x.u.at] ?? -1)?.length) ? laden.filter((x) => x.mated) : [];
+    if (could.length && !apart.length) {
       const pool = could.some((x) => x.well) ? could.filter((x) => x.well) : could, next = pool.reduce(smaller);
       // Equal ones that go the same way leave in the same step.
       const same = pool.filter((x) => x === next || (x.u.kind === next.u.kind && dot(x.d, next.d) > 0.9999)).map((x) => x.u);
@@ -246,9 +249,8 @@ export function workOutSteps(parts: ExplodePart[], links: ExplodeLink[], togethe
       continue;
     }
     // None can, so it's one with what hangs on it, which comes off it afterwards.
-    const laden = [...left].map((at) => units[at]).filter((u) => !bare.includes(u)).flatMap((u) => { const w = wayWith(u); return w ? [{ u, d: w.d }] : []; });
     if (laden.length) {
-      const { u, d } = laden.reduce(smaller), was = place[u.at];
+      const { u, d } = (apart.length ? apart : laden).reduce(smaller), was = place[u.at];
       take([u], d);
       for (const at of family(u.at)) if (place[at] === was) place[at] = moves.length;
       continue;

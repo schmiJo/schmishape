@@ -15,6 +15,14 @@
 .asm-part { flex: 0 1 auto; min-width: 0; }
 .asm-number { flex: none; margin-left: -3px; }
 .asm-row.failed .asm-number { color: var(--oxide); }
+.asm-copies { display: flex; align-items: center; gap: 6px; height: 22px; margin: 0 4px; padding: 0 4px 0 26px; border-radius: var(--radius); color: var(--text-2); cursor: default; user-select: none; }
+.asm-copies:hover { background: var(--alloy-1); }
+.asm-joint { flex: none; margin-left: auto; padding: 0 4px; border: 0; border-radius: var(--radius); background: none; color: var(--text-2); font: inherit; font-variant-numeric: tabular-nums; cursor: text; }
+.asm-joint + .asm-joint { margin-left: 0; }
+.asm-joint:hover, .asm-joint:focus-visible { background: var(--alloy-2); color: inherit; }
+.asm-joint-typed { flex: none; width: 64px; margin-left: auto; }
+.asm-joint-typed input { width: 100%; text-align: right; }
+.report-table .report-more td { padding-top: 0; border-top: 0; color: var(--text-2); text-align: left; }
 .asm-fixed { display: grid; place-items: center; flex: none; color: var(--text-2); }
 .asm-mates { max-height: 34vh; overflow-y: auto; padding-bottom: 4px; }
 .insert-group { display: flex; flex-direction: column; }

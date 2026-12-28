@@ -34,7 +34,8 @@ import { shared } from './store/variables';
 import { closeStudio, openStudio, studioShown } from './store/studio';
 import { does, notTyped, pressedIn, setSettingsPage, takeCommands, type Place } from './shortcuts';
 import { view } from './viewport/instance';
-import { cross, normalize, type V3 } from './viewport/math';
+import type { Camera } from './viewport/camera';
+import { cross, normalize, type Quat, type V3 } from './viewport/math';
 
 export interface Command {
   id: string;
@@ -93,16 +94,20 @@ export function fitView() {
   if (pictures) pts.push(...pictures);
   if (m && m.indices.length) pts.push(m.min, m.max);
   if (!pts.length) return r.camera.animateTo({ target: [0, 0, 0], halfH: 70 });
+  if (inAssembly() && m?.indices.length) return r.camera.fitShape([m.positions, pts.flat()]);
   const end = (pick: (a: number, b: number) => number) => pts.reduce((b, p) => [pick(b[0], p[0]), pick(b[1], p[1]), pick(b[2], p[2])] as V3);
   r.camera.fitBox(end(Math.min), end(Math.max));
 }
+
+/** The whole model from some way: an assembly by its shape, as its box is mostly empty. */
+const lookAll = (camera: Camera, m: NonNullable<ReturnType<typeof mesh>>, rot: Quat) => (inAssembly() ? camera.fitShape([m.positions], 340, rot) : camera.fitBox(m.min, m.max, 340, rot));
 
 export function setView(name: string) {
   const r = view.renderer;
   if (!r) return;
   const rot = r.camera.viewRot(name);
   const m = mesh();
-  if (m && m.indices.length) r.camera.fitBox(m.min, m.max, 340, rot);
+  if (m && m.indices.length) lookAll(r.camera, m, rot);
   else r.camera.animateTo({ rot }, 340);
 }
 
@@ -113,7 +118,7 @@ export function setViewDirection(back: V3) {
   const right = normalize(cross([0, 0, 1], back));
   const rot = r.camera.rotFromBasis(right, cross(back, right), back);
   const m = mesh();
-  if (m && m.indices.length) r.camera.fitBox(m.min, m.max, 340, rot);
+  if (m && m.indices.length) lookAll(r.camera, m, rot);
   else r.camera.animateTo({ rot }, 340);
 }
 

@@ -64,7 +64,13 @@ export async function positionWay(from: PositionData, to: PositionData, steps: n
 
 interface Pair { a: string; b: string; instances: string[] }
 /** The most two parts share on the way, and at which place, of how many. */
-export interface Worst extends Pair { volume: number; offBy?: number; place: number; places: number }
+export interface Worst extends Pair { volume: number; offBy?: number; place: number; places: number; /** Each of those places. */ on: number[]; /** Places where it couldn't be told. */ doubt?: number[] }
+/** The stretches of the way two parts run into each other on, by their first and last places, with the checked places just outside where they're clear of each other. */
+export function stretches(w: Worst, checked: number): { from: number; to: number; before: number | null; after: number | null }[] {
+  const on = [...w.on].sort((a, b) => a - b), clear = (p: number) => (p >= 0 && p < checked && !w.doubt?.includes(p) ? p : null), out: ReturnType<typeof stretches> = [];
+  for (const p of on) { const last = out.at(-1); if (last && last.to === p - 1) last.to = p; else out.push({ from: p, to: p, before: null, after: null }); }
+  return out.map((s) => ({ ...s, before: clear(s.from - 1), after: clear(s.to + 1) }));
+}
 /** A pair that couldn't be told about somewhere. */
 export interface Unsure extends Pair { why: string; place: number }
 /** The closest two parts come without running into each other: `gap`, which can be off by `offBy` either way. */
@@ -76,7 +82,7 @@ export interface Only { parts?: string[]; pairs?: [string, string][] }
 export interface Travel { way: Way; tab: string; of: ReturnType<typeof madeOf>; still: Still[]; /** How many places from the start were checked. */ checked: number; clashes: Worst[]; unsure: Unsure[]; closest: Close[]; /** Pairs that turn in place, so that what's between them stays the same, with their gaps. */ inPlace: Close[]; /** What it was held to. */ only: Only; /** How many pairs it's of. */ pairs: number; /** Pairs left out somewhere as a screw in its thread. */ threaded: number }
 
 /** What a check holds for: the parts and what joins them, but not where they are, as showing a place it found moves them. */
-const madeOf = () => ({ text: JSON.stringify([asm().instances.map((i) => [i.id, i.hidden, i.fixed]), asm().mates.map((m) => [m.id, m.suppressed, m.flip, m.quarter, m.offset, m.limits]), asm().groups?.map((g) => [g.id, g.suppressed]), asm().relations, asm().patterns, asm().replicates]), parts: asm().instances.map(partOf) });
+const madeOf = () => ({ text: JSON.stringify([asm().instances.map((i) => [i.id, i.hidden, i.fixed]), asm().mates.map((m) => [m.id, m.suppressed, m.flip, m.back, m.quarter, m.offset, m.limits]), asm().groups?.map((g) => [g.id, g.suppressed]), asm().relations, asm().patterns, asm().replicates]), parts: asm().instances.map(partOf) });
 
 const [found, setFound] = createSignal<Travel | null>(null);
 export const travel = () => (found()?.tab === activeTabId() ? found() : null);
@@ -201,6 +207,7 @@ async function startSweep(way: Way, only: Only): Promise<Sweep> {
 
   const name = ([i, j]: [number, number]): Pair => ({ a: uses[i].name, b: uses[j].name, instances: [uses[i].instance, uses[j].instance] });
   const clashes = new Map<number, Worst>(), unsure = new Map<number, Unsure>(), close = new Map<number, Close>(), threaded = new Set<number>();
+  const doubt = new Map<number, number[]>();
   const near = (n: number, gap: Gap, place: number) => {
     const c = { gap: (gap.least + gap.most) / 2, offBy: (gap.most - gap.least) / 2 };
     if (c.gap < (close.get(n)?.gap ?? Infinity)) close.set(n, { ...name(pairs[n]), ...c, place });
@@ -239,12 +246,13 @@ async function startSweep(way: Way, only: Only): Promise<Sweep> {
       const q = some[x.a >> 1], was = clashes.get(q.pair);
       hit.add(x.a >> 1);
       const more = !was || x.volume > was.volume;
-      clashes.set(q.pair, { ...(more ? { ...name(pairs[q.pair]), volume: x.volume, ...(x.off_by ? { offBy: x.off_by } : {}), place: q.place } : was), places: (was?.places ?? 0) + 1 });
+      clashes.set(q.pair, { ...(more ? { ...name(pairs[q.pair]), volume: x.volume, ...(x.off_by ? { offBy: x.off_by } : {}), place: q.place } : was), places: (was?.places ?? 0) + 1, on: [...(was?.on ?? []), q.place] });
     }
     for (const x of left) {
       if (!('why' in x)) continue;
       const q = some[x.a >> 1];
       hit.add(x.a >> 1);
+      doubt.set(q.pair, [...(doubt.get(q.pair) ?? []), q.place]);
       if (!unsure.has(q.pair)) unsure.set(q.pair, { ...name(pairs[q.pair]), why: x.why, place: q.place });
     }
     some.forEach((q, i) => { if (!hit.has(i)) near(q.pair, q.gap, q.place); });
@@ -296,12 +304,12 @@ async function startSweep(way: Way, only: Only): Promise<Sweep> {
   const result = (): Result => {
     const free = [...close].filter(([n]) => !clashes.has(n) && !unsure.has(n)), told = (list: typeof free) => list.map(([, c]) => c).sort((a, b) => a.gap - b.gap);
     // One that turns in place is as it is at every place, though it was only looked at once.
-    for (const n of once) if (clashes.has(n)) clashes.set(n, { ...clashes.get(n)!, places: checked });
+    for (const n of once) if (clashes.has(n)) clashes.set(n, { ...clashes.get(n)!, places: checked, on: Array.from({ length: checked }, (_, i) => i) });
     return {
       checked,
       pairs: pairs.length,
       threaded: threaded.size,
-      clashes: [...clashes.values()].sort((a, b) => b.volume - a.volume),
+      clashes: [...clashes].map(([n, c]) => (doubt.has(n) ? { ...c, doubt: doubt.get(n) } : c)).sort((a, b) => b.volume - a.volume),
       unsure: [...unsure].filter(([n]) => !clashes.has(n)).map(([, u]) => u),
       closest: told(free.filter(([n]) => !alike.get(n))).slice(0, CLOSEST),
       inPlace: told(free.filter(([n]) => alike.get(n))).filter((c) => c.gap - c.offBy < IN_PLACE),
