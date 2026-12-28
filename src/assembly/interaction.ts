@@ -8,9 +8,9 @@ import { edgeSpots, faceSpots, pointedAt, type Spot } from './connectors';
 import type { InstanceData } from './model';
 import {
   acceptExtra, cancelExtra, acceptMate, whenTyped, applyDrag, asm, cancelMate, deleteInstances, deleteMates, dragSnapshot, finishDrag, groupInstances, instanceById, instanceName, isDraggable, mateDraft, pickRelationMate, mateFailures, ownerOfHit,
-  updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectedMates, selectInstances, setFixed, setHidden, setInsertOpen, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
+  updateDraft, partOf, pickConnector, extraDraft, pickExtraConnector, toggleExtraInstance, selectedInstances, selectedMate, selectedMates, selectInstances, setFixed, setHidden, setInsertOpen, insertingStandard, insertOpen, setRenamingInstance, reading, unreadable, insertAnother, canPaste, pasteInstances, showAll, showOnly, openInsert, startMate, startPattern, startReplicate,
 } from './store';
-import { openResize, pickPlace, placeFrom, seatOf, type Place } from '../standard/store';
+import { openResize } from '../standard/picker';
 import { drawExploded, explodeClick, explodeDown, explodeHint, explodeHover, explodeMove, explodeUp, exploding, onShow, removeStep } from './exploding';
 import { standardOf } from '../standard/parts';
 import { isInner } from './sub';
@@ -219,26 +219,11 @@ function closest(x: number, y: number) {
   return best;
 }
 
-/** The hole or shaft a standard part would go in from here. On a flat face it's the one whose rim is nearest, if it's near. */
-let hole: Place | null = null;
-const holeUnder = (hit: { kind: string; id: number } | null, x: number, y: number) => placeFrom(hit, cam().back(), (i, rims) => {
-  const off = rims.map((r) => { const p = cam().project(apply(i.pose, r.center)); return Math.hypot(p[0] - x, p[1] - y) - (1.6 * r.radius) / cam().worldPerPixel; });
-  const n = off.indexOf(Math.min(...off));
-  return off[n] < 24 ? n : -1;
-});
-
 /** What the pointer's over, with no button down. With a mate open it offers connectors. Shift keeps it on the same face or edge. */
 export function asmHover(hit: { kind: string; id: number } | null, x: number, y: number) {
   if (placing()) return placingHover(hit, x, y, shiftHeld);
   const owner = ownerOfHit(hit);
   if (exploding()) return setHoverText(explodeHover(x, y) ?? (owner ? instanceName(owner.instance) : ''));
-  if (extraDraft()?.kind === 'standard') {
-    const next = extraDraft()!.picking ? holeUnder(hit, x, y) : null;
-    if (JSON.stringify(next) !== JSON.stringify(hole)) { hole = next; invalidate(); }
-    setHoverText(hole ? 'Click to put it here' : '');
-    return;
-  }
-  hole = null;
   if ((mateDraft() && !mateDraft()!.inner) || extraDraft()?.picking) {
     if (!shiftHeld || !spots) {
       spots = owner ? { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) } : null;
@@ -274,13 +259,7 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
     return;
   }
   const extra = extraDraft();
-  if (extra?.kind === 'standard') {
-    const at = extra.picking ? holeUnder(hit, x, y) : null;
-    if (at) pickPlace(at);
-    hole = null;
-    setHoverText('');
-    return;
-  }
+  if (extra?.kind === 'standard') return;
   if (extra?.picking) {
     if (!owner) return;
     if (!spots || spots.instance !== owner.instance.id) spots = { instance: owner.instance.id, list: hit!.kind === 'face' ? faceSpots(owner.part, owner.local) : edgeSpots(owner.part, owner.local), label: instanceName(owner.instance) };
@@ -378,7 +357,7 @@ export function asmKey(key: string) {
   if (key === 'escape') {
     if (mateDraft()) cancelMate();
     else if (extraDraft()) cancelExtra();
-    else if (placing()) stopPlacing();
+    else if (placing() && !insertingStandard()) stopPlacing();
     else if (insertOpen()) setInsertOpen(false);
     selectInstances([]);
     return true;
@@ -421,7 +400,7 @@ export function asmHint() {
   if (unreadable()) return '';
   if (placing()) return `Click to put down ${placing()!.what.name}. ${[keysOf('mate.flip') && `${keysOf('mate.flip')} flips it`, keysOf('mate.turn') && `${keysOf('mate.turn')} turns it`, canHoldElse() && 'Tab holds it elsewhere', 'Esc stops'].filter(Boolean).join(', ')}.`;
   const extra = extraDraft();
-  if (extra?.kind === 'standard') return extra.item.of ? 'Pick another size. What it’s mated to stays as it is.' : extra.item.place ? 'Press Enter to insert it, or click another hole.' : 'Click a hole, or the face around one. Its size is picked to fit.';
+  if (extra?.kind === 'standard') return 'Pick another size. What it’s mated to stays as it is.';
   if (extra?.picking) return extra.kind === 'pattern' ? 'Click a face or edge for the axis: the pattern runs along its connector’s Z.' : 'Click the face the copies go at, on the part they go on, such as the hole a screw is in.';
   if (extra?.kind === 'relation') return extra.item.type === 'screw' ? 'Click a cylindrical mate, in the list or its mark in the view.' : 'Click the two mates to couple, in the list or their marks in the view.';
   if (extra?.kind === 'explode') return explodeHint();
@@ -487,13 +466,8 @@ function drawConnectors(ctx: CanvasRenderingContext2D) {
     drawFrame(ctx, marks.frame.o, marks.frame, IDENTITY, marks.lit, marks.lit ? 22 : 16);
     return;
   }
-  const draft = mateDraft(), standard = extraDraft();
-  if (standard?.kind === 'standard') {
-    const i = hole && instanceById(hole.instance), seat = hole && seatOf({ spec: standard.item.spec, place: hole });
-    if (i && seat && typeof seat !== 'string') drawFrame(ctx, apply(i.pose, seat.from), { ...seat.connector.frame, z: scale(seat.into, -1) }, i.pose, true);
-    return;
-  }
-  if (!draft && !standard?.picking) return;
+  const draft = mateDraft();
+  if (!draft && !extraDraft()?.picking) return;
   if (spots) {
     const i = instanceById(spots.instance);
     if (i) {

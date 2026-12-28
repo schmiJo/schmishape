@@ -107,15 +107,15 @@ export function mouthOf(part: PartMesh, face: string, toward: V3 | null): Mouth 
 }
 
 /** The holes and shafts that come out at a flat face, each with where its rim's center is. */
-export function mouthsOn(part: PartMesh, face: number): { mouth: Mouth; center: V3; radius: number }[] {
+export function mouthsOn(part: PartMesh, face: number): { mouth: Mouth; center: V3; radius: number; /** The round face there. */ face: string }[] {
   const f = part.faces[face];
   if (f?.surface !== 'plane') return [];
-  const out: { mouth: Mouth; center: V3; radius: number }[] = [];
+  const out: ReturnType<typeof mouthsOn> = [];
   for (const e of edgesOf(part, f)) {
     if (!e.center || !e.radius || out.some((o) => Math.hypot(...sub(o.center, e.center!)) < EPS)) continue;
     for (const round of adjacentFaces(part, e)) {
       const mouth = round.surface === 'plane' ? null : mouthOf(part, round.key, f.normal);
-      if (mouth) { out.push({ mouth: { chain: mouth.chain, way: dot(mouth.chain.axis, f.normal) > 0 ? 1 : -1 }, center: e.center, radius: e.radius }); break; }
+      if (mouth) { out.push({ mouth: { chain: mouth.chain, way: dot(mouth.chain.axis, f.normal) > 0 ? 1 : -1 }, center: e.center, radius: e.radius, face: round.key }); break; }
     }
   }
   return out;
@@ -167,10 +167,13 @@ export function purposeOf(m: Mouth, holes: HoleInfo[] = []): Purpose {
 }
 const mm = (v: number) => String(Math.round(v * 1000) / 1000);
 
-/** A bearing that fits a hole by its outside or a shaft by its bore, if just one row here has it, and otherwise the first that does. */
+/** A bearing that fits a hole by its outside or a shaft by its bore, nearest to where it goes in, if just one row here has it, and otherwise the first that does. */
 export function bearingFor(m: Mouth): string | null {
-  const rs = m.chain.segments.filter((s) => s.surface === 'cylinder').map((s) => 2 * s.r[0]);
-  return sizesOf('bearing').find((s) => rs.some((d) => Math.abs(d - TABLES.bearing[s][m.chain.hollow ? 'D' : 'd']) < 0.06)) ?? null;
+  for (const { surface, r0 } of inward(m)) {
+    const fits = surface === 'cylinder' && sizesOf('bearing').find((s) => Math.abs(2 * r0 - TABLES.bearing[s][m.chain.hollow ? 'D' : 'd']) < 0.06);
+    if (fits) return fits;
+  }
+  return null;
 }
 
 /** A counterbore for a socket head, as the hole table has them: one of these isn't a seat for a bearing. */

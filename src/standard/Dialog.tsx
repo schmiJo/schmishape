@@ -1,9 +1,13 @@
-import { For, Show } from 'solid-js';
-import { acceptExtra, asm, cancelExtra, extraDraft, extraMissing, whenTyped } from '../assembly/store';
+import { For, onCleanup, Show } from 'solid-js';
+import { stopPlacing } from '../assembly/placing';
+import { PlacingBar } from '../assembly/ui';
+import { acceptExtra, cancelExtra, extraDraft, extraMissing, insertingStandard, insertOpen, setInsertOpen, whenTyped } from '../assembly/store';
+import { closeOnEscape } from '../ui/ContextMenu';
 import { fmtNum } from '../features/words';
 import { DialogFrame } from '../ui/DialogFrame';
 import { Icon } from '../ui/icons';
-import { allLike, lengthWords, placesLike, placeWords, seatOf, typeInStandard, updateStandard, wholeOf, type StandardItem } from './store';
+import { closeStandard, goByHole, lengthWords, over, sizeFromHole, typeInStandard, updateStandard } from './picker';
+import { allLike, wholeOf, type StandardItem } from './store';
 import { sizedBy, sizeNumber, SIZE_WORDS } from './sized';
 import { headHeight, isScrew, KINDS, lengthsOf, mainSizes, minorDiameter, shortName, sizesOf, TABLES, THREADS, type StandardKind, type StandardSpec } from './tables';
 
@@ -55,16 +59,25 @@ function Preview(props: { spec: StandardSpec }) {
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-/** Picks a standard part and the hole it goes in, or another size for one that's there. */
+/** A size picked in its list is there at once, and once the pointer is back in the view the keys go to that. */
+const letGo = (e: Event & { currentTarget: HTMLElement }) => { const box = e.currentTarget; window.addEventListener('pointermove', (m) => { if (m.target instanceof Element && m.target.closest('[data-testid=viewport]')) box.blur(); }, { once: true, capture: true }); };
+
+/** Picks a standard part, which then follows the pointer. */
+export function StandardInsert() {
+  // There's only one thing to put down here, so without it there's nothing left to do.
+  closeOnEscape(() => insertOpen(), () => setInsertOpen(false));
+  onCleanup(() => { stopPlacing(); closeStandard(); });
+  return <Show when={insertingStandard()}><StandardDialog /></Show>;
+}
+
+/** The same for one being inserted, and for another size of one that's there. */
 export function StandardDialog() {
-  const item = () => extraDraft()!.item as StandardItem;
+  const item = () => (insertingStandard() ?? extraDraft()?.item) as StandardItem;
   const spec = () => item().spec;
-  const like = () => (item().place ? placesLike(item()) : 0);
-  const note = () => { const s = seatOf(item()); return s && typeof s !== 'string' ? s.note : undefined; };
+  const wrong = () => (item().of ? extraMissing() : item().trouble);
   // All of the same size as it was, which a change of size in this dialog makes them differ from.
   const everyone = item().of ? allLike(item().id) : [];
   const tied = (length: boolean) => Object.keys(item().by ?? {}).some((k) => (k === 'length') === length);
-  const seated = () => asm().instances.length > 1 || !!item().place;
   return (
     <DialogFrame
       label={item().name}
@@ -72,21 +85,21 @@ export function StandardDialog() {
       icon="standard-part"
       title={item().of ? `Change ${shortName(spec())}` : item().name}
       actions={
-        <>
-          <button class="dialog-action ok" disabled={!!extraMissing()} aria-label="OK" data-tip={extraMissing() ?? (item().of ? 'Save' : 'Insert')} data-keys="Enter" data-testid="standard-ok" onClick={() => whenTyped(acceptExtra)}><Icon name="check" /></button>
+        <Show when={item().of} fallback={<button class="dialog-action" aria-label="Close" data-tip="Close" data-keys="Esc" onClick={() => setInsertOpen(false)}><Icon name="close" /></button>}>
+          <button class="dialog-action ok" disabled={!!extraMissing()} aria-label="OK" data-tip={extraMissing() ?? 'Save'} data-keys="Enter" data-testid="standard-ok" onClick={() => whenTyped(acceptExtra)}><Icon name="check" /></button>
           <button class="dialog-action" aria-label="Cancel" data-tip="Cancel" data-keys="Esc" onClick={cancelExtra}><Icon name="close" /></button>
-        </>
+        </Show>
       }
     >
       <Show when={!item().of}>
-        <div class="pick-box" classList={{ waiting: !item().place }} data-testid="standard-place">
-          <div class="pick-head"><span class="pick-label">Goes in</span><Show when={item().place}><button class="link" onClick={() => void updateStandard({ place: null, every: false })}>Clear</button></Show></div>
-          <Show when={item().place} fallback={<div class="pick-prompt">{seated() ? (spec().kind === 'bearing' ? 'Click a round seat or a shaft' : 'Click a hole') : 'Insert a part with holes first, or place this on its own'}</div>}>
-            {(p) => <div class="standard-where">{placeWords(p())}</div>}
+        <PlacingBar />
+        <div class="standard-over" classList={{ idle: !over() }} data-testid="standard-place">
+          <Show when={over()} fallback={spec().kind === 'bearing' ? 'Point at a round seat or a shaft, or put it anywhere' : 'Point at a hole, or put it anywhere'}>
+            {(o) => <><div>{o().words}</div><Show when={o().takes ? `It takes ${o().takes}` : o().note ?? (lengthWords() && `Goes ${lengthWords()!.replace(/^(\d)/, 'in with $1')}`)}>{(w) => <div data-testid="standard-note">{w()}</div>}</Show></>}
           </Show>
         </div>
         <label class="field bare">
-          <select class="select" aria-label="Part" data-testid="standard-kind" value={spec().kind} onChange={(e) => void updateStandard({ kind: e.currentTarget.value as StandardKind })}>
+          <select class="select" aria-label="Part" data-testid="standard-kind" value={spec().kind} onChange={(e) => { letGo(e); void updateStandard({ kind: e.currentTarget.value as StandardKind }); }}>
             <For each={[...new Set(KINDS.map((k) => k.group))]}>
               {(g) => <optgroup label={g}><For each={KINDS.filter((k) => k.group === g)}>{(k) => <option value={k.kind} selected={k.kind === spec().kind}>{k.name}{k.standard ? `, ${k.standard}` : ''}</option>}</For></optgroup>}
             </For>
@@ -95,18 +108,20 @@ export function StandardDialog() {
       </Show>
       <label class="field">
         <span class="field-label">Size</span>
-        <select class="select" data-testid="standard-size" disabled={tied(false)} value={spec().size} onChange={(e) => void updateStandard({ size: e.currentTarget.value })}>
+        <select class="select" data-testid="standard-size" disabled={tied(false)} value={spec().size} onChange={(e) => { letGo(e); void updateStandard({ size: e.currentTarget.value }); }}>
           <For each={sizesOf(spec().kind)}>{(s) => <option value={s} selected={s === spec().size}>{spec().kind === 'bearing' ? `${s}  (${TABLES.bearing[s].d} × ${TABLES.bearing[s].D} × ${TABLES.bearing[s].B})` : s}</option>}</For>
         </select>
       </label>
+      <Show when={!item().of && !tied(false)}>
+        <label class="check" data-tip="It takes the size that fits the hole under the pointer. Picking a size ends that."><input type="checkbox" data-testid="standard-fit" checked={sizeFromHole()} onChange={(e) => { goByHole(e.currentTarget.checked); e.currentTarget.blur(); }} />Size from the hole</label>
+      </Show>
       <Show when={isScrew(spec().kind)}>
         <label class="field">
           <span class="field-label">Length</span>
-          <select class="select" data-testid="standard-length" disabled={tied(true)} value={spec().length} onChange={(e) => void updateStandard({ length: Number(e.currentTarget.value) })}>
+          <select class="select" data-testid="standard-length" disabled={tied(true)} value={spec().length} onChange={(e) => { letGo(e); void updateStandard({ length: Number(e.currentTarget.value) }); }}>
             <For each={lengthsOf(spec().kind, spec().size)}>{(l) => <option value={l} selected={l === spec().length}>{l} mm</option>}</For>
           </select>
         </label>
-        <Show when={lengthWords()}><p class="field-hint" data-testid="standard-length-why">Goes {lengthWords()!.replace(/^(\d)/, 'in with $1')}.</p></Show>
       </Show>
       <label class="check" data-tip="Its size changes with the document’s shared variables"><input type="checkbox" data-testid="standard-by" checked={!!item().by} onChange={(e) => void updateStandard(e.currentTarget.checked ? { by: {}, wants: {} } : { by: null })} />Size goes by variables</label>
       <Show when={item().by}>
@@ -128,14 +143,13 @@ export function StandardDialog() {
       </dl>
       <Show when={spec().kind === 'iso10642'}><p class="field-hint">Its length is told with the head.</p></Show>
       <Show when={spec().kind === 'bearing'}><p class="field-hint">Two parts, so that the inner ring turns. The balls aren’t drawn.</p></Show>
-      <Show when={!item().of && item().place && like()}>
-        <label class="check"><input type="checkbox" data-testid="standard-every" checked={item().every} onChange={(e) => void updateStandard({ every: e.currentTarget.checked })} />In every hole like it, {like()} more</label>
+      <Show when={!item().of}>
+        <label class="check" data-tip="Put in a hole, the others like it on that part get one too"><input type="checkbox" data-testid="standard-every" checked={item().every} onChange={(e) => { void updateStandard({ every: e.currentTarget.checked }); e.currentTarget.blur(); }} />In every hole like it</label>
       </Show>
       <Show when={item().of && everyone.length > wholeOf(item().id).length}>
         <label class="check"><input type="checkbox" data-testid="standard-all" checked={same(item().of!, everyone)} onChange={(e) => void updateStandard({ of: e.currentTarget.checked ? everyone : wholeOf(item().id) })} />Every one of this size in the assembly</label>
       </Show>
-      <Show when={note()}><p class="field-hint" data-testid="standard-note">{note()}</p></Show>
-      <Show when={extraMissing()}><p class="dialog-error" role="alert" data-testid="standard-error">{extraMissing()}</p></Show>
+      <Show when={wrong()}><p class="dialog-error" role="alert" data-testid="standard-error">{wrong()}</p></Show>
     </DialogFrame>
   );
 }

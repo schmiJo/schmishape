@@ -18,6 +18,7 @@ import { isTrial, standardOf } from '../standard/parts';
 import { nextSize, sizeTrouble } from '../standard/sized';
 import { shortName } from '../standard/tables';
 import type { StandardItem } from '../standard/store';
+import type { OwnWay } from './placing';
 import { heavyText } from '../engine/client';
 import { enginesAtMost } from '../engine/cores';
 import { sourceOf, tabName, wouldLoop } from './source';
@@ -40,6 +41,8 @@ export const [renamingMate, setRenamingMate] = createSignal<string | null>(null)
 export const [asmFreedom, setAsmFreedom] = createSignal(0);
 export const [mateFailures, setMateFailures] = createSignal<Map<string, string>>(new Map());
 export const [insertOpen, setInsertOpen] = createSignal(false);
+/** The standard part Insert is open for, instead of its list. */
+export const [insertingStandard, setInsertingStandard] = createSignal<StandardItem | null>(null);
 export interface InsertRow { tab: string; name: string; /** An assembly, which goes in whole. */ assembly?: boolean; parts: { body: string; label: string }[]; error?: string }
 export const [insertRows, setInsertRows] = createSignal<InsertRow[] | null>(null);
 export const [asmCanUndo, setAsmCanUndo] = createSignal(false);
@@ -659,6 +662,15 @@ export function change(edit: (data: AssemblyData) => void, light?: string[]) {
   commit(before);
 }
 
+/** The same for parts that are put in, which are then said if they run into something. False if it can't be changed now. */
+export function changeAdding(edit: (data: AssemblyData) => void): boolean {
+  if (!changeable()) return false;
+  const before = snapshot();
+  change(edit);
+  sayNew(before);
+  return true;
+}
+
 /** Keeps what has to hold in the open assembly, as one step to undo. */
 export const changeChecks = (list: AssemblyData['checks']) => change((data) => { if (list?.length) data.checks = list; else delete data.checks; });
 
@@ -876,6 +888,7 @@ export async function openInsert(instead: unknown = null) {
   if (!changeable()) return;
   setReplacing(typeof instead === 'string' ? { id: instead, all: false } : null);
   if (mateDraft()) cancelMate();
+  setInsertingStandard(null);
   setInsertOpen(true);
   setInsertRows(null);
   const rows: InsertRow[] = [];
@@ -917,7 +930,7 @@ export async function insertAssembly(tab: string): Promise<string | null> {
 }
 
 /** What's about to be put in: a Part Studio's part, all of its parts, or an assembly, with its parts where they are in it. */
-export interface Loose { tab: string; body: string | null; assembly: boolean; name: string; items: { /** The part's name for itself, or its id in the assembly. */ key: string; part: PartMesh; pose: Pose }[] }
+export interface Loose { tab: string; body: string | null; assembly: boolean; name: string; items: { /** The part's name for itself, or its id in the assembly. */ key: string; part: PartMesh; pose: Pose }[]; /** For one that knows itself where it goes and how it's put in, as a standard part does. */ own?: OwnWay }
 /** Reads it, or says why it can't go in. */
 export async function readLoose(tab: string, body: string | null, assembly: boolean): Promise<Loose | string> {
   const into = here, name = tabById(tab)?.name ?? '';
@@ -939,8 +952,13 @@ export async function readLoose(tab: string, body: string | null, assembly: bool
   return { tab, body, assembly, name: body === null ? name : parts[0].label, items: parts.map((part) => ({ key: part.body, part, pose: IDENTITY })) };
 }
 
+/** The mate it gets there: `key` says which of its parts it holds, and `z` how far off along the second connector. */
+export interface Fastening { key: string; ca: ConnectorRef; b: string; cb: ConnectorRef; flip: boolean; quarter: number; z: number }
+export function fastenTo(data: AssemblyData, a: string, { ca, b, cb, flip, quarter, z }: Fastening) {
+  data.mates.push({ id: `m${data.next++}`, name: firstFreeMateName(data, 'fastened'), type: 'fastened', a, b, ca, cb, flip, quarter, ...(z ? { offset: { z } } : {}), suppressed: false });
+}
 /** Puts it down at `at`, as one step to undo, with a fastened mate if one's asked for, and selects it. False if it couldn't be. */
-export function putDown(what: Loose, at: Pose, fasten: { key: string; ca: ConnectorRef; b: string; cb: ConnectorRef; flip: boolean; quarter: number } | null): boolean {
+export function putDown(what: Loose, at: Pose, fasten: Fastening | null): boolean {
   if (!changeable()) return false;
   const ids = new Map<string, string>(), pose = (): Pose => ({ p: [...at.p], q: [...at.q] });
   const free = (used: Set<number>) => { let n = 1; while (used.has(n)) n++; return n; };
@@ -959,7 +977,7 @@ export function putDown(what: Loose, at: Pose, fasten: { key: string; ca: Connec
       data.instances.push({ id, tab: what.tab, body: key, number, name: null, pose: pose(), fixed: false, hidden: false });
     }
     const a = fasten && ids.get(fasten.key);
-    if (a) data.mates.push({ id: `m${data.next++}`, name: firstFreeMateName(data, 'fastened'), type: 'fastened', a, b: fasten.b, ca: fasten.ca, cb: fasten.cb, flip: fasten.flip, quarter: fasten.quarter, suppressed: false });
+    if (a) fastenTo(data, a, fasten);
   });
   if (sub) selectSub(sub);
   else selectInstances([...ids.values()]);
@@ -1859,12 +1877,14 @@ export function acceptExtra() {
   if (d.kind === 'explode') { setShownExplode({ id: d.item.id, amount: 1 }); selectInstances([]); }
   if (d.kind === 'relation') setSelectedMate(d.item.id);
   rebake();
-  // Put in every hole at once, some can be where nobody looks.
-  if (d.kind === 'standard') {
-    // What was there stands where it did, so before it is now without what's new.
-    const before = parseAssembly(d.before), now = sideOf(data), had = new Set(before.instances.map((i) => i.id)), kept = (id: string) => isInner(id) || had.has(id);
-    changeHooks.followed({ ...now, data: { ...now.data, instances: now.data.instances.filter((i) => kept(i.id)), mates: now.data.mates.filter((m) => kept(m.a) && kept(m.b)), replicates: before.replicates } }, now);
-  }
+  if (d.kind === 'standard') sayNew(d.before);
+}
+
+/** Says what parts just put in run into. Put in every hole at once, some can be where nobody looks. */
+function sayNew(text: string) {
+  // What was there stands where it did, so before it is now without what's new.
+  const data = asm(), before = parseAssembly(text), now = sideOf(data), had = new Set(before.instances.map((i) => i.id)), kept = (id: string) => isInner(id) || had.has(id);
+  changeHooks.followed({ ...now, data: { ...now.data, instances: now.data.instances.filter((i) => kept(i.id)), mates: now.data.mates.filter((m) => kept(m.a) && kept(m.b)), replicates: before.replicates } }, now);
 }
 
 export function cancelExtra() {

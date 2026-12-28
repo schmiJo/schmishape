@@ -12,7 +12,7 @@ import { showDocuments, showTabs } from './documents/level';
 import { asmKey } from './assembly/interaction';
 import { MATE_TYPES } from './assembly/model';
 import { selectInstances, setHidden, showAll, showOnly, asm, canPaste, copyInstances, pasteInstances, asmCanRedo, asmCanUndo, asmRedo, asmUndo, groupInstances, openInsert, savePosition, selectedInstances, startExplode, startMate, startPattern, startRelation, startReplicate } from './assembly/store';
-import { openStandard } from './standard/store';
+import { openStandard } from './standard/picker';
 import { mateTypeName } from './assembly/solver';
 import { setRenaming, busy, canRedo, canUndo, deleteFeatures, deleteParts, doc, faceList, lastTime, mesh, opens, redo, sayOpening, undo } from './store/doc';
 import { createTab, inAssembly, inDrawing, notStudio, openBlankStudio, tabs } from './store/tabs';
