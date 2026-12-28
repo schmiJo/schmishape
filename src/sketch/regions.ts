@@ -1,6 +1,7 @@
 import earcut from 'earcut';
 import { engine } from '../engine/client';
 import { fromTo, inOnePlane, sketchesCut } from './cuts';
+import { followAreas } from './follow';
 import { segPoints, type Plane, type V2 } from './geometry';
 import { textOutlinesOf } from './text';
 
@@ -25,6 +26,8 @@ export interface SketchRegion {
   with?: number[];
   /** Another sketch on show has the very same piece, which is the one to click. */
   twin?: boolean;
+  /** The curves round its outside, each with the way it runs. Several areas can have the same ones. */
+  round?: string;
 }
 
 /**
@@ -62,6 +65,15 @@ function loopPoints(segs: any[]): V2[] {
   return out;
 }
 
+/** What the kernel names an area by: the curves round it, each once for a run of it, with the way they're walked. */
+function roundOf(segs: any[]): string {
+  const words = segs.map((s) => {
+    const forward = s.type === 'line' ? s.b[0] > s.a[0] || (s.b[0] === s.a[0] && s.b[1] > s.a[1]) : s.type === 'spline' ? s.t1 > s.t0 : s.a1 > s.a0;
+    return `${s.sketch ?? ''}.${s.entity ?? JSON.stringify(s.edge ?? '')}${forward ? '+' : '-'}`;
+  }).filter((w, i, all) => w !== all[(i || all.length) - 1] || all.length === 1);
+  return words.sort().join(' ');
+}
+
 function readRegion(r: any): SketchRegion {
   const loops = [r.outer, ...r.holes].map(loopPoints);
   const points = loops.flat();
@@ -71,7 +83,7 @@ function readRegion(r: any): SketchRegion {
     at += loop.length;
     holes.push(at);
   }
-  return { id: r.id, depth: r.depth, area: r.area, loops, points, triangles: earcut(points.flat(), holes) };
+  return { id: r.id, depth: r.depth, area: r.area, loops, points, triangles: earcut(points.flat(), holes), round: roundOf(r.outer) };
 }
 
 /** A straight line of a solved sketch, which a revolve can turn around. */
@@ -318,7 +330,88 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
   textsBySketch = texts;
   entitiesBySketch = entities;
   known = next;
+  lately = { drawn: new Map(drawn.map((d) => [d.f.id as number, d])), before, env };
   return out;
+}
+
+/** What the areas were worked out from last, to work out those a feature picks from in the same way. */
+let lately: { drawn: Map<number, Drawn>; before: (at: number) => string; env: Record<string, number> } | null = null;
+
+/**
+ * All the areas a pick is one of, by the kernel's own ids: a sketch's own, those with the edges of its face as they were at
+ * the sketch or are at the feature, and those with other sketches' lines. Null if there are none, as what they're on is gone.
+ */
+async function areasAround(pick: RegionPick, at: number): Promise<SketchRegion[] | null> {
+  const d = lately!.drawn.get(pick.sketch), { mark, with: others } = readId(pick.id);
+  if (!d) return null;
+  if (!mark && !others.length) return d.own.filter((r) => !r.imprint && !r.with);
+  const list = others.map((id) => lately!.drawn.get(id));
+  if (list.some((o) => !o)) return null;
+  const { plane } = d.f, upto = mark === HERE ? at : Math.max(d.position, ...list.map((o) => o!.position));
+  const context = { plane, position: d.position, ...(mark === HERE ? { edges_at: at } : {}), ...(others.length ? { with: others } : {}) };
+  const key = JSON.stringify(['around', mark, d.sketch, plane, d.position, list.map((o) => [o!.f.id, o!.f.plane, o!.f.sketch]), lately!.env, mark === HERE ? at : 0]) + lately!.before(upto);
+  return onceFor(key, async () => {
+    const r = await engine.call('sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) });
+    return r.ok ? (JSON.parse(r.text).regions as any[]).map(readRegion) : null;
+  }, (x) => !!x);
+}
+
+/** What features pick of sketches and what was round it, as it last was, by feature, field and what the picks are cut by. */
+export type PickedAreas = Map<string, { ids: string; areas: SketchRegion[] }>;
+
+/**
+ * Goes through what the features up to `upto` pick of sketches, after `loadRegions`. Gives the features whose picks have to
+ * be written anew to stay on the same areas, with what they'd pick, and the names of those where that can't be told. What's
+ * known of the others is brought up to date.
+ */
+export async function followPicks(features: any[], upto: number, known: PickedAreas): Promise<{ edits: { id: number; change: Record<string, unknown[]> }[]; unsure: string[] }> {
+  const edits: { id: number; change: Record<string, unknown[]> }[] = [], unsure: string[] = [], seen = new Set<string>();
+  for (const [at, f] of features.entries()) {
+    if (at > upto) break;
+    const change: Record<string, unknown[]> = {};
+    for (const field of ['regions', 'sections']) {
+      if (!Array.isArray(f[field])) continue;
+      const list: { item: any; pick?: RegionPick }[] = f[field].map((item: any) =>
+        typeof item === 'string' ? { item, pick: { sketch: f.sketch, id: item } } : typeof item?.region === 'string' ? { item, pick: { sketch: item.sketch ?? f.sketch, id: regionId(item) } } : { item });
+      const groups = new Map<string, { mark: string; picks: RegionPick[] }>();
+      for (const { pick } of list) {
+        if (!pick) continue;
+        const { region, mark, with: others } = readId(pick.id), rest = mark + withMark(others), key = `${f.id} ${field} ${pick.sketch}${rest}`;
+        const g = groups.get(key) ?? { mark: rest, picks: [] };
+        g.picks.push({ sketch: pick.sketch, id: region });
+        groups.set(key, g);
+      }
+      const now = new Map<string, string[]>();
+      for (const [key, { mark, picks }] of groups) {
+        seen.add(key);
+        const areas = await areasAround({ sketch: picks[0].sketch, id: picks[0].id + mark }, at);
+        // What it's on isn't there now, but may be again.
+        if (!areas) continue;
+        const ids = picks.map((p) => p.id), was = known.get(key), there = ids.every((id) => areas.some((r) => r.id === id));
+        if (was && was.areas !== areas && was.ids === ids.join()) {
+          const found = followAreas(ids, was.areas, areas);
+          // All of them or none: a part of what was picked would be another shape.
+          if (ids.every((id) => found.to.has(id))) {
+            for (const id of ids) now.set(`${picks[0].sketch} ${id}${mark}`, found.to.get(id)!.map((x) => x + mark));
+            if (found.unsure.length) unsure.push(f.name);
+          }
+        }
+        if (there) known.set(key, { ids: ids.join(), areas });
+      }
+      const taken = new Set<string>();
+      const next = list.flatMap(({ item, pick }) => {
+        const to = pick && now.get(`${pick.sketch} ${pick.id}`);
+        if (!pick || !to) return [item];
+        return to.filter((id) => !taken.has(`${pick.sketch} ${id}`) && taken.add(`${pick.sketch} ${id}`)).map((id) => (id === pick.id ? item : typeof item === 'string' ? readId(id).region : { ...item, region: readId(id).region }));
+      });
+      // A loft goes through its sections one by one, so none of them can become two.
+      if (JSON.stringify(next) !== JSON.stringify(f[field]) && (field !== 'sections' || next.length === list.length)) change[field] = next;
+    }
+    if (Object.keys(change).length) edits.push({ id: f.id, change });
+  }
+  // A feature that has gone, or one whose picks are cut by something else now.
+  for (const key of [...known.keys()]) if (!seen.has(key) && features.slice(0, upto + 1).some((f) => key.startsWith(`${f.id} `))) known.delete(key);
+  return { edits, unsure: [...new Set(unsure)] };
 }
 
 /** Whether anything between a sketch and a place after it can have changed the face the sketch is on. */

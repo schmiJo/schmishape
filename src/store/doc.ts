@@ -3,7 +3,7 @@ import { desktop } from '../desktop';
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { sketchesCut } from '../sketch/cuts';
-import { changesSince, loadRegions, putSolved, regionCopySource, type Cutting, type RegionPick, type SketchRegion } from '../sketch/regions';
+import { changesSince, followPicks, loadRegions, putSolved, regionCopySource, type Cutting, type PickedAreas, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
 import { copiesFeatures, copiesToFollow, scopeToGive } from '../features/copies';
@@ -551,6 +551,28 @@ function barAfter(tool: string, args: any): { upto?: number } {
 }
 
 const GONE_REGION = 'A sketch region this used is gone, because its sketch changed. Edit this feature to pick its regions again.';
+const unsureWords = (names: string[]) => `The sketch areas ${names.join(' and ')} ${names.length > 1 ? 'use' : 'uses'} can’t be told from the ones beside them after this change. Check that ${names.length > 1 ? 'they’re' : 'it’s'} still on the right ones.`;
+/** What each engine's features pick of sketches, as it last was, to find the same areas after a change that names them anew. */
+const areasPicked = new WeakMap<Engine, PickedAreas>();
+/** Another text is as it was saved: nothing in it follows what was there before. */
+const forgetAreas = () => areasPicked.delete(engine);
+/** Following one area can bring back the face that another is on, so it goes on for a few rounds, but never for ever. */
+const ROUNDS = 6;
+/** Writes features' picks anew where their areas have other names now. True if any was. */
+async function followAreasNow(features: any[], upto: number): Promise<boolean> {
+  let known = areasPicked.get(engine);
+  if (!known) areasPicked.set(engine, (known = new Map()));
+  const { edits, unsure } = await followPicks(features, upto, known);
+  let any = false;
+  for (const [k, { id, change }] of edits.entries()) {
+    const at = features.findIndex((x) => x.id === id);
+    // The rest is built once, with the last of them.
+    const upto = k < edits.length - 1 ? { upto: at } : barAfter('feature_edit', { id });
+    any = (await engine.call('feature_edit', { id, feature: { ...opOf(features[at]), ...change }, ...upto })).ok || any;
+  }
+  if (unsure.length) toast(unsureWords(unsure), 'info');
+  return any;
+}
 /** The kernel names a region that's gone by its id, which means nothing on screen. */
 function plainRegionErrors(features: any[], summary: any) {
   for (const step of summary?.features ?? []) {
@@ -640,7 +662,7 @@ const synced: ((ms: number) => void)[] = [];
 export const onSynced = (f: (ms: number) => void) => { synced.push(f); };
 
 /** `whole` isn't broken off, whatever comes next. */
-async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, whole = false): Promise<void> {
+async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, whole = false, round = 0): Promise<void> {
   // An imported file's text stays in the kernel and in the blob store: the page keeps a document without it, so an
   // edit after importing a 114 MB file doesn't copy it back, nor into each step of undo.
   const shown = known ?? (await unlessLeft(engine.call('document_show', { omit_texts_over: BIG_TEXT })));
@@ -695,6 +717,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [];
   if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
   const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
+  if (round < ROUNDS && (await followAreasNow(parsed.features ?? [], rollback ?? Infinity))) return syncFrom(null, t0, undefined, whole, round + 1);
   const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
@@ -784,6 +807,7 @@ async function restore() {
 }
 
 async function restoreOnce(failed: number) {
+  forgetAreas();
   // The same thing isn't tried over and over: once with a large import left off, then empty, with what was kept aside.
   if (failed >= 2) {
     const held = lastGood;
@@ -1096,6 +1120,7 @@ async function takeFolders(text: string): Promise<ToolResult> {
 
 /** `selected` keeps what's selected, for a change that leaves every feature there. */
 async function returnNow(text: string, selected = false): Promise<ToolResult> {
+  forgetAreas();
   const deselect = () => {
     if (selected) return;
     setSelectedFeature(null);
@@ -1429,6 +1454,7 @@ async function mutateNow(tool: string, args: object = {}, called?: (r: ToolResul
         }
       }
       let r: ToolResult;
+      if (tool === 'document_open' || tool === 'document_new') forgetAreas();
       const takeOut = await bringShared(tool, args);
       const given = args as { id?: number; feature?: any };
       const scope = (tool === 'feature_add' || tool === 'feature_edit') && given.feature ? scopeToGive(given.feature, tool === 'feature_edit' ? doc.features.find((f) => f.id === given.id) : null, doc.features) : undefined;
