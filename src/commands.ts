@@ -472,7 +472,8 @@ export function handleKey(e: KeyboardEvent) {
     if (key === 'enter') return s.enterKey();
     if (key === 'escape') {
       // As in Onshape, Esc never closes a sketch with something in it: once too often pressed, it would be gone from view.
-      if (!s.escape() && !s.data.entities.length && !s.links.pictures.length) void finishSketch();
+      // The first curve may still be with the kernel, so the sketch is looked at once that's done.
+      if (!s.escape()) void s.settled().then((d) => { if (session() === s && !d.entities.length && !s.links.pictures.length) void finishSketch(); });
       return;
     }
     if (key === 'delete' || key === 'backspace') {
