@@ -4,8 +4,8 @@ import { Portal } from 'solid-js/web';
 import { partLabel } from '../features/words';
 import { activeDef, editFeature, featurePickable, featurePicks, partPicked, pickFeature, leaveDialog, pickKind, pickLimit, pickPart, pickRef, pickSketchPoints, pickTakesParts, pickTakesPlanes, pickWholeSketch, quadPickable, refPicked, regionPicksShown, startFeature, takesRegions, takesSketchPoints } from '../features/dialog';
 import { followSelection, madeSelected } from '../features/made';
-import { failureWords } from '../features/defs';
-import { inDrawing, notStudio } from '../store/tabs';
+import { failureWords, noteWords } from '../features/defs';
+import { activeTabId, inDrawing, notStudio } from '../store/tabs';
 import { DEFAULT_PLANES, FEATURE_QUAD, hiddenPlanes, isPlaneFeature, outOfSight, planeFrame, setPlanesHidden, toggleShown } from '../store/planes';
 import { editSketch, finishSketch, hiddenSketchIds, normalTo, session, setSketchShown, sketchShown, startSketch } from '../sketch/controller';
 import { PLANES } from '../sketch/geometry';
@@ -47,7 +47,7 @@ function rowTip(id: number, step: { state: string; error?: string; notes?: strin
   const counts = new Map<string, number>();
   for (const h of holes().get(id) ?? []) counts.set(h.callout, (counts.get(h.callout) ?? 0) + 1);
   for (const [callout, n] of counts) lines.push(n > 1 ? `${n} × ${callout}` : callout);
-  for (const n of step?.notes ?? []) lines.push(sentence(n));
+  for (const n of step?.notes ?? []) lines.push(noteWords(n, doc.features.find((f) => f.id === id)));
   return lines.length ? lines.join('\n') : undefined;
 }
 
@@ -295,6 +295,12 @@ export function Features() {
   followSelection();
   // What's clicked in the view is brought into sight here.
   createEffect(on(madeSelected, (ids) => { if (ids.length) requestAnimationFrame(() => document.querySelector(`.feature-list .feature-row[data-feature="${ids.at(-1)}"]`)?.scrollIntoView({ block: 'nearest' })); }, { defer: true }));
+
+  // So is a feature that has just been made. Several at once are another tab or document.
+  createEffect(on(() => [activeTabId(), doc.features.map((f) => f.id as number)] as const, ([tab, ids], was) => {
+    const made = was && was[0] === tab ? ids.filter((id) => !was[1].includes(id)) : [];
+    if (made.length === 1) requestAnimationFrame(() => document.querySelector(`.feature-list .feature-row[data-feature="${made[0]}"]`)?.scrollIntoView({ block: 'nearest' }));
+  }));
 
   /** Its rows, for selecting several as in any list. */
   const picks: PickList = {
@@ -891,7 +897,13 @@ export function Variables() {
 }
 
 /** Beside an assembly or a drawing the list is folded away until it's wanted, as it can be longer than all else there. */
-export const [sharedOpen, setSharedOpen] = createSignal(false);
+const SHARED_OPEN = 'schmishape.shared-open';
+const [sharedOpen, putSharedOpen] = createSignal((() => { try { return sessionStorage.getItem(SHARED_OPEN) === 'yes'; } catch { return false; } })());
+/** Kept while the window is open, as restoring a version opens the page anew. */
+export const setSharedOpen = (open: boolean) => {
+  putSharedOpen(open);
+  try { sessionStorage.setItem(SHARED_OPEN, open ? 'yes' : 'no'); } catch { /* It's folded again then. */ }
+};
 function sharedRow(name: string) {
   const v = createMemo<Shared>((was) => sharedByName(name) ?? was, sharedByName(name)!);
   return <SharedRow v={v()} />;
@@ -904,7 +916,7 @@ function SharedList(props: { folds?: boolean }) {
       <h2 classList={{ subhead: !!props.folds }}>
         Shared ({shared().length})
         <span class="panel-tools">
-          <Show when={props.folds}><button class="mini" aria-label={open() ? 'Hide shared variables' : 'Show shared variables'} data-tip={open() ? 'Hide' : 'Show'} data-testid="shared-toggle" onClick={() => setSharedOpen(!open())}><Icon name="caret" size={13} /></button></Show>
+          <Show when={props.folds}><button class="mini" classList={{ shut: !open() }} aria-expanded={open()} aria-label={open() ? 'Hide shared variables' : 'Show shared variables'} data-tip={open() ? 'Hide' : 'Show'} data-testid="shared-toggle" onClick={() => setSharedOpen(!open())}><Icon name="caret" size={13} /></button></Show>
           <button class="mini" aria-label="Variable studio of the shared ones" data-tip="Open in the whole view" onClick={() => openStudio('shared')} data-testid="studio-shared"><Icon name="variables" size={14} /></button>
           <Show when={shared().length && !inDrawing()}><button class="mini" aria-label="Preview other values of shared variables" data-tip="Preview other values" onClick={() => openPreview()} data-testid="preview-shared"><Icon name="preview" size={13} /></button></Show>
           <button class="mini" aria-label="New folder for shared variables" data-tip="New folder" disabled={midway()} onClick={() => { setSharedOpen(true); newFolder('shared'); }} data-testid="shared-folder"><Icon name="folder" size={14} /></button>

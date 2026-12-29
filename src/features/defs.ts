@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js';
 import { closesItself, regionId, regionJson, sameRegions, sketchLines, wholeSketch, type RegionPick } from '../sketch/regions';
 import { engine } from '../engine/client';
-import { doc, isHidden, numberOr, serial, sketchRegions, tidyError } from '../store/doc';
+import { doc, isHidden, numberOr, serial, sketchRegions, tidyError, tidyNote } from '../store/doc';
 import { planeFromNumbers, sketchPlane } from '../store/planes';
 import { isSheetMetalFeature, sheetParts } from '../store/sheetmetal';
 import { asList, fromList } from './asked';
@@ -1317,6 +1317,18 @@ function sketchPointsOf(sketch: number | null, drawnOnly = false): HolePoint[] {
 /** The points drawn as points in a sketch that's picked for a hole: not the middle of a rectangle drawn from its centre. */
 export const pointsForHoles = (sketch: number) => sketchPointsOf(sketch, true);
 
+const HOLE_AT = /^Hole (\d+) at \(/i;
+/** The kernel counts points it was given from 0, and calls those of a whole sketch by their ids. */
+function holeAt(n: string, f?: any, at?: HolePoint[]): string {
+  const row = f?.type !== 'hole' ? -1 : Array.isArray(f.points) ? Number(n) : (at ?? sketchPointsOf(f.sketch ?? null)).findIndex((p) => p.point === n);
+  return row >= 0 ? `The hole at point ${row + 1}, (` : 'The hole at (';
+}
+/** What the kernel noted of a feature, in the same words. */
+export const noteWords = (note: string, f?: any): string => {
+  const t = tidyNote(note).replace(HOLE_AT, (_, n) => holeAt(n, f));
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
 /** What a kernel's error about a feature says to a person, with the dialog's names for things: its points and its buttons. */
 export function failureWords(error: string, f?: any, at?: HolePoint[]): string {
   const flip = `Flip direction, beside ${f?.type === 'hole' ? 'Termination' : 'End type'}, goes the other way.`;
@@ -1329,11 +1341,7 @@ export function failureWords(error: string, f?: any, at?: HolePoint[]): string {
     // What the kernel can't build of a shell, however it words it: only a thinner wall or another opening helps.
     .replace(/^(?:Walls cross|A face only partly gives way|Part of the result went missing) (near \([^)]*\)).*$/s, (whole, at) => (f?.type === 'shell' ? `The walls can’t be worked out ${at}. Try a thinner wall, or open another face too` : whole))
     .replace(/: "opposite" goes the other way\.?/, `. ${flip}`)
-    .replace(/^Hole (\d+) at \(/i, (_, n) => {
-      // The kernel counts points it was given from 0, and calls those of a whole sketch by their ids.
-      const row = f?.type !== 'hole' ? -1 : Array.isArray(f.points) ? Number(n) : (at ?? sketchPointsOf(f.sketch ?? null)).findIndex((p) => p.point === n);
-      return row >= 0 ? `The hole at point ${row + 1}, (` : 'The hole at (';
-    });
+    .replace(HOLE_AT, (_, n) => holeAt(n, f, at));
 }
 
 const HOLE_DEFAULTS = {

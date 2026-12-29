@@ -171,6 +171,7 @@ await part('Hide by an edge', async () => {
   check('an edge is selected', (await S(() => window.schmishape.selection?.()?.edges?.length)) === 1, String(await S(() => window.schmishape.selection?.()?.edges?.length)));
   await page.keyboard.press('y'); await t.settle(300);
   check('Y hides the part it’s of', (await text('all-hidden')) !== '' && !/Select a part/.test(await toasts()), `${await text('size')} ${await toasts()}`);
+  await showAll();
 });
 
 const polygon = (pts) => pts.map((p, i) => ({ id: i + 1, type: 'line', start: p, end: pts[(i + 1) % pts.length] }));
@@ -268,6 +269,64 @@ await part('What a value takes away', async () => {
   await t.settle(500);
   check('one that only gets deeper loses nothing', /^Everything builds in the 1 Part Studio looked at\./.test(await said('preview-says')), await said('preview-says'));
   await S(() => { window.schmishape.preview.closePreview(); });
+});
+
+await part('What a hole says of itself', async () => {
+  await t.fresh();
+  await add('Plate', box(60, 40, 2));
+  await add('Hole 1', { type: 'hole', plane: 'f1:end', points: [[10, 10], [30, 20]], diameter: 4, end: 'blind', depth: 10 });
+  await t.settle(300);
+  await page.mouse.move(720, 60);
+  await page.hover('.feature-row[data-feature="2"] .feature-name');
+  await page.waitForSelector('.tooltip', { timeout: 5000 }).catch(() => {});
+  const tip = await page.$eval('.tooltip', (e) => e.textContent).catch(() => '');
+  check('points are counted from 1, and depths are in mm', /The hole at point 1, \(10, 10, 2\) is 10 mm deep, and the part ends after 2 mm along its axis, so it goes right through/.test(tip) && /point 2, \(30/.test(tip) && !/Hole 0|\d in /.test(tip), tip);
+});
+
+await part('A new feature in a long list', async () => {
+  await t.fresh();
+  for (let i = 0; i < 40; i++) await add(`Level ${i + 1}`, { type: 'plane', plane_type: 'offset', plane: 'top', distance: i + 1 });
+  await t.settle(400);
+  const seen = (id) => S((id) => { const r = document.querySelector(`.feature-row[data-feature="${id}"]`)?.getBoundingClientRect(), l = document.querySelector('.feature-list').getBoundingClientRect(); return !!r && r.top >= l.top - 1 && r.bottom <= l.bottom + 1; }, id);
+  const top = () => S(() => { document.querySelector('.feature-list').scrollTop = 0; });
+  await top();
+  await t.settle(200);
+  check('the list is longer than its place', !(await seen(40)));
+  await press('[data-command=plane]');
+  await page.waitForSelector('[data-testid=dialog]');
+  await press('[data-plane="1"]');
+  await t.settle(300);
+  await t.accept();
+  await t.settle(600);
+  const made = await S(() => window.schmishape.doc.features.at(-1).id);
+  check('what a dialog made is in sight', made === 41 && await seen(41), JSON.stringify([made, await seen(41)]));
+  await top();
+  await S(() => window.schmishape.mutate('feature_rename', { id: 41, name: 'Datum' }));
+  await t.settle(300);
+  check('and a change of one that was there leaves the list alone', !(await seen(41)));
+});
+
+await part('Shared variables after restoring', async () => {
+  await t.fresh();
+  await add('Box', box(40, 30, 20));
+  await S(() => window.schmishape.runTool('shared_variables', { set: { arm: 140, gap: 0.2 } }));
+  await S(() => window.schmishape.tabs.createTab('assembly'));
+  await t.settle(500);
+  const rows = () => page.$$eval('.variable-line[data-scope=shared]', (l) => l.filter((e) => e.getBoundingClientRect().height > 5).map((e) => e.dataset.name));
+  check('beside an assembly they’re folded away at first', (await rows()).length === 0 && !!(await page.$('[data-testid=shared-toggle].shut')), JSON.stringify(await rows()));
+  await press('[data-testid=shared-toggle]');
+  await t.settle(200);
+  check('a click shows them', (await rows()).join() === 'arm,gap' && !(await page.$('[data-testid=shared-toggle].shut')), JSON.stringify(await rows()));
+  await S(() => window.schmishape.createVersion('Both', ''));
+  await press('[data-command=versions], [aria-label=Versions]');
+  await page.waitForSelector('[data-testid=versions-panel]');
+  await press('[data-version="Both"] .version-row');
+  await page.waitForSelector('[data-version="Both"] [data-action=restore]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), (async () => { await press('[data-version="Both"] [data-action=restore]'); await press('[data-action=confirm]'); })()]);
+  await page.waitForFunction(() => window.schmishape?.engine && !window.schmishape.opens());
+  await t.settle(1000);
+  check('and they still show once a version was restored', (await rows()).join() === 'arm,gap', JSON.stringify(await rows()));
+  await t.shot('shared-restored');
 });
 
 await t.done();
