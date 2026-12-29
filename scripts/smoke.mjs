@@ -646,7 +646,7 @@ const afterLeft = await cam();
 check('left drag neither rotates nor pans', closeTo(beforeLeft.back, afterLeft.back) && closeTo(beforeLeft.target, afterLeft.target));
 const boxed = await page.evaluate(() => { const s = window.schmishape.selection(); return { faces: s.faces.length, edges: s.edges.length }; });
 const solidNow = await page.evaluate(() => { const s = window.schmishape.doc.solid; return { faces: s.faces, edges: s.edges }; });
-check('a box around the whole part selects its faces and edges', boxed.faces === solidNow.faces && boxed.edges > 0, `${boxed.faces} faces, ${boxed.edges} edges`);
+check('a box around the whole part selects the faces and edges in sight', boxed.faces > 0 && boxed.faces < solidNow.faces && boxed.edges > 0 && boxed.edges < solidNow.edges, `${boxed.faces} faces, ${boxed.edges} edges`);
 await shot('47-box-selected');
 await page.mouse.move(vr.x + 1200, vr.y + 650); await wait(40);
 await page.mouse.down(); await page.mouse.up();

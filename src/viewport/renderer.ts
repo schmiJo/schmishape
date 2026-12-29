@@ -4,6 +4,7 @@ import { FADE, gather, inView, movedSince, runsOf, type PartRuns, type Run } fro
 import { freeFine, lineArray, makeFine, spansOf, type Fine } from './fine';
 import { Pictures, type PicturePlace } from './pictures';
 import { openPicture } from '../sketch/picture-file';
+import { Seen } from './seen';
 import { add, cross, mat4Of, normalize, quatRotate, scale, type Quat, type V3 } from './math';
 
 const TEX_W = 2048;
@@ -207,6 +208,20 @@ out vec4 o;
 void main(){
   if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
   o = vec4(float(vId & 255u) / 255.0, float((vId >> 8u) & 255u) / 255.0, float((vId >> 16u) & 255u) / 255.0, uKind / 255.0);
+}`;
+
+/** How deep the faces are, as a color, as a depth buffer can't be read back. */
+const DEEP_FS = `#version 300 es
+precision highp float;
+flat in uint vId;
+in vec3 vW;
+uniform vec4 uClip;
+uniform float uClipOn;
+out vec4 o;
+void main(){
+  if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
+  uint z = uint(clamp(gl_FragCoord.z, 0.0, 1.0) * 16777215.0);
+  o = vec4(float(z & 255u) / 255.0, float((z >> 8u) & 255u) / 255.0, float((z >> 16u) & 255u) / 255.0, 1.0);
 }`;
 
 /**
@@ -477,7 +492,7 @@ export interface PickHit { kind: 'face' | 'edge' | 'plane' | 'region'; id: numbe
 export class Renderer {
   gl: WebGL2RenderingContext;
   camera = new Camera();
-  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private marked; private byThickness;
+  private solid; private count; private line; private pickSolid; private pickLine; private fill; private region; private pickRegion; private deep; private marked; private byThickness;
   private marks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; thin: number; over: number; spot: number } | null = null;
   private regions: GpuRegions | null = null;
   private quad: WebGLBuffer;
@@ -531,6 +546,7 @@ export class Renderer {
     this.fill = program(gl, FILL_VS, FILL_FS);
     this.region = program(gl, REGION_VS, REGION_FS);
     this.pickRegion = program(gl, REGION_VS, PICK_FS);
+    this.deep = program(gl, SOLID_VS, DEEP_FS);
     this.marked = program(gl, MARKS_VS, MARKS_FS);
     this.byThickness = program(gl, THICK_VS, THICK_FS);
     this.emptyStates = new StateTex(gl);
@@ -1821,6 +1837,39 @@ export class Renderer {
       if (d < bestD) { bestD = d; best = px[k * 4] | (px[k * 4 + 1] << 8) | (px[k * 4 + 2] << 16); }
     }
     return best;
+  }
+
+  /** What of the model can be seen within a box, in CSS pixels, however wide its edges are to click. */
+  seenIn(b: { x: number; y: number; w: number; h: number }): Seen | null {
+    const gl = this.gl, m = this.pickMesh ?? this.mesh, d = this.dpr;
+    if (!m) return null;
+    this.ensurePickTarget();
+    const x0 = Math.max(0, Math.floor(b.x * d) - 3), y0 = Math.max(0, Math.floor(this.pickH - (b.y + b.h) * d) - 3);
+    const w = Math.min(this.pickW, Math.ceil((b.x + b.w) * d) + 4) - x0, h = Math.min(this.pickH, Math.ceil(this.pickH - b.y * d) + 4) - y0;
+    if (w <= 0 || h <= 0) return null;
+    const vp = this.camera.viewProj();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickFbo);
+    gl.viewport(0, 0, this.pickW, this.pickH);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 0);
+    const read = (prog: typeof this.deep) => {
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(prog.p);
+      if (prog.u.uKind) gl.uniform1f(prog.u.uKind, 1);
+      this.drawMeshSolid(prog, m, vp);
+      const px = new Uint8Array(w * h * 4);
+      gl.readPixels(x0, y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px;
+    };
+    const ids = read(this.pickSolid), deep = read(this.deep);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.pickDirty = true;
+    const s = this.section;
+    return new Seen(ids, deep, x0, y0, w, h, this.pickH, d, this.camera, s && { normal: s.normal, at: this.cutAt(s) });
   }
 
   dispose() {

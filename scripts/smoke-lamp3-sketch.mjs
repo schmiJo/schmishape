@@ -258,7 +258,7 @@ await section('5', async () => {
   const chosen = () => S(() => { const m = window.schmishape.mesh(), s = window.schmishape.selection(); return { faces: s.faces.map((f) => m.parts.findIndex((p) => p.faces.includes(f))), edges: s.edges.length }; });
   const view = async (p, q) => { const [a, b] = [await t.toScreen(...p, 10), await t.toScreen(...q, 10)]; await drag(a, b); const dashed = await page.$eval('[data-testid=select-box]', (e) => getComputedStyle(e).borderTopStyle); await page.mouse.up(); await settle(200); return { ...(await chosen()), dashed }; };
   let v = await view([-5, 25], [35, -5]);
-  check('5 in the view, left to right takes the part inside, and of the one it crosses only the side that’s all in it', v.faces.filter((p) => p === 0).length === 6 && v.faces.filter((p) => p === 1).length === 1 && v.edges === 16 && v.dashed === 'solid', say(v));
+  check('5 in the view, left to right takes what shows of the part inside, and of the one it crosses only the edge that’s all in it', v.faces.join() === '0' && v.edges === 5 && v.dashed === 'solid', say(v));
   v = await view([35, 25], [15, -5]);
   check('5 and right to left takes both, with a dashed box', v.faces.includes(0) && v.faces.includes(1) && v.dashed === 'dashed', say(v));
   v = await view([28, 15], [22, 5]);

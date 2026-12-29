@@ -14,7 +14,8 @@ import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, ou
 import { drawLitDimensions, litDimensions } from '../sketch/lit';
 import { facesOf } from '../assembly/store';
 import { dimWorked, gapText } from '../sketch/dimension';
-import { boxFrom, crosses, holds, takesArea, type Rect } from '../viewport/boxed';
+import { boxFrom, crosses, holds, takesArea, within, type Rect } from '../viewport/boxed';
+import { EdgeLook, type Seen } from '../viewport/seen';
 import { drawSketch } from '../sketch/overlay';
 import { cornersOf } from '../sketch/pictures';
 import type { SketchPicture } from '../sketch/links';
@@ -157,8 +158,28 @@ function drawPlaneLabel(ctx: CanvasRenderingContext2D, renderer: Renderer, name:
   ctx.fillText(name, 0, 0);
 }
 
-/** The faces and edges a box takes: those all inside it, or drawn from right to left, those it touches. What's hidden isn't there to take. */
-function withinBox(m: MeshData | null, renderer: Renderer, b: Rect, hidden: MeshData['parts'] = []) {
+const seesThrough = (r: Renderer) => r.displayMode === 'translucent' || r.displayMode === 'wireframe';
+
+/** Whether any of a sketch region in the box is in sight, looked at in places all over it. */
+function areaShows({ plane, region }: ShownRegion, b: Rect, see: Seen, renderer: Renderer): boolean {
+  const [outer, ...holes] = region.loops, N = 32;
+  const xs = outer.map((p) => p[0]), ys = outer.map((p) => p[1]);
+  const x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+  let looked = false;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const p: [number, number] = [x + (w * (i + 0.5)) / N, y + (h * (j + 0.5)) / N];
+    if (!within(outer, p) || holes.some((l) => within(l, p))) continue;
+    const at = toWorld(plane, p);
+    if (!holds(b, renderer.camera.project(at))) continue;
+    looked = true;
+    if (see.shows(at)) return true;
+  }
+  // One too thin to be looked at that way is taken as it is.
+  return !looked;
+}
+
+/** The faces and edges a box takes: those all inside it, or drawn from right to left, those it touches. What's hidden isn't there to take, and with `inSight` neither is what lies behind something. */
+function withinBox(m: MeshData | null, renderer: Renderer, b: Rect, hidden: MeshData['parts'] = [], inSight = false) {
   if (!m || !m.indices.length) return null;
   const cam = renderer.camera;
   const r = cam.right(), u = cam.up(), t = cam.target;
@@ -187,6 +208,21 @@ function withinBox(m: MeshData | null, renderer: Renderer, b: Rect, hidden: Mesh
   for (const p of hidden) {
     for (const f of p.faces) faceOut[f] = 1;
     for (const e of p.edges) edgeOut[e] = 1;
+  }
+  // Where the view lets one see through the parts, all of it is in sight.
+  const see = inSight && !seesThrough(renderer) ? renderer.seenIn(b) : null;
+  if (see) {
+    const faces = see.faces(b);
+    for (let f = 0; f < m.faces; f++) if (!faces.has(f)) faceOut[f] = 1;
+    if (renderer.displayMode !== 'hidden-edges') {
+      const look = new EdgeLook(see, cam, b, m.edges);
+      const place = (o: number): V3 => [m.segments[o], m.segments[o + 1], m.segments[o + 2]];
+      for (let i = 0; i < m.segmentIds.length; i++) {
+        const e = m.segmentIds[i];
+        if (edgeHit[e] && !edgeOut[e]) look.along(e, place(i * 6), place(i * 6 + 3));
+      }
+      for (let e = 0; e < m.edges; e++) if (!look.has(e)) edgeOut[e] = 1;
+    }
   }
   const taken = (hit: Uint8Array, out: Uint8Array) => [...hit.keys()].filter((i) => hit[i] && !out[i]);
   return { faces: taken(faceHit, faceOut), edges: taken(edgeHit, edgeOut) };
@@ -2058,9 +2094,12 @@ export function Viewport() {
     }
   };
 
-  /** The regions a box takes. */
-  const regionsInBox = (b: Rect) =>
-    shownRegions().filter((r) => takesArea(b, r.region.loops.map((l) => l.map((p) => renderer.camera.project(toWorld(r.plane, p))))));
+  /** The regions a box takes, without those that lie behind a part. */
+  const regionsInBox = (b: Rect) => {
+    const taken = shownRegions().filter((r) => takesArea(b, r.region.loops.map((l) => l.map((p) => renderer.camera.project(toWorld(r.plane, p))))));
+    const see = taken.length && !renderer.regionsOnTop && !seesThrough(renderer) ? renderer.seenIn(b) : null;
+    return see ? taken.filter((r) => areaShows(r, b, see, renderer)) : taken;
+  };
 
   /** The hidden parts of a model. One from before a dialog's feature has them by name, as the feature can add or join some. */
   const hiddenIn = (m: MeshData) => {
@@ -2076,7 +2115,7 @@ export function Viewport() {
     if (pickKind() === 'regions') {
       addRegions(inside.map((r) => ({ sketch: r.sketch, id: r.region.id })));
       const base = pickBase();
-      const found = base ? withinBox(base.mesh, renderer, b, hiddenIn(base.mesh)) : null;
+      const found = base ? withinBox(base.mesh, renderer, b, hiddenIn(base.mesh), true) : null;
       if (found) addPicks(found);
       return;
     }
@@ -2090,7 +2129,7 @@ export function Viewport() {
       const kept = adding && cur?.sketch === sketch ? cur!.ids : [];
       setSelectedRegions(ids.length ? { sketch: sketch!, ids: [...new Set([...kept, ...ids])] } : adding ? cur : null);
     }
-    const model = base ? base.mesh : mesh(), found = withinBox(model, renderer, b, model ? hiddenIn(model) : []);
+    const model = base ? base.mesh : mesh(), found = withinBox(model, renderer, b, model ? hiddenIn(model) : [], true);
     if (!found) return;
     if (base) return addPicks(found);
     const cur = selection();
