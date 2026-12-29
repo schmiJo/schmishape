@@ -11,6 +11,8 @@ const at = (x, y) => S((x, y) => { const s = window.schmishape.session(), b = do
 const data = () => S(async () => { const s = window.schmishape.session(); return JSON.parse(JSON.stringify(await s.settled())); });
 /** A click a few pixels off, as a hand makes it. */
 const click = async (x, y, off = [2, -1], options) => { const p = await at(x, y); await page.mouse.move(p[0] + off[0] - 6, p[1] + off[1] + 5); await wait(20); await t.clickAt(p[0] + off[0], p[1] + off[1], options); await settle(120); };
+/** The view from above, with 40 mm to either side in it, whatever the section before left. */
+const fromTop = async () => { await S(() => { const c = window.schmishape.view.renderer.camera; c.animateTo({ target: [0, 0, 0], rot: c.viewRot('top'), halfH: 40 }, 0); }); await settle(200); };
 const key = async (k) => { await page.keyboard.press(k); await settle(200); };
 const shift = async (k) => { await page.keyboard.down('Shift'); await page.keyboard.press(k); await page.keyboard.up('Shift'); };
 const ctrl = async (k) => { await page.keyboard.down('Control'); await page.keyboard.press(k); await page.keyboard.up('Control'); await settle(150); };
@@ -707,7 +709,7 @@ await section('19', async () => {
 await section('20', async () => {
   // Offset and trim on curves of another sketch, that sketch moved below its user, and the whole studio copied.
   await t.fresh();
-  await S(() => window.schmishape.view.renderer.camera.animateTo({ rot: window.schmishape.view.renderer.camera.viewRot('top') }, 0)); await settle(200);
+  await fromTop();
   await t.mutate('feature_add', { feature: sketch([{ id: 1, type: 'circle', center: [0, 0], radius: 15 }]), name: 'Ring' });
   await t.mutate('feature_add', { feature: sketch([]), name: 'User' });
   await t.edit(2); await t.fit();
@@ -753,6 +755,7 @@ await section('20', async () => {
 await section('21', async () => {
   // Short splines: two, three and four points, tangent to a line at either end, turned a good way, and every point stays.
   // The line is turned from outside the sketch, by a variable, so the kernel alone has to bring the spline along.
+  await t.fresh(); await fromTop();
   // Esc pressed on at once, before the kernel has answered for the first curve: the sketch stays open, with the curve in it.
   await start(); await S(() => window.schmishape.session().setTool('spline')); await click(0, 0, [0, 0]); await click(30, 10, [0, 0]);
   await S(() => { for (const key of ['Enter', 'Escape', 'Escape', 'Escape', 'Escape']) window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }); await settle(500);
