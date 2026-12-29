@@ -79,6 +79,9 @@ function kernelHost() {
 }
 
 app.setName('schmishape');
+// Without a graphics card, as in a virtual machine, the processor draws. Chromium no longer does that unless it's told.
+// The page is the app's own, which is what the switch's name warns about.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }]);
 
 // What's remembered between starts: the window's size, and the file the document was opened from or saved to.

@@ -1,7 +1,7 @@
 {
   "name": "schmishape",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.51",
   "type": "module",
   "scripts": {
     "engine": "node scripts/build-engine.mjs",
@@ -29,6 +29,8 @@
     "vite-plugin-solid": "^2.11.15"
   },
   "description": "Parametric CAD with an exact kernel, in the browser or as an app.",
+  "homepage": "https://github.com/schmiJo/schmishape",
+  "author": "schmiJo <56150362+schmiJo@users.noreply.github.com>",
   "main": "desktop/main.mjs",
   "build": {
     "appId": "io.github.schmijo.schmishape",
@@ -61,6 +63,10 @@
       {
         "from": "desktop/kernel/schmishape-kernel",
         "to": "kernel/schmishape-kernel"
+      },
+      {
+        "from": "desktop/third-party.txt",
+        "to": "third-party.txt"
       }
     ],
     "electronLanguages": [
@@ -88,7 +94,7 @@
       "mimeTypes": [
         "model/stl"
       ],
-      "maintainer": "schmishape <schmishape@localhost>",
+      "maintainer": "schmiJo <56150362+schmiJo@users.noreply.github.com>",
       "synopsis": "Parametric CAD",
       "desktop": {
         "entry": {
@@ -99,6 +105,8 @@
       "syncDesktopName": true
     },
     "deb": {
+      "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libgbm1", "libasound2t64 | libasound2", "libc6 (>= 2.35)"],
+      "packageCategory": "graphics",
       "artifactName": "schmishape_${version}_${arch}.deb"
     },
     "publish": null

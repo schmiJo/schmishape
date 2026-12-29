@@ -42,6 +42,7 @@ import { inAssembly, inDrawing } from '../store/tabs';
 import { answered } from '../ai/bridge';
 import { madeBy } from '../features/made';
 import { selectedCurve, selectedParts, setSelectedCurve, toast, lit, hoveredFeature, setSketchesHidden, displayMode, setAppearanceFor, lookPreview, clearSelection, glProblem, hiddenParts, hoverPlane, mode, carryHidden, showAllParts, selectedFeature, selectedFeatures, selectedGeometry, selectedRegions, selection, setGlProblem, setHiddenParts, setHoverPlane, setHoverText, setMode, setSelectedFeature, setSelectedGeometry, setSelectedPart, setSelectedRegions, setSelection, sketchesHidden } from '../store/ui';
+import { desktop } from '../desktop';
 import { setMassOpen } from './MassPanel';
 import { FONT } from '../viewport/font';
 import { previewOpen, shown as tried } from '../preview/store';
@@ -530,12 +531,14 @@ function GlNotice(props: { problem: 'missing' | 'lost' }) {
     <div class="gl-notice" data-testid="gl-missing" onPointerDown={(e) => e.stopPropagation()}>
       <Show when={props.problem === 'missing'} fallback={<><h3>The graphics driver stopped responding</h3><p>Your part is saved. It comes back here as soon as the driver does.</p></>}>
         <h3>This window can’t draw 3D</h3>
-        <p>{inEditor ? 'VS Code’s built-in preview has graphics turned off, so the model can’t be drawn here.' : 'This browser isn’t providing WebGL2, which schmishape needs to draw the model.'} Open this address in Chrome, Edge or Firefox instead:</p>
-        <div class="gl-address">
-          <input ref={address} readOnly value={location.href} aria-label="Address to open" onFocus={(e) => e.currentTarget.select()} />
-          <button class="btn" onClick={copy}>{copied() ? 'Copied' : 'Copy'}</button>
-          <a class="btn primary" href={location.href} target="_blank" rel="noopener">Open in browser</a>
-        </div>
+        <Show when={!desktop} fallback={<p>The graphics driver isn’t providing WebGL2, which schmishape needs to draw the model. Updating the driver usually helps.</p>}>
+          <p>{inEditor ? 'VS Code’s built-in preview has graphics turned off, so the model can’t be drawn here.' : 'This browser isn’t providing WebGL2, which schmishape needs to draw the model.'} Open this address in Chrome, Edge or Firefox instead:</p>
+          <div class="gl-address">
+            <input ref={address} readOnly value={location.href} aria-label="Address to open" onFocus={(e) => e.currentTarget.select()} />
+            <button class="btn" onClick={copy}>{copied() ? 'Copied' : 'Copy'}</button>
+            <a class="btn primary" href={location.href} target="_blank" rel="noopener">Open in browser</a>
+          </div>
+        </Show>
       </Show>
     </div>
   );
