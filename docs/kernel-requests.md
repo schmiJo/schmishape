@@ -261,6 +261,7 @@ The app now brings each in once, but a sketch can still come to have two equal s
 
 ## Two ends where a line touches an arc
 
+Done in cebfaf6: the solver puts such ends in one place. In the app since Update 51 (3a8c092).
 Found on 2026-12-29. An arc's end held on a line, that line's end held on the arc, and the two tangent: both ends are the
 one place where they touch, but the solver leaves them up to about 0.0001 mm apart. Each equation is met to 1e-9, and next
 to a touch the curves part only with the square of the way, √(2 · radius · 1e-9). `sketch_arrangement` joins to 1e-7, so
