@@ -246,3 +246,16 @@ Done with b1caecd on 2026-12-29: Use brings such a curve in like an edge.
 Found on 2026-12-28. With 29 projected edges of a bell's outside, where the slots at the back lie exactly over those at the
 front, `sketch_arrangement` took 19.8 s and `sketch_solve` 1.4 s. With each curve there once (15) it's 0.7 s and 0.7 s.
 The app now brings each in once, but a sketch can still come to have two equal splines, by copying or as two parts line up.
+
+## Two ends where a line touches an arc
+
+Found on 2026-12-29. An arc's end held on a line, that line's end held on the arc, and the two tangent: both ends are the
+one place where they touch, but the solver leaves them up to about 0.0001 mm apart. Each equation is met to 1e-9, and next
+to a touch the curves part only with the square of the way, √(2 · radius · 1e-9). `sketch_arrangement` joins to 1e-7, so
+the area is gone, and an extrude of it says "an open end". The smallest: arc 1 (Ø16, center (0, -2), from (0, 6) to (0.01, -10)),
+lines 2 (0, 8)–(35, 8), 3 (35, 8)–(35, -10) and 4 (35, -10)–(0, -8), with `coincident` 2.start 1.start, 3.start 2.end,
+4.start 3.end, **4.end 1** and **1.end 4**, `tangent` 2 1 and 4 1, `horizontal` 2 and `diameter` 1 = 16: solved, 4.end and
+1.end are 6.0e-5 apart and there's no region. With `coincident` 4.end 1.end in place of the bold two they're one point.
+The app now says it that way as a sketch is trimmed, changed or opened (`src/sketch/touching.ts`). A sketch from before that
+isn't opened stays open. Wanted: the solver puts such ends in one place, or an arrangement takes ends as joined that
+constraints hold together.
