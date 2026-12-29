@@ -19,7 +19,7 @@ import { fromStl, soften } from '../viewport/soft';
 import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './sheetmetal';
 import { dismissToast, selection, setHiddenParts, selectedFeature, setSelectedFeature, setSelection, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
-import { plainWords } from './kernelWords';
+import { placeIn, plainWords } from './kernelWords';
 import { readItems, sameItems, type Item } from './folders';
 import { eachExpression, FOLDERS_KEY, foldersAfter, isAside, NOTES_KEY, notesAfter, notesFrom, readNotes, setSharedNotes, sharedNotes, type Notes, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
@@ -646,6 +646,29 @@ function noteIdle(features: any[], summary: any) {
     step.notes = step.notes.filter((n: string) => !IDLE.test(n));
   }
 }
+const BLOCKED = /the wall where this edge ends, at \([^)]*\), crosses the blend's way before the edge gets there/;
+/**
+ * The kernel words two causes alike when an edge can't be rounded for what it ends at: a slight kink in a smooth run of
+ * edges, and a face that an earlier fillet has put there. The model shown is the one before the feature that failed, so
+ * the faces at that place tell which it is.
+ */
+async function blameFillet(features: any[], summary: any, m: MeshData) {
+  for (const step of summary?.features ?? []) {
+    const place = BLOCKED.test(step.error ?? '') && step.state === 'failed' ? placeIn(step.error) : null;
+    if (!place || !m.faces) continue;
+    const near = new Set<number>();
+    for (let v = 0; v < m.faceIds.length; v++) if (Math.hypot(m.positions[v * 3] - place[0], m.positions[v * 3 + 1] - place[1], m.positions[v * 3 + 2] - place[2]) < 0.02) near.add(m.faceIds[v]);
+    if (!near.size) continue;
+    const r = await engine.call('faces_list', rollbackArgs()), faces: FaceInfo[] = r.ok ? JSON.parse(r.text) : [];
+    const made = [...near].flatMap((i) => Number(/^f(\d+):/.exec(faces[i]?.name ?? '')?.[1] ?? NaN));
+    const at = features.filter((f) => f.type === 'fillet' && f.id !== step.id && made.includes(f.id)).pop(), f = features.find((x) => x.id === step.id);
+    if (!at) continue;
+    const said = `it ends at the rounding of ${at.name}, and can’t run into it. Round this edge before that one: drag the bar in the feature list above ${at.name}, or add the edge to a fillet that comes before it`, was = step.error;
+    step.error = said;
+    if (f && String(summary.failed ?? '').includes(was)) summary.failed = `${f.name}: ${said}`;
+  }
+}
+
 /** The model's notes but for those on features that changed nothing, which their steps say. */
 export const besidesIdle = (notes: string[]) => notes.filter((n) => !IDLE.test(n));
 
@@ -772,6 +795,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   if (round < ROUNDS && (await followAreasNow(parsed.features ?? [], rollback ?? Infinity))) return syncFrom(null, t0, undefined, whole, round + 1);
   noteOpened(parsed.features ?? [], summary, regions, rollback);
   const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
+  await blameFillet(parsed.features ?? [], summary, m);
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
   edgesCache = null;

@@ -1366,7 +1366,7 @@ const HOLE_DEF: FeatureDef = {
     { key: 'style', label: 'Style', kind: 'select', options: [{ value: 'simple', label: 'Simple' }, { value: 'counterbore', label: 'Counterbore' }, { value: 'countersink', label: 'Countersink' }, { value: 'spot_face', label: 'Spot face' }, { value: 'counterdrill', label: 'Counterdrill' }] },
     { key: 'on', label: 'Holes at', kind: 'segment', options: [{ value: 'sketch', label: 'Points' }, { value: 'face', label: 'Round side' }] },
     { key: 'places', label: 'Places on a round face', kind: 'places', when: onFace, hint: 'Along its axis and round it. Each hole goes in square to the face.' },
-    { key: 'at', label: 'Points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'Points of one sketch, circle centres, line ends, or the sketch in the list for all its points. Or a boss’s round face or its rim: the hole goes in at its centre, and goes along when that moves. One called Fixed place doesn’t, until you click what’s round there.' },
+    { key: 'at', label: 'Points', kind: 'points', sketchOnly: true, when: (v) => !onFace(v), hint: 'A place on a flat face: X and Y are from the model’s origin, and take variables. A boss’s round face or its rim: the hole goes in at its centre, and goes along when that moves. Or points of one sketch, circle centres, line ends, or the sketch in the list for all its points.' },
     { key: 'standard', label: 'Standard', kind: 'segment', options: [{ value: 'metric', label: 'Metric' }, { value: 'inch', label: 'Inch' }, { value: 'pipe', label: 'Pipe' }, { value: 'custom', label: 'Custom' }] },
     { key: 'sizeBy', label: 'Size by', kind: 'segment', when: (v) => v.standard === 'metric' && (sizeByExpression() || byExpression(v)), options: [{ value: 'table', label: 'Table' }, { value: 'expression', label: 'Expression' }] },
     { ...dim('sizeExpr', 'Metric size'), when: byExpression, hint: 'The number after the M, such as a variable that’s 6 for M6. It has to come to a size in the table.' },
@@ -1412,7 +1412,7 @@ const HOLE_DEF: FeatureDef = {
     const stop = endJson(v) === null ? `Click ${v.end === 'up_to_vertex' ? 'near the end of an edge' : v.end === 'up_to_part' ? 'a part' : 'a face or a plane'} to stop at` : null;
     if (onFace(v)) return !v.face ? 'Click a round face where the holes go' : v.places.length ? stop : 'Add a place on the face';
     const at = (v.at ?? []) as HolePoint[];
-    if (!at.length) return 'Click sketch points, or a round face, to drill at';
+    if (!at.length) return 'Click where a hole goes: a flat or round face, or points of a sketch';
     if (new Set(at.map(holeOn)).size === 1) return stop;
     return at.some((p) => p.plane !== undefined) ? 'These points aren’t all on one face or in one sketch. Remove the others, or add a hole for each.' : 'A hole takes the points of one sketch. Remove the others, or add a hole for each sketch.';
   },
@@ -1425,7 +1425,7 @@ const HOLE_DEF: FeatureDef = {
     const all = sketchPointsOf(sketch ?? null).map((p) => p.point);
     const names = at.map((p) => p.point);
     if (onFace(v)) Object.assign(out, { face: v.face, points: (v.places as HolePlace[]).map((p) => [num(p.along), num(p.around)]) });
-    else if (sketch === undefined) Object.assign(out, { plane: at[0].plane, points: at.map((p) => (p.axis_of === undefined ? p.at : p.axis_of && typeof (p.axis_of as any).sketch === 'number' ? p.axis_of : { axis_of: p.axis_of })) });
+    else if (sketch === undefined) Object.assign(out, { plane: at[0].plane, points: at.map((p) => (p.axis_of === undefined ? p.at?.map((c) => num(String(c))) : p.axis_of && typeof (p.axis_of as any).sketch === 'number' ? p.axis_of : { axis_of: p.axis_of })) });
     else out.sketch = sketch;
     if (sketch !== undefined && !(names.length === all.length && all.every((n) => names.includes(n)))) out.points = names;
     // One left empty is the kernel's to say, from the size's table or from the face.

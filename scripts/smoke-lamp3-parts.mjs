@@ -173,4 +173,75 @@ await part('Hide by an edge', async () => {
   check('Y hides the part it’s of', (await text('all-hidden')) !== '' && !/Select a part/.test(await toasts()), `${await text('size')} ${await toasts()}`);
 });
 
+const polygon = (pts) => pts.map((p, i) => ({ id: i + 1, type: 'line', start: p, end: pts[(i + 1) % pts.length] }));
+const stepOf = (name) => S((n) => { const s = window.schmishape.doc.steps.find((x) => x.name === n); return [s?.state, s?.error ?? '']; }, name);
+
+await part('What a fillet runs into', async () => {
+  await t.fresh();
+  await add('Sketch 1', sketch(polygon([[0, 0], [40, 0], [40, 10], [10, 10], [10, 40], [0, 40]])));
+  await add('Extrude 1', { type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' });
+  await add('Rim', { type: 'fillet', edges: { between: ['f2:end', 'f2:side.3'] }, radius: 1.5, propagate: true });
+  await t.settle(300);
+  // The inside corner, clicked by hand.
+  await S(() => { const c = window.schmishape.view.renderer.camera; c.animateTo({ rot: c.viewRot('iso') }, 0); });
+  await t.fit(); await t.command('fillet'); await t.type('radius', '3');
+  const spot = await S(() => {
+    const s = window.schmishape, r = s.view.renderer, m = s.mesh();
+    for (let i = 0; i < m.segmentIds.length; i++) { const g = m.segments.slice(i * 6, i * 6 + 6); if (Math.hypot(g[0] - 10, g[1] - 10, g[3] - 10, g[4] - 10) < 0.01) for (const k of [0.5, 0.3, 0.7]) { const p = r.camera.project([10, 10, g[2] + (g[5] - g[2]) * k]), h = r.pick(p[0], p[1]); if (h?.kind === 'edge' && h.id === m.segmentIds[i]) return p; } }
+    return null;
+  });
+  if (!spot) await S(() => window.schmishape.dialogSetValue('edges', [{ between: ['f2:side.3', 'f2:side.4'] }])); else await t.clickAt(spot[0] + 1, spot[1]);
+  await t.settle(700);
+  const said = await text('dialog-error');
+  check('the error names the fillet the edge ends at, and what helps', /ends at the rounding of Rim/.test(said) && /before/.test(said) && !/circle|kink|tangent/i.test(said), said);
+  await t.shot('fillet-error');
+  await cancel();
+  await t.fresh();
+  await add('Sketch 1', sketch(polygon([[0, 0], [40, 0], [40, 10], [10, 10], [10, 40], [0, 40]])));
+  await add('Extrude 1', { type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' });
+  await add('Inside', { type: 'fillet', edges: { between: ['f2:side.3', 'f2:side.4'] }, radius: 3, propagate: true });
+  await add('Rim', { type: 'fillet', edges: { between: ['f2:end', 'f2:side.3'] }, radius: 1.5, propagate: true });
+  check('and what it says does help', (await stepOf('Rim'))[0] !== 'failed' && (await stepOf('Inside'))[0] !== 'failed', String(await stepOf('Rim')));
+});
+
+await part('A hole on a flat face', async () => {
+  await t.fresh();
+  await variable('side', 9);
+  await add('Box', box(40, 30, 20));
+  await t.settle(300); await t.fit();
+  await t.command('hole');
+  const whole = 24000;
+  await t.clickWorld(11.3, 8.2, 20); await t.settle(600);
+  let v = await values();
+  check('a click on the face puts one there', v.at?.length === 1 && Math.abs(v.at[0].at[0] - 11.3) < 0.4 && Math.abs(v.at[0].at[1] - 8.2) < 0.4 && !(await text('dialog-error')), JSON.stringify(v.at));
+  const rough = (await t.state()).volume;
+  check('and it’s cut', rough < whole - 200, `${rough}`);
+  await t.shot('hole-on-face');
+  const set = async (sel, s) => { await press(sel); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type(s, { delay: 40 }); await t.settle(600); };
+  await set('[data-step="0.x"]', '12'); await set('[data-step="0.y"]', 'sid');
+  await page.keyboard.press('Enter'); await t.settle(600);
+  v = await values();
+  check('its place is typed, with a variable too', String(v.at?.[0]?.at) === '12,side', JSON.stringify(v.at));
+  await t.clickWorld(30, 21, 20); await t.settle(600);
+  check('another click makes another', (await values()).at.length === 2);
+  await t.clickWorld(30, 21, 20); await t.settle(600);
+  check('and a click on that one drops it', (await values()).at.length === 1, JSON.stringify((await values()).at));
+  await t.accept();
+  const f = (await t.state()).features.at(-1);
+  check('it’s kept in the feature', f.type === 'hole' && JSON.stringify(f.points) === '[[12,"side"]]', JSON.stringify([f.plane, f.points]));
+  await variable('side', 15); await t.settle(400);
+  const at = async () => S(async () => { const fs = await window.schmishape.faceList(); const c = fs.find((x) => x.surface === 'cylinder'); return c?.axis.point; });
+  check('and goes along with the variable', near((await at())?.[0], 12) && near((await at())?.[1], 15), JSON.stringify(await at()));
+  await t.edit(f.id);
+  check('editing it shows the numbers', (await page.$eval('[data-step="0.x"]', (e) => e.value)) === '12' && (await page.$eval('[data-step="0.y"]', (e) => e.value)) === 'side');
+  await cancel();
+  // With points of a sketch picked, a face can't be mixed in, and that's said.
+  await add('Points', sketch([{ id: 1, type: 'point', at: [8, 8] }], { origin: [0, 0, 20] }));
+  await t.settle(300);
+  await t.command('hole'); await t.clickWorld(8, 8, 20); await t.settle(400);
+  await t.clickWorld(30, 10, 20); await t.settle(400);
+  check('beside a sketch’s points it says why not', (await values()).at.length === 1 && /points are in a sketch/.test(await toasts()), `${JSON.stringify((await values()).at)} ${await toasts()}`);
+  await cancel();
+});
+
 await t.done();

@@ -1,4 +1,4 @@
-import { joining } from '../features/dialog';
+import { joining, takesSketchPoints } from '../features/dialog';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import { busy, doc, lastTime, mesh, opens, type BodyInfo, stopEngine, volumeError, waiting, work } from '../store/doc';
 import { reportBusy } from '../assembly/report';
@@ -75,6 +75,7 @@ function hint() {
   if (pickKind() === 'features') return 'Click a feature in the list, or a face it made in the view, to add it or drop it.';
   if (pickKind() === 'axis') return 'Click a line of the sketch to turn around it.';
   if (pickKind() === 'plane' || pickKind() === 'planes') return 'Click a plane or a flat face, in the view or in the list. Click it again to drop it.';
+  if (takesSketchPoints()) return 'Click a flat face where a hole goes, something round for its centre, or a point of a sketch. Click one again to drop it.';
   if (pickKind() === 'point' || pickKind() === 'points') return 'Point at a corner of the part, a point of a sketch or the origin, and click when it’s ringed.';
   if (pickKind() === 'line') return 'Click a straight edge or a sketch line, or something round for its axis.';
   if (pickKind()) return 'Click to pick, click again to drop it, or drag a box.';

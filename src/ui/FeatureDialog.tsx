@@ -336,7 +336,7 @@ function PickField(props: { field: FieldDef }) {
     edges: 'Click edges in the view', faces: 'Click faces in the view', face: props.field.takesPlanes ? 'Click a face or a plane' : 'Click a face in the view', part: 'Click a part in the view',
     parts: 'Click parts in the view', vertex: 'Click an edge near its end', features: 'Click features in the list, or a face they made',
     plane: 'Click a plane or a flat face, in the view or the list', planes: `Click ${many}planes or flat faces`, point: 'Click a corner, a sketch point or the origin',
-    points: props.field.sketchOnly ? 'Click sketch points, or a round face for its centre' : `Click ${many}points: corners, sketch points or the origin`, line: 'Click an edge, a sketch line, or something round for its axis', edge: 'Click an edge in the view',
+    points: props.field.sketchOnly ? 'Click a flat face where a hole goes, something round for its centre, or sketch points' : `Click ${many}points: corners, sketch points or the origin`, line: 'Click an edge, a sketch line, or something round for its axis', edge: 'Click an edge in the view',
     path: props.field.sketchOnly ? 'Click a sketch’s curves' : 'Click a sketch’s curves, or a part’s edges',
   }[kind as string] ?? '';
   // A box that takes a set number says how many are still wanted.
@@ -432,6 +432,42 @@ function RowInput(props: { list: string; at: number; part: string; label: string
   );
 }
 
+/** How far along a flat face each hole set down on it is, below the list of a hole's points. */
+function FixedPlaces(props: { list: string }) {
+  const places = () => (Array.isArray(values[props.list]) ? (values[props.list] as any[]) : []);
+  const input = (at: number, k: number) => {
+    const name = k ? 'Y' : 'X';
+    return (
+      <label class="step-input">
+        <span>{name}</span>
+        <input
+          aria-label={`${name}, hole ${at + 1}`} data-step={`${at}.${name.toLowerCase()}`} data-names="" value={String(places()[at]?.at?.[k] ?? '')} spellcheck={false} autocomplete="off"
+          onInput={(e) => {
+            const text = e.currentTarget.value;
+            if (numberOr(text) !== '') typeField(`${props.list}.${at}.${name}`, text, 'length', () => setValueAt(props.list, at, 'at', places()[at].at.map((c: unknown, i: number) => (i === k ? text : c))));
+          }}
+          onBlur={takeTyped}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') void acceptDialog();
+            if (e.key === 'Escape') void escapeDialog();
+          }}
+        />
+        <span class="unit">mm</span>
+      </label>
+    );
+  };
+  return (
+    <Show when={places().some((p) => Array.isArray(p?.at))}>
+      <div class="steps" data-testid="fixed-places">
+        <Index each={places()}>
+          {(p, i) => <Show when={Array.isArray(p()?.at)}><div class="step-row"><span class="step-kind">{`${i + 1}.`}</span>{input(i, 0)}{input(i, 1)}</div></Show>}
+        </Index>
+      </div>
+    </Show>
+  );
+}
+
 /** Where a hole goes on a round face: the face, clicked where a hole should be, then how far along and round it each is. */
 function PlacesField(props: { field: FieldDef }) {
   const key = props.field.key;
@@ -506,7 +542,7 @@ function FieldList(props: { fields: FieldDef[]; off?: boolean }) {
             <Match when={f.kind === 'group'}><GroupField field={f} off={props.off} /></Match>
             <Match when={f.kind === 'sketch'}><SketchField field={f} /></Match>
             <Match when={f.kind === 'sketches'}><SketchesField field={f} /></Match>
-            <Match when={['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge', 'path'].includes(f.kind)}><PickField field={f} /></Match>
+            <Match when={['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge', 'path'].includes(f.kind)}><PickField field={f} /><Show when={f.kind === 'points' && f.sketchOnly}><FixedPlaces list={f.key} /></Show></Match>
             <Match when={f.kind === 'regions'}><RegionField field={f} /></Match>
             <Match when={f.kind === 'sections'}><SectionsField field={f} /></Match>
             <Match when={f.kind === 'axis'}><AxisField field={f} /></Match>
