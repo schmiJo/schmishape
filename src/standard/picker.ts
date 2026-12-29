@@ -303,6 +303,8 @@ function own(spec: StandardSpec): OwnWay {
   let kept: { name: string; seat: Seat | null; more: V3[] } | null = null;
   const ontoIt = (p: Place | null) => p && onTop(p, spec);
   let where: (OwnPlace & { every: boolean; along: Along | null }) | null = null;
+  /** It was to go in every hole like it, and there's no other. */
+  const alone = () => !!where && !!insertingStandard()?.every && !where.every && !where.along;
   return {
     holds: bearing ? [{ item: 0, face: SEAT.bearing.outer, along: false }, { item: 1, face: SEAT.bearing.inner, along: false }] : [{ item: 0, face: kind === 'iso10642' ? SEAT.countersunk : SEAT.rests, along: kind === 'iso10642' }],
     at(hit, x, y, stay) {
@@ -332,7 +334,7 @@ function own(spec: StandardSpec): OwnWay {
       const o = where && over();
       if (!o) return name;
       const more = where!.more.length;
-      return `${shortName(insertingStandard()!.spec)} in ${name}${o.takes ? `, which takes ${o.takes}` : ''}${more ? where!.along ? `, and on ${more} more like it` : `, and in ${more} more like it` : ''}`;
+      return `${shortName(insertingStandard()!.spec)} in ${name}${o.takes ? `, which takes ${o.takes}` : ''}${more ? where!.along ? `, and on ${more} more like it` : `, and in ${more} more like it` : alone() ? ', the only one like it on that part' : ''}`;
     },
     left() {
       where = kept = null;
@@ -348,6 +350,8 @@ function own(spec: StandardSpec): OwnWay {
       const every = where?.every ? { target: where.instance, connector: where.connector } : null;
       // One that's a subassembly's own copy can't be joined, so there it's only put down.
       if (!putStandard(item, pose, fasten && copyById(fasten.b) && !where?.along ? null : fasten, every, where?.along)) return false;
+      const on = alone() && instanceById(where!.instance);
+      if (on) toast(`${instanceName(on)} has no other hole like it, so it’s only in this one. Other parts aren’t looked at.`, 'info');
       used(item);
       return true;
     },
