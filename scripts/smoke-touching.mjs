@@ -99,4 +99,24 @@ await settle(800);
 await shot('blocked');
 const said = await page.$eval('[data-testid=dialog-blocked]', (e) => e.textContent).catch(() => null);
 check('is named by the dialog of the next one', !!said && said.startsWith('Hollow can’t be built, so this can’t either.'), String(said));
+
+console.log('a hollow that can’t be made');
+// Each used to be answered in the kernel's own words, or in the first two cases to come out wrong without any.
+const cuboid = (o, d, mode) => ({ type: 'solid', shape: 'box', dx: d[0], dy: d[1], dz: d[2], at: { origin: o }, mode });
+const slab = cuboid([0, 0, 0], [60, 40, 8], 'new_body');
+for (const [what, features, shell, words] of [
+  ['a low step beside the opening', [slab, cuboid([30, -0.6, 4.8], [20, 12.6, 23.2], 'add')], { thickness: 1.8, open: ['f1:side.0'] }, /^walls of 1\.8 mm don’t fit beside the opening: next to it, near \(.*is a step lower than that/],
+  ['two bosses that run into a plate', [slab, cuboid([48, 3, 5], [17, 7, 25], 'add'), cuboid([28, 11, 3.5], [16, 16, 28], 'add')], { thickness: 1.7 }, /near \(/],
+  ['a pocket that runs into a boss', [slab, cuboid([20.4, 2.9, 2.2], [6, 17.4, 20], 'remove'), cuboid([12.5, 14.3, 2.6], [14.4, 6.6, 10.8], 'add')], { thickness: 0.9, open: ['f1:end'] }, /part of the face at \(.*would disappear/],
+  ['a boss over a pocket’s edge', [slab, cuboid([43.8, 26.4, 3.2], [8.4, 10.5, 20], 'remove'), cuboid([44.9, 21.3, 3.3], [8.7, 13.5, 14.9], 'add')], { thickness: 2.2, open: ['f1:end'] }, /two shapes run into each other, near \(/],
+  ['a pocket through the rim', [slab, cuboid([-1.5, 12.6, 2.7], [11.9, 10.1, 20], 'remove'), cuboid([42.3, -4.2, 6.3], [14.9, 14.5, 21], 'add')], { thickness: 1.2 }, /near \(/],
+]) {
+  await t.fresh();
+  for (const f of features) await t.mutate('feature_add', { feature: f });
+  await t.mutate('feature_add', { name: 'Hollow', feature: { type: 'shell', ...shell } });
+  await settle(200);
+  // What stands in the corner of the view, after the step's name.
+  const why = String((await t.state()).failed ?? '').replace(/^Hollow: /, '');
+  check(`${what} is refused in plain words`, words.test(why) && !/invalid|gives? way|walls cross|went missing|left a wall|;/.test(why), why);
+}
 await t.done();
