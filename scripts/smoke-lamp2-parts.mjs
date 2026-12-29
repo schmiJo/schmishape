@@ -193,7 +193,7 @@ await part('A hidden part in a dialog', async () => {
 await part('The dot of a snap', async () => {
   await t.fresh();
   await add('Sketch 1', sketch(rect(1, -20, -10, 40, 20)));
-  await t.settle(300);
+  await t.settle(300); await t.fit();
   { const b = await (await page.$('[data-feature="1"]')).boundingBox(); await page.mouse.click(b.x + 50, b.y + b.height / 2, { count: 2 }); }
   await page.waitForFunction(() => !!window.schmishape.session(), { timeout: 5000 });
   await t.settle(900);
@@ -202,8 +202,9 @@ await part('The dot of a snap', async () => {
   const box0 = await (await page.$('[data-testid=viewport]')).boundingBox();
   const [px, py] = await spot(), [x, y] = [px + box0.x, py + box0.y];
   await page.mouse.move(x - 30, y + 40, { steps: 4 }); await page.mouse.move(x + 1, y + 1, { steps: 5 });
-  await t.wait(300);
-  const on = await amber(x, y, 9);
+  // Drawn a while later on a busy computer.
+  const dot = async (x, y) => { let n = 0; for (let i = 0; i < 20 && n <= 3; i++) { await t.wait(150); n = await amber(x, y, 9); } return n; };
+  const on = await dot(x, y);
   // Over the tools at the bottom, where the pointer is off the view.
   await page.mouse.move(720, 868, { steps: 4 });
   await t.wait(300);
@@ -217,8 +218,7 @@ await part('The dot of a snap', async () => {
   const at = async () => { const [a, b] = await spot(); return [a + box0.x, b + box0.y]; };
   const near = await at();
   await page.mouse.move(near[0] - 20, near[1] + 20, { steps: 3 }); await page.mouse.move(near[0] + 1, near[1] + 1, { steps: 4 });
-  await t.wait(200);
-  const shown = await amber(...near, 9);
+  const shown = await dot(...near);
   await page.keyboard.press('f');
   await t.wait(700);
   const far = await at(), left = await amber(...far, 9);
@@ -340,7 +340,7 @@ await part('Hole in a round end of two fillets', async () => {
 });
 
 /** The lines the Hole dialog lists its places in. */
-const places = async () => (await text('dialog')).match(/\d+\. (Centre|Fixed place)[^\n]*?(?=\s*\d+\. |\s*Points of|$)/g) ?? [];
+const places = async () => (await text('dialog')).match(/\d+\. (Centre|Fixed place)[^\n]*?(?=\s*\d+\. |\s*A place on a flat face:|$)/g) ?? [];
 
 await part('A hole that goes along with the ear', async () => {
   await t.fresh();

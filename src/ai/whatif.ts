@@ -520,7 +520,7 @@ function answered({ took, studios, assemblies, drawings, stays, not }: { took: S
     : `${doubt}${broken ? `${broken} ${doubt ? 'more ' : ''}${broken === 1 ? 'thing' : 'things'} would break.` : besides ? '' : doubt ? 'Nothing else looked at would break.' : 'Nothing looked at would break.'}${besides ? `${broken ? ' ' : ''}${besides}.` : ''} Nothing has been changed.`;
   const gone = studios.flatMap((x: any) => (x.faces_gone ?? []).map((g: any) => `${g.faces === 1 ? 'a face' : `${g.faces} faces`} of ${g.feature} in ${x.tab}`));
   return {
-    result: gone.length ? `${result} The shape loses faces, though all of it builds: ${gone.join(', ')}.` : result,
+    result: gone.length ? `${result} Gone from the shape, though its features build: ${gone.join(', ')}.` : result,
     values: took,
     ...(studios.length ? { part_studios: studios } : {}),
     ...(assemblies.length ? { assemblies } : {}),
