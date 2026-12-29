@@ -8,7 +8,8 @@ const t = await open('lamp3-sketch');
 const { page, check, settle, wait } = t;
 const S = (f, ...a) => page.evaluate(f, ...a);
 const at = (x, y) => S((x, y) => { const s = window.schmishape.session(), b = document.querySelector('[data-testid=viewport]').getBoundingClientRect(), p = s.screen([x, y]); return [p[0] + b.left, p[1] + b.top]; }, x, y);
-const data = () => S(async () => { const s = window.schmishape.session(); return JSON.parse(JSON.stringify(await s.settled())); });
+// Held on to in the page, as Chrome can otherwise clear the promise away before it's kept.
+const data = () => S(() => (window.__held = (async () => { const s = window.schmishape.session(); return JSON.parse(JSON.stringify(await s.settled())); })()));
 /** A click a few pixels off, as a hand makes it. */
 const click = async (x, y, off = [2, -1], options) => { const p = await at(x, y); await page.mouse.move(p[0] + off[0] - 6, p[1] + off[1] + 5); await wait(20); await t.clickAt(p[0] + off[0], p[1] + off[1], options); await settle(120); };
 const drag = async (from, to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(from[0] + (to[0] - from[0]) / 3, from[1] + (to[1] - from[1]) / 3, { steps: 3 }); await page.mouse.move(...to, { steps: 8 }); await wait(150); };
