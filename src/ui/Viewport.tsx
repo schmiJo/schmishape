@@ -6,7 +6,7 @@ import { CONSTRAINTS } from './ToolBar';
 import { covered } from './layout';
 import { errorPlace, smoothOn, lentColor, shapeAlone, planeKey, curvesClicked, togglePathCurve, takesOpenCurves, pickWholeSketch, activeDef, setValue, pickPlace, addPicks, addRegions, applyPickMask, canonical, dialogFeature, editFeature, flatFace, surfaceRef, pickAxisLine, pickAxisRef, pickRef, pickTakesPlanes, quadPickable, refOfPlaneQuad, regionPicksShown, regionsTakeFaces, toggleSection, pickBase, pickField, pickKey, pickKind, pickLimit, previewBase, showingFinal, startFeature, takesRegions, togglePick, toggleRegion, values, featureOfFace, cornerStartsPlane, startPlaneAt } from '../features/dialog';
 import { axisLine, REF_KINDS } from '../features/defs';
-import { centerSpot, corners, edgesPicked, facesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
+import { centerSpot, faceSpot, corners, edgesPicked, facesPicked, lineWhere, lineWords, pathWords, pointWhere, pointWords, selectText, sketchCurveSegments, sketchesIn, sketchLineSpots, sketchPointSpots, type LineSpot, type PointSpot } from '../features/refs';
 import { edgeWord, faceWord, fmtNum } from '../features/words';
 import { cancelSketch, editSketch, finishSketch, hiddenSketchIds, looksAtSketch, normalTo, onFace, session, sketchLinksOf, startSketch, visibleSketches } from '../sketch/controller';
 import { drawn, toLocal, PLANES, planeOnFace, polyline, toWorld, type Plane, type V2 } from '../sketch/geometry';
@@ -49,6 +49,7 @@ import { setFrame, view } from '../viewport/instance';
 import { Refiner } from '../viewport/refine';
 import { DARK, LIGHT, Renderer, type PickHit } from '../viewport/renderer';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
+import { shownBox } from '../viewport/shown';
 import { noteItem } from '../remarks/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { dark, onTheme } from './theme';
@@ -238,7 +239,8 @@ const hiddenPartFaces = (m: MeshData) => [...hiddenParts()].flatMap((i) => m.par
 /** Where a rotation turns, the way Onshape picks it: the model under the cursor when the drag starts, or the model's center from empty space. */
 export function rotationPivot(m: MeshData | null, renderer: Renderer, x: number, y: number, hidden?: Set<number>): V3 {
   if (!m || !m.indices.length) return [0, 0, 0];
-  return surfaceHit(m, renderer, x, y, hidden)?.point ?? [(m.min[0] + m.max[0]) / 2, (m.min[1] + m.max[1]) / 2, (m.min[2] + m.max[2]) / 2];
+  const { min, max } = (!hidden && shownBox(m)) || m;
+  return surfaceHit(m, renderer, x, y, hidden)?.point ?? [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
 }
 
 function drawOrigin(ctx: CanvasRenderingContext2D, renderer: Renderer, selected: boolean) {
@@ -1304,8 +1306,17 @@ export function Viewport() {
     }
     if (best || !sketchOnly || !base) return best;
     // A hole can go in at the middle of what's round, wherever on it is clicked.
-    const on = pickBeside(x, y);
-    return on && centerSpot(on, base.faces, base.edges, (i) => surfaceRef(base, i), view.renderer!.camera.back());
+    const on = pickBeside(x, y), middle = on && centerSpot(on, base.faces, base.edges, (i) => surfaceRef(base, i), view.renderer!.camera.back());
+    if (middle || !on) return middle;
+    // On a flat face it goes in right where it's clicked, and a click on one that's there takes it out. Beside a sketch's points it can't be.
+    const list = (values[pickKey()!] ?? []) as any[];
+    if (list.some((p) => p.sketch !== undefined)) return null;
+    for (const p of list) {
+      const at = Array.isArray(p.at) ? pointWhere(p, base.faces) : null;
+      if (at && screenGap(x, y, at) < 8) return { ref: JSON.parse(JSON.stringify(p)), at };
+    }
+    const renderer = view.renderer!, plane = on.kind === 'face' && flatFace(base, on.id) ? surfaceRef(base, on.id) : null, p = plane && surfaceHit(base.mesh, renderer, x, y)?.point;
+    return p ? faceSpot(base.faces[on.id], plane, p) : null;
   };
 
   /**
@@ -1617,7 +1628,11 @@ export function Viewport() {
     const kind = pickKind();
     if (activeDef() && kind && REF_KINDS.has(kind)) {
       let ref: unknown = null;
-      if (kind === 'point' || kind === 'points') ref = pointSpotAt(x, y)?.ref ?? null;
+      if (kind === 'point' || kind === 'points') {
+        ref = pointSpotAt(x, y)?.ref ?? null;
+        // A hole's points are often tried for on the part itself.
+        if (!ref && pickField()?.sketchOnly && pickBeside(x, y)?.kind === 'face') toast(((values[pickKey()!] ?? []) as any[]).some((p) => p.sketch !== undefined) ? 'This hole’s points are in a sketch. Click others of that sketch, or add another Hole for this face.' : 'A hole can’t go in there by a click. Click a flat face, or something round for its centre.', 'info');
+      }
       else if (kind === 'line') ref = lineSpotAt(x, y)?.ref ?? null;
       else if (kind === 'path') {
         const spot = pathSpotAt(x, y);
@@ -2120,6 +2135,7 @@ export function Viewport() {
               class="dim-input"
               value={ed().text}
               data-testid="dim-input"
+              data-names=""
               aria-label="Dimension value"
               onPointerDown={(e) => e.stopPropagation()}
               onInput={(e) => setTyped({ id: ed().id, text: e.currentTarget.value })}

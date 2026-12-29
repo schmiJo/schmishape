@@ -71,7 +71,18 @@ const mendedOf = (r: any): Broken[] => [
 const LEFT_OUT = /its large import takes minutes/;
 
 /** A value that was worked out, for its variable's range: what breaks at it, and what can't be told. */
-export interface Judged { at: number; state: State; broken: Broken[]; unsure: string[] }
+export interface Judged { at: number; state: State; broken: Broken[]; unsure: string[]; /** What's gone from the shape although everything builds: a face of a feature, or a part. */ altered: string[] }
+const facesWord = (n: number) => (n === 1 ? 'a face' : `${n} faces`);
+/** What isn't there any more with these values, such as "a face of Arm socket". Nothing has failed, but it may be the end of what makes sense. */
+export const goneOf = (r: any): string[] => (r?.part_studios ?? []).flatMap((x: any) => [
+  ...(Array.isArray(x.parts) ? x.parts : []).filter((p: any) => p.gone).map((p: any) => `the part ${p.part}`),
+  ...(x.faces_gone ?? []).map((g: any) => `${facesWord(g.faces)} of ${named(g.feature).name}`),
+]);
+/** That these disappear, the first two of them by name. */
+export const goneWords = (list: string[]): string => {
+  const some = list.length > 2 ? `${list.slice(0, 2).join(', ')} and more` : list.join(' and ');
+  return `${some} ${list.length === 1 && !/^\d/.test(list[0]) ? 'disappears' : 'disappear'}`;
+};
 /**
  * What became of values that were worked out, together, as one says something of another: what's broken already counts as
  * broken only if some value mends it. Then it depends on the variable, and the value there is now is among those that
@@ -84,12 +95,12 @@ export function judge(now: number, here: { key: string; state: string }[] | null
   const all = tried.map(({ at, result, error }): Judged => {
     const broken = error ? [{ kind: 'studio', id: '', name: 'It', why: sentence(error), where: '' }] : [...breaksOf(result).filter((b) => b.kind !== 'check' || !was.has(keyOf(b))), ...alreadyOf(result).filter((b) => mended.has(keyOf(b)))];
     const unsure = [...openChecks(result).map((c) => `${c.name}: ${c.why}`), ...(result?.not_looked_at ?? []).filter((x: string) => LEFT_OUT.test(x)), ...(failing ? [FAILS] : [])];
-    return { at, state: broken.length ? 'breaks' : unsure.length ? 'unsure' : 'works', broken, unsure };
+    return { at, state: broken.length ? 'breaks' : unsure.length ? 'unsure' : 'works', broken, unsure, altered: broken.length ? [] : goneOf(result) };
   });
   // One that can only be looked at in the open assembly, and is broken there, isn't known of the other values.
   const unseen = new Set(tried.flatMap((t) => openChecks(t.result).map((c) => c.id))), open = (here ?? []).filter((c) => c.state === 'stale' || c.state === 'unsure' || (c.state === 'broken' && unseen.has(c.key))).length;
   const own = [...mended].map(([k, b]) => was.get(k) ?? { ...b, why: 'It’s broken as it is.' }), doubt = [...(open ? [`${open} ${open === 1 ? 'check isn’t' : 'checks aren’t'} known to hold as it is`] : []), ...(failing ? [FAILS] : [])];
-  if (here && !all.some((x) => x.at === now)) all.push({ at: now, state: own.length ? 'breaks' : doubt.length ? 'unsure' : 'works', broken: own, unsure: doubt });
+  if (here && !all.some((x) => x.at === now)) all.push({ at: now, state: own.length ? 'breaks' : doubt.length ? 'unsure' : 'works', broken: own, unsure: doubt, altered: [] });
   return { all: all.sort((a, b) => a.at - b.at), already };
 }
 /** What breaks, by name, the first two of them. */
@@ -198,6 +209,12 @@ export function notesOf(r: any, s: Scene | null, here: Tab): Note[] {
     mind.push({ tone: 'mind', names: [name], text: x.no_size ? x.why : 'Would no longer fit', spots: s ? spotOf(s, byName(a.tab), here, 'instance', id) : [], where: a.tab });
   }
   const plain: Note[] = [];
+  for (const x of r?.part_studios ?? []) for (const g of x.faces_gone ?? []) {
+    const { id, name } = named(g.feature), tab = byName(x.tab);
+    // Where it was, as it isn't there to be pointed at.
+    const spots = (s?.items ?? []).flatMap((i): V3[] => { const f = i.tab === tab?.id ? i.was?.part.faces.find((y) => y && g.names.includes(y.name)) : null; return f ? [apply(i.was!.pose, f.center)] : []; }).slice(0, 1);
+    plain.push({ tone: 'plain', names: [name], text: `${g.faces === 1 ? 'A face disappears' : `${g.faces} faces disappear`}`, spots: spots.length ? spots : s ? spotOf(s, tab, here, 'feature', id) : [], where: x.tab });
+  }
   for (const a of r?.assemblies ?? []) for (const x of a.standard_parts_resized ?? []) {
     const { id, name } = named(x.instance);
     plain.push({ tone: 'plain', names: [name], text: `Size ${arrow(x.size[0], x.size[1])}`, spots: s ? spotOf(s, byName(a.tab), here, 'instance', id) : [], where: a.tab });
@@ -243,7 +260,7 @@ export function notesOf(r: any, s: Scene | null, here: Tab): Note[] {
   return [...join(bad), ...kept.filter(often).sort((a, b) => Number(/^Size/.test(b.text)) - Number(/^Size/.test(a.text))), ...again, ...join(plain), ...kept.filter((n) => !often(n)), ...more];
 }
 
-/** What was looked at, for saying what "nothing breaks" goes by. */
+/** What was looked at, for saying what "everything builds" goes by. */
 export function lookedAt(r: any): string {
   const some = ([['part_studios', 'Part Studio'], ['assemblies', 'assembly'], ['drawings', 'drawing']] as const).flatMap(([k, word]) => { const n = r?.[k]?.length ?? 0; return n ? [`${n} ${n === 1 ? word : word === 'assembly' ? 'assemblies' : `${word}s`}`] : []; });
   return some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0] ?? '';

@@ -130,7 +130,7 @@ export function StandardDialog() {
             <label class="field">
               <span class="field-label">{SIZE_WORDS[k]}</span>
               <span class="field-input" data-tip={item().by?.[k] && item().wants?.[k] !== undefined ? `${item().by![k]} = ${fmtNum(item().wants![k]!)} mm` : undefined}>
-                <input data-testid={`standard-by-${k}`} spellcheck={false} placeholder={`any, now ${fmtNum(sizeNumber(spec(), k))}`} value={item().by?.[k] ?? ''} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => { const box = e.currentTarget; void typeInStandard(k, box.value).then((ok) => { if (!ok) box.value = item().by?.[k] ?? ''; }); }} />
+                <input data-names="" data-testid={`standard-by-${k}`} spellcheck={false} placeholder={`any, now ${fmtNum(sizeNumber(spec(), k))}`} value={item().by?.[k] ?? ''} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => { const box = e.currentTarget; void typeInStandard(k, box.value).then((ok) => { if (!ok) box.value = item().by?.[k] ?? ''; }); }} />
                 <span class="unit">mm</span>
               </span>
             </label>

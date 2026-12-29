@@ -31,6 +31,7 @@ function Boxes(props: { s: Sizing }) {
           <label class="size-field" classList={{ waiting: waiting() }} style={{ left: `${spot()[0]}px`, top: `${spot()[1]}px` }} data-size={x().label.toLowerCase()} data-tip={`${x().label}: type a number or a variable’s name, then Enter`} onPointerDown={(e) => e.stopPropagation()}>
             <input
               ref={inputs[i]}
+              data-names=""
               placeholder={fmtNum(x().now)}
               aria-label={x().label}
               spellcheck={false}

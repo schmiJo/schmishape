@@ -3,7 +3,7 @@ import type { Ent } from '../sketch/geometry';
 import { batch, createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { closesItself, wholeSketch, type RegionPick } from '../sketch/regions';
-import { besideDone, besideFrom, buildAhead, caughtUp, changeComing, doc, documentText, dropUndo, edgeList, findNow, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
+import { besideDone, besideFrom, buildAhead, caughtUp, changeComing, doc, documentText, dropUndo, edgeList, findNow, faceList, lastingText, mesh, holdBar, insertPosition, isHidden, isSketchFeature, namedValues, mutate, nextName, onDialogPlace, onDialogRegions, opens, pushUndo, refreshRegions, returnBar, returnTo, sayOpening, setDoc, setRollback, setShapeOnly, standApart, StillOpening, sketchRegions, snapshotAt, ToolError, type EdgeInfo, type FaceInfo, type HeldBar } from '../store/doc';
 import type { MeshData } from '../engine/client';
 import { chosenFeature, clearSelection, mode, selectedFeature, selectedFeatures, selectedGeometry, selectedParts, selectedRegions, selection, setMode, setSelectedRegions, setSelection, setSelectedFeature, toast, type Selection } from '../store/ui';
 import { view } from '../viewport/instance';
@@ -14,6 +14,7 @@ import { asPart, bodiesOf, madeBy, piece } from './apart';
 import { edgesPicked, oneEdge, canonical, isSketchPath, pointWhere, centerSpot, type SketchPath } from './refs';
 import { FEATURE_QUAD, isPlaneFeature, refOfQuad, sketchPlane } from '../store/planes';
 import { placeIn } from '../store/kernelWords';
+import { midName } from '../store/vartext';
 import { midUnit, unitProblem, type UnitKind } from '../store/units';
 
 export const [activeDef, setActiveDef] = createSignal<FeatureDef | null>(null);
@@ -171,20 +172,29 @@ export const [fieldProblem, setFieldProblem] = createSignal<{ key: string; why: 
 /** Whether anything in the dialog was typed or picked since it opened. */
 let byHand = false;
 let held: { timer: number; put: () => void } | null = null;
+/** Whether what's typed is so far only the beginning of a variable's name. What was wrong before it says nothing of it then. */
+export const [namingOn, setNamingOn] = createSignal(false);
 /**
  * Takes what's being typed into a field: into the feature at once, unless it has a unit that doesn't fit, or may be about
- * to have one. The m of 100 mm is a hundred metres, so it waits a moment for the next one.
+ * to have one. The m of 100 mm is a hundred metres, so it waits a moment for the next one. The beginning of a variable's
+ * name waits for the rest of it, or until the field is left.
  */
 export function typeField(key: string, text: string, takes: UnitKind | undefined, put: () => void) {
   if (held) clearTimeout(held.timer);
   held = null;
+  setNamingOn(false);
   const take = () => {
     held = null;
+    setNamingOn(false);
     const why = unitProblem(text, takes);
     setFieldProblem(why ? { key, why } : null);
     if (!why) put();
   };
-  if (midUnit(text)) held = { timer: window.setTimeout(take, 700), put: take };
+  if (midName(text, Object.keys(namedValues()))) {
+    held = { timer: 0, put: take };
+    setFieldProblem(null);
+    setNamingOn(true);
+  } else if (midUnit(text)) held = { timer: window.setTimeout(take, 700), put: take };
   else take();
 }
 /** Takes in what a field was still waiting for more of. */
@@ -577,6 +587,9 @@ export async function openDialog(defId: string, editId: number | null = null, pr
     waiting--;
   }
   byHand = false;
+  if (held) clearTimeout(held.timer);
+  held = null;
+  setNamingOn(false);
   const def = defById(defId);
   if (!def) return;
   const existing = editId !== null ? doc.features.find((f) => f.id === editId) : null;

@@ -12,7 +12,7 @@ import { stretches } from './range';
 import { addRow, applyFailed, applying, applyTried, changed, checkRange, closePreview, followDocument, hiddenHere, hold, numberFor, previewOpen, rangeOf, removeRow, rows, searching, setReach, shown, slideTo, stale, stopRange, timeLeft, touched, tried, typeValue, unfinished, usualTime, wanted, working, type Mark, type Range, type Row } from './store';
 import { closeFinding, finding, setFinding, slidersHidden } from '../variants/store';
 import { VariantsPart } from '../variants/ui';
-import { breaksWords, lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
+import { breaksWords, goneOf, goneWords, lookedAt, notesOf, num, openChecks, staysOf, titleOf, unseenOf, type Note } from './words';
 
 /** Whether the labels that only tell of changes show. Broken ones always do. */
 const [labelsOn, setLabelsOn] = createSignal(true);
@@ -34,7 +34,8 @@ function verdict(r: Row, { points, span, left }: Range): { bad: boolean; text: s
   if (!span) return { bad: true, text: left ? `Breaks at all ${n} so far` : `Breaks at all ${n} tried` };
   const { low, high, below, above, sure } = span, to = (a: Mark, b: Mark) => (a === b ? `at ${say(a.at)}` : `${say(a.at)} to ${say(b.at)}`);
   if (!sure) return { bad: false, text: `Unsure ${to(low, high)}` };
-  return { bad: false, text: `Works ${to(sure.low, sure.high)}${left && !(below && above) ? ' so far' : ''}` };
+  // With something gone from the shape it builds, and whether it works is for whoever looks at it to say.
+  return { bad: false, text: `${points.some((p) => p.altered.length && p.at >= sure.low.at && p.at <= sure.high.at) ? 'Builds' : 'Works'} ${to(sure.low, sure.high)}${left && !(below && above) ? ' so far' : ''}` };
 }
 const first = (s: string) => s.split(/(?<=\.) /)[0];
 /** What's at one end of the range: what breaks there and at which value that was, or that nothing did as far as the slider goes. */
@@ -42,7 +43,7 @@ function endOf(r: Row, { span, left }: Range, side: 'low' | 'high'): { text: str
   if (!span) return null;
   const say = ofWhole(r), at = span[side], past = side === 'low' ? span.below : span.above, word = side === 'low' ? 'Below' : 'Above', end = side === 'low' ? r.lo : r.hi;
   if (past) return { text: `${word} ${say(at.at)}, ${breaksWords(past.broken)} (tried ${say(past.at)}).`, why: past.broken.map((b) => `${b.name}: ${b.why}`).join('\n'), bad: true };
-  return Math.abs(at.at - end) < r.step / 2 ? { text: `Nothing breaks ${side === 'low' ? 'down' : 'up'} to ${say(at.at)}, the slider’s end.`, why: '', bad: false } : left ? { text: `${word} ${say(at.at)} isn’t known yet.`, why: '', bad: false } : null;
+  return Math.abs(at.at - end) < r.step / 2 ? { text: `Everything builds ${side === 'low' ? 'down' : 'up'} to ${say(at.at)}, the slider’s end.`, why: '', bad: false } : left ? { text: `${word} ${say(at.at)} isn’t known yet.`, why: '', bad: false } : null;
 }
 /** What breaks at each end of a range, under its slider, and how much of it is known. */
 function Ends(props: { row: Row; range: Range }) {
@@ -50,10 +51,16 @@ function Ends(props: { row: Row; range: Range }) {
   const ends = () => (['low', 'high'] as const).flatMap((side) => endOf(r(), g(), side) ?? []);
   /** The first of the values at one side of what works that can't be told, with why. */
   const doubt = () => { const s = span(); return s ? g().points.find((p) => p.open && p.at >= s.low.at && p.at <= s.high.at) : undefined; };
+  /** Outward from now, the first value on each side at which something is gone from the shape, and the last before it with all of it there. */
+  const gone = () => { const s = span(); return !s ? [] : [-1, 1].flatMap((way) => {
+    const out = g().points.filter((p) => !p.bad && (p.at - r().now) * way > 0 && p.at >= s.low.at && p.at <= s.high.at).sort((a, b) => (a.at - b.at) * way), i = out.findIndex((p) => p.altered.length);
+    return i < 0 ? [] : [`${way < 0 ? 'Below' : 'Above'} ${say(i ? out[i - 1].at : r().now)}, ${goneWords(out[i].altered)} (tried ${say(out[i].at)}).`];
+  }); };
   const all = () => g().points.filter((p) => p.bad), again = () => span()?.again.filter((p) => !p.open) ?? [];
   return (
     <div class="preview-ends" data-testid="preview-ends">
       <For each={ends()}>{(e) => <span classList={{ bad: e.bad }} data-tip={e.why || undefined}>{e.text}</span>}</For>
+      <For each={gone()}>{(x) => <span class="open" data-testid="preview-gone">{x}</span>}</For>
       <Show when={!span() && all().length}><span class="bad" data-tip={all().map((p) => `${say(p.at)}: ${p.broken.map((b) => `${b.name}: ${first(b.why)}`).join(' ')}`).join('\n')}>{sentence(breaksWords(all()[0].broken))} at {say(all()[0].at)}.</span></Show>
       <Show when={again().length}><span>Past that it works again at {again().map((p) => say(p.at)).slice(0, 3).join(', ')}.</span></Show>
       <Show when={doubt()}>{(p) => <span class="open" data-tip={p().unsure.join('\n')}>Not everything can be told at {say(p().at)}.</span>}</Show>
@@ -91,7 +98,7 @@ function Track(props: { row: Row }) {
       <div class="preview-rail">
         <div class="preview-line" />
         <For each={stretches(inside())}>{(s) => <div class={s.state === 'works' ? 'preview-works' : 'preview-bad'} style={{ left: pc(s.from), right: `calc(100% - ${pc(s.to)})` }} />}</For>
-        <For each={inside()}>{(p) => <i classList={{ bad: p.bad, open: p.open }} style={{ left: pc(p.at) }} data-at={p.at} />}</For>
+        <For each={inside()}>{(p) => <i classList={{ bad: p.bad, open: p.open || p.altered.length > 0 }} style={{ left: pc(p.at) }} data-at={p.at} />}</For>
         <div class="preview-now" style={{ left: pc(r().now) }} />
         <div class="preview-thumb" classList={{ moved: moved() }} style={{ left: pc(at()) }} />
         <input
@@ -164,7 +171,8 @@ function Told() {
   const elsewhere = () => broken().filter((n) => !n.spots.length || leftOver().includes(n));
   const changes = () => notes().filter((n) => n.tone === 'plain');
   const not = () => (pending() ? [] : unseenOf(r())), open = createMemo(() => openChecks(r()));
-  const holds = () => (lookedAt(r()) ? `Nothing breaks in the ${lookedAt(r())} looked at.` : r()?.checks ? 'No check that was looked at breaks.' : not().length || open().length ? 'Nothing could be looked at.' : 'Nothing uses what would change.');
+  const gone = () => goneOf(r());
+  const holds = () => (lookedAt(r()) ? `Everything builds in the ${lookedAt(r())} looked at${gone().length ? `, but ${goneWords(gone())}` : ''}.` : r()?.checks ? 'No check that was looked at breaks.' : not().length || open().length ? 'Nothing could be looked at.' : 'Nothing uses what would change.');
   const here = () => activeTab()?.name ?? '';
   const unseen = () => (shown()?.scene ? '' : not().some((x) => x.startsWith(`${here()}, as not all its parts`)) ? `${here()} is drawn as it is, as not all its parts could be built.` : `Nothing in ${here()} looks different.`);
   const fold = (which: 'changes' | 'stays' | 'not', text: string) => <button class="preview-fold" aria-expanded={listed() === which} data-list={which} onClick={() => setListed(listed() === which ? null : which)}>{text}<Icon name="caret" size={11} /></button>;

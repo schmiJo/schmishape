@@ -168,7 +168,9 @@ for (const [how, x, y] of [['its round face, off centre', 40, 18], ['its rim', 3
 check('the hole is cut', (await t.state()).steps.at(-1).state !== 'failed' && (await t.state()).volume < 60 * 40 * 5 + Math.PI * 64 * 7 - 10);
 await t.command('hole');
 await t.clickWorld(5, 5, 5);
-check('a face that isn’t round has no centre to offer', (await hole()).id === (await t.state()).features.at(-1).id && /round face/.test(await tip()), await tip());
+await t.settle(500);
+const placed = await page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.dialogValues.at)));
+check('a flat face that isn’t round takes it right where it was clicked', placed.length === 1 && placed[0].at?.every((v) => Math.abs(v - 5) < 0.4), JSON.stringify(placed));
 await cancel();
 
 console.log('Print check');

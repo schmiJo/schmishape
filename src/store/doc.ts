@@ -19,7 +19,7 @@ import { fromStl, soften } from '../viewport/soft';
 import { loadSheetParts, setSheetParts, sheetParts, type SheetPart } from './sheetmetal';
 import { dismissToast, selection, setHiddenParts, selectedFeature, setSelectedFeature, setSelection, setSelectedRegions, toast, toasts } from './ui';
 import { plainUnits, withoutUnits } from './units';
-import { plainWords } from './kernelWords';
+import { placeIn, plainWords } from './kernelWords';
 import { readItems, sameItems, type Item } from './folders';
 import { eachExpression, FOLDERS_KEY, foldersAfter, isAside, NOTES_KEY, notesAfter, notesFrom, readNotes, setSharedNotes, sharedNotes, type Notes, readFolders, setSharedFolders, sharedFolders, applied, appNaming, assemblies, copiesIn, evaluate, inverse, isRename, madeCopy, namesUsed, ownUsesCopies, pushStep, readShared, renamed, renameSteps, SHARED_KEY, setShared, shared, sharedByName, studios, undoStacks, unusedCopies, upToDate, usersOf, type Shared, type SharedOp, type UndoStep, type Value } from './variables';
 
@@ -32,9 +32,12 @@ export interface Step {
 }
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
 export interface HoleInfo { feature: number; number: number; start: V3; direction: V3; callout: string; bore: string; thread?: { size: string; major: number; pitch: number; depth: number | string } }
+export interface BodyInfo { body: string; volume?: number; area?: number; box_min: V3; box_max: V3 }
 export interface SolidInfo {
   /** Not there while they're still being worked out, which is after everything else. */
   volume?: number; area?: number; bounds_min: V3; bounds_max: V3; faces: number; edges: number;
+  /** Each part by itself, for when some are hidden. Measured along with the volume, and only where there are several. */
+  bodies?: BodyInfo[];
   valid: boolean; shells?: number; holes_through?: number[]; defects?: string[]; touching_points?: number;
 }
 export interface Parameter { name: string; value: number | string }
@@ -148,11 +151,15 @@ export const volumeError = (): number | null => {
 /** A part on screen whose volume isn't known yet, by its document and where the bar is. */
 export interface VolumeJob { text: string; upto: number | null; by: Engine }
 export const [volumeWanted, setVolumeWanted] = createSignal<VolumeJob | null>(null);
-interface Measured { volume: number; area: number; notes?: string[] }
+interface Measured { volume: number; area: number; notes?: string[]; bodies?: BodyInfo[] }
 /** The volume of what an engine built last. */
 export async function volumeOf(e: { call(name: string, args?: object): Promise<ToolResult> }): Promise<Measured | null> {
   const r = await e.call('mass_properties');
-  return r.ok ? JSON.parse(r.text) : null;
+  if (!r.ok) return null;
+  const all = JSON.parse(r.text) as Measured;
+  // Measured by now, listing them measures nothing again. Only this list has their exact sizes.
+  const list = (all.bodies?.length ?? 0) > 1 ? await e.call('bodies_list') : null;
+  return { ...all, bodies: list?.ok ? JSON.parse(list.text) : undefined };
 }
 /** Takes the volume of the part on screen, unless it's another by now. */
 export function giveVolume(job: VolumeJob, m: Measured | null) {
@@ -160,7 +167,7 @@ export function giveVolume(job: VolumeJob, m: Measured | null) {
   batch(() => {
     setVolumeWanted(null);
     if (!m || !doc.solid) return;
-    setDoc('solid', { volume: m.volume, area: m.area });
+    setDoc('solid', { volume: m.volume, area: m.area, bodies: m.bodies });
     if (m.notes?.length) setDoc('notes', [...doc.notes, ...m.notes.filter((n) => !doc.notes.includes(n))]);
   });
 }
@@ -639,6 +646,29 @@ function noteIdle(features: any[], summary: any) {
     step.notes = step.notes.filter((n: string) => !IDLE.test(n));
   }
 }
+const BLOCKED = /the wall where this edge ends, at \([^)]*\), crosses the blend's way before the edge gets there/;
+/**
+ * The kernel words two causes alike when an edge can't be rounded for what it ends at: a slight kink in a smooth run of
+ * edges, and a face that an earlier fillet has put there. The model shown is the one before the feature that failed, so
+ * the faces at that place tell which it is.
+ */
+async function blameFillet(features: any[], summary: any, m: MeshData) {
+  for (const step of summary?.features ?? []) {
+    const place = BLOCKED.test(step.error ?? '') && step.state === 'failed' ? placeIn(step.error) : null;
+    if (!place || !m.faces) continue;
+    const near = new Set<number>();
+    for (let v = 0; v < m.faceIds.length; v++) if (Math.hypot(m.positions[v * 3] - place[0], m.positions[v * 3 + 1] - place[1], m.positions[v * 3 + 2] - place[2]) < 0.02) near.add(m.faceIds[v]);
+    if (!near.size) continue;
+    const r = await engine.call('faces_list', rollbackArgs()), faces: FaceInfo[] = r.ok ? JSON.parse(r.text) : [];
+    const made = [...near].flatMap((i) => Number(/^f(\d+):/.exec(faces[i]?.name ?? '')?.[1] ?? NaN));
+    const at = features.filter((f) => f.type === 'fillet' && f.id !== step.id && made.includes(f.id)).pop(), f = features.find((x) => x.id === step.id);
+    if (!at) continue;
+    const said = `it ends at the rounding of ${at.name}, and can’t run into it. Round this edge before that one: drag the bar in the feature list above ${at.name}, or add the edge to a fillet that comes before it`, was = step.error;
+    step.error = said;
+    if (f && String(summary.failed ?? '').includes(was)) summary.failed = `${f.name}: ${said}`;
+  }
+}
+
 /** The model's notes but for those on features that changed nothing, which their steps say. */
 export const besidesIdle = (notes: string[]) => notes.filter((n) => !IDLE.test(n));
 
@@ -743,7 +773,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
     // Up to the bar it may be a plain block, and the whole a hundred times that.
     if (rollback === null || volumeTook !== null || performance.now() - from >= AT_ONCE) volumeTook = performance.now() - from;
     if (m) {
-      Object.assign(solid, { volume: m.volume, area: m.area });
+      Object.assign(solid, { volume: m.volume, area: m.area, bodies: m.bodies });
       summary.notes = [...(summary.notes ?? []), ...(m.notes ?? [])];
     }
   }
@@ -765,6 +795,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   if (round < ROUNDS && (await followAreasNow(parsed.features ?? [], rollback ?? Infinity))) return syncFrom(null, t0, undefined, whole, round + 1);
   noteOpened(parsed.features ?? [], summary, regions, rollback);
   const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
+  await blameFillet(parsed.features ?? [], summary, m);
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;
   edgesCache = null;
@@ -1003,7 +1034,7 @@ const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
 const failedWords = (failed: unknown) => (failed ? tidyError(String(failed).replace(/^f\d+ \((.+?)\): (?:invalid (?:input|profile): )?/i, '$1: ')) : null);
 
 /** A note of the kernel's, but for open curves, which it words like something gone wrong: a rib or a path is made of them. */
-export const tidyNote = (n: string) => n.replace(/: the curves of entities ([\d, ]+), or parts of them, close no outline, so they add no material\. The outlines that do close were used$/, (_, ids: string) => `: ${ids.includes(',') ? 'entities' : 'entity'} ${ids} ${ids.includes(',') ? 'have' : 'has'} an open end, so no area. That's right for a rib, a thin wall or a path to sweep along, and an extrude of closed areas goes without`);
+export const tidyNote = (n: string) => n.replace(/ is ([\d.]+) deep, and the part ends ([\d.]+) in along its axis, so it goes/, ' is $1 mm deep, and the part ends after $2 mm along its axis, so it goes').replace(/: the curves of entities ([\d, ]+), or parts of them, close no outline, so they add no material\. The outlines that do close were used$/, (_, ids: string) => `: ${ids.includes(',') ? 'entities' : 'entity'} ${ids} ${ids.includes(',') ? 'have' : 'has'} an open end, so no area. That's right for a rib, a thin wall or a path to sweep along, and an extrude of closed areas goes without`);
 
 /**
  * Runs a tool that changes the document, then brings the UI up to date. `called` sees the kernel's answer before that:
@@ -1922,7 +1953,7 @@ export const openHere = () => ({ text: lastGood, bar: rollbackArgs() });
  */
 export const goOnIn = (by: Engine, has: ReturnType<typeof openHere>, may: () => boolean) => queue(null, async () => {
   if (behind || lost || opens() || standsIn() || lastGood !== has.text || rollbackArgs().upto !== has.bar.upto || !may()) return false;
-  const measured = doc.solid && doc.solid.volume !== undefined ? { volume: doc.solid.volume, area: doc.solid.area } : null, { ms } = doc;
+  const measured = doc.solid && doc.solid.volume !== undefined ? { volume: doc.solid.volume, area: doc.solid.area, bodies: doc.solid.bodies } : null, { ms } = doc;
   // The other kernel can list the same faces and edges in another order, and what's selected goes by their places in it.
   const picked = selection();
   let there = picked;

@@ -71,11 +71,11 @@ const stopped = await row('long');
 await wait(1500);
 const later = await row('long');
 check('stopped, it stays stopped', stopped.waits === 'stopped' && later.points.length === stopped.points.length && later.left > 0, JSON.stringify(later));
-check('and nothing is said of what wasn’t looked at', /so far$|isn’t known yet|Nothing breaks (up|down) to/.test(`${await text('[data-preview=long] [data-testid=preview-verdict] > span')} ${await text('[data-testid=preview-ends]')}`), await text('[data-testid=preview-ends]'));
+check('and nothing is said of what wasn’t looked at', /so far$|isn’t known yet|Everything builds (up|down) to/.test(`${await text('[data-preview=long] [data-testid=preview-verdict] > span')} ${await text('[data-testid=preview-ends]')}`), await text('[data-testid=preview-ends]'));
 await page.click('[data-preview=long] [data-testid=preview-ask]');
 await ranged('long');
 says = await text('[data-testid=preview-ends]');
-check('asked to go on it finishes, and an end that isn’t there isn’t claimed', /Nothing breaks up to 100, the slider’s end\./.test(says), says);
+check('asked to go on it finishes, and an end that isn’t there isn’t claimed', /Everything builds up to 100, the slider’s end\./.test(says), says);
 await page.evaluate(() => window.schmishape.preview.closePreview());
 
 console.log('slow models');

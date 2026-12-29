@@ -173,6 +173,18 @@ Found while taking it on:
 - Still wanted: a closed spline tangent at more than one of its points. The app moves the place where it closes to the point that's
   tangent, which does for one.
 
+## An inside edge that ends at a smaller rounding
+
+From the desk lamp's third build, 2026-12-29. An L of (0,0) (40,0) (40,10) (10,10) (10,40) (0,40), 20 high. The top edge of one inside wall is rounded
+with 1.5 mm first, then the inside edge at (10,10) with 3 mm:
+
+    extrude f2, fillet {"between": ["f2:end", "f2:side.3"]} radius 1.5, fillet {"between": ["f2:side.3", "f2:side.4"]} radius 3
+
+The second is refused: "the wall where this edge ends, at (…), crosses the blend's way before the edge gets there". It builds with 1.5 and 3 the other
+way round, and with 3 and 3 in either order. Wanted is that it builds in the order given. Until then the app says to round the inside
+edge first. The same words also stand for a slight kink in a run of smooth edges, so the two can only be told apart by the faces at that place:
+an error of its own for each would help.
+
 ## Smaller wishes from 2026-12-28
 
 - Name the feature when a document is refused as it's opened.

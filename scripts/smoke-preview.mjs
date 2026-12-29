@@ -107,7 +107,7 @@ check('but for the collisions, which it says it didn’t look at', only.length =
 let m = await marks();
 check('the view shows it, with labels', s.drawn && m.some((x) => x.title === 'Plate' && /X 32 → 40/.test(x.text)), JSON.stringify(m));
 check('and what keeps its own size is amber', m.some((x) => x.tone === 'mind' && x.title === 'Screw hole' && /M4 stays/.test(x.text)), JSON.stringify(m));
-check('that nothing breaks goes by what was looked at', /^Nothing breaks in the 1 Part Studio and 1 assembly looked at/.test(await text('[data-testid=preview-says]')), await text('[data-testid=preview-says]'));
+check('that nothing breaks goes by what was looked at', /^Everything builds in the 1 Part Studio and 1 assembly looked at/.test(await text('[data-testid=preview-says]')), await text('[data-testid=preview-says]'));
 await click('[data-list=not]');
 check('and the panel says what wasn’t, such as collisions', /same place/.test(await text('[data-testid=preview-list]')), await text('[data-testid=preview-list]'));
 await click('[data-list=not]');

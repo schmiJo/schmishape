@@ -1,6 +1,7 @@
 import { drawn, pointsOf, polyline, toWorld, type V2 } from '../sketch/geometry';
 import { entitiesOf } from '../sketch/regions';
-import { doc, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { doc, namedValues, numberOr, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { valueOf, workedOut } from '../store/worked';
 import { DEFAULT_PLANES, sketchPlane } from '../store/planes';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
 import { answered } from './asked';
@@ -148,6 +149,19 @@ export function centerSpot(hit: { kind: string; id: number }, faces: FaceInfo[],
   return { ref: { plane, at: [short(dot(off, x)), short(dot(off, y))] }, at };
 }
 
+/** What a coordinate typed as a number or an expression comes to. */
+const coordinate = (c: unknown): number | null => {
+  if (typeof c === 'number') return c;
+  workedOut();
+  const n = numberOr(String(c));
+  return typeof n === 'number' ? n : n ? valueOf(n, namedValues()) ?? null : null;
+};
+/** The place on a flat face at a point of it, by coordinates from where the origin falls on it. They're the sort a hand would type. */
+export function faceSpot(f: FaceInfo, plane: string, p: V3): PointSpot {
+  const { origin, x, y } = faceFrame(f), off = sub(p, origin), short = (v: number) => Math.round(v * 10) / 10 + 0, at = [short(dot(off, x)), short(dot(off, y))];
+  return { ref: { plane, at }, at: add(origin, add(scale(x, at[0]), scale(y, at[1]))) };
+}
+
 /** Where a point reference is, for drawing it. */
 export function pointWhere(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): V3 | null {
   if (ref?.axis_of !== undefined) {
@@ -160,11 +174,13 @@ export function pointWhere(ref: any, faces?: FaceInfo[], edges?: EdgeInfo[]): V3
     const n = f && normalize(f.normal), d = axis?.direction ?? n;
     return f && n && d && Math.abs(dot(n, d)) > 1e-6 ? add(p, scale(d, dot(sub(faceFrame(f).origin, p), n) / dot(d, n))) : p;
   }
-  if (ref && typeof ref.plane === 'string' && Array.isArray(ref.at) && ref.at.every((c: unknown) => typeof c === 'number')) {
+  if (ref && typeof ref.plane === 'string' && Array.isArray(ref.at)) {
+    const [u, v] = ref.at.map(coordinate);
+    if (u === null || v === null) return null;
     const f = faces?.find((x) => x.surface === 'plane' && (x.name === ref.plane || x.key === ref.plane));
     if (!f) return null;
     const { origin, x, y } = faceFrame(f);
-    return add(origin, add(scale(x, ref.at[0]), scale(y, ref.at[1])));
+    return add(origin, add(scale(x, u), scale(y, v)));
   }
   if (ref === 'origin') return [0, 0, 0];
   if (Array.isArray(ref) && ref.length === 3 && ref.every((c) => typeof c === 'number')) return ref as V3;

@@ -53,3 +53,4 @@
 .use-worth { font-weight: 400; }
 .use-expression, .use-through { grid-column: 2; }
 .use-through { font-size: 11px; }
+[data-testid=shared-toggle].shut svg { transform: rotate(-90deg); }

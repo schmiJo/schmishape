@@ -817,7 +817,7 @@ function TypedBox(props: { value: number | null; typed?: string; unit: string; t
   const shown = () => props.typed ?? (props.value === null ? '' : String(props.value));
   return (
     <span class="field-input" data-tip={props.typed && props.value !== null ? `${props.typed} = ${fmtNum(props.value)} ${props.unit}`.trim() : undefined}>
-      <input data-testid={props.testid} aria-label={props.label} placeholder={props.placeholder} spellcheck={false} value={shown()} onKeyDown={fieldKeys} onChange={(e) => { const box = e.currentTarget; void props.set(box.value).then(() => { box.value = shown(); }); }} />
+      <input data-names="" data-testid={props.testid} aria-label={props.label} placeholder={props.placeholder} spellcheck={false} value={shown()} onKeyDown={fieldKeys} onChange={(e) => { const box = e.currentTarget; void props.set(box.value).then(() => { box.value = shown(); }); }} />
       <span class="unit">{props.unit}</span>
     </span>
   );

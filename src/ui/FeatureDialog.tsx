@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from 'solid-js';
-import { smoothOn, fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { smoothOn, fieldProblem, takeTyped, namingOn, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, axisJson, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { isAsk } from '../text/query';
 import { edgeWords, facesPicked, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
@@ -42,6 +42,7 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
         <label class="field-input">
           <input
             data-field={key}
+            data-names=""
             aria-label={props.field.label}
             value={String(values[key] ?? '')}
             placeholder={props.field.blank}
@@ -73,7 +74,7 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
 /** A name in what's typed that no variable has, once the feature couldn't be built for it. */
 function missingName(typed: unknown): string | undefined {
   const said = dialogError();
-  if (!said || typeof typed !== 'string') return undefined;
+  if (!said || namingOn() || typeof typed !== 'string') return undefined;
   return namesIn(typed).find((n) => said.includes(`no variable named ${n}`) && !(n in namedValues()));
 }
 
@@ -335,7 +336,7 @@ function PickField(props: { field: FieldDef }) {
     edges: 'Click edges in the view', faces: 'Click faces in the view', face: props.field.takesPlanes ? 'Click a face or a plane' : 'Click a face in the view', part: 'Click a part in the view',
     parts: 'Click parts in the view', vertex: 'Click an edge near its end', features: 'Click features in the list, or a face they made',
     plane: 'Click a plane or a flat face, in the view or the list', planes: `Click ${many}planes or flat faces`, point: 'Click a corner, a sketch point or the origin',
-    points: props.field.sketchOnly ? 'Click sketch points, or a round face for its centre' : `Click ${many}points: corners, sketch points or the origin`, line: 'Click an edge, a sketch line, or something round for its axis', edge: 'Click an edge in the view',
+    points: props.field.sketchOnly ? 'Click a flat face where a hole goes, something round for its centre, or sketch points' : `Click ${many}points: corners, sketch points or the origin`, line: 'Click an edge, a sketch line, or something round for its axis', edge: 'Click an edge in the view',
     path: props.field.sketchOnly ? 'Click a sketch’s curves' : 'Click a sketch’s curves, or a part’s edges',
   }[kind as string] ?? '';
   // A box that takes a set number says how many are still wanted.
@@ -411,6 +412,7 @@ function RowInput(props: { list: string; at: number; part: string; label: string
       <input
         aria-label={`${props.label}, ${props.what} ${props.at + 1}`}
         data-step={`${props.at}.${props.part}`}
+        data-names=""
         value={String(values[props.list]?.[props.at]?.[props.part] ?? '')}
         spellcheck={false}
         autocomplete="off"
@@ -427,6 +429,42 @@ function RowInput(props: { list: string; at: number; part: string; label: string
       />
       <span class="unit">{props.unit}</span>
     </label>
+  );
+}
+
+/** How far along a flat face each hole set down on it is, below the list of a hole's points. */
+function FixedPlaces(props: { list: string }) {
+  const places = () => (Array.isArray(values[props.list]) ? (values[props.list] as any[]) : []);
+  const input = (at: number, k: number) => {
+    const name = k ? 'Y' : 'X';
+    return (
+      <label class="step-input">
+        <span>{name}</span>
+        <input
+          aria-label={`${name}, hole ${at + 1}`} data-step={`${at}.${name.toLowerCase()}`} data-names="" value={String(places()[at]?.at?.[k] ?? '')} spellcheck={false} autocomplete="off"
+          onInput={(e) => {
+            const text = e.currentTarget.value;
+            if (numberOr(text) !== '') typeField(`${props.list}.${at}.${name}`, text, 'length', () => setValueAt(props.list, at, 'at', places()[at].at.map((c: unknown, i: number) => (i === k ? text : c))));
+          }}
+          onBlur={takeTyped}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') void acceptDialog();
+            if (e.key === 'Escape') void escapeDialog();
+          }}
+        />
+        <span class="unit">mm</span>
+      </label>
+    );
+  };
+  return (
+    <Show when={places().some((p) => Array.isArray(p?.at))}>
+      <div class="steps" data-testid="fixed-places">
+        <Index each={places()}>
+          {(p, i) => <Show when={Array.isArray(p()?.at)}><div class="step-row"><span class="step-kind">{`${i + 1}.`}</span>{input(i, 0)}{input(i, 1)}</div></Show>}
+        </Index>
+      </div>
+    </Show>
   );
 }
 
@@ -504,7 +542,7 @@ function FieldList(props: { fields: FieldDef[]; off?: boolean }) {
             <Match when={f.kind === 'group'}><GroupField field={f} off={props.off} /></Match>
             <Match when={f.kind === 'sketch'}><SketchField field={f} /></Match>
             <Match when={f.kind === 'sketches'}><SketchesField field={f} /></Match>
-            <Match when={['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge', 'path'].includes(f.kind)}><PickField field={f} /></Match>
+            <Match when={['edges', 'faces', 'face', 'part', 'parts', 'vertex', 'features', 'plane', 'planes', 'point', 'points', 'line', 'edge', 'path'].includes(f.kind)}><PickField field={f} /><Show when={f.kind === 'points' && f.sketchOnly}><FixedPlaces list={f.key} /></Show></Match>
             <Match when={f.kind === 'regions'}><RegionField field={f} /></Match>
             <Match when={f.kind === 'sections'}><SectionsField field={f} /></Match>
             <Match when={f.kind === 'axis'}><AxisField field={f} /></Match>
@@ -583,7 +621,7 @@ export function FeatureDialog() {
           }
           below={
             <>
-              <Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
+              <Show when={dialogError() && !namingOn()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
               <Show when={!dialogError() && dialogBlocked()}>{(b) => <p class="dialog-error" role="alert" data-testid="dialog-blocked">{b().name} can’t be built, so this can’t either. {b().why}</p>}</Show>
               <Show when={!dialogError() && dialogIdle()}><p class="dialog-note" role="status" data-testid="dialog-idle">{dialogIdle()}</p></Show>
               <Show when={!dialogError() && merged().length}>
