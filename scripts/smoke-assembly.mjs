@@ -603,7 +603,7 @@ console.log('connectors on round things and edges');
   await page.mouse.move(tx, ty);
   await wait(120);
   await shot('a18-before-shift');
-  const owner = () => page.$eval('.status-left', (e) => e.textContent);
+  const owner = () => page.$eval('.status-left', (e) => e.textContent.replace(/(<\d+>): .*/, '$1'));
   const onBase = await owner();
   check('hovering the base offers the base’s connectors', /Part Studio 1: Part 1/.test(onBase), onBase);
   await page.keyboard.down('Shift');

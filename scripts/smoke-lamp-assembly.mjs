@@ -205,7 +205,7 @@ await part('Sizes from variables', async () => {
 
 await part('Names and marks', async () => {
   const row = await page.evaluate(() => { const r = document.querySelector('.asm-row[data-instance=i1]'), p = r.querySelector('.asm-part'), s = r.querySelector('.asm-studio'); return { part: p?.textContent, whole: p && p.scrollWidth <= p.clientWidth + 1, studio: s?.textContent, cut: s && s.scrollWidth > s.clientWidth, tip: r.querySelector('.feature-name').dataset.tip }; });
-  check('where there’s no room, the studio’s name is cut and not the part’s', row.part === 'Clamp' && row.whole && row.studio === 'Arm and clamp: ' && row.cut && row.tip === 'Arm and clamp: Clamp <1>', say(row));
+  check('with no other part of its name, a part goes without its studio’s, and isn’t cut', row.part === 'Clamp' && row.whole && !row.studio && row.tip === 'Clamp <1>', say(row));
   await look('front');
   const [x, y] = await onScreen('i6', [54, -4, 40]);
   await page.$eval('[data-mate=m9]', (e) => e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
