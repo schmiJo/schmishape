@@ -31,7 +31,8 @@ function share() {
 /** A nameless file in memory that a program puts its large answers in, or null where there can't be one. */
 let files = 0;
 function memory() {
-  const path = `/dev/shm/schmishape-${process.pid}-${files++}`;
+  // A snap may only make those that begin with its name.
+  const path = `/dev/shm/${process.env.SNAP_NAME ? `snap.${process.env.SNAP_NAME}.` : ''}schmishape-${process.pid}-${files++}`;
   try {
     const file = openSync(path, 'wx+', 0o600);
     unlinkSync(path);
