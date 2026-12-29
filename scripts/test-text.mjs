@@ -294,6 +294,38 @@ if (doing(4)) {
 }
 
 // ---- What the app adds: notes on variables, shared ones, holes that keep their numbers, and two edits at once
+if (doing(4)) {
+  // Curves of a sketch further up, by the names they go by there.
+  const TWO = `schmishape text 1
+
+sketch Outline #1 on top {
+  line bottom #1: [0, 0] -> [40, 0]
+  circle 2: [10, 10], radius ~4
+}
+
+sketch "Second one" #2 on front {
+  use #1: Outline.bottom
+  use #2: Outline.bottom.end
+  guide #3: Outline.2.center
+  guide #4: Outline.2
+  line 5: [0, 5] -> [3, 9]
+}
+`;
+  const r = readText(TWO), of = (d) => d.features[1].sketch.entities.filter((e) => e.type === 'projected').map((e) => [e.from, e.construction === false]);
+  check('curves and points of another sketch are read', JSON.stringify(r.doc && of(r.doc)) === JSON.stringify([[{ sketch: 1, entity: 1 }, true], [{ sketch: 1, entity: '1.end' }, true], [{ sketch: 1, entity: '2.center' }, false], [{ sketch: 1, entity: 2 }, false]]), JSON.stringify(r.doc ? of(r.doc) : r.problems));
+  if (r.doc) {
+    const out = writeText(r.doc), again = readText(out, r.doc);
+    check('and written so again', ['use 1: Outline.bottom\n', 'use 2: Outline.bottom.end', 'guide 3: Outline.2.center', 'guide 4: Outline.2\n'].every((x) => out.includes(x)), out);
+    check('to the letter', again.doc && JSON.stringify(of(again.doc)) === JSON.stringify(of(r.doc)) && writeText(again.doc) === out, JSON.stringify(again.problems ?? ''));
+    const renamed = readText(out.replace('sketch Outline #1', 'sketch "Base outline" #1').replaceAll('Outline.', '"Base outline".'), r.doc);
+    check('with a sketch of a name in two words', renamed.doc && JSON.stringify(of(renamed.doc)) === JSON.stringify(of(r.doc)), JSON.stringify(renamed.problems ?? ''));
+  }
+  const says = (from, to) => JSON.stringify(readText(TWO.replace(from, to)).problems ?? '');
+  check('one that isn’t there is named', /top/.test(says('Outline.bottom\n', 'Outline.top\n')), says('Outline.bottom\n', 'Outline.top\n'));
+  const late = readText('schmishape text 1\n\nsketch A #1 on top {\n  use 1: B.1\n}\n\nsketch B #2 on top {\n  line 1: [0, 0] -> [9, 0]\n}\n').problems;
+  check('one further down is refused in words', /further down/.test(JSON.stringify(late ?? '')), JSON.stringify(late ?? ''));
+}
+
 if (doing(5)) {
   { // Notes on the model (src/remarks) aren't in the text, and an edit of it leaves them as they are.
     const text = 'schmishape text 1\n\nsolid Ball { shape: sphere, radius: 5, mode: new_body }\n', made = readText(text, null), d = made.doc && { ...made.doc, app: { ...made.doc.app, remarks: [{ id: 'nabc', text: 'Is Ball #1 needed?\n// really', on: [{ of: made.doc.features[0].id }] }] } };

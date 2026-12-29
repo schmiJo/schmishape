@@ -71,8 +71,8 @@ export function sketchLines(s: any, id: number, names: Names, wide: number): Lin
       }
       if (e.construction) parts.push('construction');
       out.push({ key: `e${e.id}`, text: `${e.type} ${label(e)}: ${parts.join(', ')}` });
-    } else if (e.type === 'projected' && e.from && Object.keys(e.from).length === 1 && Object.keys(e).every((k) => ['id', 'type', 'from', 'geometry', 'construction'].includes(k))) {
-      const from = e.from.edge ? selectionText(e.from.edge, names) : `corner(${[...e.from.vertex.faces?.map((f: string) => names.key(f)) ?? [], ...(e.from.vertex.near ? [`near [${e.from.vertex.near.join(', ')}]`] : [])].join(', ')})`;
+    } else if (e.type === 'projected' && e.from && (Object.keys(e.from).length === 1 || (Object.keys(e.from).length === 2 && names.type(e.from.sketch) === 'constrained_sketch' && e.from.entity !== undefined)) && Object.keys(e).every((k) => ['id', 'type', 'from', 'geometry', 'construction'].includes(k))) {
+      const from = e.from.sketch !== undefined ? `${names.feature(e.from.sketch)}.${pointText(String(e.from.entity), e.from.sketch, names)}` : e.from.edge ? selectionText(e.from.edge, names) : `corner(${[...e.from.vertex.faces?.map((f: string) => names.key(f)) ?? [], ...(e.from.vertex.near ? [`near [${e.from.vertex.near.join(', ')}]`] : [])].join(', ')})`;
       out.push({ key: `e${e.id}`, text: `${e.construction === false ? 'use' : 'guide'} ${label(e)}: ${from}` });
     } else {
       const { id: _i, type, ...rest } = e;
@@ -218,15 +218,20 @@ export function readSketch(list: { at: number; end: number }[], r: Reader, had: 
       let a = h.body;
       while (t[a] === ' ') a++;
       const s = t.slice(a, p.end), corner = /^corner\(/.exec(s);
+      // A curve of a sketch, or a point of one, as in Outline.bottom.end.
+      const other = /^("(?:[^"\\]|\\.)*"|[\p{L}_][\p{L}\p{N}_]*|#\d+)\.([^\s().]+)(\.\w+)?$/u.exec(s), of = other && r.names.take(s, 0, a);
       let from: any;
-      if (corner) {
+      if (of && r.names.type(of.id) === 'constrained_sketch') {
+        const n = other![2] === 'origin' ? 'origin' : r.names.readCurve(of.id, other![2], a + of.end + 1);
+        from = { sketch: of.id, entity: other![3] ? `${n}${other![3]}` : n };
+      } else if (corner) {
         const faces: string[] = [];
         let near: any;
         for (const x of split(a + corner[0].length, p.end - 1)) { const w = t.slice(x.at, x.end); if (w.startsWith('near')) near = r.value(x.at + 4, x.end, 'near'); else faces.push(r.names.readKey(w, x.at)); }
         from = { vertex: { ...(faces.length ? { faces } : {}), ...(near ? { near } : {}) } };
       } else {
         const edge = asSelection(readQuery(s, a, r.names, r.variables));
-        if (!edge) throw new Wrong('A sketch takes an edge by its faces here, as in between(Plate:end, Plate:side.1).', a);
+        if (!edge) throw new Wrong('A sketch takes an edge by its faces here, as in between(Plate:end, Plate:side.1), or a curve of a sketch above it, as in Outline.bottom.', a);
         from = { edge };
       }
       const o = before?.type === 'projected' ? before : null, same = o && JSON.stringify(o.from) === JSON.stringify(from);

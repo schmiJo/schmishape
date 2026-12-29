@@ -67,7 +67,7 @@ await section('1', async () => {
   await finish();
   for (const v of ['85', '45', '60']) {
     await vars({ arm_length: v });
-    const s = await t.state(), e = await S(() => { const f = window.schmishape.doc.features.at(-1); return f.sketch.entities.filter((x) => x.type === 'projected').length; });
+    const s = await t.state(), e = await S(() => { const f = JSON.parse(JSON.stringify(window.schmishape.doc.features.at(-1))); return f.sketch.entities.filter((x) => x.type === 'projected').length; });
     check(`1 with arm_length ${v} the sketch still holds`, !s.failed && s.steps.every((x) => x.state !== 'failed') && e === 1, `${s.failed} ${say(s.steps.map((x) => x.state))}`);
   }
   await t.edit(3); await vars({ arm_length: '75' });
@@ -556,9 +556,30 @@ await section('14', async () => {
     check(`14 and the free fourth stays where it is`, off(now[3], was[3]) < 1e-3, `${off(now[3], was[3])}`);
     check(`14 with all that’s held held`, off(now[2], was[2]) < 1e-6 && off(now[4], was[4]) < 1e-6 && (await slope()) < 1e-6, `${say(now)} ${await slope()}`);
   }
-  // As far as it can't, only as little as it takes: this moved it by 12 and more.
-  const from = (await spots())[1]; await dragged(from, [was[1][0] + 4.5, was[1][1]]); now = await spots();
-  check('14 pulled too far for the tangent, the others give way by less than the hand moved', off(now[3], was[3]) < 4.5 && off(now[1], [was[1][0] + 4.5, was[1][1]]) < 0.6 && (await slope()) < 1e-6, `${off(now[3], was[3])} ${say(now)}`);
+  // Much further too: the start's own control point takes it all up, where the fourth went along by 12 and more.
+  const spare = async () => { const e = (await data()).entities.find((x) => x.id === id); return e.points.length - e.through_at.length; };
+  check('14 with a control point to spare for the tangent', (await spare()) === 1, `${await spare()}`);
+  for (const dx of [4, 9, 14, -9]) {
+    const from = (await spots())[1]; await dragged(from, [was[1][0] + dx, was[1][1]]); now = await spots();
+    check(`14 dragged by ${dx}, only the second point moves`, off(now[1], [was[1][0] + dx, was[1][1]]) < 0.6 && [0, 2, 3, 4, 5].every((i) => off(now[i], was[i]) < 1e-3) && (await slope()) < 1e-6, `${say(now)} ${await slope()}`);
+  }
+  // Without the tangent the spare goes too, and the points stay. Undo brings both back, and redo takes them again.
+  const before = say((await data()).entities.find((e) => e.id === id)), at = await spots(), stays = async () => (await spots()).every((p, i) => off(p, at[i]) < 1e-3);
+  await S(() => { const s = window.schmishape.session(); return s.change((d) => { d.constraints = d.constraints.filter((c) => c.type !== 'tangent'); }); }); await settle(400);
+  check('14 with the tangent off, the spare is gone and the points stay', (await spare()) === 0 && (await stays()), `${await spare()} ${say(await spots())}`);
+  await ctrl('z'); await settle(400);
+  check('14 undo has it as it was', say((await data()).entities.find((e) => e.id === id)) === before);
+  await S((line, id) => { const s = window.schmishape.session(); s.selection[1]([`${line}`, `${id}`]); s.addConstraint('horizontal'); s.selection[1]([]); }, line, id); await settle(300);
+  await key('l'); await click(55, -40, [0, 0]); await click(55, -52, [0, 0]); await key('Escape'); await key('Escape');
+  const last = (await data()).entities.filter((e) => e.type === 'line').at(-1).id, still = await spots();
+  await S((line, id) => { const s = window.schmishape.session(); s.selection[1]([`${line}`, `${id}`]); s.addConstraint('tangent'); }, last, id); await settle(400);
+  now = await spots();
+  check('14 tangent at its other end as well, every point stays', (await spare()) === 2 && now.every((p, i) => off(p, still[i]) < 1e-3), `${await spare()} ${say([now, still])}`);
+  // Held at every point, with a tangent at both ends, nothing's left over: the ends' own control points aren't counted.
+  const dof = () => S(() => window.schmishape.session().analysis[0]());
+  check('14 with the points free, what’s free is named by the curve’s points', (await dof()).dof > 0, say(await dof()));
+  await S((id, last) => { const s = window.schmishape.session(), H = s.handles(s.entity(id)).map((h) => h.p); return s.change((d) => { d.constraints = d.constraints.filter((c) => c.id < 902 || c.id > 906); H.forEach((p, i) => i && d.constraints.push({ id: 920 + i, type: 'fix', what: i === 5 ? `${id}.end` : `${id}.t${i}`, at: [...p] })); d.constraints.push({ id: 930, type: 'distance', a: `${last}`, value: 12 }); }); }, id, last); await settle(400);
+  check('14 held at every point, it reads fully defined', (await dof()).dof === 0 && !(await dof()).free.length && /Fully defined/.test(await S(() => document.body.textContent)), say(await dof()));
   await t.shot('bell-spline'); await finish();
 });
 
@@ -620,13 +641,137 @@ await section('18', async () => {
   check('18 a sketch on Front', await S(() => !!window.schmishape.session()));
   await key('u'); if ((await tool()) !== 'use') await S(() => window.schmishape.session().useSelection());
   await click(-9, 17.5, [1, 0]);
-  let d = await data();
-  check('18 a curve of another sketch is told, and the face behind it left alone', !d.entities.length && /curve of Guide/.test(await said()), `${say(d.entities)} ${await said()}`);
+{ const [x, y] = await at(-9, 17.5); await page.mouse.move(x - 5, y + 4); await page.mouse.move(x + 1, y); await settle(150); }
+  check('18 a curve of another sketch lights up under the pointer', say(await S(() => window.schmishape.session().partHover)) === '["sk4e1"]', say(await S(() => window.schmishape.session().partHover)));
+  await click(-9, 17.5, [1, 0]); await settle(500);
+  let d = await data(), one = d.entities[0];
+  check('18 a click brings it in, and the face behind it is left alone', d.entities.length === 1 && say(one.from) === '{"sketch":4,"entity":1}' && one.construction === false && Math.hypot(drawn(one).start[0] + 15, drawn(one).start[1] - 5) < 1e-6 && Math.hypot(drawn(one).end[0] + 3, drawn(one).end[1] - 30) < 1e-6, `${say(d.entities)} ${await said()}`);
+  await click(-9, 17.5, [1, 0]); await settle(300);
+  check('18 a second click doesn’t bring it in twice', (await data()).entities.length === 1);
   await click(-15, 32, [0, 0]); await settle(500); d = await data();
   // Both rims and the near slot's four quarters; the far slot's four are right behind those.
-  const L = linked(d);
+  const L = linked(d).filter((e) => e.from.edge);
   check('18 a face’s edges come in once each, and not those right behind others', L.length === 6 && L.filter((e) => drawn(e).type === 'spline').length === 4, say(L.map((e) => [e.from, drawn(e).type])));
   await key('Escape'); await finish();
+});
+
+await section('19', async () => {
+  // A circle, a line and a point on Top, brought into a sketch on a plane at 60 degrees to it, seen square on.
+  await t.fresh();
+  const base = sketch([{ id: 1, type: 'circle', center: [0, 0], radius: 10 }, { id: 2, type: 'line', start: [-30, -20], end: [30, -20] }, { id: 3, type: 'point', at: [22, 12] }]);
+  base.sketch.constraints = [{ id: 1, type: 'coincident', a: '1.center', b: 'origin' }, { id: 2, type: 'radius', of: '1', value: 10 }];
+  await t.mutate('feature_add', { feature: base, name: 'Base' });
+  const c = Math.cos(Math.PI / 3), s = Math.sin(Math.PI / 3), plane = { origin: [0, 0, 0], x: [1, 0, 0], z: [0, -s, c] };
+  await t.mutate('feature_add', { feature: sketch([{ id: 1, type: 'point', at: [0, 30] }], plane), name: 'Slanted' });
+  await t.edit(2); await settle(800); await t.fit();
+  await S(() => window.schmishape.session().useSelection()); await settle(200);
+  const clickAt = async (...p) => { const [x, y] = await t.toScreen(...p); await page.mouse.move(x - 5, y + 4); await t.clickAt(x + 1, y); await settle(500); }, on = (p, q) => !!p && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3;
+  await clickAt(10 * Math.cos(0.6), 10 * Math.sin(0.6), 0);
+  let d = await data(); const E = () => linked(d).map(drawn);
+  check('19 a circle comes into a slanted sketch as an ellipse', E().length === 1 && E()[0].type === 'ellipse' && Math.abs(E()[0].minor - 5) < 1e-6 && Math.abs(Math.hypot(...E()[0].major.map((v, i) => v - E()[0].center[i])) - 10) < 1e-6, `${say(d.entities)} ${await said()}`);
+  await clickAt(-12, -20, 0); await clickAt(22, 12, 0); d = await data();
+  check('19 a line and a point do too', E().length === 3 && on(E()[1].start, [-30, -10]) && on(E()[1].end, [30, -10]) && on(E()[2].at, [22, 6]), say(d.entities));
+  const line = E()[1].id, dot = E()[2].id;
+  await S((line, dot) => { const x = window.schmishape.session(); return x.change((d) => { d.constraints.push({ id: 50, type: 'vertical_distance', a: `${line}.start`, b: '1', value: 40 }, { id: 51, type: 'vertical', a: `${dot}`, b: '1' }); }); }, line, dot); await settle(500);
+  d = await data();
+  check('19 dimensions and constraints hold on to them', on(d.entities.find((e) => e.id === 1).at, [22, 30]), say(d.entities[0]));
+  await key('Escape'); await key('Escape'); await S(() => window.schmishape.finishSketch()); await settle(800);
+  // The first sketch changes, and the second goes along.
+  const entities = () => S(() => JSON.parse(JSON.stringify(window.schmishape.doc.features.find((f) => f.name === 'Slanted').sketch.entities)));
+  const edit = async (change) => { const f = await S(() => JSON.parse(JSON.stringify(window.schmishape.doc.features.find((x) => x.name === 'Base')))); change(f); const { id, name, ...feature } = f; await t.mutate('feature_edit', { id, feature }); await settle(500); };
+  await edit((f) => { f.sketch.constraints[1].value = 14; f.sketch.entities[1] = { ...f.sketch.entities[1], start: [-30, -24], end: [30, -24] }; });
+  await t.edit(2); await settle(800); d = await data();
+  check('19 all of it follows the first sketch', E()[0]?.type === 'ellipse' && Math.abs(E()[0].minor - 7) < 1e-6 && on(E()[1].start, [-30, -12]) && on(d.entities.find((e) => e.id === 1).at, [22, 28]), say(d.entities));
+  await S(() => window.schmishape.finishSketch()); await settle(500);
+  await page.$eval('[data-feature="1"]', (e) => e.click()); await settle(200); await page.keyboard.press('Delete'); await settle(500);
+  check('19 the first can’t be deleted while the second uses it, in words', (await S(() => window.schmishape.doc.features.length)) === 2 && /Base can.t be deleted while Slanted uses it/.test(await said()), await said());
+  const off = async (suppressed) => { await t.mutate('feature_suppress', { id: 1, suppressed }); await settle(500); };
+  await off(true);
+  const failed = await S(() => window.schmishape.doc.failed ?? '');
+  check('19 with the first suppressed, the second says so without numbers or brackets', /uses a curve of Base, which is suppressed/.test(failed) && !/\{|entity|f1/.test(failed), failed);
+  await off(false);
+  check('19 turned on again, it’s back', !(await S(() => window.schmishape.doc.failed)) && (await entities()).length === 4, `${await S(() => window.schmishape.doc.failed)} ${say(await entities())}`);
+  await edit((f) => { f.sketch.entities = f.sketch.entities.filter((e) => e.id !== 2); });
+  const gone = await S(() => window.schmishape.doc.failed ?? '');
+  check('19 a curve that’s gone is told in words', /a curve of Base that this sketch uses isn.t there any more/.test(gone) && !/\{|entity/.test(gone), gone);
+  // A sketch of plain shapes, as an agent or a file may have, has no curves to use.
+  await t.fresh();
+  await t.mutate('feature_add', { feature: { type: 'sketch', plane: { origin: [0, 0, 0] }, regions: [{ outer: { type: 'circle', r: 5 } }] }, name: 'Shapes' }).catch(() => {});
+  const plain = await S(() => window.schmishape.doc.features.length);
+  const refused = await t.mutate('feature_add', { feature: sketch([{ id: 1, type: 'projected', from: { sketch: 1, entity: 1 } }]), name: 'On it' }).then(() => '', (e) => e.message);
+  const none = refused || (await S(() => window.schmishape.doc.failed ?? ''));
+  check('19 one of plain shapes is told in words', plain === 1 && /Shapes wasn.t drawn, so it has no curves/.test(none) && !/\{|entity/.test(none), `${plain} ${none}`);
+  await finish();
+});
+
+await section('20', async () => {
+  // Offset and trim on curves of another sketch, that sketch moved below its user, and the whole studio copied.
+  await t.fresh();
+  await t.mutate('feature_add', { feature: sketch([{ id: 1, type: 'circle', center: [0, 0], radius: 15 }]), name: 'Ring' });
+  await t.mutate('feature_add', { feature: sketch([]), name: 'User' });
+  await t.edit(2); await t.fit();
+  await key('u'); if ((await tool()) !== 'use') await S(() => window.schmishape.session().useSelection());
+  await click(15 * Math.cos(2), 15 * Math.sin(2), [1, 0]); await key('Escape'); await key('Escape');
+  let d = await data(); const ring = linked(d)[0]?.id;
+  check('20 a circle of another sketch is brought in', drawn(linked(d)[0] ?? {}).radius === 15 && d.entities.length === 1, `${say(d.entities)} ${await said()}`);
+  await key('o'); await click(15, 0, [1, 0]); await click(20, 0, [0, 0]); await type('4'); await key('Enter'); await key('Escape'); await key('Escape'); d = await data();
+  const outer = made(d).find((e) => e.type === 'circle');
+  check('20 Offset takes it', !!outer && near(outer.radius, 19) && linked(d).length === 1, `${say(d.entities)} ${await said()}`);
+  await key('l'); await click(-30, 5, [0, 0]); await click(30, 5, [0, 0]); await key('Escape'); await key('Escape');
+  const lineOf = async () => made(await data()).filter((e) => e.type === 'line');
+  await key('t'); if ((await tool()) !== 'trim') await S(() => window.schmishape.session().setTool('trim'));
+  await click(0, 5, [1, 1]); await settle(300);
+  const x = Math.sqrt(200), pieces = await lineOf();
+  check('20 a line is trimmed where it meets it', pieces.length === 2 && pieces.every((l) => [l.start, l.end].some((p) => near(Math.abs(p[0]), x, 0.01))), say(pieces));
+  await click(15 * Math.cos(-1.5), 15 * Math.sin(-1.5), [1, 0]); await settle(300);
+  check('20 trimmed itself it goes as a whole, as a used edge does', !linked(await data()).length && (await lineOf()).length === 2, say((await data()).entities));
+  await ctrl('z'); await settle(400);
+  check('20 and undo brings it back', linked(await data()).length === 1, say((await data()).entities));
+  await S(() => window.schmishape.session().setTool('select')); await finish(); await settle(600);
+  // It follows with all that was made of it.
+  const resize = async (radius) => { const f = await S(() => JSON.parse(JSON.stringify(window.schmishape.doc.features.find((x) => x.name === 'Ring')))); const { id, name, ...feature } = f; feature.sketch.entities[0].radius = radius; await t.mutate('feature_edit', { id, feature }); await settle(600); };
+  await resize(18); await t.edit(2); d = await data();
+  check('20 the offset and the trimmed line follow the first sketch', near(made(d).find((e) => e.type === 'circle')?.radius, 22, 1e-2), say(d.entities));
+  await finish(); await settle(400);
+  // Dragged in the list, or by Claude, the first doesn't go below its user.
+  const order = () => S(() => window.schmishape.doc.features.map((f) => f.name).join());
+  const row = (id) => page.$eval(`[data-feature="${id}"]`, (e) => { const b = e.getBoundingClientRect(); return [b.x + 60, b.y + b.height / 2, b.height]; });
+  const [x1, y1] = await row(1), [, y2, h] = await row(2);
+  await page.mouse.move(x1, y1); await page.mouse.down(); await page.mouse.move(x1 + 3, y1 + 9, { steps: 3 }); await page.mouse.move(x1 + 2, y2 + h / 2 + 3, { steps: 8 }); await wait(100); await page.mouse.up(); await settle(600);
+  check('20 dragged below its user in the list, it goes back, and says why by name', (await order()) === 'Ring,User' && /Ring can’t go below User, which uses it/.test(await said()), `${await order()} ${await said()}`);
+  // The studio's copy has both, and its second follows its own first.
+  await S(() => { const T = window.schmishape.tabs; return T.duplicateTab(T.activeTabId()); }); await settle(1500);
+  await resize(12); await t.edit(2); d = await data();
+  check('20 in a copy of the studio the second follows the copy’s first', near(drawn(linked(d)[0]).radius, 12) && (await S(() => window.schmishape.tabs.activeTabId())) !== 't1', say(d.entities));
+  await finish(); await settle(400);
+  await S(() => window.schmishape.tabs.activateTab('t1')); await settle(1500); await t.edit(2); d = await data();
+  check('20 and the first studio is as it was', near(drawn(linked(d)[0]).radius, 18), say(d.entities));
+  await finish();
+});
+
+await section('21', async () => {
+  // Short splines: two, three and four points, tangent to a line at either end, turned a good way, and every point stays.
+  // The line is turned from outside the sketch, by a variable, so the kernel alone has to bring the spline along.
+  const SHAPES = [[[0, 0], [30, 10]], [[0, 0], [12, 14], [40, 6]], [[0, 0], [28, 14], [40, 6]], [[0, 0], [10, 12], [24, -4], [40, 8]], [[0, 0], [18, 12], [34, -4], [40, 8]]];
+  for (const P of SHAPES) for (const end of [0, 1]) {
+    await start(); await vars({ turn: '0' }); await S(() => window.schmishape.session().setTool('spline'));
+    for (const p of P) await click(...p, [0, 0]); await key('Enter'); await key('Escape'); await key('Escape');
+    const w = await S(async (end) => {
+      const s = window.schmishape.session(), e = s.data.entities.find((x) => x.type === 'spline'), n = e.points.length, [a, b] = end ? [e.points[n - 2], e.points[n - 1]] : [e.points[1], e.points[0]], w = Math.atan2(b[1] - a[1], b[0] - a[0]), to = [b[0] + 12 * Math.cos(w), b[1] + 12 * Math.sin(w)], id = `${e.id}`;
+      const pins = s.handles(e).map((h, i) => ({ id: 910 + i, type: 'fix', what: `${id}.t${i}`, at: [...h.p] })), across = `${b[0]} + 12 * cos(${(w * 180) / Math.PI} + turn)`, up = `${b[1]} + 12 * sin(${(w * 180) / Math.PI} + turn)`;
+      await s.change((d) => { d.entities.push({ id: 90, type: 'line', start: [...b], end: to }); d.constraints.push(...pins, { id: 900, type: 'coincident', a: '90.start', b: `${id}.${end ? 'end' : 'start'}` }, { id: 901, type: 'horizontal_distance', a: 'origin', b: '90.end', value: across }, { id: 902, type: 'vertical_distance', a: 'origin', b: '90.end', value: up }); });
+      await s.change((d) => { d.constraints.push({ id: 903, type: 'tangent', a: id, b: '90' }); });
+      return w;
+    }, end); await settle(200); await finish(); await settle(300);
+    for (const turn of [-40, 40]) {
+      await vars({ turn: `${turn}` });
+      const failed = await S(() => window.schmishape.doc.failed);
+      await t.edit(1); const d = await data(), e = d.entities.find((x) => x.type === 'spline'), spots = await S((id) => { const s = window.schmishape.session(); return s.handles(s.entity(id)).map((h) => h.p); }, e.id); await finish();
+      const got = { failed, e, held: d.constraints.some((c) => c.type === 'tangent') }, off = Math.max(...spots.map((p, i) => Math.hypot(p[0] - P[i][0], p[1] - P[i][1])));
+      const n = got.e.points.length, [a, b] = end ? [got.e.points[n - 2], got.e.points[n - 1]] : [got.e.points[1], got.e.points[0]], g = Math.atan2(b[1] - a[1], b[0] - a[0]) - w - (turn * Math.PI) / 180;
+      check(`21 ${P.length} points by ${P[1]}, tangent at its ${end ? 'end' : 'start'}, the line turned by ${turn}`, !got.failed && got.held && got.e.points.length === got.e.through_at.length + 1 && Math.abs(Math.sin(g)) < 1e-6 && off < 0.2, `${got.failed} ${say({ off, angle: g, held: got.held, points: n })}`);
+    }
+  }
 });
 
 await t.done();

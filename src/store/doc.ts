@@ -920,11 +920,15 @@ export function tidyError(text: string, exact = false) {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 const place = (x: string, y: string) => `(${Number(Number(x).toFixed(3))}, ${Number(Number(y).toFixed(3))})`;
+const sketchName = (id: string) => doc.features.find((f) => f.id === Number(id))?.name ?? 'another sketch';
 /** What the kernel says in its own names, as a person would put it: no feature or entity numbers, no JSON, no radians. */
 const PLAIN: [RegExp, string | ((...m: string[]) => string)][] = [
   [/(?:(?:invalid input|unsupported): )?free-form surface: it folds over itself near u = [-\d.]+, v = [-\d.]+, which means a pole or a fold, and those aren't supported yet/i, 'a curved surface this needs can’t be made yet. If an edge next to it is rounded, try doing this before the fillet'],
   [/entity \d+ is projected from \{"edge.*, and .*?(?:no longer exists? in the model|that picks 0 edges, where a projection takes one)/i, 'a part’s edge that the sketch follows isn’t where it was any more. Open the sketch: a hole’s rim is found again by itself. If this stays, delete the dashed or purple curve that followed the edge, and pick the edge again'],
   [/entity \d+ is projected from \{"vertex.*, and (?!there's no part).*?(?=\. The solid shown|$)/i, 'a part’s corner that the sketch follows isn’t there any more. Open the sketch, delete the dashed point that followed it, and pick another corner'],
+  [/entity \d+ is projected from \{\s*"sketch.*?\}, and (?:invalid input: )?its sketch f(\d+) (is suppressed|did not build)/i, (_, id, how) => `it uses a curve of ${sketchName(id)}, ${/^is/.test(how) ? 'which is suppressed. Turn that on again' : 'which couldn’t be built. Put that right first'}, or open this sketch and delete the curves that follow it`],
+  [/entity \d+ is projected from \{\s*"sketch": ?(\d+).*?\}, and (?:invalid input: )?(?:it has no entity \d+|entity \d+ is an? [\w ]+, which has no [\w ]+|\d+ is a text, which can't be projected)/i, (_, id) => `a curve of ${sketchName(id)} that this sketch uses isn’t there any more. Open this sketch, delete the purple or dashed curve that followed it, and use another`],
+  [/(?:(?:entity \d+ is projected from \{\s*"sketch.*?\}, and )?)(?:invalid input: )?points and curves are picked from a constrained sketch, and f(\d+) is an? .*?(?=\. The solid shown|$)/i, (_, id) => `${sketchName(id)} wasn’t drawn, so it has no curves that another sketch can use`],
   [/entity \d+ is projected from .*, and there's no part before the sketch/i, 'there’s no part before this sketch any more, and some of it follows a part’s edges or corners. Put the part back before it, or open the sketch and delete the dashed and purple curves'],
   [/entity \d+ is projected from .*, and that picks \d+ edges, where a projection takes one/i, 'a part’s edge that the sketch is tied to is in several pieces now, so it can’t tell which to follow. Open the sketch, delete the dashed or purple curve that followed it, and pick the piece you mean'],
   [/these constraints conflict: no arrangement meeting all of them was found.*?(?=\. The solid shown|$)/i, 'its constraints and dimensions can’t all be met with the part and the variables as they are now. What’s drawn beside a part’s edge has to stay on its side of it. Open the sketch, and change or delete the one that doesn’t fit'],
@@ -2249,7 +2253,7 @@ export async function setPartsMass(bodies: string[], to: { material?: string; ma
 async function deleteOne(id: number, start: Start) {
   const f = doc.features.find((x) => x.id === id);
   // The kernel would refuse a sketch in use too, but it says so by id.
-  const takesFrom = (x: any) => x.sketch === id || (Array.isArray(x.sections) && x.sections.some((s: any) => s === id || s?.sketch === id)) || (Array.isArray(x.regions) && x.regions.some((r: any) => r?.sketch === id)) || [x.regions, x.sections].some((list) => Array.isArray(list) && list.some((r: any) => Array.isArray(r?.with) && r.with.includes(id)));
+  const takesFrom = (x: any) => x.sketch === id || (Array.isArray(x.sketch?.entities) && x.sketch.entities.some((e: any) => e.from?.sketch === id)) || (Array.isArray(x.sections) && x.sections.some((s: any) => s === id || s?.sketch === id)) || (Array.isArray(x.regions) && x.regions.some((r: any) => r?.sketch === id)) || [x.regions, x.sections].some((list) => Array.isArray(list) && list.some((r: any) => Array.isArray(r?.with) && r.with.includes(id)));
   const users = doc.features.filter((x) => x.id !== id && takesFrom(x)).map((x) => x.name);
   if (users.length) throw new ToolError(`${f?.name} can't be deleted while ${users.join(', ')} ${users.length === 1 ? 'uses' : 'use'} it.`);
   try {
@@ -2301,8 +2305,8 @@ export async function moveFeature(id: number, position: number) {
   try {
     await commit('feature_move', { id, position });
   } catch (e) {
-    // "moving f1 there would put f2 before f1, which it refers to": f2 uses f1.
-    const m = /moving (f\d+) there would put (f\d+) before (f\d+), which it refers to/i.exec((e as Error).message);
+    // "moving f1 there would put f2 before f1, which it refers to": f2 uses f1. It may have their names already.
+    const m = /moving (.+) there would put (.+) before (.+), which it refers to/i.exec((e as Error).message);
     if (!m) throw new ToolError(byName((e as Error).message));
     const [, moved, user, used] = m;
     throw new ToolError(moved === user ? `${byName(user)} can’t go above ${byName(used)}, which it uses.` : `${byName(used)} can’t go below ${byName(user)}, which uses it.`);

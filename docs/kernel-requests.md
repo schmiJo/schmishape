@@ -230,11 +230,16 @@ fourth where it is for moves from -9 to +2.5 mm. Beyond that it still goes along
 Wanted: an open spline may have fewer `through_at` than control points, one less for each end with a tangent, as an
 interpolating spline with end tangents has.
 
+Done with 295e474 on 2026-12-29: one or two fewer `through_at` leave an end room to turn while all points stay. With one
+fewer it's the end that has a tangent constraint, and if neither or both have one, the end the points settle least. The app
+gives a spline one control point more for each end with a tangent, and takes it off again with the tangent. The control point
+beside such an end keeps its distance in proportion to the way to the next point, so only its direction turns.
+
 ## A curve of another sketch, projected
 
 Wished for on 2026-12-28. A projected entity's `from` names a part's edge or corner. Wanted: one that names a curve or point of
-an earlier sketch too, as `{"sketch": 1, "entity": 5}`, that follows it when that sketch changes. Until then Use refuses such a
-curve in words.
+an earlier sketch too, as `{"sketch": 1, "entity": 5}`, that follows it when that sketch changes.
+Done with b1caecd on 2026-12-29: Use brings such a curve in like an edge.
 
 ## Areas of a sketch where splines lie over each other
 

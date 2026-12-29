@@ -114,7 +114,11 @@ function merged(b: any, o: any, t: any, key = '', same = plain): One {
 }
 
 /** What a sketch is made of, without where its curves are just now, as that follows from its dimensions. A spline from before they were kept through their points gets that on opening. */
-const made = (s: any) => raw({ entities: s.entities.map((e: any) => { const { geometry: _, through_at: _at, ...rest } = e; return bare(rest); }), constraints: (s.constraints ?? []).map((c: any) => { const { value, ...rest } = c; return { ...rest, driven: value === undefined }; }) });
+const made = (s: any) => raw({ entities: s.entities.map((e: any) => { const { geometry: _, through_at: at, ...rest } = e;
+  // A spline kept through its points has one or two control points more once it's tangent at an end, and is no other for that.
+  if (e.type === 'spline' && !e.closed && Array.isArray(e.points)) return { ...bare({ ...rest, knots: 0, degree: 0 }), points: (Array.isArray(at) ? at : e.points).length };
+  // Which curve of which sketch it is, is what it is, where all else here is only a place.
+  return e.from?.sketch !== undefined ? { ...bare(rest), from: e.from } : bare(rest); }), constraints: (s.constraints ?? []).map((c: any) => { const { value, ...rest } = c; return { ...rest, driven: value === undefined }; }) });
 const bare = (v: any, key = ''): any => (typeof v === 'number' ? (key === 'id' ? v : 0) : Array.isArray(v) ? (v.every((x) => typeof x === 'number') ? v.length : v.map((x) => bare(x))) : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, bare(x, k)])) : v);
 /**
  * A sketch that both changed. New curves on both sides have the same numbers and lean on each other, so if both drew in it,

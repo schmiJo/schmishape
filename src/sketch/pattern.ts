@@ -2,7 +2,7 @@
 // from the original's, across and up for a row and by an angle around for a circle, so the copies follow when the
 // originals change, and the spacing is one dimension to type.
 import { headingAt, type Con, type Ent, type V2 } from './geometry';
-import { keptAt, shapeOf, splineAt } from './curves';
+import { keptAt, shapeOf, sparesOf, splineAt } from './curves';
 import type { Built, Ids } from './offset';
 
 export interface PatternSetup {
@@ -70,7 +70,9 @@ function pinsOf(e: Ent): string[] {
       // Where a closed one ends follows from the rest of it.
       if (u) return u.slice(0, -1).map((_, i) => (i ? `t${i}` : 'start'));
       if (e.closed && e.points) return Array.from({ length: n - Math.min(3, e.degree ?? 3) }, (_, i) => (i ? `p${i}` : 'start'));
-      return Array.from({ length: n }, (_, i) => (i === 0 ? 'start' : i === n - 1 ? 'end' : keptAt(e) ? `t${i}` : `p${i}`));
+      const at = keptAt(e), m = at?.length ?? n, spare = at ? sparesOf(shapeOf(e)!, at) : [false, false];
+      // A control point left to a tangent isn't settled by the points on the curve.
+      return [...Array.from({ length: m }, (_, i) => (i === 0 ? 'start' : i === m - 1 ? 'end' : at ? `t${i}` : `p${i}`)), ...(spare[0] ? ['p1'] : []), ...(spare[1] ? [`p${n - 2}`] : [])];
     }
     default:
       return [];

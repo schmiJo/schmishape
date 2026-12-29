@@ -3,12 +3,13 @@ import { engine } from '../engine/client';
 import { namedValues, numberOr, tidyError } from '../store/doc';
 import { snapsOn, toast } from '../store/ui';
 import type { Camera } from '../viewport/camera';
+import type { V3 } from '../viewport/math';
 import { bareExpression, defaultPlace, dimLabelText, dimName, dimValueText, fmt, layoutDimension, SIGNED } from './dimension';
 import { holesOf, runsThrough } from './rims';
-import { cornerOf, edgeIn, edgesOf, seenOnce, isPartCorner, isPartEdge, isPartRef, outlineOf, partIndex, partOf, wholePts, type PartGeometry } from './parts';
+import { cornerOf, curveMeant, curveRef, edgeIn, edgesOf, seenOnce, isPartCorner, isPartEdge, isPartRef, outlineOf, partIndex, partOf, wholePts, type PartGeometry } from './parts';
 import { textOutlinesOf, type SketchText } from './text';
 import { arcPoints, ccw, circleThrough, crossings, angleOf, closestOnEntity, dist2, drawn, isProjected, pointsOf, polyline, segPoints, splinePoints, toLocal, toWorld, type Con, type Ent, type Plane, type SketchData, type V2 } from './geometry';
-import { alongAxes, axesOf, chordSpots, closedBy, closedThrough, closingAt, curveOf, ellipseAt, ellipseParam, handleSpots, heldRound, isElliptic, joined, listOf, moveThrough, nearestOn, OFFSET_TOL, plainRound, recut, keptAs, keptAt, keptRef, roundSpots, settledAt, settles, shapeOf, solveThrough, splineAt, splineRound, splineThrough, withoutPoint, withPoint, type Hold, type Shape } from './curves';
+import { alongAxes, axesOf, chordSpots, closedBy, closedThrough, closingAt, curveOf, ellipseAt, ellipseParam, handleSpots, heldRound, isDrawn, isElliptic, joined, listOf, moveThrough, nearestOn, OFFSET_TOL, plainRound, recut, keptAs, keptAt, keptRef, knottedAs, roundSpots, settledAt, settles, shapeOf, sparesOf, splineAt, splineRound, splineThrough, withoutPoint, withPoint, withSpares, type Hold, type Shape } from './curves';
 import { applyTies, conHidden, fixesOf, letGo, noLinks, tidyLinks, holdsOn, type SketchLinks, type Spots } from './links';
 import { acrossOf, chainsOf, heldBy, isFree, offsetAt, offsetBuild, offsetChain, turnOf, type Built, type Chain } from './offset';
 import { patternable, patternBuild, patternPreview, type PatternSetup } from './pattern';
@@ -245,7 +246,10 @@ export class SketchSession {
       await this.joinHalves();
       const was = JSON.stringify(this.data);
       const more = this.keepOld();
-      if (!(await this.solve()).ok && more) {
+      this.spareForTangents(this.data);
+      const spared = this.spared.size > 0;
+      this.spared.clear();
+      if (!(await this.solve()).ok && (more || spared)) {
         this.data = JSON.parse(was);
         await this.solve();
       }
@@ -300,7 +304,8 @@ export class SketchSession {
     else this.healed = rims.length;
   }
 
-  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const fn = async () => { try { return await work(); } finally { this.spared.clear(); } };
     const run = this.queue.then(fn, fn);
     this.queue = run.catch(() => {});
     return run;
@@ -385,7 +390,7 @@ export class SketchSession {
     if (!s) return pointsOf(e);
     const u = this.spots(e), round = closedBy(s, u);
     // A closed one's last point is its first.
-    return (round ? u.slice(0, -1) : u).map((t, i) => (i === 0 ? { ref: `${e.id}.start`, p: s.points[0] } : i === u.length - 1 && !round ? { ref: `${e.id}.end`, p: s.points[i] } : { ref: `${e.id}.t${i}`, p: splineAt(s, t).p }));
+    return (round ? u.slice(0, -1) : u).map((t, i) => (i === 0 ? { ref: `${e.id}.start`, p: s.points[0] } : i === u.length - 1 && !round ? { ref: `${e.id}.end`, p: s.points[s.points.length - 1] } : { ref: `${e.id}.t${i}`, p: splineAt(s, t).p }));
   }
   /** Whether a spline was drawn through its points, which then always show. */
   drawnThrough = (id: number) => !!keptAt(this.data.entities.find((e) => e.id === id) ?? { id, type: '' }) || String(id) in this.links.splines && !Object.values(this.links.offsets).some((o) => o.links.some((l) => l.copy === id));
@@ -450,10 +455,70 @@ export class SketchSession {
   }
   /** What else holds a spline somewhere along it: a tangent, a point on it, or anything on its control points. */
   private heldAlong(id: number, d = this.data) {
-    const pins = this.pinsOf(id, d).map(([, ref]) => ref), inner = new RegExp(`^${id}\\.p\\d+$`), own = new Set([...this.closingOf(id, d), ...this.mirrorCons(id, d)]);
+    const pins = this.pinsOf(id, d).map(([, ref]) => ref), inner = new RegExp(`^${id}\\.p\\d+$`), own = new Set([...this.closingOf(id, d), ...this.mirrorCons(id, d), ...this.copiedLegs(id, d)]);
     const refs = (c: Con) => [c.a, c.b, c.of, c.about, c.point, c.line, c.what].filter((r): r is string => typeof r === 'string');
     const cons = d.constraints.filter((c) => !own.has(c) && !pins.some((ref) => holdsOn(c, ref, `${id}`)));
     return { along: cons.some((c) => refs(c).some((r) => r === `${id}` || inner.test(r))), inner: cons.some((c) => refs(c).some((r) => inner.test(r))) };
+  }
+
+  /** What ties the control point of a spline left to a tangent to the same one of a patterned copy, or to that copy's hidden line. */
+  private copiedLegs(id: number, d: SketchData): Con[] {
+    const e = d.entities.find((x) => x.id === id), u = e && keptAt(e);
+    if (!u || u.length >= e.points!.length || this.linked(id).length < 2) return [];
+    const with_ = new Set(this.linked(id).map(String)), own = (r: unknown) => String(r).split('.')[0], legs = [`${id}.p1`, `${id}.p${e.points!.length - 2}`];
+    return d.constraints.filter((c) => [c.a, c.b].some((r) => legs.includes(r!)) && [c.a, c.b].every((r) => with_.has(own(r)) || !!this.links.helpers[own(r)]));
+  }
+  /** At which of its ends a spline is tangent to something: the one that's held on that, or the nearer one. */
+  private tangentEnd(id: number, c: Con, d: SketchData): 'start' | 'end' | null {
+    const other = c.a === `${id}` ? c.b : c.a, own = (r: unknown) => String(r).split('.')[0], e = d.entities.find((x) => x.id === id), raw = d.entities.find((x) => `${x.id}` === other);
+    if (!e?.points || !raw) return null;
+    const met = d.constraints.flatMap((x) => (x.type !== 'coincident' ? [] : own(x.b) === other ? [x.a!] : own(x.a) === other ? [x.b!] : [])).flatMap((r) => /^(\d+)\.(start|end)$/.exec(r)?.slice(1).join() ?? []);
+    const [start, end] = ['start', 'end'].map((x) => met.includes(`${id},${x}`));
+    if (start !== end) return start ? 'start' : 'end';
+    const far = (p: V2) => { const q = closestOnEntity(raw, p); return q ? dist2(q, p) : Infinity; };
+    return far(e.points[0]) < far(e.points[e.points.length - 1]) ? 'start' : 'end';
+  }
+  private tangentEnds(id: number, d: SketchData): ('start' | 'end')[] {
+    const of = d.constraints.filter((c) => c.type === 'tangent' && (c.a === `${id}` || c.b === `${id}`)).map((c) => this.tangentEnd(id, c, d));
+    return (['start', 'end'] as const).filter((x) => of.includes(x));
+  }
+  /** Splines that a change gave a control point more or less, as they were with that and before anything was solved. */
+  private spared = new Map<number, Ent>();
+  /**
+   * Leaves a control point of each spline kept through its points to every tangent at an end of it, so the tangent turns
+   * that end and all its points stay where they are. Without one, every control point goes by a point on the curve again.
+   * Mirrored copies have what their original has. A pattern's keep what they were made with, as they're tied by it.
+   */
+  private spareForTangents(d: SketchData) {
+    const seen = new Set<number>();
+    for (const { id } of d.entities.filter((e) => keptAt(e) && !e.closed)) {
+      if (seen.has(id)) continue;
+      const all = this.linked(id), of = all.map((k) => d.entities.find((x) => x.id === k));
+      for (const k of all) seen.add(k);
+      if (all.some((k) => this.isOffset(k) || (this.links.copies[k] && this.links.copies[k].about === undefined)) || of.some((e) => !e || !keptAt(e))) continue;
+      const ends = new Set(all.flatMap((k) => this.tangentEnds(k, d))), want: [boolean, boolean] = [ends.has('start'), ends.has('end')], more = Number(want[0]) + Number(want[1]);
+      const e = of[0]!, u = keptAt(e)!, s = shapeOf(e)!, has = sparesOf(s, u);
+      // With one, a curve that wasn't drawn through its points doesn't say at which end it is, and either is right if it fits.
+      const same = e.points!.length - u.length === more && (more !== 1 || has[0] === want[0] || (!isDrawn(s, u, has) && settles(s, u, want)));
+      if (!same) {
+        const made = of.map((x) => { const at = keptAt(x!)!, shape = withSpares(shapeOf(x!)!, at, want); return shape && keptAs(shape, at); });
+        if (made.some((x) => !x)) continue;
+        of.forEach((x, i) => { Object.assign(x!, made[i]); this.spared.set(x!.id, JSON.parse(JSON.stringify(x))); });
+      }
+      const n = e.points!.length, legs = [...(want[0] ? ['p1'] : []), ...(want[1] ? [`p${n - 2}`] : [])];
+      for (const k of all) {
+        const c = this.links.copies[k], ties = c ? this.mirrorCons(k, d).filter((x) => String(x.b).startsWith(`${k}.p`)) : [];
+        if (!c || (ties.length === legs.length && legs.every((p) => ties.some((x) => x.b === `${k}.${p}`)))) continue;
+        const gone = new Set(ties.map((x) => x.id));
+        d.constraints = d.constraints.filter((x) => !gone.has(x.id));
+        this.links.hiddenCons = this.links.hiddenCons.filter((x) => !gone.has(x));
+        for (const p of legs) {
+          const tie = { id: this.nextConstraint++, type: 'symmetric', a: `${c.of}.${p}`, b: `${k}.${p}`, about: `${c.about}` } as Con;
+          d.constraints.push(tie);
+          this.links.hiddenCons.push(tie.id);
+        }
+      }
+    }
   }
 
   /** Whether a spline goes round to where it began, and on smoothly there: held so by the solver, or by the app before there was that. */
@@ -551,7 +616,7 @@ export class SketchSession {
         const copy = this.entity(Number(k)), of = this.entity(c.of);
         if (!copy?.points || !of?.points || copy.points.length !== of.points.length || JSON.stringify(copy.knots) === JSON.stringify(of.knots)) continue;
         const [to, from] = JSON.stringify(copy.knots) !== was(copy) && JSON.stringify(of.knots) === was(of) ? [of, copy] : [copy, of];
-        const u = keptAt(from), at = u && keptAt(to) && pointsOf(to).map((q) => q.p), points = at && (to.closed ? closedThrough(u, [...at, at[0]]).points : solveThrough({ ...shapeOf(to)!, knots: from.knots }, u, at));
+        const u = keptAt(from), at = u && keptAt(to) && pointsOf(to).map((q) => q.p), points = at && (to.closed ? closedThrough(u, [...at, at[0]]).points : knottedAs(shapeOf(to)!, from.knots, u, at));
         if (points) Object.assign(to, { points, through_at: [...from.through_at] });
         to.knots = from.knots && [...from.knots];
         if (this.links.splines[to.id] && this.links.splines[from.id]) this.links.splines[to.id].u = [...this.links.splines[from.id].u];
@@ -647,8 +712,7 @@ export class SketchSession {
         if (!p) return null;
         out.push({ t: nearestOn(curve, p).t, at: p });
       } else if (c.type === 'tangent') {
-        const o = entity(Number(other)), at = (p: V2) => { const q = o && closestOnEntity(o, p); return q ? dist2(q, p) : Infinity; };
-        const end = at(s.points[0]) < at(s.points[n - 1]) ? 'start' : 'end', [p, q] = end === 'start' ? [0, 1] : [n - 2, n - 1];
+        const end = this.tangentEnd(id, c, d) ?? 'start', [p, q] = end === 'start' ? [0, 1] : [n - 2, n - 1];
         out.push({ end, way: [s.points[q][0] - s.points[p][0], s.points[q][1] - s.points[p][1]] });
       } else return null;
     }
@@ -675,7 +739,12 @@ export class SketchSession {
    * off, so one that's held along it goes by its control points first too, unless something names a point of it.
    */
   private unpinned(): SketchData {
-    const loose = new Set(this.data.entities.filter((e) => keptAt(e) && !e.closed && this.linked(e.id).every((k) => ![...this.heldPoints(k, e.points!.length)].some((i) => i > 0 && i < e.points!.length - 1)) && this.linked(e.id).some((k) => this.heldAlong(k).along)).map((e) => e.id));
+    const loose = new Set(this.data.entities.filter((e) => {
+      const u = keptAt(e), n = u?.length ?? 0, with_ = u && !e.closed ? this.linked(e.id) : [];
+      // Where a control point is left to it, a tangent throws nothing off.
+      const eased = (k: number) => (n < e.points!.length ? this.data.constraints.some((c) => c.type === 'coincident' && (c.a === `${k}` || c.b === `${k}`)) : this.heldAlong(k).along);
+      return with_.length > 0 && with_.every((k) => ![...this.heldPoints(k, n)].some((i) => i > 0 && i < n - 1)) && with_.some(eased);
+    }).map((e) => e.id));
     const d = loose.size ? { ...this.data, entities: this.data.entities.map((e) => { if (!loose.has(e.id)) return e; const { through_at: _, ...rest } = e; return rest; }) } : this.data;
     return this.withoutPins(d);
   }
@@ -746,7 +815,7 @@ export class SketchSession {
   private stretchKept(before: SketchData, moved?: number, grabbed?: string, dragging = false) {
     let again = false;
     for (const e of this.data.entities) {
-      const u = keptAt(e), id = e.id, was = u && (this.carried.get(id) ?? before.entities.find((x) => x.id === id)), old = was && keptAt(was);
+      const u = keptAt(e), id = e.id, was = u && (this.carried.get(id) ?? this.spared.get(id) ?? before.entities.find((x) => x.id === id)), old = was && keptAt(was);
       if (!u || !was || !old || this.links.copies[id]?.about !== undefined || old.length !== u.length) continue;
       const same = JSON.stringify([old, was.knots]) === JSON.stringify([u, e.knots]);
       if (!same && !dragging) continue;
@@ -761,7 +830,7 @@ export class SketchSession {
       const holds = held.along ? (now.closed ? null : this.holdsOf(id, this.data, now))?.map((h) => ('t' in h ? { ...h, t: back(h.t) } : h)) ?? null : [];
       const goes = (i: number) => !holds || with_.includes(moved!) || named.has(i);
       const to = u.map((t, i): V2 => {
-        const p: V2 = i === 0 || i === n - 1 ? [...now.points[i]] : splineAt(now, t).p, far = dist2(p, then[i]);
+        const p: V2 = i === 0 || i === n - 1 ? [...now.points[i ? now.points.length - 1 : 0]] : splineAt(now, t).p, far = dist2(p, then[i]);
         if (!goes(i)) return then[i];
         // One that's held shares a hair of what else moves. Put back, what holds it has its say again; a drag does that at its next step.
         if (far >= 1e-5 || with_.includes(moved!) || with_.some((k) => keptRef(k, i, n) === grabbed)) return p;
@@ -771,7 +840,7 @@ export class SketchSession {
       const fits = (exact: Iterable<number>) => (holds?.length ? moveThrough(from, old, to, holds, new Set([...this.firm(id, n), ...exact])) : null);
       if (now.closed) to[n - 1] = [...to[0]];
       const next = fits(named) ?? fits([]) ?? moveThrough(from, old, to);
-      if (!next || next.u.length !== n || !settles(next.shape, next.u)) continue;
+      if (!next || next.u.length !== n || !settles(next.shape, next.u, sparesOf(next.shape, next.u, this.tangentEnds(id, this.data)))) continue;
       Object.assign(e, keptAs(next.shape, next.u));
       this.mirrorOn(id, this.data);
       if (held.along || Object.values(this.links.copies).some((c) => c.of === id)) again = true;
@@ -1076,6 +1145,7 @@ export class SketchSession {
       tidyLinks(this.data, this.links);
       applyTies(this.data, this.links);
       this.resolveLinks(this.data);
+      this.spareForTangents(this.data);
       this.stampIds();
       if (opts.then) {
         const placed = await this.solve(), why = placed.ok ? opts.then(this.data) : placed.message!;
@@ -1087,6 +1157,7 @@ export class SketchSession {
           return false;
         }
         this.resolveLinks(this.data);
+        this.spareForTangents(this.data);
         this.stampIds();
       }
       if (opts.hold?.length) await this.solveHolding(opts.hold);
@@ -1137,6 +1208,7 @@ export class SketchSession {
       edit(this.data);
       tidyLinks(this.data, this.links);
       this.resolveLinks(this.data);
+      this.spareForTangents(this.data);
       this.stampIds();
       const res = await this.solve();
       if (!res.ok) {
@@ -1150,6 +1222,7 @@ export class SketchSession {
         const kept = JSON.stringify(this.data);
         this.data.constraints.push(c);
         this.resolveLinks(this.data);
+        this.spareForTangents(this.data);
         this.stampIds();
         const r = await this.solve();
         if (!r.ok || this.analysis[0]().redundant.length > known) {
@@ -1971,7 +2044,8 @@ export class SketchSession {
         // The same knots and each control point mirrored: exactly the same curve the other way round.
         const s = shapeOf(e)!, from = hard.length, u = keptAt(e);
         c = { ...this.newEnt({ type: 'spline', points: s.points.map(flip), degree: s.degree, knots: [...s.knots], ...(s.weights ? { weights: [...s.weights] } : {}), ...(s.closed ? { closed: true } : {}), ...(u ? { through_at: [...e.through_at] } : {}) } as any), ...keep };
-        for (const part of this.partsOf(e)) sym(`${e.id}.${part}`, `${c.id}.${part}`);
+        const spare = u && !e.closed ? sparesOf(s, u, this.tangentEnds(e.id, this.data)) : [false, false];
+        for (const part of [...this.partsOf(e), ...(spare[0] ? ['p1'] : []), ...(spare[1] ? [`p${s.points.length - 2}`] : [])]) sym(`${e.id}.${part}`, `${c.id}.${part}`);
         splines.push({ of: e.id, copy: c, from, to: hard.length });
       } else skipped++;
       // As its original is, whether or not what's drawn next is to be construction.
@@ -2359,8 +2433,10 @@ export class SketchSession {
     /** The points it went through that are on what's left still are, with as many more as that needs. */
     const drawnAt = this.spots(e), wide = t1 - t0, pins = new Map(this.pinsOf(e.id).map(([k, ref]) => [ref, k]));
     type Part = { id: number; shape: Shape; has: (t: number) => boolean; from: boolean; to: boolean; u: number[] | null };
-    const parts: Part[] = [];
-    const add = (shape: Shape | null, has: Part['has'], from: boolean, to: boolean) => { if (shape) parts.push({ id: parts.length ? this.nextEntity++ : e.id, shape, has, from, to, u: this.isOffset(e.id) ? null : settledAt(shape, inPiece(shape, has)) }); };
+    const parts: Part[] = [], spare = round ? [false, false] : sparesOf(s, drawnAt, this.tangentEnds(e.id, this.data));
+    // An end that's still there still has the control point its tangent takes.
+    const pieceAt = (shape: Shape, at: number[], left: [boolean, boolean]) => settledAt(shape, at, left) ?? settledAt(shape, at);
+    const add = (shape: Shape | null, has: Part['has'], from: boolean, to: boolean) => { if (shape) parts.push({ id: parts.length ? this.nextEntity++ : e.id, shape, has, from, to, u: this.isOffset(e.id) ? null : pieceAt(shape, inPiece(shape, has), [from && spare[0], to && spare[1]]) }); };
     // A closed one cut open can run on past where it was closed, and its first point is its last as well.
     const inPiece = (shape: Shape, has: Part['has']) => [...new Set((round ? drawnAt.slice(0, -1) : drawnAt).filter(has).map((t) => (t < shape.knots[shape.degree] ? t + wide : t)))].sort((x, y) => x - y);
     /** Where one of those points is now, by name. */
@@ -2815,8 +2891,9 @@ export class SketchSession {
     // Its last point is just further along it, and where that's too far for the points to say what the curve is, one more is.
     const kept = longer && keptAt(e), further = kept && kept.map((t, i) => (end === 'end' && i === kept.length - 1 ? t1 + to.t : end === 'start' && !i ? t0 - to.t : t));
     const held = !!kept && this.data.constraints.some((c) => [c.a, c.b, c.of, c.about, c.point, c.line, c.what].some((r) => String(r).startsWith(`${e.id}.t`)));
-    const more = further && !settles(longer, further) && !copied.length ? recut(s!, end === 'end' ? t0 : t0 - to.t, end === 'end' ? t1 + to.t : t1, [end === 'end' ? t1 + to.t / 2 : t0 - to.t / 2]) : null;
-    const moreAt = more && settledAt(more, kept!), goes = moreAt ? more : longer, goesAt = moreAt ?? (further && settles(longer!, further) ? further : null);
+    const left = kept ? sparesOf(s!, kept, this.tangentEnds(e.id, this.data)) : undefined;
+    const more = further && !settles(longer, further, left) && !copied.length ? recut(s!, end === 'end' ? t0 : t0 - to.t, end === 'end' ? t1 + to.t : t1, [end === 'end' ? t1 + to.t / 2 : t0 - to.t / 2]) : null;
+    const moreAt = more && settledAt(more, kept!, left), goes = moreAt ? more : longer, goesAt = moreAt ?? (further && settles(longer!, further, left) ? further : null);
     // Those names count from the start.
     const later = moreAt && end === 'start' ? 1 : 0;
     if (kept && !goesAt && (held || copied.length)) return void toast('That end can’t be extended so far while points of the spline are held. Delete those constraints first.');
@@ -2936,10 +3013,7 @@ export class SketchSession {
       case 'use': {
         const refs = this.usable(sx, sy);
         if (refs.length) this.bringIn(refs);
-        else {
-          const other = this.curveOfOther(sx, sy);
-          toast(other ? `That’s a curve of ${other}. Only edges of parts can be used, as a curve of another sketch couldn’t be followed.` : 'Click an edge of the part, or a face for all of its edges.');
-        }
+        else toast(`Click ${this.part ? 'an edge of the part, a face for all of its edges, or a curve of another sketch' : 'a curve of another sketch'}.`);
         break;
       }
       case 'select': {
@@ -3700,17 +3774,17 @@ export class SketchSession {
   }
 
   /**
-   * A part's corner or edge as the sketch entity that links to it: one already in the sketch, or a new one, projected along
-   * the sketch's normal and kept there by the kernel as the part changes.
+   * A part's corner or edge, or another sketch's curve, as the sketch entity that links to it: one already in the sketch, or
+   * a new one, projected along the sketch's normal and kept there by the kernel as the part or that sketch changes.
    */
   private linkTo(ref: string, d: SketchData, construction = true): string | null {
-    const g = this.part;
-    if (!g) return null;
-    const from = isPartCorner(ref) ? { vertex: g.corners[partIndex(ref)]?.vertex } : isPartEdge(ref) ? { edge: g.edges[partIndex(ref)]?.select } : null;
+    const g = this.part, other = curveMeant(ref);
+    if (!g && !other) return null;
+    const from = other ?? (isPartCorner(ref) ? { vertex: g!.corners[partIndex(ref)]?.vertex } : isPartEdge(ref) ? { edge: g!.edges[partIndex(ref)]?.select } : null);
     if (!from || Object.values(from)[0] === undefined) return null;
-    const key = JSON.stringify(from);
+    const key = JSON.stringify(from), says = (e: Ent) => { const f = e.from as any; return other ? f?.sketch === other.sketch && String(f.entity) === String(other.entity) : JSON.stringify(f) === key; };
     // What the drawing uses already does to hold on to as well, and a dashed one is used from now on if that's asked for.
-    const alike = d.entities.filter((e) => e.type === 'projected' && JSON.stringify(e.from) === key);
+    const alike = d.entities.filter((e) => e.type === 'projected' && says(e));
     const have = alike.find((e) => (e.construction !== false) === construction) ?? alike[0];
     if (have && !construction) have.construction = false;
     if (have) return String(have.id);
@@ -3809,12 +3883,13 @@ export class SketchSession {
 
   /**
    * Onshape's Use: the part's edges and corners selected come into the sketch as its own curves, still following the part.
-   * With none selected it waits for clicks, each on an edge or on a face, which brings all of its edges.
+   * With none selected it waits for clicks, each on an edge, on a face, which brings all of its edges, or on a curve of
+   * another sketch.
    */
   useSelection() {
     const refs = this.selection[0]().filter(isPartRef);
     if (refs.length) return this.bringIn(refs);
-    if (!this.part) return toast('There’s no part before this sketch to use the edges of.');
+    if (!this.part && !this.otherSketches().length) return toast('There’s nothing before this sketch to use: no part, and no other sketch on show.');
     this.setTool('use');
   }
   private bringIn(refs: string[]) {
@@ -3827,36 +3902,50 @@ export class SketchSession {
   }
   /** The name of a face by its number in the view, as the edges beside it have it. */
   faceKey: (id: number) => string | null = () => null;
-  /** What Use would bring in from here: the edge under the pointer, or all those of the face. */
+  /** What Use would bring in from here: the edge or the other sketch's curve under the pointer, or all edges of the face. */
   usable(sx: number, sy: number): string[] {
-    const edge = this.partHit(sx, sy);
+    const edge = this.partHit(sx, sy), other = this.curveOfOther(sx, sy);
+    // Where both are in reach, the nearer one is meant, and the part's own if one lies on the other.
+    if (other && (!edge || (other.off > 1 && this.edgeNear?.(sx, sy, other.off - 1) == null))) return [other.ref];
     if (edge) return [edge];
     const h = this.part && this.pickModel?.(sx, sy), face = h?.kind === 'face' ? this.faceKey(h.id) : null;
-    if (!face || this.curveOfOther(sx, sy)) return [];
+    if (!face) return [];
     // The pointer moves over the same face for a while.
     if (this.faceSeen?.face !== face || this.faceSeen.part !== this.part) this.faceSeen = { face, part: this.part!, edges: seenOnce(this.part!, edgesOf(this.part!, face), this.plane).map((i) => `pe${i}`) };
     return this.faceSeen.edges;
   }
   private faceSeen: { face: string; part: PartGeometry; edges: string[] } | null = null;
   /** The other sketches on show, as they're drawn in the view, to know when one of their curves is meant. */
-  otherSketches: () => { name: string; plane: Plane; entities: Ent[] }[] = () => [];
-  /** The name of another sketch that has a curve under the pointer. */
-  private curveOfOther(sx: number, sy: number): string | null {
-    for (const { name, plane, entities } of this.otherSketches()) for (const e of entities) {
-      if (e.type === 'point') continue;
-      const pts = polyline(drawn(e)).map((p) => this.camera.project(toWorld(plane, p)));
+  otherSketches: () => { id: number; plane: Plane; entities: Ent[] }[] = () => [];
+  /** Where a curve or point of another sketch lies in the model. */
+  otherCurve(ref: string): V3[] | null {
+    const of = curveMeant(ref), s = of && this.otherSketches().find((x) => x.id === of.sketch), e = s?.entities.find((x) => x.id === of!.entity);
+    return s && e ? this.inModel(s.plane, e) : null;
+  }
+  private flat = new WeakMap<Ent, V3[]>();
+  private inModel(plane: Plane, e: Ent): V3[] {
+    let pts = this.flat.get(e);
+    if (!pts) { const is = drawn(e); this.flat.set(e, (pts = (is.type === 'point' ? [is.at!] : polyline(is)).map((p) => toWorld(plane, p)))); }
+    return pts;
+  }
+  /** The curve or point of another sketch under the pointer, and how far off it is on the screen. A point comes before what goes through it. */
+  private curveOfOther(sx: number, sy: number): { ref: string; off: number } | null {
+    let best: { ref: string; off: number } | null = null, point = false;
+    for (const { id, plane, entities } of this.otherSketches()) for (const e of entities) {
+      const pts = this.inModel(plane, e).map((p) => this.camera.project(p)), one = pts.length === 1;
+      if (point && !one) continue;
+      let off = one ? Math.hypot(sx - pts[0][0], sy - pts[0][1]) : Infinity;
       for (let i = 1; i < pts.length; i++) {
         const [a, b] = [pts[i - 1], pts[i]], u = [b[0] - a[0], b[1] - a[1]], n = u[0] * u[0] + u[1] * u[1], t = n ? Math.max(0, Math.min(1, ((sx - a[0]) * u[0] + (sy - a[1]) * u[1]) / n)) : 0;
-        if (Math.hypot(sx - a[0] - u[0] * t, sy - a[1] - u[1] * t) < EDGE_HIT) return name;
+        off = Math.min(off, Math.hypot(sx - a[0] - u[0] * t, sy - a[1] - u[1] * t));
       }
+      if (off < (one ? POINT_HIT : EDGE_HIT) && (!best || (one && !point) || off < best.off)) { best = { ref: curveRef(id, e.id), off }; point = one; }
     }
-    return null;
+    return best;
   }
-  /** What a click would take of the part, under the pointer. */
+  /** What a click would take of the part or of another sketch, under the pointer. */
   partHover: string[] = [];
 
-  /** Whether there's a part to use the edges of. */
-  canUse = () => !!this.part;
   hasPartPicked = () => this.selection[0]().some(isPartRef);
 
   /** The dimension for what's picked, measured from the geometry as it stands. */

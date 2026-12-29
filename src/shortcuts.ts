@@ -53,7 +53,7 @@ const OTHERS: Shortcut[] = [
   one('tool.sketch-linear', 'Linear pattern of curves', S),
   one('tool.sketch-circular', 'Circular pattern of curves', S),
   one('sketch.construction', 'Construction geometry', S, 'Q'),
-  one('sketch.use', 'Use a part’s edges', S, 'U'),
+  one('sketch.use', 'Use edges and curves', S, 'U'),
   one('tool.dimension', 'Dimension', S, 'D'),
   one('constraint.coincident', 'Coincident', S, 'I'),
   one('constraint.horizontal', 'Horizontal', S, 'H'),

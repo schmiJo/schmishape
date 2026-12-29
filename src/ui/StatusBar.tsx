@@ -61,7 +61,7 @@ function hint() {
         return `${p.count} in all: + and − change how many. Click more curves to add them, and press Enter to make the pattern.`;
       }
       case 'dimension': return 'Click something to see its size, pull it where you want it, and click. Click a second thing to measure between them. Part corners, edges and holes count too.';
-      case 'use': return 'Click an edge of the part to bring it in, or a face for all of its edges. They follow the part. Esc stops.';
+      case 'use': return 'Click an edge of the part, a face for all of its edges, or a curve of another sketch to bring it in. It follows what it came from. Esc stops.';
     }
   }
   if (mode() === 'pick-plane') return '';

@@ -70,10 +70,10 @@ function sizeOf(f: any): string {
   return sizes.length ? sized(r.values[sizes[0].key], sizes[0].unit) : '';
 }
 
-const ENTITY: Record<string, [string, string]> = { line: ['line', 'lines'], circle: ['circle', 'circles'], arc: ['arc', 'arcs'], point: ['point', 'points'], spline: ['spline', 'splines'], ellipse: ['ellipse', 'ellipses'], elliptical_arc: ['elliptical arc', 'elliptical arcs'], text: ['text', 'texts'], projected: ['used edge', 'used edges'] };
+const ENTITY: Record<string, [string, string]> = { line: ['line', 'lines'], circle: ['circle', 'circles'], arc: ['arc', 'arcs'], point: ['point', 'points'], spline: ['spline', 'splines'], ellipse: ['ellipse', 'ellipses'], elliptical_arc: ['elliptical arc', 'elliptical arcs'], text: ['text', 'texts'], projected_curve: ['used curve', 'used curves'], projected: ['used edge', 'used edges'] };
 function countsOf(entities: any[]): string {
   const n = new Map<string, number>();
-  for (const e of entities) { const k = ENTITY[e.type] ? e.type : 'other'; n.set(k, (n.get(k) ?? 0) + 1); }
+  for (const e of entities) { const k = e.from?.sketch !== undefined ? 'projected_curve' : ENTITY[e.type] ? e.type : 'other'; n.set(k, (n.get(k) ?? 0) + 1); }
   return [...n].map(([k, x]) => (k === 'other' ? many(x, 'curve') : many(x, ...ENTITY[k]))).join(', ');
 }
 const isDimension = (c: any) => c.value !== undefined;
