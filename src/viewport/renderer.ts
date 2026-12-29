@@ -149,6 +149,9 @@ flat out float vFade;
 out float vDist;
 out vec3 vW;
 flat out float vHalf;
+// Its ends on the screen, in pixels from the bottom left, and how deep each is. Only picking goes by them.
+flat out vec4 vEnds;
+flat out vec2 vDeep;
 void main(){
   vId = aId + uFirst;
   vW = mix(aA, aB, aCorner.x);
@@ -167,6 +170,8 @@ void main(){
   float z = mix(ca.z, cb.z, aCorner.x) - uBias;
   vDist = aCorner.y * hw;
   vHalf = width * 0.5;
+  vEnds = vec4(sa, sb) + uRes.xyxy * 0.5;
+  vDeep = (vec2(ca.z, cb.z) - uBias) * 0.5 + 0.5;
   // What's marked shows however small its part is.
   vFade = uFade > 0.0 && vState == 0u ? clamp((aSize * uFade - ${FADE[0].toFixed(1)}) / ${(FADE[1] - FADE[0]).toFixed(1)}, 0.0, 1.0) : 1.0;
   gl_Position = vState == 4u || vFade <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(s / (uRes * 0.5), z, 1.0);
@@ -201,6 +206,39 @@ uniform float uClipOn;
 out vec4 o;
 void main(){
   if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
+  o = vec4(float(vId & 255u) / 255.0, float((vId >> 8u) & 255u) / 255.0, float((vId >> 16u) & 255u) / 255.0, uKind / 255.0);
+}`;
+
+/**
+ * Of edges whose bands lie over each other, the one drawn nearest to the pixel is picked, and of two in the same place
+ * the one in front. One that's itself behind a face comes after all that can be seen, so it's only picked by itself.
+ */
+const PICK_LINE_FS = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+flat in uint vId;
+in vec3 vW;
+flat in vec4 vEnds;
+flat in vec2 vDeep;
+uniform float uKind;
+uniform vec4 uClip;
+uniform float uClipOn;
+// How deep the faces are.
+uniform sampler2D uFaces;
+out vec4 o;
+void main(){
+  if (uClipOn > 0.5 && dot(vW, uClip.xyz) > uClip.w) discard;
+  if (gl_FragCoord.z > texelFetch(uFaces, ivec2(gl_FragCoord.xy), 0).r) discard;
+  vec2 along = vEnds.zw - vEnds.xy;
+  float t = clamp(dot(gl_FragCoord.xy - vEnds.xy, along) / max(dot(along, along), 1e-6), 0.0, 1.0);
+  vec2 at = vEnds.xy + along * t;
+  float deep = mix(vDeep.x, vDeep.y, t);
+  // On an outline the pixel at the edge can be either side of it, so those around it count too.
+  ivec2 px = ivec2(at), last = textureSize(uFaces, 0) - 1;
+  float far = 0.0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) far = max(far, texelFetch(uFaces, clamp(px + ivec2(i, j), ivec2(0), last), 0).r);
+  float away = min(distance(gl_FragCoord.xy, at), 60.0) + (deep > far ? 64.0 : 0.0);
+  gl_FragDepth = (away + deep * 4.0) / 132.0;
   o = vec4(float(vId & 255u) / 255.0, float((vId >> 8u) & 255u) / 255.0, float((vId >> 16u) & 255u) / 255.0, uKind / 255.0);
 }`;
 
@@ -457,6 +495,8 @@ export class Renderer {
   private meshSize = 1;
   private emptyStates: StateTex;
   private pickFbo: WebGLFramebuffer; private pickColor: WebGLTexture; private pickDepth: WebGLRenderbuffer;
+  /** How deep the faces are in the picture that's picked from, kept apart so that edges can be told by how near they are. */
+  private facesFbo: WebGLFramebuffer; private facesDepth: WebGLTexture;
   private pickW = 0; private pickH = 0; private pickDirty = true;
   dpr = 1;
   dirty = true;
@@ -487,7 +527,7 @@ export class Renderer {
     this.count = program(gl, SOLID_VS, COUNT_FS);
     this.line = program(gl, LINE_VS, LINE_FS);
     this.pickSolid = program(gl, SOLID_VS, PICK_FS);
-    this.pickLine = program(gl, LINE_VS, PICK_FS);
+    this.pickLine = program(gl, LINE_VS, PICK_LINE_FS);
     this.fill = program(gl, FILL_VS, FILL_FS);
     this.region = program(gl, REGION_VS, REGION_FS);
     this.pickRegion = program(gl, REGION_VS, PICK_FS);
@@ -508,6 +548,8 @@ export class Renderer {
     this.pickFbo = gl.createFramebuffer()!;
     this.pickColor = gl.createTexture()!;
     this.pickDepth = gl.createRenderbuffer()!;
+    this.facesFbo = gl.createFramebuffer()!;
+    this.facesDepth = gl.createTexture()!;
     this.loop();
   }
 
@@ -1647,6 +1689,14 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.pickColor, 0);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.pickDepth);
+    gl.bindTexture(gl.TEXTURE_2D, this.facesDepth);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.facesFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.facesDepth, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -1699,7 +1749,16 @@ export class Renderer {
     // A sketch lying on a face beats the face, and a part's edges stay easy to hit across it.
     pickRegions();
     if (m && this.pickMask.edges) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.pickFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.facesFbo);
+      gl.blitFramebuffer(0, 0, this.pickW, this.pickH, 0, 0, this.pickW, this.pickH, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickFbo);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(this.pickLine.p);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.facesDepth);
+      gl.uniform1i(this.pickLine.u.uFaces, 3);
+      gl.activeTexture(gl.TEXTURE0);
       gl.uniform1f(this.pickLine.u.uKind, 2);
       // Edges are easier to hit than to draw: picking uses a wide line, whatever the state. Hidden stays hidden.
       const saved = m.lines.states.data.slice();
