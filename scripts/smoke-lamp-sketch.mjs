@@ -753,10 +753,18 @@ await section('20', async () => {
 await section('21', async () => {
   // Short splines: two, three and four points, tangent to a line at either end, turned a good way, and every point stays.
   // The line is turned from outside the sketch, by a variable, so the kernel alone has to bring the spline along.
+  // Esc pressed on at once, before the kernel has answered for the first curve: the sketch stays open, with the curve in it.
+  await start(); await S(() => window.schmishape.session().setTool('spline')); await click(0, 0, [0, 0]); await click(30, 10, [0, 0]);
+  await S(() => { for (const key of ['Enter', 'Escape', 'Escape', 'Escape', 'Escape']) window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }); await settle(500);
+  check('21 Esc right after the first curve leaves the sketch open', await S(() => window.schmishape.session()?.data.entities.length === 1));
+  await start(); await key('Escape'); await key('Escape');
+  check('21 and still closes an empty one', await S(() => !window.schmishape.session()));
   const SHAPES = [[[0, 0], [30, 10]], [[0, 0], [12, 14], [40, 6]], [[0, 0], [28, 14], [40, 6]], [[0, 0], [10, 12], [24, -4], [40, 8]], [[0, 0], [18, 12], [34, -4], [40, 8]]];
   for (const P of SHAPES) for (const end of [0, 1]) {
     await start(); await vars({ turn: '0' }); await S(() => window.schmishape.session().setTool('spline'));
     for (const p of P) await click(...p, [0, 0]); await key('Enter'); await key('Escape'); await key('Escape');
+    const open = await S((n) => window.schmishape.session()?.data.entities.find((x) => x.type === 'spline')?.through_at?.length === n, P.length);
+    if (!open) { check(`21 ${P.length} points by ${P[1]} drawn`, false, await said()); continue; }
     const w = await S(async (end) => {
       const s = window.schmishape.session(), e = s.data.entities.find((x) => x.type === 'spline'), n = e.points.length, [a, b] = end ? [e.points[n - 2], e.points[n - 1]] : [e.points[1], e.points[0]], w = Math.atan2(b[1] - a[1], b[0] - a[0]), to = [b[0] + 12 * Math.cos(w), b[1] + 12 * Math.sin(w)], id = `${e.id}`;
       const pins = s.handles(e).map((h, i) => ({ id: 910 + i, type: 'fix', what: `${id}.t${i}`, at: [...h.p] })), across = `${b[0]} + 12 * cos(${(w * 180) / Math.PI} + turn)`, up = `${b[1]} + 12 * sin(${(w * 180) / Math.PI} + turn)`;
