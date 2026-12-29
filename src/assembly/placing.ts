@@ -4,14 +4,17 @@ import { setHoverText, toast } from '../store/ui';
 import { fmtNum } from '../features/words';
 import { ALLOY } from '../features/tints';
 import { view } from '../viewport/instance';
-import { dot, quatRotate, scale, sub, type V3 } from '../viewport/math';
+import { add, dot, quatRotate, scale, sub, type V3 } from '../viewport/math';
+import { alongWith, crowdedWords, join, joinAll, onItself } from './along';
 import { bakeParts } from './bake';
 import { stopPlaying } from './exploding';
 import { adjacentFaces, edgeSpots, faceSpots, pointedAt, type Spot } from './connectors';
 import type { PartMesh } from './parts';
+import { mouthsUnder, type OpenMouth } from './pointer';
+import { inEachOther } from './sides';
 import { apply, IDENTITY, poseFrom, poseOnto, snapFirst, type Frame, type Pose } from './solver';
 import type { ConnectorRef } from './model';
-import { changeable, insertAssembly, insertParts, copyById, instanceById, instanceName, ownerOfHit, partOf, putDown, readLoose, showExplode, shownExplode, standingById, type Fastening, type Loose } from './store';
+import { asm, changeable, insertAssembly, insertParts, copyById, instanceById, instanceName, ownerOfHit, partOf, putDown, readLoose, showExplode, shownExplode, standingById, standingOf, type Fastening, type Loose } from './store';
 
 /**
  * Putting parts down with the mouse, as in Onshape: what's picked in Insert follows the pointer, a click leaves one
@@ -257,7 +260,22 @@ function aimsOf(part: PartMesh, kind: string, id: number): Aim[] {
   return made;
 }
 
-const spotAt = (instance: string, s: Spot) => { const i = instanceById(instance); return i ? cam().project(apply(i.pose, s.frame.o)) : null; };
+const spotAt = (instance: string, s: Spot) => { const i = standingById(instance); return i ? cam().project(apply(i.pose, s.frame.o)) : null; };
+
+/** The rim of a hole that's open to you, as a flat face around it has it. */
+function rimOf({ part, mouth: { chain, way } }: OpenMouth): Aim | null {
+  const o = add(chain.origin, scale(chain.axis, way > 0 ? chain.to : chain.from)), end = way > 0 ? chain.segments[chain.segments.length - 1] : chain.segments[0];
+  return aimsOf(part, 'face', part.faces.findIndex((f) => f?.key === end.face)).find((a) => a.face !== null && Math.hypot(...sub(a.spot.frame.o, o)) < 1e-3) ?? null;
+}
+/**
+ * The hole the pointer is in the open middle of, where there's nothing of the hole to hit. With something else behind it,
+ * it's only meant by what goes in there. With nothing, anything goes about its middle.
+ */
+function openHole(what: Loose, hit: Hit, x: number, y: number): { instance: string; aims: Aim[]; aim: Aim } | null {
+  const behind = !!standingOf(hit), goesIn = (m: OpenMouth) => { const aim = rimOf(m); return !!aim && !!fitting(what, m.part, aim); };
+  const m = mouthsUnder(hit, x, y, (m) => goesIn(m) || (!behind && !!rimOf(m) && m.off < KEPT * cam().worldPerPixel))[0], aim = m && rimOf(m);
+  return aim ? { instance: m.instance.id, aims: aimsOf(m.part, 'face', aim.face!), aim } : null;
+}
 
 /** The pointer is still in a hole it went to, where there's nothing of the part to be over. */
 function stillIn(instance: string | null, x: number, y: number) {
@@ -284,23 +302,28 @@ export function placingHover(hit: Hit, x: number, y: number, shift: boolean) {
     if (Math.hypot(x - rested[0], y - rested[1]) < 5) return;
     rested = null;
   }
-  const owner = ownerOfHit(hit), known = p.what.own?.at(hit, x, y, shift), its = known && standingById(known.instance);
+  // A subassembly can't be copied along with a part, so it goes on what's really there, and a standard part sees to copies itself.
+  const { own, assembly } = p.what, any = !own && !assembly, owner = any ? standingOf(hit) : ownerOfHit(hit), known = own?.at(hit, x, y, shift), its = known && standingById(known.instance);
   if (known && its) {
     over = aimed = null;
     const { connector: { frame }, look } = known, hold = holds[p.held ?? known.hold], flip = dot(frame.z, look) < 0 !== p.flip, z = hold === holds[known.hold] ? known.offset * (p.flip ? -1 : 1) : 0;
     settleAt(hold, frame, its.pose, flip, z, { instance: its.id, connector: known.connector }, known.more);
     return say(`${instanceName(its)}${copyById(its.id) ? ', a copy' : ''}`);
   }
-  if (over && !instanceById(over.instance)) over = aimed = null;
-  if (!(shift && over) && !stillIn(owner?.instance.id ?? null, x, y)) {
+  if (over && !standingById(over.instance)) over = aimed = null;
+  const open = any && !(shift && over) ? openHole(p.what, hit, x, y) : null;
+  if (open) {
+    aimed = null;
+    over = { instance: open.instance, aims: open.aims, plane: null };
+  } else if (!(shift && over) && !stillIn(owner?.instance.id ?? null, x, y)) {
     aimed = null;
     const f = owner && hit!.kind === 'face' ? owner.part.faces[owner.local] : null;
     const aims = owner ? aimsOf(owner.part, hit!.kind, owner.local) : [];
     over = owner ? { instance: owner.instance.id, aims, plane: f?.surface === 'plane' && aims.length ? { o: f.center, frame: aims[0].spot.frame } : null } : null;
   }
-  const there = over && instanceById(over.instance), onto = there ? partOf(there) : undefined;
-  let best: Aim | null = null, away = Infinity;
-  if (there) for (const a of over!.aims) {
+  const there = over && standingById(over.instance), onto = there ? partOf(there) : undefined;
+  let best: Aim | null = open?.aim ?? null, away = open ? 0 : Infinity;
+  if (there && !open) for (const a of over!.aims) {
     const [sx, sy] = cam().project(apply(there.pose, a.spot.frame.o));
     // Seen along a hole its ends are in one place, and the one that looks at you is meant.
     const d = Math.hypot(sx - x, sy - y) + (a.face === null ? 1 : dot(quatRotate(there.pose.q, a.spot.frame.z), cam().back()) < 0 ? 40 : 0);
@@ -326,8 +349,9 @@ export function placingHover(hit: Hit, x: number, y: number, shift: boolean) {
     name = free && there ? instanceName(there) : '';
   }
   // Two faces that meet look at each other.
-  settleAt(hold, frame, base, (!along !== back) !== p.flip, 0, there && aimed ? { instance: there.id, connector: pointedAt(aimed.spot) } : null);
-  say(name);
+  const copy = there && aimed && copyById(there.id), on = copy && fastenToo() ? alongWith(copy.id, false) : null;
+  settleAt(hold, frame, base, (!along !== back) !== p.flip, 0, there && aimed ? { instance: there.id, connector: pointedAt(aimed.spot) } : null, on?.poses.map((q) => apply(q, frame.o)));
+  say(copy ? `${name}, a copy${on ? `, and on ${on.poses.length} more like it` : ''}` : name);
 }
 
 function settleAt(hold: Hold, frame: Frame, base: Pose, flip: boolean, z: number, onto: { instance: string; connector: ConnectorRef } | null, more: V3[] = []) {
@@ -364,6 +388,22 @@ export function placingLeft() {
   view.renderer?.moveCarried(null);
 }
 
+/** Puts one down. On a copy it's fastened to the part itself, as a copy has no mates, and is copied along from there. */
+function put(what: Loose, pose: Pose, mate: Fastening | null): boolean {
+  if (!mate || !copyById(mate.b)) return putDown(what, pose, mate);
+  const along = alongWith(mate.b, false);
+  // A subassembly's own copies aren't to be added to here.
+  if (!along) return putDown(what, pose, null);
+  const its = onItself(along, pose), near = (a: Pose) => Math.hypot(...sub(a.p, its.p)) < 1e-3 && Math.abs(a.q.reduce((s, v, k) => s + v * its.q[k], 0)) > 1 - 1e-9;
+  const there = what.items.map(({ key }) => asm().instances.find((i) => i.tab === what.tab && i.body === key && near(i.pose)));
+  if (there.every((i) => !!i)) return joinAll(there.map((i) => i!.id), along.from);
+  if (what.items.some(({ part }) => asm().instances.some((i) => { const other = i.id !== along.of && !i.hidden && partOf(i); return !!other && inEachOther(part, its, other, i.pose) > 0.01; }))) {
+    toast(crowdedWords(instanceName(instanceById(along.of)!)), 'info');
+    return putDown(what, pose, null);
+  }
+  return putDown(what, its, { ...mate, b: along.of }, (data, ids) => join(data, ids, along.from));
+}
+
 /** A click: leaves one where it's shown and goes on with the next. */
 export function placingClick(hit: Hit, x: number, y: number, shift: boolean) {
   const before = placing();
@@ -388,7 +428,7 @@ export function placingClick(hit: Hit, x: number, y: number, shift: boolean) {
   if (wanted && !hold.spot) toast(`${p.what.name} has no flat face to fasten, so it has no mate.`, 'info');
   // A ball's middle looks up where its underside looks down, so its mate is turned the other way and has the distance.
   const mate = wanted && hold.spot ? { key: p.what.items[hold.item].key, ca: pointedAt(hold.spot), b: onto.instance, cb: onto.connector, ...(hold.above ? { flip: !onto.flip, quarter: (4 - p.quarter) % 4, z: hold.above } : { flip: onto.flip, quarter: p.quarter, z: onto.z }) } : null;
-  if (!(p.what.own ? p.what.own.put(pose, mate) : putDown(p.what, pose, mate))) return;
+  if (!(p.what.own ? p.what.own.put(pose, mate) : put(p.what, pose, mate))) return;
   over = aimed = now = null;
   p.what.own?.left();
   rested = [x, y];
@@ -414,7 +454,7 @@ export const canHoldElse = () => !!placing() && holds.length > 1;
 
 /** What's drawn over it: the connectors there, the one it's on, and what it's held by. */
 export function placingMarks() {
-  const p = placing(), i = over && instanceById(over.instance);
+  const p = placing(), i = over && standingById(over.instance);
   if (!p || !now) return null;
   const { pose, hold } = now, item = p.what.items[hold.item].pose, held = hold.spot ? poseOnto(pose, item) : pose;
   return {

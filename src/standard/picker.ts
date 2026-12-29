@@ -15,7 +15,8 @@ import { SEAT } from './document';
 import { keepStandard, loadStandard, standardOf } from './parts';
 import { bearingFor, chainsOf, purposeOf, seatFor, suggest, type Chain, type Seat, type Segment } from './site';
 import { fitWords, sizeAcross, sizedBy, sizeFor, type SizeKey } from './sized';
-import { alongWith, holesOf, lengthAt, mouthAt, partsOf, placeFrom, placeStandard, putStandard, wholeOf, type Along, type Place, type StandardItem } from './store';
+import { alongWith, type Along } from '../assembly/along';
+import { holesOf, isRing, lengthAt, mouthAt, onTop, partsOf, placeFrom, placeStandard, putStandard, throughRing, wholeOf, type Place, type StandardItem } from './store';
 import { lengthsOf, sameSpec, shortName, sizesOf, TABLES, THREADS, type StandardKind, type StandardSpec } from './tables';
 
 /**
@@ -168,8 +169,6 @@ export function typeInStandard(key: SizeKey, text: string): Promise<boolean> {
 
 // Following the pointer
 
-const isRing = (kind: StandardKind) => kind === 'iso4032' || kind === 'iso7089';
-
 /** The kind and size that go where the pointer is. The kind stays once it's been picked. */
 function fitting(at: NonNullable<ReturnType<typeof mouthAt>>): Pick<StandardSpec, 'kind' | 'size'> | null {
   const { kind } = wanted, { chain } = at.mouth, there = standardOf(at.instance.tab), thread = there && there.kind !== 'bearing' ? there.size : null;
@@ -243,14 +242,6 @@ function inMouth(p: Place, x: number, y: number): { off: number; r: number } | n
   return on && { off: Math.hypot(...sub(on, o)), r: s.r[way > 0 ? 1 : 0] };
 }
 
-/** The hole of a washer or nut for a place on its outside: that's what anything goes in there. */
-function throughRing(p: Place): Place {
-  const at = wanted.kind === 'bearing' ? null : mouthAt(p), kind = at && standardOf(at.instance.tab)?.kind;
-  if (!at || at.mouth.chain.hollow || !kind || !isRing(kind)) return p;
-  const c = chainsOf(at.part).find((x) => x.hollow), out = scale(at.mouth.chain.axis, at.mouth.way);
-  return c ? { instance: p.instance, face: c.segments[0].face, out } : p;
-}
-
 /** The hole or shaft it would go in from here. In a hole there may be nothing to hit, or what's seen through it. */
 function placeAt(hit: Parameters<typeof ownerOfHit>[0], x: number, y: number): Place | null {
   const owner = standingOf(hit), wpp = cam().worldPerPixel;
@@ -261,7 +252,7 @@ function placeAt(hit: Parameters<typeof ownerOfHit>[0], x: number, y: number): P
     const off = rims.map((r) => Math.hypot(...sub(at, apply(i.pose, r.center))) - r.radius), k = off.indexOf(Math.min(...off));
     return off[k] < 20 * wpp ? k : -1;
   });
-  const under = found && throughRing(found), mine = under && mouthAt(under)?.mouth;
+  const under = found && throughRing(found, wanted), mine = under && mouthAt(under)?.mouth;
   // A nut on the screw that comes out of a hole goes on that, with whatever else is on it.
   if (under && isRing(wanted.kind) && mine?.chain.hollow === false) return under;
   // Looked straight into, a hole has only what's behind it under the pointer. A wide opening with something else behind isn't a hole for it.
@@ -273,26 +264,6 @@ function placeAt(hit: Parameters<typeof ownerOfHit>[0], x: number, y: number): P
     if (m && m.off < Math.max(m.r, 12 * wpp)) return place;
   }
   return under;
-}
-
-/** The same place, on the washers and whatever else with a hole for it that lies on it there. */
-function onTop(place: Place, spec: StandardSpec): Place {
-  if (spec.kind === 'bearing' || spec.kind === 'iso10642') return place;
-  const lying = standing().filter(({ instance }) => standardOf(instance.tab)?.kind !== 'iso4032');
-  for (let n = 0; n < 20; n++) {
-    const at = mouthAt(place), seat = at?.mouth.chain.hollow ? seatFor(at.part, at.mouth, spec) : null;
-    if (!at || !seat || typeof seat === 'string') return place;
-    const o = apply(at.instance.pose, seat.from), out = scale(quatRotate(at.instance.pose.q, seat.into), -1), bore = Math.min(...at.mouth.chain.segments.filter((s) => s.surface === 'cylinder').map((s) => s.r[0]));
-    const next = lying.flatMap(({ instance, part }) => (instance.id === at.instance.id ? [] : chainsOf(part).flatMap((c): Place[] => {
-      const { pose } = instance, z = quatRotate(pose.q, c.axis), to = sub(apply(pose, c.origin), o), along = dot(to, out), side = dot(z, out);
-      if (!c.hollow || Math.abs(side) < 1 - 1e-6 || Math.hypot(...sub(to, scale(out, along))) > 0.05 || Math.min(...c.segments.map((s) => Math.max(...s.r))) > ALIKE * bore) return [];
-      const [a, b] = side > 0 ? [along + c.from, along + c.to] : [along - c.to, along - c.from];
-      return a < 0.05 && b > 0.05 ? [{ instance: instance.id, face: c.segments[side > 0 ? c.segments.length - 1 : 0].face, out: scale(c.axis, Math.sign(side)) }] : [];
-    })))[0];
-    if (!next) return place;
-    place = next;
-  }
-  return place;
 }
 
 /** On a screw or a pin: against what's on it already or its head, whichever is nearest to the pointer, or with nothing on it level with its end. */

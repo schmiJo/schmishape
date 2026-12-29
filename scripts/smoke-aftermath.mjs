@@ -40,7 +40,7 @@ const bearing = (await call('standard_part_add', { kind: 'bearing', instance: ho
 check('the bearing goes in, and nothing is said to be in its way', bearing.part.includes('608') && !bearing.runs_into && !bearing.side, JSON.stringify(bearing));
 const blocks = [];
 for (let n = 0; n < 8; n++) blocks.push((await does('instance_add', { tab: 'Block' })).added[0]);
-await does('mate_set', { type: 'fastened', first: { instance: blocks[0], face: await flat(blocks[0], 0, -1) }, second: { instance: bar, face: await flat(bar, 0) } });
+await does('mate_set', { type: 'fastened', flip: false, first: { instance: blocks[0], face: await flat(blocks[0], 0, -1) }, second: { instance: bar, face: await flat(bar, 0) } });
 for (const [n, i] of blocks.slice(1).entries()) await does('instance_edit', { instance: i, position: [90, 40 + 8 * n, 0] });
 await does('group_add', { instances: blocks });
 await t.fit();

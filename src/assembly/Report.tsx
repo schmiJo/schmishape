@@ -3,7 +3,7 @@ import { fmtNum } from '../features/words';
 import { Icon } from '../ui/icons';
 import type { JointValue } from './model';
 import { MATE_LIMITS } from './solver';
-import { asm, jointValues, mateFailures, keepPoses, posesNow, reading, instanceName, selectedInstances, selectInstances } from './store';
+import { asm, entered, jointValues, mateFailures, keepPoses, posesNow, reading, instanceName, selectedInstances, selectInstances, unreadable } from './store';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, stopTravel, touching, travel, travelling, travelStale, stretches, type Close, type Only, type Way, type Worst } from './travel';
 import { NumberField } from './ui';
 import { toast } from '../store/ui';
@@ -19,7 +19,7 @@ function PartsList() {
   const mass = createMemo(partsMass);
   return (
     <div class="mass-body">
-      <Show when={partsRows().length} fallback={<p class="flat-empty" data-testid="parts-none">{!asm().instances.length ? 'Insert parts and they’re listed here.' : partsWhy() ?? 'Reading the parts…'}</p>}>
+      <Show when={partsRows().length} fallback={<p class="flat-empty" data-testid="parts-none">{unreadable() ?? (entered() && !asm().instances.length ? 'Insert parts and they’re listed here.' : null) ?? (partsWhy() ?? 'Reading the parts…')}</p>}>
         <table class="report-table" data-testid="parts-list">
           <thead><tr><th scope="col">Part</th><th scope="col">Qty</th><th scope="col">Material</th><th scope="col">Mass</th></tr></thead>
           <tbody>

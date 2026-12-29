@@ -223,7 +223,7 @@ r = await run('standard_part_add', { kind: 'iso4032', size: 'M5' });
 a = await asm();
 const [bolt, own] = a.instances.map((i) => i.id);
 await run('instance_edit', { instance: bolt, fixed: true });
-r = await run('mate_set', { type: 'slider', first: { instance: own, face: 'f2:start' }, second: { instance: bolt, face: 'f2:start' }, limits: { travel: [5, 40] } });
+r = await run('mate_set', { type: 'slider', flip: false, first: { instance: own, face: 'f2:start' }, second: { instance: bolt, face: 'f2:start' }, limits: { travel: [5, 40] } });
 report = (await run('assembly_check')).data;
 check('a nut on its screw only shares the thread', report.in_the_same_place.length === 0 && report.in_their_threads_not_counted?.length === 1, JSON.stringify([r.text.slice(0, 200), report.result, report.in_the_same_place]));
 const mate = (await asm()).mates[0].id;

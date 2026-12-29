@@ -205,7 +205,7 @@ await does('undo');
 await does('joints_set', { joints: [{ mate: slide, travel: 0 }] });
 
 console.log('Patterns and replicates');
-await does('mate_set', { type: 'fastened', name: 'In its hole', first: { instance: screw, face: wall }, second: { instance: plate, face: holes[0].face } });
+await does('mate_set', { type: 'fastened', name: 'In its hole', flip: false, first: { instance: screw, face: wall }, second: { instance: plate, face: holes[0].face } });
 const four = await call('replicate_set', { instances: [screw], at: { instance: plate, face: holes[0].face } });
 check('one mate and one call put a screw in each of four holes', four.ok && four.json.copies === 3 && (await does('assembly_check')).parts.find((p) => p.name === 'Screw').quantity === 4, four.text);
 check('each in a hole of its own', await page.evaluate(() => { const a = window.schmishape.assembly, i = a.asm().instances.find((x) => x.id === 'i3') ?? a.asm().instances[2]; return a.copies().map((c) => c.pose.p.map((v, k) => Math.round(v - i.pose.p[k])).join()).sort().join(' '); }) === ['0,24,0', '32,0,0', '32,24,0'].sort().join(' '), await page.evaluate(() => JSON.stringify(window.schmishape.assembly.copies().map((c) => c.pose.p))));

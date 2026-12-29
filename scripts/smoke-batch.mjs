@@ -80,7 +80,7 @@ r = await run('batch', { steps: [
   { tool: 'instance_add', args: { tab: 'Plate' } },
   { tool: 'instance_add', args: { tab: '$1' } },
   { tool: 'instance_edit', args: { instance: '$4', fixed: true } },
-  { tool: 'mate_set', args: { type: 'fastened', first: { instance: '$5', face: 'f1:end' }, second: { instance: '$4', face: 'f3:bore.0' } } },
+  { tool: 'mate_set', args: { type: 'fastened', flip: false, first: { instance: '$5', face: 'f1:end' }, second: { instance: '$4', face: 'f3:bore.0' } } },
   { tool: 'mate_set', args: { id: '$7', name: 'Pin in hole' } },
   { tool: 'position_save', args: { name: 'home' } },
 ] });

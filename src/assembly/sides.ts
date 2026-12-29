@@ -57,10 +57,16 @@ function under(part: PartMesh, deep: number): V3[] {
   return out;
 }
 
+/** About how much of two parts' surfaces is inside the other, from 0 to 1, where they are. */
+export function inEachOther(a: PartMesh, at: Pose, b: PartMesh, to: Pose): number {
+  const deep = Math.min(a.size, b.size) * 1e-3, there = poseFrom(to, at), back = poseFrom(at, to), inA = insideOf(a), inB = insideOf(b), mine = under(a, deep), theirs = under(b, deep);
+  return (mine.filter((p) => inB(apply(there, p))).length + theirs.filter((p) => inA(apply(back, p))).length) / (mine.length + theirs.length);
+}
+
 const SPINS: MateType[] = ['revolute', 'cylindrical', 'pin-slot', 'planar'];
 
 /** Whether it has to be flipped, and whether its Z offset has to count the other way for more of it to take the parts further apart. `keep` leaves the flip. */
-export function sideFor(a: { part: PartMesh; frame: Frame }, b: { part: PartMesh; frame: Frame }, type: MateType, quarter: number, keep?: boolean): { flip: boolean; back: boolean } {
+export function sideFor(a: { part: PartMesh; frame: Frame }, b: { part: PartMesh; frame: Frame }, type: MateType, quarter: number, keep?: boolean): { flip: boolean; back: boolean; /** They're partly in each other there all the same, at some turn if it's free. */ inside: boolean } {
   const small = Math.min(a.part.size, b.part.size), deep = small * 2e-4, step = small * 2e-3;
   const mine = under(a.part, deep), theirs = under(b.part, deep), inA = insideOf(a.part), inB = insideOf(b.part);
   const turns = SPINS.includes(type) ? [0, 1, 2, 3, 4, 5, 6, 7] : [0];
@@ -84,5 +90,5 @@ export function sideFor(a: { part: PartMesh; frame: Frame }, b: { part: PartMesh
   const more = shared(flip, step), less = shared(flip, -step);
   // With as much in the way on both sides, it's away from the other part's middle.
   const f = adjustedFrame(b.frame, flip, quarter), at = snapPose(a.frame, f), apart = dot(sub(apply(at, a.part.center), b.part.center), f.z);
-  return { flip, back: Math.abs(more - less) > 0.002 ? more > less : apart < -1e-6 * small };
+  return { flip, back: Math.abs(more - less) > 0.002 ? more > less : apart < -1e-6 * small, inside: shared(flip, 0) > 0.002 };
 }

@@ -170,7 +170,7 @@ const studio = await page.evaluate(() => { const x = window.schmishape.tabs; ret
 await does('tab_new', { kind: 'assembly', name: 'Pair' });
 const one = (await does('instance_add', { tab: studio })).added[0], two = (await does('instance_add', { tab: studio })).added[0];
 const top = async (id) => (await does('connectors_list', { instance: id })).find((f) => f.normal[2] > 0.99).face;
-await does('mate_set', { type: 'fastened', name: 'On top', first: { instance: two, face: await top(two) }, second: { instance: one, face: await top(one) } });
+await does('mate_set', { type: 'fastened', name: 'On top', flip: false, first: { instance: two, face: await top(two) }, second: { instance: one, face: await top(one) } });
 await settle(300);
 await page.evaluate(() => { const a = window.schmishape.assembly; a.editMate(a.asm().mates[0].id); });
 await page.waitForSelector('[data-testid=mate-offset-z]');

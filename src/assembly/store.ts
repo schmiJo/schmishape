@@ -81,6 +81,9 @@ export const [reading, setReading] = createSignal<{ what: string; /** The Part S
 /** Why the assembly in the open tab couldn't be opened. It's kept as it was. */
 export const [unreadable, setUnreadable] = createSignal<string | null>(null);
 
+/** The assembly in the open tab has been read, or couldn't be: with no parts in it before that, it isn't known to be empty. */
+export const [entered, setEntered] = createSignal(false);
+
 /** The assembly that's open. While its parts are still being read it's none, so nothing can be kept in its place. */
 let here = '';
 let baked: Baked | null = null;
@@ -826,6 +829,7 @@ async function whileReading<T>(opening: boolean, run: () => Promise<T>): Promise
  */
 async function enterAssembly(tab: string): Promise<boolean> {
   const text = storage.get(assemblyKey(tab)), data = parseAssembly(text);
+  setEntered(false);
   here = '';
   bakedIds = [];
   setAsm(emptyAssembly());
@@ -850,6 +854,7 @@ async function enterAssembly(tab: string): Promise<boolean> {
       keepJoints(data, stood);
       resolve(data);
       publish(data);
+      setEntered(true);
       const s = stack();
       setAsmCanUndo(s.undo.length > 0);
       setAsmCanRedo(s.redo.length > 0);
@@ -863,11 +868,13 @@ async function enterAssembly(tab: string): Promise<boolean> {
     here = '';
     setAsm(emptyAssembly());
     setUnreadable(`This assembly couldn’t be opened, and is kept as it was. ${(e as Error).message}`);
+    setEntered(true);
     return true;
   }
 }
 
 function leaveAssembly() {
+  setEntered(false);
   motionHooks.settle();
   if (mateDraft()) cancelMate();
   if (extraDraft()) cancelExtra();
@@ -1014,7 +1021,7 @@ export function fastenTo(data: AssemblyData, a: string, { ca, b, cb, flip, quart
   data.mates.push({ id: `m${data.next++}`, name: firstFreeMateName(data, 'fastened'), type: 'fastened', a, b, ca, cb, flip, quarter, ...(z ? { offset: { z } } : {}), suppressed: false });
 }
 /** Puts it down at `at`, as one step to undo, with a fastened mate if one's asked for, and selects it. False if it couldn't be. */
-export function putDown(what: Loose, at: Pose, fasten: Fastening | null): boolean {
+export function putDown(what: Loose, at: Pose, fasten: Fastening | null, also?: (data: AssemblyData, ids: string[]) => void): boolean {
   if (!changeable()) return false;
   const ids = new Map<string, string>(), pose = (): Pose => ({ p: [...at.p], q: [...at.q] });
   const free = (used: Set<number>) => { let n = 1; while (used.has(n)) n++; return n; };
@@ -1034,6 +1041,7 @@ export function putDown(what: Loose, at: Pose, fasten: Fastening | null): boolea
     }
     const a = fasten && ids.get(fasten.key);
     if (a) fastenTo(data, a, fasten);
+    also?.(data, [...ids.values()]);
   });
   if (sub) selectSub(sub);
   else selectInstances([...ids.values()]);
@@ -1671,22 +1679,24 @@ export function pickConnector(picked: PickedConnector) {
     return;
   }
   // One that's there already stays the way round it is.
-  updateDraft({ second: picked, ...(draft.editing ? {} : sideOfDraft({ ...draft, second: picked }, false)) });
+  updateDraft({ second: picked, ...(draft.editing ? {} : sideOfDraft({ ...draft, second: picked }, false)?.side) });
 }
 
+/** The mates that hold a part on one side of the other. */
+export const TWO_SIDED: MateType[] = ['fastened', 'revolute', 'slider', 'cylindrical', 'planar', 'pin-slot'];
 /** The side of the second connector a mate being made goes to, and which way its offset counts there. */
-function sideOfDraft({ first, second, type, quarter, flip }: MateDraft, keep: boolean): Pick<MateDraft, 'flip' | 'back'> | null {
+export function sideOfDraft({ first, second, type, quarter, flip }: MateDraft, keep: boolean): { side: Pick<MateDraft, 'flip' | 'back'>; inside: boolean } | null {
   const [a, b] = [first, second].map((x) => { const i = x && instanceById(x.instance), part = i && partOf(i); return part ? { part, frame: x!.connector.frame } : null; });
-  if (!a || !b || !['fastened', 'revolute', 'slider', 'cylindrical', 'planar', 'pin-slot'].includes(type)) return null;
+  if (!a || !b || !TWO_SIDED.includes(type)) return null;
   const side = sideFor(a, b, type, quarter, keep ? flip : undefined);
-  return { flip: side.flip, back: side.back || undefined };
+  return { side: { flip: side.flip, back: side.back || undefined }, inside: side.inside };
 }
 /** Turns a mate's first part over. Unless it has an offset that was there before, that goes on counting away from the other part. */
 export function flipDraft() {
   const draft = mateDraft();
   if (!draft) return;
   const flip = !draft.flip, was = draft.editing && asm().mates.find((m) => m.id === draft.id)?.offset?.z;
-  updateDraft({ flip, ...(was ? {} : sideOfDraft({ ...draft, flip }, true)) });
+  updateDraft({ flip, ...(was ? {} : sideOfDraft({ ...draft, flip }, true)?.side) });
 }
 
 export function acceptMate() {

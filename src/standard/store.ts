@@ -1,18 +1,19 @@
 import { adjacentFaces, connectorAt, faceSpots } from '../assembly/connectors';
-import { compose, inverse, replicatePlaces } from '../assembly/extras';
+import { alongWith, crowdedWords, join, joinAll, onItself, type Along } from '../assembly/along';
+import { ALIKE } from '../assembly/pointer';
+import { replicatePlaces } from '../assembly/extras';
 import type { AssemblyData, ConnectorRef, InstanceData, MateData } from '../assembly/model';
 import { knownStudio, type PartMesh, type StudioParts } from '../assembly/parts';
-import { isInner } from '../assembly/sub';
 import { apply, IDENTITY, poseFrom, snapFirst, type Pose, type SolverMate } from '../assembly/solver';
 import {
-  asm, assemblyRead, change, changeable, changeAdding, fastenTo, firstFreeMateName, instanceById, instanceName, instanceProblem, LEFT, mateFailures, numberFor, copies, openAssembly, partOf, selectInstances, standardHooks, standing, standingById, standingOf, type Fastening,
+  asm, assemblyRead, change, changeable, changeAdding, fastenTo, firstFreeMateName, instanceById, instanceName, instanceProblem, LEFT, mateFailures, numberFor, openAssembly, partOf, selectInstances, standardHooks, standing, standingById, standingOf, type Fastening,
 } from '../assembly/store';
 import { toast } from '../store/ui';
-import { dot, quatRotate, type Quat, type V3 } from '../viewport/math';
+import { add, dot, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
 import { SEAT } from './document';
 import { fitWords, nextSize, sizeAcross, sizedBy, sizeFor, type SizeKey, type Sizing } from './sized';
 import { isTrial, keepStandard, loadStandard, standardOf } from './parts';
-import { alongLine, isInside, lengthFor, mouthOf, mouthsOn, purposeOf, seatFor, suggest, threadsOf, type Mouth, type Seat } from './site';
+import { alongLine, chainsOf, isInside, lengthFor, mouthOf, mouthsOn, purposeOf, seatFor, suggest, threadsOf, type Mouth, type Seat } from './site';
 import { isScrew, lengthsOf, sameSpec, specProblem, TABLES, type StandardKind, type StandardSpec } from './tables';
 
 /** Where a standard part is to go: a round face of a hole or shaft, and the side of it, in that part's own coordinates. */
@@ -62,6 +63,44 @@ const middleOf = (part: PartMesh, key: string): ConnectorRef => {
   const s = faceSpots(part, part.faces.findIndex((f) => f?.key === key))[0];
   return connectorAt(s);
 };
+export const isRing = (kind: StandardKind) => kind === 'iso4032' || kind === 'iso7089';
+
+/** The hole of a washer or nut for a place on its outside: that's what anything goes in there. */
+export function throughRing(p: Place, spec: Pick<StandardSpec, 'kind'>): Place {
+  const at = spec.kind === 'bearing' ? null : mouthAt(p), kind = at && standardOf(at.instance.tab)?.kind;
+  if (!at || at.mouth.chain.hollow || !kind || !isRing(kind)) return p;
+  const c = chainsOf(at.part).find((x) => x.hollow), out = scale(at.mouth.chain.axis, at.mouth.way);
+  return c ? { instance: p.instance, face: c.segments[0].face, out } : p;
+}
+
+/** The same place, on the washers and whatever else with a hole for it that lies on it there, or only on the washers. */
+export function onTop(place: Place, spec: StandardSpec, washers = false): Place {
+  if (spec.kind === 'bearing' || spec.kind === 'iso10642') return place;
+  const lying = standing().filter(({ instance }) => (washers ? standardOf(instance.tab)?.kind === 'iso7089' : standardOf(instance.tab)?.kind !== 'iso4032'));
+  for (let n = 0; n < 20; n++) {
+    const at = mouthAt(place), seat = at?.mouth.chain.hollow ? seatFor(at.part, at.mouth, spec) : null;
+    if (!at || !seat || typeof seat === 'string') return place;
+    const o = apply(at.instance.pose, seat.from), out = scale(quatRotate(at.instance.pose.q, seat.into), -1), bore = Math.min(...at.mouth.chain.segments.filter((s) => s.surface === 'cylinder').map((s) => s.r[0]));
+    const next = lying.flatMap(({ instance, part }) => (instance.id === at.instance.id ? [] : chainsOf(part).flatMap((c): Place[] => {
+      const { pose } = instance, z = quatRotate(pose.q, c.axis), to = sub(apply(pose, c.origin), o), along = dot(to, out), side = dot(z, out);
+      if (!c.hollow || Math.abs(side) < 1 - 1e-6 || Math.hypot(...sub(to, scale(out, along))) > 0.05 || Math.min(...c.segments.map((s) => Math.max(...s.r))) > ALIKE * bore) return [];
+      const [a, b] = side > 0 ? [along + c.from, along + c.to] : [along - c.to, along - c.from];
+      return a < 0.05 && b > 0.05 ? [{ instance: instance.id, face: c.segments[side > 0 ? c.segments.length - 1 : 0].face, out: scale(c.axis, Math.sign(side)) }] : [];
+    })))[0];
+    if (!next) return place;
+    place = next;
+  }
+  return place;
+}
+
+/** Where one goes that's given a hole without the mouse, which may be an end nobody sees, with another part's hole against it: on the washers there, and on the free side of a washer or nut unless a side was asked for. */
+export function layOn(place: Place, spec: StandardSpec, side: boolean): Place {
+  const own = throughRing(place, spec), top = onTop(own, spec, true), ring = (p: Place) => { const std = standardOf(mouthAt(p)?.instance.tab ?? ''); return !!std && isRing(std.kind); };
+  if (side || !ring(own) || ring(top)) return top;
+  const other = onTop({ ...own, out: scale(own.out, -1) }, spec, true);
+  return ring(other) ? other : top;
+}
+
 /** The next of a part's numbers that's free. */
 function nextNumber(data: AssemblyData, tab: string, body: string) {
   const used = new Set(data.instances.filter((i) => i.tab === tab && i.body === body).map((i) => i.number));
@@ -86,18 +125,6 @@ function inEvery(data: AssemblyData, of: string[], target: string, connector: Co
   while (names.has(`Replicate ${k}`)) k++;
   list.push({ id, name: `Replicate ${k}`, of, target, connector, suppressed: false, whole: true });
   return id;
-}
-
-/**
- * What goes on a part that a pattern or replicate copies, or on one of its copies, goes on all of them: a mate can only be
- * to the part itself, so it's that one's, and the pattern copies it along. `from` is the patterns it joins, and `poses` where
- * the part and its copies stand, but for the one that's meant. Null where there are none, or they're a subassembly's own.
- */
-export interface Along { of: string; from: string[]; here: Pose; poses: Pose[] }
-export function alongWith(id: string, all: boolean): Along | null {
-  const made = copies(), at = made.find((c) => c.id === id), of = instanceById(at ? at.of.id : id), mine = made.filter((c) => c.of.id === of?.id && !isInner(c.from) && (all || c.from === at?.from));
-  if (!of || !mine.length || (at && isInner(at.from))) return null;
-  return { of: of.id, from: [...new Set(mine.map((c) => c.from))], here: at?.pose ?? of.pose, poses: [...(at ? [of.pose] : []), ...mine.filter((c) => c !== at).map((c) => c.pose)] };
 }
 
 /** One that's on the part already, right where another like it would go: it's what gets copied then. */
@@ -126,11 +153,11 @@ export function putStandard(item: StandardItem, pose: Pose, wanted: Fastening | 
   if (along) {
     // On the part itself, as it was shown on the one that's meant.
     const of = instanceById(along.of)!;
-    const parts = partsOf(item.tab, item.spec.kind), its = compose(of.pose, compose(inverse(along.here), pose)), there = thereAlready(item.spec, parts, its);
+    const parts = partsOf(item.tab, item.spec.kind), its = onItself(along, pose), there = thereAlready(item.spec, parts, its);
     if (there) return joinAll(there.map((i) => i.id), along.from);
     if (parts[0] && crowded(parts[0], its)) {
       // It can't be in the same place on both, and there's nothing of the copy to mate it to.
-      toast(`${instanceName(of)} has something else there, so this one is only put down, without a mate.`, 'info');
+      toast(crowdedWords(instanceName(of)), 'info');
       along = wanted = null;
     } else pose = its;
   }
@@ -146,18 +173,6 @@ export function putStandard(item: StandardItem, pose: Pose, wanted: Fastening | 
     if (item.spec.kind === 'bearing') data.mates.push(turning(data, made, parts));
   });
   if (done) selectInstances(made.map((i) => i.id));
-  return done;
-}
-
-/** Has patterns and replicates copy these too. */
-function join(data: AssemblyData, ids: string[], from: string[]) {
-  for (const p of [...(data.patterns ?? []), ...(data.replicates ?? [])]) if (from.includes(p.id)) p.of = [...new Set([...p.of, ...ids])];
-}
-function joinAll(ids: string[], from: string[]): boolean {
-  const had = [...(asm().patterns ?? []), ...(asm().replicates ?? [])].filter((p) => from.includes(p.id)).every((p) => ids.every((id) => p.of.includes(id)));
-  if (had) { toast('There’s one there already.', 'info'); return false; }
-  const done = changeAdding((data) => join(data, ids, from));
-  if (done) selectInstances(ids);
   return done;
 }
 
@@ -319,7 +334,9 @@ export function placeOn(instance: string, face: string, otherSide = false): Plac
 export async function insertStandard(spec: StandardSpec, place: Place | null, every: boolean, sizing: Pick<StandardItem, 'by' | 'wants'> = {}): Promise<{ instances: string[]; mates: string[]; replicate?: string; note?: string } | string> {
   const why = specProblem(spec), seat = seatOf({ spec, place });
   if (why || typeof seat === 'string') return why ?? (seat as string);
-  if (every && !placesLike({ spec, place })) return 'There’s no other hole like that one.';
+  // On what's in one hole and has copies in the others, it's copied along with that.
+  const along = every && place && !placesLike({ spec, place }) ? alongWith(place.instance, true) : null;
+  if (every && !along && !placesLike({ spec, place })) return 'There’s no other hole like that one.';
   const into = openAssembly();
   await loadStandard(spec);
   await assemblyRead();
@@ -328,7 +345,7 @@ export async function insertStandard(spec: StandardSpec, place: Place | null, ev
   if (!changeable()) return 'The assembly can’t be changed now.';
   const tab = keepStandard(spec);
   let made: ReturnType<typeof placeStandard> = { instances: [], mates: [] };
-  change((data) => { made = placeStandard(data, { id: '', name: '', spec, tab, place, every, of: null, ...sizing }); });
+  change((data) => { made = placeStandard(data, { id: '', name: '', spec, tab, place, every, of: null, ...sizing }); if (along) join(data, made.instances, along.from); });
   selectInstances(made.instances);
   return { ...made, ...(seat?.note ? { note: seat.note } : {}) };
 }

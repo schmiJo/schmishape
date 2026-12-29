@@ -7,7 +7,7 @@ import type { ConnectorRef, JointValue, LoadsData, MateData, PatternData, Positi
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, stretches, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, limitedHere, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, startMate, unreadable, theirLimits, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, limitedHere, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, sideOfDraft, startMate, TWO_SIDED, unreadable, theirLimits, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { parseAssembly } from '../assembly/model';
 import { isPart, loadStudio } from '../assembly/parts';
@@ -18,11 +18,12 @@ import { changeDrawing, dimensionLeftOff, drawingCanUndo, drawingData, drawingEr
 import { engine, Engine, type ToolResult } from '../engine/client';
 import { BIG_TEXT, wholeText } from '../engine/blobs';
 import { listSteps, setStepRoom, stepRoom, stepSettings } from '../engine/steps';
-import { MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
+import { MATE_OFFSETS, MATE_LIMITS, type Limits, type Offset, type Range } from '../assembly/solver';
 import { askLoads, downWords, findLoads, LEFT_OUT, loadsAsked, motorIn, NONE, payloadName } from '../assembly/holding';
 import { goTo, robotFiles, simulating } from '../assembly/motion';
 import { standardOf } from '../standard/parts';
-import { fitFor, insertStandard, lengthAt, placeOn, placesLike, resizeStandard, workOutSize, seatOf, type Place } from '../standard/store';
+import { alongWith } from '../assembly/along';
+import { fitFor, insertStandard, layOn, lengthAt, placeOn, placesLike, resizeStandard, workOutSize, seatOf, throughRing, type Place } from '../standard/store';
 import { fullName, isScrew, KINDS as STANDARD, lengthsOf, sizesOf, specProblem, TABLES, type StandardKind, type StandardSpec } from '../standard/tables';
 import { stepText } from '../files';
 import { activeDef } from '../features/dialog';
@@ -213,7 +214,7 @@ function showAssembly() {
       type: m.type,
       first: endOf(m.a, m.ca),
       second: endOf(m.b, m.cb),
-      ...(m.flip ? { flip: true } : {}),
+      ...(TWO_SIDED.includes(m.type) ? { flip: m.flip } : m.flip ? { flip: true } : {}),
       ...(m.quarter ? { quarter: m.quarter } : {}),
       ...typedMate(m),
       ...(joints.has(m.id) ? { now: rounded(joints.get(m.id)!) } : {}),
@@ -340,6 +341,10 @@ async function setMate(a: any) {
   if (second) to.second = second;
   Object.assign(to, amounts);
   for (const k of ['flip', 'quarter', 'name', 'suppressed'] as const) if (a[k] !== undefined) (to as any)[k] = a[k];
+  // Where nobody says which, it goes on the side a click would have it on.
+  const chosen = !was && a.flip === undefined ? sideOfDraft({ ...mateDraft()!, ...to } as MateDraft, false) : null;
+  Object.assign(to, chosen?.side);
+  if (a.offset_z_away_from_second !== undefined) to.back = a.offset_z_away_from_second || undefined;
   updateDraft(to);
   const draft = mateDraft()!;
   if (draft.error) {
@@ -347,7 +352,13 @@ async function setMate(a: any) {
     throw new Refused(`That mate can't hold, so nothing changed. ${draft.error}`);
   }
   acceptMate();
-  return { mate: draft.id };
+  return {
+    mate: draft.id,
+    ...(chosen ? { side_chosen: {
+      flip: draft.flip, ...(MATE_OFFSETS[draft.type]?.includes('z') && draft.back === chosen.side.back ? { offset_z: 'positive takes them apart' } : {}),
+      ...(chosen.inside ? { note: 'The two are partly inside each other on this side as well, at least at some turn. assembly_check says how much, where they are now.' } : {}),
+    } } : {}),
+  };
 }
 
 /** What says how fast, by type, and what each is kept as. */
@@ -523,8 +534,9 @@ function listStandard(of?: StandardKind) {
 async function addStandard(a: any) {
   const kind = standardKind(a.kind), size = a.size === undefined ? undefined : String(a.size).replace(/^m/, 'M');
   if ((a.face === undefined) !== (a.instance === undefined)) throw new Refused('A place is an instance and the face of a hole or shaft on it, both.');
-  const place = a.face === undefined ? null : placeOn(findInstance(a.instance).id, a.face, a.other_side);
-  if (typeof place === 'string') throw new Refused(place);
+  const given = a.face === undefined ? null : placeOn(findInstance(a.instance).id, a.face, a.other_side);
+  if (typeof given === 'string') throw new Refused(given);
+  let place = given && throughRing(given, { kind });
   if (!place && (a.every_like_hole || a.other_side)) throw new Refused('That needs the hole it goes in: an instance and a face.');
   const hole = place && fitFor(place, kind), fits = hole?.fits;
   const spec: StandardSpec = { kind, size: size ?? (fits && sizesOf(kind).includes(fits.size) ? fits.size : '') };
@@ -532,9 +544,11 @@ async function addStandard(a: any) {
   if (a.size_by && !spec.size) spec.size = kind === 'bearing' ? '608' : 'M5';
   if (!spec.size) throw new Refused(place ? `No size can be told from that hole${hole?.words ? `, ${hole.words}` : ''}. Give one: ${sizesOf(kind).join(', ')}.` : `Give a size: ${sizesOf(kind).join(', ')}.`);
   if (!sizesOf(kind).includes(spec.size)) throw new Refused(specProblem(spec)!);
+  /** On the washers that lie on the hole there. Its size has to be known. */
+  const settled = (p: Place) => layOn(p, spec, a.other_side !== undefined);
   let why: string | undefined, where = place, sizing: { by: Record<string, string>; wants: object } | undefined;
   const long = () => {
-    const found = place && lengthAt(place, spec);
+    const found = place && lengthAt(settled(place), spec);
     if (!found) throw new Refused(`${place ? 'How long it should be can\'t be told from what\'s along the hole. ' : ''}Give a length: ${lengthsOf(kind, spec.size).join(', ')}.`);
     why = found.words;
     return found.length;
@@ -548,13 +562,18 @@ async function addStandard(a: any) {
     Object.assign(spec, found.spec);
     sizing = { by: found.by, wants: found.wants };
   } else if (a.length === undefined && isScrew(kind)) spec.length = long();
+  if (place) place = where = settled(place);
   const clear = place && !specProblem(spec) && typeof seatOf({ spec, place }) !== 'string' ? await sideFor(sizing?.by.length ? { ...a, length: spec.length } : a, spec, place) : null;
   if (clear?.place) { where = clear.place; if (!sizing?.by.length) spec.length = clear.length ?? spec.length; if (clear.words) why = clear.words; }
-  const like = where ? placesLike({ spec, place: where }) : 0;
+  const like = where ? placesLike({ spec, place: where }) : 0, under = where && where.instance !== given?.instance ? instanceById(where.instance) : null, along = a.every_like_hole && where && !like ? alongWith(where.instance, true) : null;
+  if (under && a.every_like_hole && !like && !along) throw new Refused(`It would lie on ${instanceName(under)}, which is only in that one hole. Put that in every hole like it first, or add one to each hole.`);
   const made = await insertStandard(spec, where, !!a.every_like_hole, sizing);
   if (typeof made === 'string') throw new Refused(made);
+  // A washer may lie on the hole's other end, which is the one that was meant then.
+  const across = given && !under && a.other_side === undefined && where === place ? placeOn(findInstance(a.instance).id, a.face, true) : null, there = across && typeof across !== 'string' ? layOn(across, spec, true) : null;
+  const washer = (p: Place) => { const i = instanceById(p.instance); return i && standardOf(i.tab)?.kind === 'iso7089' ? i : null; }, beyond = there && !washer(given!) ? washer(there) : null;
   return {
-    added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), part: fullName(spec), ...(sizing ? { size_by: sizing.by } : {}),
+    added: made.instances, ...(made.mates.length ? { mates: made.mates } : {}), ...(made.replicate ? { replicate: made.replicate, copies: like } : {}), ...(along ? { copied_by: along.from, copies: along.poses.length } : {}), ...(under ? { lies_on: `${under.id} ${instanceName(under)}` } : {}), ...(beyond ? { on_the_other_side: `${beyond.id} ${instanceName(beyond)} lies on the hole\'s other end. To have this on it, undo this and give other_side: true.` } : {}), part: fullName(spec), ...(sizing ? { size_by: sizing.by } : {}),
     ...(hole?.words ? { hole: hole.words } : {}), ...(why ? { length_picked: why } : {}), ...(like && !made.replicate ? { like_holes: like } : {}), ...(made.note ? { note: made.note } : {}),
     ...clear?.said,
   };
@@ -570,7 +589,7 @@ async function sideFor(a: any, spec: StandardSpec, place: Place): Promise<{ plac
   try {
     const here = await look(spec, place);
     if (!here.by.length) return { said: here.unknown ? { could_not_be_checked: `${here.unknown} ${here.unknown === 1 ? 'pair' : 'pairs'} with what's around it. assembly_check says more.` } : {} };
-    const other = placeOn(findInstance(a.instance).id, a.face, !a.other_side), into = here.by.slice(0, SOME), there = a.other_side ? 'without other_side' : 'with other_side';
+    const across = placeOn(findInstance(a.instance).id, a.face, !a.other_side), other = typeof across === 'string' ? across : layOn(across, spec, true), into = here.by.slice(0, SOME), there = a.other_side ? 'without other_side' : 'with other_side';
     let found: ReturnType<typeof lengthAt> = null, free: Awaited<ReturnType<typeof look>> | null = null;
     if (typeof other !== 'string') {
       // From the other end there's another way for it to go, so it may take another length.
