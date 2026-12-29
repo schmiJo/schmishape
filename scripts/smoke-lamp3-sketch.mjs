@@ -78,6 +78,19 @@ await section('1', async () => {
   d = await data();
   check('1 lines cut at a circle and then the circle cut at them are joined', d.entities.some((e) => e.type === 'arc') && Math.max(...gaps(d)) < 1e-7 && d.constraints.filter((k) => k.type === 'coincident' && [k.a, k.b].every((v) => /\.(start|end)$/.test(v))).length === 4, `${say(gaps(d))} ${say(d.constraints)}`);
 
+  // The same for an ellipse, and for a piece out of the middle of an arc, which leaves two.
+  for (const [name, curve, left] of [['an ellipse', { type: 'ellipse', center: [-15, 0], major: [-1, 0], minor: 9 }, 1], ['the middle of an arc', { type: 'arc', center: [-15, 0], radius: 12, start: [-15, -12], end: [-15, 12] }, 2]]) {
+    await start();
+    await S((curve) => { const s = window.schmishape.session(); return s.change((d) => { d.entities.push({ id: s.nextEntity++, ...curve }); }); }, curve); await settle(200);
+    const onIt = (deg) => { const r = (deg * Math.PI) / 180; return curve.type === 'arc' ? [-15 + 12 * Math.cos(r), 12 * Math.sin(r)] : [-15 + 14 * Math.cos(r), 9 * Math.sin(r)]; };
+    await S(() => { const s = window.schmishape.session(); s.setTool('line'); });
+    await click(...onIt(40), [1, 1]); await click(20, 14); await click(22, -12); await click(...onIt(-35), [1, 1]); await done();
+    const was = await freedoms();
+    await key('m'); await click(...onIt(5), [1, 0]); await done();
+    const e = await data(), arcs = e.entities.filter((x) => x.type !== 'line'), lines = e.entities.filter((x) => x.type === 'line').flatMap((x) => [x.start, x.end]), met = arcs.flatMap((x) => [x.start, x.end]).filter((p) => p && lines.some((q) => apart(p, q) < 1e-7)).length;
+    check(`1 ${name} trimmed between two lines that end on it stays joined to both`, arcs.length === left && met === 2 && e.constraints.filter((k) => k.type === 'coincident' && [k.a, k.b].every((v) => /\.(start|end)$/.test(v))).length === 4 && (await freedoms()) <= was, `${met} ${was} ${await freedoms()} ${say(e)}`);
+  }
+
   // An end that only lies there, with snapping off, isn't joined to anything: nobody said so.
   await start(); await key('c'); await click(-20, 0); await click(-10, 0, [0, 0]); await done();
   const w = last(await data(), 'circle');
@@ -256,7 +269,7 @@ await section('6', async () => {
   // An arc whose center is a pixel and a half from the origin.
   const setup = async () => {
     await start(); const w = await px();
-    await S((w) => { const s = window.schmishape.session(); return s.change((d) => { d.entities.push({ id: 1, type: 'arc', center: [1.5 * w, 0], radius: 12, start: [1.5 * w + 12, 0], end: [1.5 * w, 12] }); }); }, w);
+    await S((w) => { const s = window.schmishape.session(); return s.change((d) => { d.entities.push({ id: s.nextEntity++, type: 'arc', center: [1.5 * w, 0], radius: 12, start: [1.5 * w + 12, 0], end: [1.5 * w, 12] }); }); }, w);
     await use('select'); await settle(200);
   };
   const arcAt = 0.7;
