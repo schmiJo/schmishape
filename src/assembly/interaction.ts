@@ -323,8 +323,8 @@ export function asmClick(hit: { kind: string; id: number } | null, x: number, y:
   else selectInstances([id]);
 }
 
-/** Selects whichever parts are all inside a dragged box. */
-export function asmBox(found: { faces: number[]; edges: number[] } | null, adding: boolean) {
+/** Selects whichever parts are all inside a dragged box, or that it touches when it goes from right to left. */
+export function asmBox(found: { faces: number[]; edges: number[] } | null, adding: boolean, touch = false) {
   if (mateDraft() || !found) return;
   const counts = new Map<string, { n: number; total: number }>();
   for (const f of found.faces) {
@@ -334,7 +334,7 @@ export function asmBox(found: { faces: number[]; edges: number[] } | null, addin
     c.n++;
     counts.set(o.instance.id, c);
   }
-  const whole = [...counts].filter(([, c]) => c.n >= c.total).map(([id]) => id);
+  const whole = [...counts].filter(([, c]) => touch || c.n >= c.total).map(([id]) => id);
   selectInstances(adding ? [...new Set([...selectedInstances(), ...whole])] : whole);
 }
 

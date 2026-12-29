@@ -14,6 +14,7 @@ import { DEFAULT_PLANES, FEATURE_QUAD, frameOfInfo, hiddenPlanes, planeFrame, ou
 import { drawLitDimensions, litDimensions } from '../sketch/lit';
 import { facesOf } from '../assembly/store';
 import { dimWorked, gapText } from '../sketch/dimension';
+import { boxFrom, crosses, holds, takesArea, type Rect } from '../viewport/boxed';
 import { drawSketch } from '../sketch/overlay';
 import { cornersOf } from '../sketch/pictures';
 import type { SketchPicture } from '../sketch/links';
@@ -155,33 +156,39 @@ function drawPlaneLabel(ctx: CanvasRenderingContext2D, renderer: Renderer, name:
   ctx.fillText(name, 0, 0);
 }
 
-/** The faces and edges entirely inside a screen rectangle. */
-function withinBox(m: MeshData | null, renderer: Renderer, b: { x: number; y: number; w: number; h: number }) {
+/** The faces and edges a box takes: those all inside it, or drawn from right to left, those it touches. What's hidden isn't there to take. */
+function withinBox(m: MeshData | null, renderer: Renderer, b: Rect, hidden: MeshData['parts'] = []) {
   if (!m || !m.indices.length) return null;
   const cam = renderer.camera;
   const r = cam.right(), u = cam.up(), t = cam.target;
   const k = cam.height / (cam.halfH * 2);
-  const inside = (x: number, y: number, z: number) => {
-    const dx = x - t[0], dy = y - t[1], dz = z - t[2];
-    const sx = cam.width / 2 + (dx * r[0] + dy * r[1] + dz * r[2]) * k;
-    const sy = cam.height / 2 - (dx * u[0] + dy * u[1] + dz * u[2]) * k;
-    return sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h;
+  const at = (from: ArrayLike<number>, o: number): [number, number] => {
+    const dx = from[o] - t[0], dy = from[o + 1] - t[1], dz = from[o + 2] - t[2];
+    return [cam.width / 2 + (dx * r[0] + dy * r[1] + dz * r[2]) * k, cam.height / 2 - (dx * u[0] + dy * u[1] + dz * u[2]) * k];
   };
-  const faceOut = new Uint8Array(m.faces);
-  for (let v = 0; v < m.faceIds.length; v++) {
-    if (!inside(m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2])) faceOut[m.faceIds[v]] = 1;
+  const faceOut = new Uint8Array(m.faces), faceHit = new Uint8Array(m.faces);
+  const edgeOut = new Uint8Array(m.edges), edgeHit = new Uint8Array(m.edges);
+  if (b.touch) {
+    for (let i = 0; i < m.indices.length; i += 3) {
+      const f = m.faceIds[m.indices[i]];
+      if (faceHit[f]) continue;
+      if (takesArea(b, [[0, 1, 2].map((j) => at(m.positions, m.indices[i + j] * 3))])) faceHit[f] = 1;
+    }
+  } else {
+    faceHit.fill(1);
+    for (let v = 0; v < m.faceIds.length; v++) if (!holds(b, at(m.positions, v * 3))) faceOut[m.faceIds[v]] = 1;
   }
-  const edgeOut = new Uint8Array(m.edges);
-  const edgeSeen = new Uint8Array(m.edges);
   for (let i = 0; i < m.segmentIds.length; i++) {
-    const e = m.segmentIds[i], o = i * 6;
-    edgeSeen[e] = 1;
-    if (!inside(m.segments[o], m.segments[o + 1], m.segments[o + 2]) || !inside(m.segments[o + 3], m.segments[o + 4], m.segments[o + 5])) edgeOut[e] = 1;
+    const e = m.segmentIds[i], from = at(m.segments, i * 6), to = at(m.segments, i * 6 + 3);
+    if (!b.touch || crosses(b, from, to)) edgeHit[e] = 1;
+    if (!b.touch && !(holds(b, from) && holds(b, to))) edgeOut[e] = 1;
   }
-  const faces: number[] = [], edges: number[] = [];
-  faceOut.forEach((out, i) => { if (!out) faces.push(i); });
-  edgeOut.forEach((out, i) => { if (!out && edgeSeen[i]) edges.push(i); });
-  return { faces, edges };
+  for (const p of hidden) {
+    for (const f of p.faces) faceOut[f] = 1;
+    for (const e of p.edges) edgeOut[e] = 1;
+  }
+  const taken = (hit: Uint8Array, out: Uint8Array) => [...hit.keys()].filter((i) => hit[i] && !out[i]);
+  return { faces: taken(faceHit, faceOut), edges: taken(edgeHit, edgeOut) };
 }
 
 /** The first point on the model under a pixel, with the surface's normal there. The view is orthographic, so every ray runs the same way. */
@@ -523,7 +530,7 @@ export function Viewport() {
   /** The line of a revolve's sketch under the pointer, while the axis box takes clicks. */
   const [hoverLine, setHoverLine] = createSignal<string | null>(null);
   const [cursor, setCursor] = createSignal('');
-  const [box, setBox] = createSignal<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [box, setBox] = createSignal<Rect | null>(null);
   const [context, setContext] = createSignal<{ x: number; y: number; items: (MenuItem | null)[] } | null>(null);
   const [shownRegions, setShownRegions] = createSignal<ShownRegion[]>([]);
   /** The point or sketch line a box taking points or lines would pick, under the pointer. */
@@ -1986,7 +1993,7 @@ export function Viewport() {
       if (drag.button === 0) {
         // What's drawn in a preview isn't there to be picked.
         if (previewOpen()) return;
-        if (mode() !== 'pick-plane') setBox({ x: Math.min(drag.x, x), y: Math.min(drag.y, y), w: Math.abs(x - drag.x), h: Math.abs(y - drag.y) });
+        if (mode() !== 'pick-plane') setBox(boxFrom([drag.x, drag.y], [x, y]));
         return;
       }
       if (drag.button === 1 || drag.ctrl) renderer.camera.pan(dx, dy);
@@ -2036,20 +2043,25 @@ export function Viewport() {
     }
   };
 
-  /** The regions whose whole outline is inside a screen rectangle. */
-  const regionsInBox = (b: { x: number; y: number; w: number; h: number }) =>
-    shownRegions().filter((r) => r.region.loops[0].every((p) => {
-      const [sx, sy] = renderer.camera.project(toWorld(r.plane, p));
-      return sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h;
-    }));
+  /** The regions a box takes. */
+  const regionsInBox = (b: Rect) =>
+    shownRegions().filter((r) => takesArea(b, r.region.loops.map((l) => l.map((p) => renderer.camera.project(toWorld(r.plane, p))))));
 
-  const selectInBox = (b: { x: number; y: number; w: number; h: number }, adding: boolean) => {
-    if (inAssembly()) return asmBox(withinBox(mesh(), renderer, b), adding);
+  /** The hidden parts of a model. One from before a dialog's feature has them by name, as the feature can add or join some. */
+  const hiddenIn = (m: MeshData) => {
+    const own = mesh();
+    if (m === own) return m.parts.filter((_, i) => hiddenParts().has(i));
+    const names = new Set([...hiddenParts()].map((i) => own?.parts[i]?.name));
+    return m.parts.filter((p) => names.has(p.name));
+  };
+
+  const selectInBox = (b: Rect, adding: boolean) => {
+    if (inAssembly()) return asmBox(withinBox(mesh(), renderer, b), adding, b.touch);
     const inside = regionsInBox(b);
     if (pickKind() === 'regions') {
       addRegions(inside.map((r) => ({ sketch: r.sketch, id: r.region.id })));
       const base = pickBase();
-      const found = base ? withinBox(base.mesh, renderer, b) : null;
+      const found = base ? withinBox(base.mesh, renderer, b, hiddenIn(base.mesh)) : null;
       if (found) addPicks(found);
       return;
     }
@@ -2063,7 +2075,7 @@ export function Viewport() {
       const kept = adding && cur?.sketch === sketch ? cur!.ids : [];
       setSelectedRegions(ids.length ? { sketch: sketch!, ids: [...new Set([...kept, ...ids])] } : adding ? cur : null);
     }
-    const found = withinBox(base ? base.mesh : mesh(), renderer, b);
+    const model = base ? base.mesh : mesh(), found = withinBox(model, renderer, b, model ? hiddenIn(model) : []);
     if (!found) return;
     if (base) return addPicks(found);
     const cur = selection();
@@ -2160,7 +2172,7 @@ export function Viewport() {
         <div class="banner" onPointerDown={(e) => e.stopPropagation()}>Pick a plane or a flat face to sketch on<button class="link" onClick={() => setMode('part')}>Cancel</button></div>
       </Show>
       <Show when={context()}>{(c) => <ContextMenu {...c()} close={() => setContext(null)} />}</Show>
-      <Show when={box()}>{(b) => <div class="select-box" data-testid="select-box" style={{ left: `${b().x}px`, top: `${b().y}px`, width: `${b().w}px`, height: `${b().h}px` }} />}</Show>
+      <Show when={box()}>{(b) => <div class="select-box" classList={{ touch: b().touch }} data-testid="select-box" style={{ left: `${b().x}px`, top: `${b().y}px`, width: `${b().w}px`, height: `${b().h}px` }} />}</Show>
       <Show when={glProblem()}>{(p) => <GlNotice problem={p()} />}</Show>
     </div>
   );

@@ -274,6 +274,7 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .view-menu-button { position: absolute; right: 0; bottom: 0; height: 20px; padding: 0 2px; display: flex; align-items: center; color: var(--text-2); border-radius: var(--radius); }
 .view-menu-button:hover { background: var(--alloy-2); color: var(--text); }
 .select-box { position: absolute; border: 1px solid #c77f0a; background: rgba(255, 182, 30, .07); pointer-events: none; }
+.select-box.touch { border-style: dashed; }
 .dim-input { position: absolute; field-sizing: content; min-width: 84px; max-width: 420px; height: 22px; padding: 0 6px; margin: -11px 0 0; transform: translateX(-50%); text-align: center; background: var(--panel); color: var(--text); border: 1px solid #c77f0a; border-radius: var(--radius); outline: none; }
 .size-field { position: absolute; display: flex; align-items: center; min-width: 68px; height: 20px; margin: -10px 0 0; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--alloy-3); border-radius: var(--radius); }
 .size-field:focus-within { min-width: 112px; border-color: #c77f0a; z-index: 1; }
