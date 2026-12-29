@@ -32,9 +32,12 @@ export interface Step {
 }
 /** One hole a hole feature made: what a drawing would say of it, and its thread, which isn't modelled. */
 export interface HoleInfo { feature: number; number: number; start: V3; direction: V3; callout: string; bore: string; thread?: { size: string; major: number; pitch: number; depth: number | string } }
+export interface BodyInfo { body: string; volume?: number; area?: number; box_min: V3; box_max: V3 }
 export interface SolidInfo {
   /** Not there while they're still being worked out, which is after everything else. */
   volume?: number; area?: number; bounds_min: V3; bounds_max: V3; faces: number; edges: number;
+  /** Each part by itself, for when some are hidden. Measured along with the volume, and only where there are several. */
+  bodies?: BodyInfo[];
   valid: boolean; shells?: number; holes_through?: number[]; defects?: string[]; touching_points?: number;
 }
 export interface Parameter { name: string; value: number | string }
@@ -148,11 +151,15 @@ export const volumeError = (): number | null => {
 /** A part on screen whose volume isn't known yet, by its document and where the bar is. */
 export interface VolumeJob { text: string; upto: number | null; by: Engine }
 export const [volumeWanted, setVolumeWanted] = createSignal<VolumeJob | null>(null);
-interface Measured { volume: number; area: number; notes?: string[] }
+interface Measured { volume: number; area: number; notes?: string[]; bodies?: BodyInfo[] }
 /** The volume of what an engine built last. */
 export async function volumeOf(e: { call(name: string, args?: object): Promise<ToolResult> }): Promise<Measured | null> {
   const r = await e.call('mass_properties');
-  return r.ok ? JSON.parse(r.text) : null;
+  if (!r.ok) return null;
+  const all = JSON.parse(r.text) as Measured;
+  // Measured by now, listing them measures nothing again. Only this list has their exact sizes.
+  const list = (all.bodies?.length ?? 0) > 1 ? await e.call('bodies_list') : null;
+  return { ...all, bodies: list?.ok ? JSON.parse(list.text) : undefined };
 }
 /** Takes the volume of the part on screen, unless it's another by now. */
 export function giveVolume(job: VolumeJob, m: Measured | null) {
@@ -160,7 +167,7 @@ export function giveVolume(job: VolumeJob, m: Measured | null) {
   batch(() => {
     setVolumeWanted(null);
     if (!m || !doc.solid) return;
-    setDoc('solid', { volume: m.volume, area: m.area });
+    setDoc('solid', { volume: m.volume, area: m.area, bodies: m.bodies });
     if (m.notes?.length) setDoc('notes', [...doc.notes, ...m.notes.filter((n) => !doc.notes.includes(n))]);
   });
 }
@@ -743,7 +750,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
     // Up to the bar it may be a plain block, and the whole a hundred times that.
     if (rollback === null || volumeTook !== null || performance.now() - from >= AT_ONCE) volumeTook = performance.now() - from;
     if (m) {
-      Object.assign(solid, { volume: m.volume, area: m.area });
+      Object.assign(solid, { volume: m.volume, area: m.area, bodies: m.bodies });
       summary.notes = [...(summary.notes ?? []), ...(m.notes ?? [])];
     }
   }
@@ -1922,7 +1929,7 @@ export const openHere = () => ({ text: lastGood, bar: rollbackArgs() });
  */
 export const goOnIn = (by: Engine, has: ReturnType<typeof openHere>, may: () => boolean) => queue(null, async () => {
   if (behind || lost || opens() || standsIn() || lastGood !== has.text || rollbackArgs().upto !== has.bar.upto || !may()) return false;
-  const measured = doc.solid && doc.solid.volume !== undefined ? { volume: doc.solid.volume, area: doc.solid.area } : null, { ms } = doc;
+  const measured = doc.solid && doc.solid.volume !== undefined ? { volume: doc.solid.volume, area: doc.solid.area, bodies: doc.solid.bodies } : null, { ms } = doc;
   // The other kernel can list the same faces and edges in another order, and what's selected goes by their places in it.
   const picked = selection();
   let there = picked;

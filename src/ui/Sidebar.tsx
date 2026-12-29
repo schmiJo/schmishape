@@ -726,6 +726,7 @@ function SharedRow(props: { v: Shared }) {
         data-tip="" onPointerEnter={tellAll}
         value={String(props.v.value)}
         aria-label={`Value of the shared ${props.v.name}`}
+        data-names={props.v.name}
         onChange={(e) => set(e.currentTarget)}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }}
       />
@@ -761,7 +762,7 @@ export function NewVariable(props: { what: string; add: (name: string, value: nu
   return (
     <div class="variable-row adding" ref={row}>
       <input ref={(el) => { nameEl = el; queueMicrotask(() => el.focus()); }} placeholder="width" aria-label={`New ${props.what} name`} onKeyDown={key(() => (nameEl.value.trim() ? valueEl.focus() : props.close()))} />
-      <input ref={valueEl} placeholder="40" aria-label={`New ${props.what} value`} onKeyDown={key(add)} />
+      <input ref={valueEl} data-names="" placeholder="40" aria-label={`New ${props.what} value`} onKeyDown={key(add)} />
     </div>
   );
 }
@@ -796,7 +797,7 @@ function VariableRow(props: { name: string; value: number | string }) {
         <button class="row-more variable-share" aria-label={`Use the shared ${props.name}`} data-tip="Use the shared one instead" disabled={midway()} onClick={share}><Icon name="share" size={14} /></button>
       </Show>
       </div>
-      <input class="variable-value" classList={{ plain: typeof props.value !== 'string' }} data-tip="" onPointerEnter={tellAll} value={String(props.value)} aria-label={`Value of ${props.name}`} onChange={(e) => set(e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
+      <input class="variable-value" classList={{ plain: typeof props.value !== 'string' }} data-tip="" onPointerEnter={tellAll} value={String(props.value)} aria-label={`Value of ${props.name}`} data-names={props.name} onChange={(e) => set(e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
       <Show when={typeof props.value === 'string'}><span class="variable-computed">{computed() === undefined ? '' : shortNumber(computed())}</span></Show>
       <button class="row-more" aria-label={`Remove ${props.name}`} data-tip="Remove" onClick={remove}><Icon name="minus" size={13} /></button>
     </div>

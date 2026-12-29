@@ -1,10 +1,12 @@
 import { joining } from '../features/dialog';
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
-import { busy, doc, lastTime, opens, stopEngine, volumeError, waiting, work } from '../store/doc';
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
+import { busy, doc, lastTime, mesh, opens, type BodyInfo, stopEngine, volumeError, waiting, work } from '../store/doc';
 import { reportBusy } from '../assembly/report';
 import { travelling } from '../assembly/travel';
 import { importRunning, progressWords } from '../store/imports';
-import { glProblem, hoverText, mode } from '../store/ui';
+import { glProblem, hiddenParts, hoverText, mode } from '../store/ui';
+import { shownBox } from '../viewport/shown';
+import type { V3 } from '../viewport/math';
 import { session } from '../sketch/controller';
 import { CONSTRAINT_NEEDS } from '../sketch/session';
 import { asmHint } from '../assembly/interaction';
@@ -93,11 +95,21 @@ export function Readout() {
   });
   /** The kernel builds the parts for itself before it can compare them, which is no rebuild of the document. */
   const checkingParts = () => !opens() && (reportBusy() || travelling() !== null);
-  const size = () => {
-    const s = doc.solid;
-    if (!s) return '';
-    return [0, 1, 2].map((i) => n(s.bounds_max[i] - s.bounds_min[i], 1)).join(' × ');
-  };
+  /** The numbers of what's on show: with parts hidden, those of the others together. Null with nothing to say them of. */
+  const told = createMemo(() => {
+    const s = doc.solid, m = mesh();
+    if (!s) return null;
+    const away = inAssembly() || !m ? [] : m.parts.filter((_, i) => hiddenParts().has(i)).map((p) => p.name);
+    if (!away.length || !m) return { volume: s.volume, area: s.area, min: s.bounds_min, max: s.bounds_max, faces: s.faces, away: 0 };
+    const left = m.parts.filter((p) => !away.includes(p.name)), box = shownBox(m);
+    if (!box) return null;
+    const of = left.map((p) => s.bodies?.find((b) => b.body === p.name)), all = of.every((b) => !!b) ? (of as BodyInfo[]) : null;
+    const sum = (key: 'volume' | 'area') => all?.reduce((t, b) => t + (b[key] ?? 0), 0);
+    const end = (key: 'box_min' | 'box_max', pick: (...v: number[]) => number) => [0, 1, 2].map((k) => pick(...all!.map((b) => b[key][k]))) as V3;
+    return { volume: sum('volume'), area: sum('area'), min: all ? end('box_min', Math.min) : box.min, max: all ? end('box_max', Math.max) : box.max, faces: left.reduce((t, p) => t + p.faces.length, 0), away: away.length };
+  });
+  const without = () => { const k = told()?.away; return k ? `Without the ${k === 1 ? 'hidden part' : `${k} hidden parts`}` : undefined; };
+  const size = () => { const s = told(); return s ? [0, 1, 2].map((i) => n(s.max[i] - s.min[i], 1)).join(' × ') : ''; };
   return (
     <footer class="readout" data-testid="status">
       {/* A dialog says itself what's wrong with its feature. */}
@@ -134,14 +146,15 @@ export function Readout() {
           <span data-testid="status-kernel" data-tip={mayComeBack() ? 'The app’s own kernel couldn’t start while the computer was busy, so a slower one stands in. It changes back by itself.' : `The app’s own kernel isn’t used: ${notNative()}`}>Slower kernel</span>
         </Show>
         {/* Those of the model as it is, so not beside a preview of another. */}
-        <Show when={doc.solid && !previewOpen()}>
+        <Show when={doc.solid && !told() && !previewOpen()}><span data-testid="all-hidden">Every part is hidden</span></Show>
+        <Show when={told() && !previewOpen()}>
           {/* Measured once the dialog is closed, so there's nothing to wait for while it's open. */}
-          <Show when={!activeDef() || doc.solid!.volume !== undefined}><span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : undefined}>
-            <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{doc.solid!.volume === undefined ? '…' : n(doc.solid!.volume)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
+          <Show when={!activeDef() || told()!.volume !== undefined}><span data-testid="volume" classList={{ 'status-rough': volumeError() !== null }} data-tip={volumeError() !== null ? `Only good to within ${n(volumeError()!)} mm³: an edge where faces meet nearly tangent can’t be traced closely enough to measure it` : without()}>
+            <Show when={volumeError() !== null}><Icon name="warn" size={12} /></Show><b>{told()!.volume === undefined ? '…' : n(told()!.volume!)}</b>{volumeError() !== null ? ` ± ${n(volumeError()!)}` : ''} mm³
           </span></Show>
-          <Show when={!activeDef() || doc.solid!.area !== undefined}><span><b>{doc.solid!.area === undefined ? '…' : n(doc.solid!.area)}</b> mm²</span></Show>
-          <span><b>{size()}</b> mm</span>
-          <span><b>{doc.solid!.faces}</b> faces</span>
+          <Show when={!activeDef() || told()!.area !== undefined}><span data-tip={without()}><b>{told()!.area === undefined ? '…' : n(told()!.area!)}</b> mm²</span></Show>
+          <span data-testid="size" data-tip={without()}><b>{size()}</b> mm</span>
+          <span><b>{told()!.faces}</b> faces</span>
         </Show>
         <Show when={!lastTime()}><span class="status-time">{doc.ms} ms</span></Show>
         <Show when={bridgeState() !== 'off'}>

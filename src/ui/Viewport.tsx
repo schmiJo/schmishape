@@ -48,6 +48,7 @@ import { setFrame, view } from '../viewport/instance';
 import { Refiner } from '../viewport/refine';
 import { DARK, LIGHT, Renderer, type PickHit } from '../viewport/renderer';
 import { add, cross, dot, normalize, scale, sub, type V3 } from '../viewport/math';
+import { shownBox } from '../viewport/shown';
 import { noteItem } from '../remarks/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { dark, onTheme } from './theme';
@@ -231,7 +232,8 @@ const hiddenPartFaces = (m: MeshData) => [...hiddenParts()].flatMap((i) => m.par
 /** Where a rotation turns, the way Onshape picks it: the model under the cursor when the drag starts, or the model's center from empty space. */
 export function rotationPivot(m: MeshData | null, renderer: Renderer, x: number, y: number, hidden?: Set<number>): V3 {
   if (!m || !m.indices.length) return [0, 0, 0];
-  return surfaceHit(m, renderer, x, y, hidden)?.point ?? [(m.min[0] + m.max[0]) / 2, (m.min[1] + m.max[1]) / 2, (m.min[2] + m.max[2]) / 2];
+  const { min, max } = (!hidden && shownBox(m)) || m;
+  return surfaceHit(m, renderer, x, y, hidden)?.point ?? [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
 }
 
 function drawOrigin(ctx: CanvasRenderingContext2D, renderer: Renderer, selected: boolean) {
@@ -2108,6 +2110,7 @@ export function Viewport() {
               class="dim-input"
               value={ed().text}
               data-testid="dim-input"
+              data-names=""
               aria-label="Dimension value"
               onPointerDown={(e) => e.stopPropagation()}
               onInput={(e) => setTyped({ id: ed().id, text: e.currentTarget.value })}

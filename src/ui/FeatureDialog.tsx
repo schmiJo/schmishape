@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from 'solid-js';
-import { smoothOn, fieldProblem, takeTyped, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
+import { smoothOn, fieldProblem, takeTyped, namingOn, typeField, clearPlaces, removeFace, removeSection, regionsTakeFaces, setValueAt, acceptDialog, activatePick, activeDef, activePick, dialogBlocked, canonical, cancelDialog, escapeDialog, clearRegions, dialogBusy, dialogError, dialogIdle, dialogMissing, dialogName, editingId, hasLaterFeatures, merged, mergeChoices, nothingPicked, pickBase, removeRegions, setValue, showingFinal, toggleFinal, values, takesRegions } from '../features/dialog';
 import { AXIS_CHOICES, axisJson, newStep, SINGLE_KINDS, type FieldDef, type HolePlace, type PathStep, type Section } from '../features/defs';
 import { isAsk } from '../text/query';
 import { edgeWords, facesPicked, lineWords, pathWords, planeWords, pointWords } from '../features/refs';
@@ -42,6 +42,7 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
         <label class="field-input">
           <input
             data-field={key}
+            data-names=""
             aria-label={props.field.label}
             value={String(values[key] ?? '')}
             placeholder={props.field.blank}
@@ -73,7 +74,7 @@ function ExprField(props: { field: FieldDef; off?: boolean }) {
 /** A name in what's typed that no variable has, once the feature couldn't be built for it. */
 function missingName(typed: unknown): string | undefined {
   const said = dialogError();
-  if (!said || typeof typed !== 'string') return undefined;
+  if (!said || namingOn() || typeof typed !== 'string') return undefined;
   return namesIn(typed).find((n) => said.includes(`no variable named ${n}`) && !(n in namedValues()));
 }
 
@@ -411,6 +412,7 @@ function RowInput(props: { list: string; at: number; part: string; label: string
       <input
         aria-label={`${props.label}, ${props.what} ${props.at + 1}`}
         data-step={`${props.at}.${props.part}`}
+        data-names=""
         value={String(values[props.list]?.[props.at]?.[props.part] ?? '')}
         spellcheck={false}
         autocomplete="off"
@@ -583,7 +585,7 @@ export function FeatureDialog() {
           }
           below={
             <>
-              <Show when={dialogError()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
+              <Show when={dialogError() && !namingOn()}><p class="dialog-error" role="alert" data-testid="dialog-error">{dialogError()}</p></Show>
               <Show when={!dialogError() && dialogBlocked()}>{(b) => <p class="dialog-error" role="alert" data-testid="dialog-blocked">{b().name} can’t be built, so this can’t either. {b().why}</p>}</Show>
               <Show when={!dialogError() && dialogIdle()}><p class="dialog-note" role="status" data-testid="dialog-idle">{dialogIdle()}</p></Show>
               <Show when={!dialogError() && merged().length}>

@@ -36,6 +36,7 @@ import { does, notTyped, pressedIn, setSettingsPage, takeCommands, type Place } 
 import { view } from './viewport/instance';
 import type { Camera } from './viewport/camera';
 import { cross, normalize, type Quat, type V3 } from './viewport/math';
+import { shownBox } from './viewport/shown';
 
 export interface Command {
   id: string;
@@ -92,7 +93,9 @@ export function fitView() {
   if (!notStudio()) for (const f of visibleSketches()) if (f.id !== s?.featureId) take(sketchPlane(f), f.sketch.entities);
   const pictures = r.pictures.box();
   if (pictures) pts.push(...pictures);
-  if (m && m.indices.length) pts.push(m.min, m.max);
+  // With every part hidden and nothing else on show, it's where they are.
+  const box = m && m.indices.length ? shownBox(m) ?? (pts.length ? null : m) : null;
+  if (box) pts.push(box.min, box.max);
   if (!pts.length) return r.camera.animateTo({ target: [0, 0, 0], halfH: 70 });
   if (inAssembly() && m?.indices.length) return r.camera.fitShape([m.positions, pts.flat()]);
   const end = (pick: (a: number, b: number) => number) => pts.reduce((b, p) => [pick(b[0], p[0]), pick(b[1], p[1]), pick(b[2], p[2])] as V3);
@@ -100,7 +103,7 @@ export function fitView() {
 }
 
 /** The whole model from some way: an assembly by its shape, as its box is mostly empty. */
-const lookAll = (camera: Camera, m: NonNullable<ReturnType<typeof mesh>>, rot: Quat) => (inAssembly() ? camera.fitShape([m.positions], 340, rot) : camera.fitBox(m.min, m.max, 340, rot));
+const lookAll = (camera: Camera, m: NonNullable<ReturnType<typeof mesh>>, rot: Quat) => (inAssembly() ? camera.fitShape([m.positions], 340, rot) : camera.fitBox((shownBox(m) ?? m).min, (shownBox(m) ?? m).max, 340, rot));
 
 export function setView(name: string) {
   const r = view.renderer;
@@ -327,9 +330,9 @@ function hidePicked(rest = false) {
     else for (const id of ids) setHidden(id, true);
     return;
   }
-  const picked = new Set(selection().faces), parts = mesh()?.parts ?? [];
-  const on = parts.flatMap((p, i) => (p.faces.some((f) => picked.has(f)) ? [i] : []));
-  if (!on.length) return toast('Select a part first, or a face of it.', 'info');
+  const faces = new Set(selection().faces), edges = new Set(selection().edges), parts = mesh()?.parts ?? [];
+  const on = parts.flatMap((p, i) => (p.faces.some((f) => faces.has(f)) || p.edges.some((e) => edges.has(e)) ? [i] : []));
+  if (!on.length) return toast('Select a part first, or a face or edge of it.', 'info');
   setHiddenParts(new Set(rest ? parts.map((_, i) => i).filter((i) => !on.includes(i)) : [...hiddenParts(), ...on]));
 }
 

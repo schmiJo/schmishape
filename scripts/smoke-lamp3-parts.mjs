@@ -1,0 +1,176 @@
+// What got in the way of someone building the desk lamp a third time, in parts, dialogs and variables: the wrong one of two
+// close edges, a view and numbers that count hidden parts, errors that blame what isn't there, names typed halfway, holes on
+// a flat face, and a preview that says nothing breaks. Clicked as roughly as by hand.
+// Usage: node scripts/smoke-lamp3-parts.mjs <url> <screenshot folder>
+import { box, circle, open, rect, sketch } from './harness.mjs';
+
+const t = await open('lamp3-parts');
+const { check, near, page } = t;
+const S = (f, ...a) => page.evaluate(f, ...a);
+const add = (name, feature) => t.mutate('feature_add', { name, feature });
+const text = (id) => page.$eval(`[data-testid=${id}]`, (e) => e.textContent.trim()).catch(() => '');
+const toasts = async () => (await page.$$eval('.toast', (l) => l.map((e) => e.textContent))).join(' | ');
+const cancel = async () => { for (let i = 0; i < 3 && (await page.$('[data-testid=dialog]')); i++) { await page.keyboard.press('Escape'); await t.settle(250); } };
+const values = () => S(() => JSON.parse(JSON.stringify(window.schmishape.dialogValues)));
+/** Clicks the middle of something as a hand does, a little beside it. */
+const press = async (sel, options) => { const b = await (await page.waitForSelector(sel, { timeout: 5000 })).boundingBox(); await t.clickAt(b.x + b.width / 2 + 2, b.y + b.height / 2 - 2, options); await t.settle(250); };
+const variable = (name, value) => t.mutate('parameter_set', { name, value });
+const camera = () => S(() => { const c = window.schmishape.view.renderer.camera; return { target: [...c.target], halfH: c.halfH }; });
+const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
+/** One stretch of it. What stops it is a failure of its own, and the rest is still tried. */
+const part = async (name, run) => {
+  if (only && !only.test(name)) return;
+  console.log(name);
+  await cancel();
+  await page.keyboard.press('Escape');
+  try { await run(); } catch (e) { check(`${name}: it got to the end`, false, String(e?.message ?? e).split('\n')[0]); }
+};
+
+await part('Two close edges', async () => {
+  await t.fresh();
+  await add('Sketch 1', sketch([circle(1, 0, 0, 55)]));
+  await add('Extrude 1', { type: 'extrude', sketch: 1, start: 0, length: 80, mode: 'new_body' });
+  await add('Shell 1', { type: 'shell', open: ['f2:start'], thickness: 2 });
+  await t.settle(400);
+  await S(() => { const c = window.schmishape.view.renderer.camera; c.animateTo({ rot: c.viewRot('bottom') }, 0); });
+  await t.settle(300);
+  await S(() => { const r = window.schmishape.view.renderer; r.camera.orbit(40, -120, r.camera.target); r.invalidate(); });
+  await t.fit();
+  /** Places a pixel or two beside one rim and nearer to it than to the other, and which edge that rim is. */
+  const spots = await S(() => {
+    const s = window.schmishape, m = s.mesh(), c = s.view.renderer.camera, segs = [];
+    for (let i = 0; i < m.segmentIds.length; i++) {
+      const a = [...m.segments.slice(i * 6, i * 6 + 3)], b = [...m.segments.slice(i * 6 + 3, i * 6 + 6)];
+      segs.push({ a: c.project(a), b: c.project(b), id: m.segmentIds[i], r: Math.hypot(a[0], a[1]), rim: a[2] < 0.01 && b[2] < 0.01 });
+    }
+    const far = (x, y) => { const d = new Map(); for (const { a, b, id } of segs) { const u = b[0] - a[0], v = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * u + (y - a[1]) * v) / (u * u + v * v || 1))); d.set(id, Math.min(d.get(id) ?? 1e9, Math.hypot(x - a[0] - u * k, y - a[1] - v * k))); } return [...d].sort((p, q) => p[1] - q[1]); };
+    const out = [], rim = new Set(segs.filter((g) => g.rim).map((g) => g.id));
+    for (let y = 80; y < 860; y += 3) for (let x = 330; x < 1400; x += 2) { const d = far(x, y); if (d.length > 1 && rim.has(d[0][0]) && rim.has(d[1][0]) && d[0][1] < 3 && d[1][1] < 9 && d[1][1] - d[0][1] > 1.5) out.push([x, y, d[0][0], segs.find((g) => g.id === d[0][0]).r < 54]); }
+    return out;
+  });
+  const wrong = await S((l) => l.flatMap(([x, y, id]) => { const h = window.schmishape.view.renderer.pick(x, y); return h?.kind !== 'edge' || h.id !== id ? [[x, y, id, h?.kind, h?.id]] : []; }), spots);
+  check('the nearer of two rims is under the pointer', spots.length > 100 && wrong.length === 0, `${wrong.length} of ${spots.length} wrong ${JSON.stringify(wrong.slice(0, 3))}`);
+  const inner = spots.filter((s) => s[3]);
+  await t.command('fillet');
+  await t.type('radius', '0.4');
+  let taken = 0;
+  for (const k of [0.1, 0.5, 0.9]) {
+    const [x, y] = inner[Math.floor(inner.length * k)];
+    await t.clickAt(x, y); await t.settle(400);
+    const now = (await values()).edges ?? [];
+    if (now.length === 1) taken++;
+    if (k === 0.5) await t.shot('rims');
+    await t.clickAt(x, y); await t.settle(400);
+    if (((await values()).edges ?? []).length) { taken -= 10; break; }
+  }
+  check('Fillet takes the inner rim with a click beside it, and lets go of it with the next', taken === 3, `${taken}`);
+  await cancel();
+});
+
+/** A small block, and a long one far beside it that's hidden. */
+const twoParts = async () => {
+  await t.fresh();
+  await add('Small', box(40, 30, 20));
+  await add('Long', box(300, 10, 10, [200, 0, 0]));
+  await t.settle(400);
+};
+const hide = async (i) => { await press(`.parts .geo-row[data-part="${i}"]`); await page.mouse.move(720, 60); await page.keyboard.press('y'); await t.settle(300); };
+
+const showAll = async () => { await page.mouse.move(720, 60); await page.keyboard.down('Shift'); await page.keyboard.press('y'); await page.keyboard.up('Shift'); await t.settle(300); };
+
+await part('Hidden parts', async () => {
+  await t.fresh(); await add('Small', box(40, 30, 20)); await t.settle(400); await t.fit();
+  const alone = await camera();
+  await twoParts();
+  await t.fit();
+  const wide = await camera(), whole = await text('volume');
+  const same = (a, b) => near(a.halfH, b.halfH, 0.02) && a.target.every((v, i) => Math.abs(v - b.target[i]) < 0.5);
+  await hide(1);
+  await page.keyboard.press('Escape');
+  await t.fit(); await t.settle(400);
+  const c = await camera();
+  check('Fit goes by the part that shows', same(c, alone), `${c.target.map((x) => x.toFixed(1))}, ${c.halfH.toFixed(1)} of ${wide.halfH.toFixed(1)}`);
+  await t.shot('fit-hidden');
+  check('the corner has its volume and size alone', /24,?000/.test(await text('volume')) && /40.*30.*20/.test(await text('size')), `${whole} -> ${await text('volume')}, ${await text('size')}`);
+  // Turned from empty space it stays where it is.
+  const was = await t.toScreen(20, 15, 10);
+  await page.mouse.move(420, 780); await page.mouse.down({ button: 'right' }); await page.mouse.move(560, 700, { steps: 6 }); await page.mouse.up({ button: 'right' });
+  await t.settle(400);
+  const at = await t.toScreen(20, 15, 10);
+  check('a turn from empty space goes round it', Math.hypot(at[0] - was[0], at[1] - was[1]) < 3, `${Math.hypot(at[0] - was[0], at[1] - was[1]).toFixed(0)} px off`);
+  await hide(0);
+  check('with everything hidden the corner says so', (await text('all-hidden')) === 'Every part is hidden' && (await text('volume')) === '', await text('all-hidden'));
+  await t.fit(); await t.settle(400);
+  const all = await camera();
+  await showAll(); await t.fit(); await t.settle(400);
+  check('and Fit goes to where the parts are', same(all, await camera()), `${all.target.map((x) => x.toFixed(1))}`);
+});
+
+const offered = () => page.$$eval('[data-testid=name-help] [role=option] span', (l) => l.map((e) => e.textContent)).catch(() => []);
+const isRed = async () => !!(await page.$('[data-testid=dialog-error]')) || !!(await page.$('[data-testid=field-problem]')) || !!(await page.$('[data-testid=make-variable]'));
+
+await part('Names while typing', async () => {
+  await t.fresh();
+  await variable('wall', 2); await variable('wall_thick', 3); await variable('arm', 12);
+  await add('Sketch 1', sketch(rect(1, 0, 0, 40, 30)));
+  await add('Extrude 1', { type: 'extrude', sketch: 1, start: 0, length: 10, mode: 'new_body' });
+  await t.edit(2);
+  const type = async (s) => { await page.$eval('[data-field=length]', (e) => { e.focus(); e.select(); }); await page.keyboard.type(s, { delay: 60 }); await t.settle(900); };
+  await type('wal');
+  check('half a name isn’t an error', !(await isRed()), await text('dialog-error'));
+  check('the names that go on from it are offered', String(await offered()) === 'wall,wall_thick', String(await offered()));
+  await t.shot('names');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await t.settle(500);
+  check('arrows and Enter take one, and the dialog stays', (await values()).length === 'wall_thick' && !!(await page.$('[data-testid=dialog]')) && !(await offered()).length, String((await values()).length));
+  await type('ar'); await page.keyboard.press('Tab'); await t.settle(500);
+  check('Tab finishes it, and stays in the field', (await values()).length === 'arm' && (await S(() => document.activeElement?.dataset.field)) === 'length', String((await values()).length));
+  await type('2*wal'); await press('[data-testid=name-help] [role=option]'); await t.settle(500);
+  check('a click takes one, in the middle of an expression', (await values()).length === '2*wall' && !(await isRed()), String((await values()).length));
+  await type('wal'); await page.keyboard.press('Escape'); await t.settle(200);
+  check('Escape closes only the list', !(await offered()).length && !!(await page.$('[data-testid=dialog]')));
+  await press('[data-testid=dialog] .dialog-head, [data-testid=dialog]'); await S(() => document.activeElement?.blur()); await t.settle(700);
+  check('left at half a name, it says there’s none', /no variable named wal\b/.test(await text('dialog-error')), await text('dialog-error'));
+  await type('12 m'); check('a unit isn’t taken for a name', !(await offered()).length, String(await offered()));
+  await type('wall');
+  await page.keyboard.press('Enter'); await t.settle(700);
+  check('Enter on a whole name closes the dialog as before', !(await page.$('[data-testid=dialog]')) && (await t.state()).features[1].length === 'wall', String((await t.state()).features[1].length));
+  // A variable's own value, and a new one's.
+  const box = '[aria-label="Value of arm"]';
+  await press(box); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
+  await page.keyboard.type('wal', { delay: 60 }); await t.settle(200);
+  check('a variable’s value offers the others', String(await offered()) === 'wall,wall_thick', String(await offered()));
+  await page.keyboard.press('Enter'); await page.keyboard.type('*4'); await page.keyboard.press('Enter'); await t.settle(500);
+  check('and takes one', (await S(() => window.schmishape.doc.env.arm)) === 8, String(await S(() => window.schmishape.doc.env.arm)));
+  // A dimension in a sketch.
+  await t.fresh();
+  await variable('wall', 2); await variable('width', 33);
+  await t.mutate('feature_add', { name: 'Sketch 1', feature: { ...sketch(rect(1, 0, 0, 40, 30)), sketch: { format: 'coreshape-sketch', version: 1, entities: rect(1, 0, 0, 40, 30), constraints: [{ id: 1, type: 'distance', a: '1.start', b: '1.end', value: 40 }] } } });
+  await t.edit(1); await t.settle(500);
+  const label = await S(() => { const s = window.schmishape.session(); const c = s.data.constraints.find((x) => x.type === 'distance'); if (!c) return null; s.openEditor(c.id); return c.id; });
+  await t.settle(300);
+  if (await page.$('[data-testid=dim-input]')) {
+    await page.$eval('[data-testid=dim-input]', (e) => { e.focus(); e.select(); });
+    await page.keyboard.type('wid', { delay: 60 }); await t.settle(200);
+    check('a sketch’s dimension offers them too', String(await offered()) === 'width', String(await offered()));
+    await page.keyboard.press('Enter'); await t.settle(200);
+    check('and Enter finishes the name first', (await page.$eval('[data-testid=dim-input]', (e) => e.value).catch(() => 'closed')) === 'width');
+    await page.keyboard.press('Enter'); await t.settle(600);
+    check('then sets it', (await S(() => window.schmishape.session().data.constraints.find((x) => x.type === 'distance')?.value)) === 'width');
+  } else check('a sketch’s dimension opens', false, `constraint ${label}`);
+  await S(() => window.schmishape.finishSketch());
+  await t.settle(500);
+});
+
+await part('Hide by an edge', async () => {
+  await twoParts(); await showAll();
+  // Drawn near enough for its edges to be told apart.
+  await hide(1); await t.fit();
+  const [x, y] = await t.toScreen(20, 0, 20);
+  await t.clickAt(x + 1, y + 1); await t.settle(200);
+  await t.shot('edge');
+  check('an edge is selected', (await S(() => window.schmishape.selection?.()?.edges?.length)) === 1, String(await S(() => window.schmishape.selection?.()?.edges?.length)));
+  await page.keyboard.press('y'); await t.settle(300);
+  check('Y hides the part it’s of', (await text('all-hidden')) !== '' && !/Select a part/.test(await toasts()), `${await text('size')} ${await toasts()}`);
+});
+
+await t.done();

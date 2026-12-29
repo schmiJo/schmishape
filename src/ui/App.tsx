@@ -18,6 +18,7 @@ import { flatOpen } from '../store/sheetmetal';
 import { studioShown } from '../store/studio';
 import { documentsOpen, glProblem, mode, setStopped, toast } from '../store/ui';
 import { FeatureDialog } from './FeatureDialog';
+import { NameHelp } from './NameHelp';
 import { FlatPanel } from './FlatPanel';
 import { MeasureBox } from './Measure';
 import { SectionBar } from './SectionBar';
@@ -139,6 +140,7 @@ export function App() {
           <PictureBar />
         </div>
         <VariableStudio />
+        <NameHelp />
         <MergeStudio />
         <div class="over-tools">
           <Show when={!documentsOpen()}><Toasts /></Show>

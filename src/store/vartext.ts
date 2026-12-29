@@ -11,6 +11,17 @@ export function near(begun: string, names: string[]): string[] {
   return all.length === 1 && all[0] === begun ? [] : all;
 }
 
+/** The name begun right before the cursor, or nothing if it's inside one, or it's a unit after a number. */
+export function begunName(text: string, cursor: number): string {
+  if (/^[\p{Alphabetic}\p{N}_]/u.test(text.slice(cursor))) return '';
+  return /(?:^|[-+*/^%(,=<>?:&|!])\s*([\p{Alphabetic}_][\p{Alphabetic}\p{N}_]*)$/u.exec(text.slice(0, cursor))?.[1] ?? '';
+}
+/** Whether an expression ends in the beginning of a name there is, and in none of its own. */
+export function midName(text: string, names: string[]): boolean {
+  const w = begunName(text, text.length);
+  return !!w && !names.includes(w) && names.some((n) => n.toLowerCase().startsWith(w.toLowerCase()));
+}
+
 /** How many letters are to be changed, added or taken out to get from one word to the other. */
 function apart(a: string, b: string) {
   let row = [...Array(b.length + 1).keys()];
