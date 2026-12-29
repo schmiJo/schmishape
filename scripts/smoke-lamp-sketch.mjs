@@ -707,6 +707,7 @@ await section('19', async () => {
 await section('20', async () => {
   // Offset and trim on curves of another sketch, that sketch moved below its user, and the whole studio copied.
   await t.fresh();
+  await S(() => window.schmishape.view.renderer.camera.animateTo({ rot: window.schmishape.view.renderer.camera.viewRot('top') }, 0)); await settle(200);
   await t.mutate('feature_add', { feature: sketch([{ id: 1, type: 'circle', center: [0, 0], radius: 15 }]), name: 'Ring' });
   await t.mutate('feature_add', { feature: sketch([]), name: 'User' });
   await t.edit(2); await t.fit();

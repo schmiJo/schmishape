@@ -93,7 +93,8 @@ await run('instance_add', { tab: 'Part Studio 1' });
 const asm = () => page.evaluate(() => JSON.parse(JSON.stringify(window.schmishape.assembly.asm())));
 await page.evaluate(() => document.activeElement?.blur());
 await page.keyboard.press('f'); await settle(500);
-menu = await right(900, 780);
+// F fills the window with the part, so past its outline, at the lower right.
+menu = await right(1180, 790);
 check('empty space has inserting and mating', has(menu, 'Insert parts', 'Mate', 'Fit to window'), menu.join(', '));
 await dismiss();
 const onPart = async (n) => { const p = (await asm()).instances[n].pose.p; return [p[0] + 20, p[1] + 15, p[2] + 20]; };

@@ -117,7 +117,8 @@ console.log('memory');
     return grown;
   };
   const [only, all] = [await resident({ only: true }), await resident({})];
-  check('told to keep only what’s asked about, it doesn’t grow with every value', only < all && only < 60, `${only.toFixed(0)} MB more, otherwise ${all.toFixed(0)} MB`);
+  // The kernel keeps up to 112 MB of points it found on curves and faces; 56 of them came with 7bf3940.
+  check('told to keep only what’s asked about, it doesn’t grow with every value', only < all && only < 116, `${only.toFixed(0)} MB more, otherwise ${all.toFixed(0)} MB`);
 }
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
