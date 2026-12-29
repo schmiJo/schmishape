@@ -89,6 +89,38 @@ export function chainsOf(part: PartMesh): Chain[] {
   return chains;
 }
 
+const bare = new WeakMap<Segment, number>();
+/** The widest angle about its axis that a round face leaves open: none for a hole, half a turn for a slot's end, and more for a rounding. */
+function openAngle(part: PartMesh, c: Chain, s: Segment): number {
+  const had = bare.get(s);
+  if (had !== undefined) return had;
+  const faces = new Set(part.faces.flatMap((f, i) => (f?.key === s.face ? [i] : []))), u = normalize(cross(Math.abs(c.axis[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], c.axis)), v = cross(c.axis, u), at: number[] = [];
+  for (let i = 0; i < part.faceIds.length; i++) if (faces.has(part.faceIds[i])) { const d = sub([part.positions[i * 3], part.positions[i * 3 + 1], part.positions[i * 3 + 2]], c.origin); at.push(Math.atan2(dot(d, v), dot(d, u))); }
+  at.sort((a, b) => a - b);
+  let most = at.length ? at[0] + 2 * Math.PI - at[at.length - 1] : 2 * Math.PI;
+  for (let i = 1; i < at.length; i++) most = Math.max(most, at[i] - at[i - 1]);
+  bare.set(s, most);
+  return most;
+}
+/** Whether a hole goes all the way round somewhere, and isn't only a slot's end or a rounding. */
+export const goesRound = (part: PartMesh, c: Chain) => c.segments.some((s) => openAngle(part, c, s) < 1.75);
+
+const pieces = new WeakMap<Chain, Chain[]>();
+/** A chain without what only runs along a side of it, as the hollow between two holes in a fork does: each of those holes by itself. */
+export function stretches(part: PartMesh, c: Chain): Chain[] {
+  const had = pieces.get(c);
+  if (had) return had;
+  const all = c.segments.map((s) => openAngle(part, c, s) < 3.5), out: Chain[] = [];
+  c.segments.forEach((s, i) => {
+    if (!all[i]) return;
+    const last = out[out.length - 1];
+    if (last && s.from <= last.to + EPS) { last.segments.push(s); last.to = Math.max(last.to, s.to); } else out.push({ ...c, segments: [s], from: s.from, to: s.to });
+  });
+  const made = out.length === 1 && all.every(Boolean) ? [c] : out.map((x): Chain => ({ ...x, open: [x.from > c.from + EPS || c.open[0], x.to < c.to - EPS || c.open[1]] }));
+  pieces.set(c, made);
+  return made;
+}
+
 /** A hole or shaft, seen from one of its ends. `way` is 1 where that's its `to` end, so along its axis, and otherwise -1. */
 export interface Mouth { chain: Chain; way: 1 | -1 }
 

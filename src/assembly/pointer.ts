@@ -1,4 +1,4 @@
-import { chainsOf, mouthOf, type Mouth } from '../standard/site';
+import { chainsOf, mouthOf, stretches, type Mouth } from '../standard/site';
 import { view } from '../viewport/instance';
 import { add, cross, dot, normalize, quatRotate, scale, sub, type Quat, type V3 } from '../viewport/math';
 import type { InstanceData } from './model';
@@ -45,9 +45,10 @@ export interface OpenMouth { instance: InstanceData; part: PartMesh; mouth: Mout
 /**
  * The holes the pointer is in, with nothing before them. Looked straight into, a hole has nothing of its own under the
  * pointer, only what's behind it. The one that's meant is first: the nearest of those about as wide as the narrowest,
- * as others can be seen through a wide opening.
+ * as others can be seen through a wide opening. With `each`, the holes in both sides of a fork are two, though they're on
+ * one line, and the hollow between them is none.
  */
-export function mouthsUnder(hit: { kind: string; id: number } | null, x: number, y: number, suits: (m: OpenMouth) => boolean = () => true): OpenMouth[] {
+export function mouthsUnder(hit: { kind: string; id: number } | null, x: number, y: number, suits: (m: OpenMouth) => boolean = () => true, each = false): OpenMouth[] {
   const back = cam().back(), wpp = cam().worldPerPixel, cut = view.renderer!.section, at = standingOf(hit), found: OpenMouth[] = [];
   // Something else that's hit, such as a plane, isn't before anything.
   const seen = at ? dot(apply(at.instance.pose, underPointer(at.part, at.instance.pose, x, y)), back) : -Infinity;
@@ -55,8 +56,8 @@ export function mouthsUnder(hit: { kind: string; id: number } | null, x: number,
     const { pose } = instance, mid = cam().project(apply(pose, part.center));
     if (Math.hypot(mid[0] - x, mid[1] - y) * wpp > part.size) continue;
     const local = quatRotate([-pose.q[0], -pose.q[1], -pose.q[2], pose.q[3]] as Quat, back);
-    for (const c of chainsOf(part)) {
-      const mouth = c.hollow ? mouthOf(part, c.segments[0].face, local) : null;
+    for (const c of chainsOf(part).flatMap((c) => (each && c.hollow ? stretches(part, c) : [c]))) {
+      const mouth = !c.hollow ? null : each && c.open[0] === c.open[1] && Math.abs(dot(c.axis, local)) > 1e-6 ? { chain: c, way: dot(c.axis, local) > 0 ? 1 as const : -1 as const } : each && c.open[0] !== c.open[1] ? { chain: c, way: c.open[1] ? 1 as const : -1 as const } : mouthOf(part, c.segments[0].face, local);
       if (!mouth) continue;
       const { way } = mouth, o = apply(pose, add(c.origin, scale(c.axis, way > 0 ? c.to : c.from))), z = quatRotate(pose.q, scale(c.axis, way));
       const on = dot(z, back) > 0.05 ? cam().onPlane(x, y, o, z) : null, r = way > 0 ? c.segments[c.segments.length - 1].r[1] : c.segments[0].r[0];

@@ -336,7 +336,7 @@ export async function insertStandard(spec: StandardSpec, place: Place | null, ev
   if (why || typeof seat === 'string') return why ?? (seat as string);
   // On what's in one hole and has copies in the others, it's copied along with that.
   const along = every && place && !placesLike({ spec, place }) ? alongWith(place.instance, true) : null;
-  if (every && !along && !placesLike({ spec, place })) return 'There’s no other hole like that one.';
+  if (every && !along && !placesLike({ spec, place })) return `There’s no other hole like that one on ${instanceName(instanceById(place!.instance)!)}. Other parts aren’t looked at.`;
   const into = openAssembly();
   await loadStandard(spec);
   await assemblyRead();

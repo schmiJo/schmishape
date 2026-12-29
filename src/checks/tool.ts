@@ -1,4 +1,4 @@
-import { asm, instanceById, instanceName } from '../assembly/store';
+import { asm, instanceById, instanceCalled, instanceName } from '../assembly/store';
 import { MATE_LIMITS } from '../assembly/solver';
 import { numberOr } from '../store/doc';
 import { activeTab, activeTabId } from '../store/tabs';
@@ -23,7 +23,7 @@ export function findCheck(ref: unknown): Shown {
 }
 
 const instance = (ref: unknown) => {
-  const i = instanceById(String(ref)) ?? asm().instances.find((x) => instanceName(x) === ref);
+  const i = instanceById(String(ref)) ?? instanceCalled(ref);
   if (!i) throw new Error(`There’s no instance ${ref}. assembly_show lists them.`);
   return i.id;
 };
