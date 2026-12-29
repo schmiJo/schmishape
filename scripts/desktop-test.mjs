@@ -213,7 +213,7 @@ async function manyWindows() {
   a = await start();
   check('and is there at the next start, by itself', (await state(a.page)).n === 2 && (await windows(a)).length === 1, JSON.stringify([await state(a.page), (await windows(a)).length]));
   await call(a.page, 'From before');
-  check('a file with the old ending keeps it with a new name', await until(() => existsSync(before('From before')), 10_000) && !existsSync(made('From before')) && holdsOf(before('From before')) === 2, names().join());
+  check('a file with the old ending keeps it with a new name', await until(() => existsSync(before('From before')), 10_000) && !existsSync(made('From before')) && holdsOf(before('From before')) === 2, `${names().join()}, ${JSON.stringify(Object.values(JSON.parse(readFileSync(at, 'utf8')).windows).map((w) => [w.path?.split('/').pop(), w.auto, !!w.stamp]))}`);
   const fresh = await another(a, () => pass());
   check('a number that’s used again starts empty', (await state(fresh)).n === 0);
   await box(fresh, 6); await wait(1200);

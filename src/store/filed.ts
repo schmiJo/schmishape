@@ -166,6 +166,8 @@ export async function bootFiled() {
   desktop.onFileChanged!(look);
   createRoot(() => {
     createEffect(on([edition, tabs], () => soon(), { defer: true }));
+    // The name is in the file as well.
+    createEffect(on(() => doc.title, () => soon(), { defer: true }));
     // A file that was named by the app goes by the document's name.
     createEffect(on(() => doc.title, (t) => { if (t) void inLine(() => desktop!.fileName!(t)).catch(() => {}); }, { defer: true }));
   });

@@ -38,7 +38,9 @@ const OPENS = new Set(['.cshape', '.sshape', '.coreshape', '.schmishape']);
 const BRINGS = new Set(['.stl']);
 
 // Packaged, it's beside the app, as Node outside can't read inside it.
-const bridge = newer ? join(newer, '../../current/bridge/scripts/claude-bridge.mjs') : app.isPackaged ? join(process.resourcesPath, 'bridge/scripts/claude-bridge.mjs') : join(root, 'scripts/claude-bridge.mjs');
+// In a snap, that folder has the version's number in it, and goes with the next but one. Its `current` stays.
+const resources = process.env.SNAP && process.resourcesPath.startsWith(`${process.env.SNAP}/`) ? join('/snap', process.env.SNAP_NAME, 'current', process.resourcesPath.slice(process.env.SNAP.length)) : process.resourcesPath;
+const bridge = newer ? join(newer, '../../current/bridge/scripts/claude-bridge.mjs') : app.isPackaged ? join(resources, 'bridge/scripts/claude-bridge.mjs') : join(root, 'scripts/claude-bridge.mjs');
 
 /**
  * The native kernels there are, the package's own first: it's in a folder only the administrator can write. The one that

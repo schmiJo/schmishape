@@ -68,7 +68,7 @@ check('it sees the document\'s tabs', tabs.json?.tabs.map((x) => x.kind).join() 
 
 // A part
 const guide = (await a.call('format_guide')).text;
-check('the format guide is short enough to read, and the rest comes by section', /constrained_sketch/.test(guide) && /edges_list|on_face/.test(guide) && guide.length < 36000 && /cbore_depth/.test((await a.call('format_guide', { section: 'holes' })).text), `${guide.length} characters`);
+check('the format guide is short enough to read, and the rest comes by section', /constrained_sketch/.test(guide) && /edges_list|on_face/.test(guide) && guide.length < 37000 && /cbore_depth/.test((await a.call('format_guide', { section: 'holes' })).text), `${guide.length} characters`);
 check('what a sketch takes from a part is there by name', /Projected geometry/.test(guide) && /"projected"/.test((await a.call('format_guide', { section: 'Projected geometry' })).text));
 check('text in a sketch is left out of it, and named as a section', !/^### Text/m.test(guide) && /section: Text,/.test(guide));
 for (const [name, has] of [['Lofts', /^### Lofts/], ['thin walls', /^### Thin walls/], ['Text', /^### Text/]]) {

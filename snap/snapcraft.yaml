@@ -1,0 +1,40 @@
+# The Snap Store's package, from the app as electron-builder leaves it in release/linux-unpacked.
+# scripts/snap.sh builds it, in Canonical's own image.
+name: schmishape
+title: schmishape
+summary: Parametric CAD
+description: |
+  Parametric CAD with an exact kernel: sketches with constraints, features with a history,
+  assemblies with mates, sheet metal, drawings, STEP, STL and 3MF.
+
+  An early version. Known fault: hollowing a closed part made of overlapping boxes can leave a
+  thin sheet of wall standing inside without saying so.
+# scripts/snap.sh puts the app's own here.
+version: '0'
+license: AGPL-3.0-only
+website: https://github.com/schmiJo/schmishape
+source-code: https://github.com/schmiJo/schmishape
+issues: https://github.com/schmiJo/schmishape/issues
+base: core24
+grade: stable
+confinement: strict
+compression: lzo
+platforms:
+  amd64:
+
+apps:
+  schmishape:
+    # Inside a snap its own box takes the place of Chromium's.
+    command: app/schmishape --no-sandbox
+    extensions: [gnome]
+    plugs: [home, removable-media, network, network-bind, browser-support, opengl, audio-playback]
+
+parts:
+  app:
+    plugin: dump
+    source: release/linux-unpacked
+    organize:
+      '*': app/
+    stage-packages: [libnss3, libnspr4]
+    prime:
+      - -app/chrome-sandbox

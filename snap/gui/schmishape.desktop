@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=schmishape
+Exec=schmishape %U
+Terminal=false
+Type=Application
+Icon=${SNAP}/meta/gui/schmishape.png
+StartupWMClass=schmishape
+Keywords=CAD;3D;STEP;STL;
+Comment=Parametric CAD
+MimeType=model/stl;application/x-cshape;application/x-coreshape;application/x-sshape;application/x-schmishape;
+Categories=Graphics;Engineering;
