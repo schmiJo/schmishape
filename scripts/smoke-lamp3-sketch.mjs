@@ -312,4 +312,22 @@ await section('7', async () => {
   await finish();
 });
 
+// Last, as it leaves an assembly open. The boxes of 5 again, which here take whole parts.
+await section('8', async () => {
+  const does = (name, args) => S(async (name, args) => { const r = await window.schmishape.runTool(name, args); if (r.isError) throw new Error(r.content.map((c) => c.text).join(' ')); try { return JSON.parse(r.content[0].text); } catch { return null; } }, name, args);
+  await t.fresh();
+  await does('feature_add', { feature: { type: 'solid', shape: 'box', dx: 20, dy: 20, dz: 10 }, name: 'A' });
+  await does('feature_add', { feature: { type: 'solid', shape: 'box', dx: 20, dy: 20, dz: 10, at: { origin: [30, 0, 0] } }, name: 'B' });
+  await does('tab_new', { kind: 'assembly', name: 'Two' });
+  const added = (await does('instance_add', { tab: 't1' })).added;
+  await page.waitForFunction(() => window.schmishape.mesh()?.indices.length); await fromTop(); await key('Escape');
+  const box = async (p, q) => { await drag(await t.toScreen(...p, 10), await t.toScreen(...q, 10)); await page.mouse.up(); await settle(200); const l = await S(() => window.schmishape.assembly.selectedInstances()); await key('Escape'); return l; };
+  let got = await box([-5, 25], [35, -5]);
+  check('8 in an assembly, left to right takes the part that’s all inside', added.length === 2 && got.join() === added[0], say({ added, got }));
+  got = await box([35, 25], [15, -5]);
+  check('8 and right to left both that it touches', got.length === 2, say(got));
+  got = await box([28, 15], [22, 5]);
+  check('8 and between them neither', !got.length, say(got));
+});
+
 await t.done();
