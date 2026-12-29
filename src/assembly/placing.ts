@@ -1,7 +1,6 @@
 import { batch, createSignal } from 'solid-js';
 import { mesh } from '../store/doc';
 import { setHoverText, toast } from '../store/ui';
-import { fmtNum } from '../features/words';
 import { ALLOY } from '../features/tints';
 import { view } from '../viewport/instance';
 import { add, dot, quatRotate, scale, sub, type V3 } from '../viewport/math';
@@ -12,9 +11,10 @@ import { adjacentFaces, edgeSpots, faceSpots, pointedAt, type Spot } from './con
 import type { PartMesh } from './parts';
 import { mouthsUnder, type OpenMouth } from './pointer';
 import { inEachOther } from './sides';
+import { holeAt, pointName } from './words';
 import { apply, IDENTITY, poseFrom, poseOnto, snapFirst, type Frame, type Pose } from './solver';
 import type { ConnectorRef } from './model';
-import { asm, changeable, insertAssembly, insertParts, copyById, instanceById, instanceName, ownerOfHit, partOf, putDown, readLoose, showExplode, shownExplode, standingById, standingOf, type Fastening, type Loose } from './store';
+import { asm, changeable, insertAssembly, insertParts, copyById, instanceById, instanceName, ownerOfHit, partOf, putDown, readLoose, showExplode, shownExplode, standing, standingById, standingOf, type Fastening, type Loose } from './store';
 
 /**
  * Putting parts down with the mouse, as in Onshape: what's picked in Insert follows the pointer, a click leaves one
@@ -69,20 +69,26 @@ interface Hold {
   along?: boolean;
   /** Held by its underside, where a ball has no connector, but its middle is this far above. */
   above?: number;
+  /** The diameter of the hole it's the mouth of, and whether nothing of the part stands out past the face there. */
+  hole?: number; outside?: boolean;
 }
 /** Where it can go on a part that's there. `back` turns a connector's Z round, where it points away from you. */
 interface Aim { spot: Spot; face: number | null }
-interface Rim { r: number; /** It's the face's own outline, and not one in it. */ outer: boolean; /** The round face there goes out from the flat one, and not into the part. */ out: boolean }
+interface Rim { r: number; /** It's the face's own outline, and not one in it. */ outer: boolean; /** The round face there goes out from the flat one, and not into the part. */ out: boolean; /** It's around a hole and not around a post or a round end. */ hollow: boolean }
 
 const NEAR = 30, KEPT = 24;
 const cam = () => view.renderer!.camera;
 const close = (a: V3, b: V3) => Math.hypot(...sub(a, b)) < 1e-5;
 
 let holds: Hold[] = [];
-let fits = new Map<string, { hold: Hold; along: boolean } | null>();
+/** What goes with a place there: which connector it's held by, and turned how far for it to have room. */
+interface Fit { hold: Hold; along: boolean; quarter?: number }
+let fits = new Map<string, Fit | null>();
+/** The assembly the rooms were looked at in, as they change with it. */
+let roomIn: unknown = null, rooms = new Map<string, Fit | null>();
 let over: { instance: string; aims: Aim[]; plane: { o: V3; frame: Frame } | null } | null = null;
 let aimed: Aim | null = null;
-let now: { pose: Pose; hold: Hold; onto: { instance: string; connector: ConnectorRef; flip: boolean; z: number } | null; more: V3[] } | null = null;
+let now: { pose: Pose; hold: Hold; onto: { instance: string; connector: ConnectorRef; flip: boolean; quarter: number; z: number } | null; more: V3[] } | null = null;
 let last: { hit: Hit; x: number; y: number; shift: boolean } | null = null;
 /** Where one was just put down. The next shows once the pointer leaves, so a double click doesn't leave two. */
 let rested: [number, number] | null = null;
@@ -132,6 +138,7 @@ function show(what: Loose) {
   view.renderer?.setCarried({ mesh: m, colors: colorsOf(what, m) });
   holds = holdsOf(what, m.min, m.max);
   fits = new Map();
+  rooms = new Map();
 }
 
 export function stopPlacing() {
@@ -150,19 +157,32 @@ function forget() {
 
 // What it's held by
 
-/** The largest flat face that looks down is what it stands on, and the others can be had after it. */
+/** Whether nothing of a part stands out past a flat face, so it can lie against something there. A pocket's floor isn't one. */
+function isOutside(part: PartMesh, face: number): boolean {
+  const { normal: n, center } = part.faces[face], P = part.positions, at = dot(center, n) + 1e-4 * part.size;
+  for (let i = 0; i < P.length; i += 3) if (P[i] * n[0] + P[i + 1] * n[1] + P[i + 2] * n[2] > at) return false;
+  return true;
+}
+
+/** The largest flat face that looks down is what it stands on. After it come its holes, and then its other faces, the outer ones first. */
 function holdsOf({ items, own }: Loose, min: V3, max: V3): Hold[] {
-  const flat = items.flatMap(({ part, pose }, item) => part.faces.flatMap((f, face) => (f?.surface === 'plane' ? [{ item, face, area: f.area, down: -quatRotate(pose.q, f.normal)[2], z: apply(pose, f.center)[2] }] : [])));
-  flat.sort((a, b) => b.area - a.area);
-  const down = flat.filter((f) => f.down > 0.99);
+  const flat = items.flatMap(({ part, pose }, item) => part.faces.flatMap((f, face) => (f?.surface === 'plane' ? [{ item, face, area: f.area, down: -quatRotate(pose.q, f.normal)[2], z: apply(pose, f.center)[2], outside: isOutside(part, face) }] : [])));
+  flat.sort((a, b) => Number(b.outside) - Number(a.outside) || b.area - a.area);
+  // It stands on the largest, as a screw does on its head's underside, though its shank goes on from there.
+  const down = flat.filter((f) => f.down > 0.99).sort((a, b) => b.area - a.area);
   // Several parts together stand on what's lowest.
   const under = items.length > 1 ? down.filter((f) => f.z < min[2] + 1e-3 * (max[2] - min[2])) : down;
   const first = under[0] ?? down[0] ?? flat[0];
   if (!first) return roundHolds(items, min, max);
-  const spots = [first, ...flat.filter((f) => f !== first).slice(0, 8)].map(({ item, face }) => ({ item, all: faceSpots(items[item].part, face) }));
   const hold = (item: number, spot: Spot): Hold => ({ item, spot, frame: spot.frame });
   const known = (own?.holds ?? []).flatMap(({ item, face, along }) => { const { part } = items[item], n = part.faces.findIndex((f) => f?.key === face); return n < 0 ? [] : [{ ...hold(item, faceSpots(part, n)[0]), along }]; });
-  return [...known, ...spots.filter(({ item, all }) => !known.some((k) => k.item === item && k.spot === all[0])).map(({ item, all }) => hold(item, all[0])), ...spots.flatMap(({ item, all }) => all.slice(1).filter((s) => s.how === 'arc-center').map((s) => hold(item, s)))].slice(0, 24);
+  const spots = [first, ...flat.filter((f) => f !== first).slice(0, 8)].map(({ item, face }) => ({ item, all: faceSpots(items[item].part, face) }));
+  // A standard part knows what it's held by itself.
+  const holes = own ? [] : flat.flatMap(({ item, face, outside }) => faceSpots(items[item].part, face).flatMap((s) => { const h = s.circles ? holeAt(items[item].part, s) : null; return h ? [{ ...hold(item, s.center ?? s), hole: h.d, outside }] : []; })).slice(0, 12);
+  const middles = spots.map(({ item, all }) => hold(item, all[0])), centers = spots.flatMap(({ item, all }) => all.slice(1).filter((s) => s.how === 'arc-center').map((s) => hold(item, s)));
+  const out: Hold[] = [...known];
+  for (const h of [middles[0], ...holes, ...middles.slice(1), ...centers]) if (!out.some((o) => o.item === h.item && o.spot!.ref === h.spot!.ref && close(o.frame.o, h.frame.o))) out.push(h);
+  return out.slice(0, 24);
 }
 
 /** With no flat face it rests on the lowest point of a ball, or else on the bottom of all of it, and has its round faces' connectors besides. */
@@ -190,7 +210,9 @@ function rimsAt(part: PartMesh, face: number, o: V3): Rim[] {
   for (const e of part.edges) {
     if (!e?.center || !e.radius || !close(e.center, o) || out.some((x) => Math.abs(x.r - e.radius!) < 1e-6)) continue;
     const beside = adjacentFaces(part, e), wall = beside.find((x) => x !== f && x.surface !== 'plane');
-    if (beside.includes(f) && wall) out.push({ r: e.radius, outer: false, out: dot(sub(wall.center, e.center), f.normal) > 0 });
+    if (!beside.includes(f) || !wall) continue;
+    const d = sub(wall.center, e.center), up = dot(d, f.normal);
+    out.push({ r: e.radius, outer: false, out: up > 0, hollow: dot(wall.normal, sub(d, scale(f.normal, up))) < 0 });
   }
   const largest = Math.max(...out.map((x) => x.r));
   for (const x of out) x.outer = x.r === largest && f.area < Math.PI * x.r ** 2 * 1.0001;
@@ -198,7 +220,7 @@ function rimsAt(part: PartMesh, face: number, o: V3): Rim[] {
 }
 
 /** The connector that belongs in a hole or over a post: a screw's under its head, a pin's end, a ring's own hole. */
-function fitting(what: Loose, part: PartMesh, aim: Aim): { hold: Hold; along: boolean } | null {
+function fitting(what: Loose, part: PartMesh, aim: Aim): Fit | null {
   if (aim.face === null || !aim.spot.circles) return null;
   const rims = rimsAt(part, aim.face, aim.spot.frame.o), key = JSON.stringify(rims);
   if (fits.has(key)) return fits.get(key)!;
@@ -223,13 +245,49 @@ function fitting(what: Loose, part: PartMesh, aim: Aim): { hold: Hold; along: bo
     });
     return found && { hold: found as Hold, along };
   };
-  const mouth = rims.find((x) => !x.outer && !x.out), foot = rims.find((x) => !x.outer && x.out), bottom = rims.find((x) => x.outer && x.out);
-  const found = best(mouth, 0.8, 1.02, (x) => !x.outer && x.out)
+  const mouth = rims.find((x) => x.hollow && !x.out), foot = rims.find((x) => !x.hollow && x.out), bottom = rims.find((x) => x.hollow && x.out);
+  const found = best(mouth, 0.8, 1.02, (x) => !x.hollow && x.out)
     // A plain pin goes in as far as its end, level with the face.
-    ?? best(mouth, 0.8, 1.02, (x) => x.outer && !x.out, true)
-    ?? best(foot, 0.98, 1.25, (x) => !x.outer && !x.out)
-    ?? best(bottom, 0.8, 1.02, (x) => x.outer && !x.out);
+    ?? best(mouth, 0.8, 1.02, (x) => x.outer && !x.hollow && !x.out, true)
+    ?? best(foot, 0.98, 1.25, (x) => x.hollow && !x.out)
+    ?? best(bottom, 0.8, 1.02, (x) => x.outer && !x.hollow && !x.out);
   fits.set(key, found);
+  return found;
+}
+
+/** The holes it's held by where it's to go on one: those nearest in size, and none that's many times as wide or as narrow. */
+function holesLike(d: number): Hold[] {
+  const off = (h: Hold) => Math.round(Math.abs(Math.log(h.hole! / d)) / 0.03), all = holds.filter((h) => h.hole && off(h) < 31), least = Math.min(...all.map(off));
+  return all.filter((h) => off(h) === least);
+}
+
+/**
+ * Its hole on the hole there, face against face: the side of it and the quarter turn that have it clear of what's there,
+ * and otherwise those with the least of it in something. `only` leaves the hole to the person, and looks for the turn alone.
+ */
+function onHole(what: Loose, there: { id: string; pose: Pose }, part: PartMesh, aim: Aim, only: Hold | null): Fit | null {
+  const hole = aim.face === null || !aim.spot.circles || what.own ? null : holeAt(part, aim.spot);
+  if (!hole || (only && !only.hole)) return null;
+  if (roomIn !== asm()) { roomIn = asm(); rooms = new Map(); }
+  const key = JSON.stringify([there.id, aim.spot.ref, aim.spot.frame.o, only ? holds.indexOf(only) : null]), had = rooms.get(key);
+  if (had !== undefined) return had;
+  const others = standing().map(({ instance, part: p }) => ({ part: p, pose: instance.pose, mid: apply(instance.pose, p.center) }));
+  let best: { fit: Fit; cost: number[] } | null = null;
+  (only ? [only] : holesLike(hole.d)).forEach((hold, n) => {
+    for (let quarter = 0; quarter < 4; quarter++) {
+      const pose = poseAt(what, hold, aim.spot.frame, there.pose, true, quarter, 0);
+      let inside = 0;
+      for (const item of what.items) {
+        const at = poseOnto(pose, item.pose), mid = apply(at, item.part.center);
+        for (const o of others) if (Math.hypot(...sub(o.mid, mid)) < (o.part.size + item.part.size) / 2) inside += inEachOther(item.part, at, o.part, o.pose);
+      }
+      const cost = [Math.round(inside * 400) / 400, hold.outside ? 0 : 1, quarter ? 1 : 0, n, quarter], k = best ? cost.findIndex((c, i) => c !== best!.cost[i]) : 0;
+      if (!best || (k >= 0 && cost[k] < best.cost[k])) best = { fit: { hold, along: false, quarter }, cost };
+      if (!cost[0] && !cost[1] && !quarter) return;
+    }
+  });
+  const found = (best as { fit: Fit } | null)?.fit ?? null;
+  rooms.set(key, found);
   return found;
 }
 
@@ -273,7 +331,8 @@ function rimOf({ part, mouth: { chain, way } }: OpenMouth): Aim | null {
  */
 function openHole(what: Loose, hit: Hit, x: number, y: number): { instance: string; aims: Aim[]; aim: Aim } | null {
   const behind = !!standingOf(hit), goesIn = (m: OpenMouth) => { const aim = rimOf(m); return !!aim && !!fitting(what, m.part, aim); };
-  const m = mouthsUnder(hit, x, y, (m) => goesIn(m) || (!behind && !!rimOf(m) && m.off < KEPT * cam().worldPerPixel))[0], aim = m && rimOf(m);
+  const holes = holds.some((h) => h.hole);
+  const m = mouthsUnder(hit, x, y, (m) => goesIn(m) || ((holes || !behind) && !!rimOf(m) && m.off < KEPT * cam().worldPerPixel), true)[0], aim = m && rimOf(m);
   return aim ? { instance: m.instance.id, aims: aimsOf(m.part, 'face', aim.face!), aim } : null;
 }
 
@@ -336,46 +395,47 @@ export function placingHover(hit: Hit, x: number, y: number, shift: boolean) {
     if (at) free = { o: at, x: quatRotate(there.pose.q, over!.plane.frame.x), z: n };
   }
   aimed = free ? null : best;
-  let hold = holds[p.held ?? 0], along = !!hold.along, base = IDENTITY, frame: Frame, back = false, name = '';
+  let hold = holds[p.held ?? 0], along = !!hold.along, quarter = 0, base = IDENTITY, frame: Frame, back = false, name = '';
   if (there && onto && aimed) {
-    const fit = p.held === null && !p.what.own ? fitting(p.what, onto, aimed) : null;
-    if (fit) ({ hold, along } = fit);
+    const fit = p.what.own ? null : (p.held === null ? fitting(p.what, onto, aimed) : null) ?? onHole(p.what, there, onto, aimed, p.held === null ? null : hold);
+    if (fit) ({ hold, along, quarter = 0 } = fit);
     ({ frame } = aimed.spot);
     base = there.pose;
     back = aimed.face === null && dot(quatRotate(base.q, frame.z), cam().back()) < -1e-6;
-    name = `${instanceName(there)}: ${wordFor(aimed.spot)}`;
+    name = `${instanceName(there)}: ${pointName(onto, aimed.spot)}`;
   } else {
     frame = free ?? { o: inTheOpen(x, y), x: [1, 0, 0], z: [0, 0, 1] };
     name = free && there ? instanceName(there) : '';
   }
   // Two faces that meet look at each other.
   const copy = there && aimed && copyById(there.id), on = copy && fastenToo() ? alongWith(copy.id, false) : null;
-  settleAt(hold, frame, base, (!along !== back) !== p.flip, 0, there && aimed ? { instance: there.id, connector: pointedAt(aimed.spot) } : null, on?.poses.map((q) => apply(q, frame.o)));
+  settleAt(hold, frame, base, (!along !== back) !== p.flip, 0, there && aimed ? { instance: there.id, connector: pointedAt(aimed.spot) } : null, on?.poses.map((q) => apply(q, frame.o)), quarter);
   say(copy ? `${name}, a copy${on ? `, and on ${on.poses.length} more like it` : ''}` : name);
 }
 
-function settleAt(hold: Hold, frame: Frame, base: Pose, flip: boolean, z: number, onto: { instance: string; connector: ConnectorRef } | null, more: V3[] = []) {
-  const p = placing()!, item = p.what.items[hold.item].pose;
-  const at = snapFirst({ id: '', name: '', type: 'fastened', a: '', b: '', fa: hold.frame, fb: frame, flip, quarter: p.quarter, offset: { z } }, base);
-  const pose = !hold.spot || item === IDENTITY ? at : poseOnto(at, poseFrom(item, IDENTITY));
-  now = { pose, hold, onto: onto && { ...onto, flip, z }, more };
+/** Where all of it is with one of its connectors on a frame of a part that's at `base`. */
+function poseAt(what: Loose, hold: Hold, frame: Frame, base: Pose, flip: boolean, quarter: number, z: number): Pose {
+  const item = what.items[hold.item].pose, at = snapFirst({ id: '', name: '', type: 'fastened', a: '', b: '', fa: hold.frame, fb: frame, flip, quarter, offset: { z } }, base);
+  return !hold.spot || item === IDENTITY ? at : poseOnto(at, poseFrom(item, IDENTITY));
+}
+
+function settleAt(hold: Hold, frame: Frame, base: Pose, flip: boolean, z: number, onto: { instance: string; connector: ConnectorRef } | null, more: V3[] = [], turn = 0) {
+  const p = placing()!, quarter = (p.quarter + turn) % 4, pose = poseAt(p.what, hold, frame, base, flip, quarter, z);
+  now = { pose, hold, onto: onto && { ...onto, flip, quarter, z }, more };
   view.renderer?.moveCarried({ ...pose, lit: !!now.onto });
 }
 function say(place: string) {
   const p = placing()!, words = p.what.own?.words(place) ?? place;
-  setHoverText([words, p.held === null ? '' : `Held by ${holdWords(now!.hold)} (${holds.indexOf(now!.hold) + 1} of ${holds.length})`, words && now!.onto && fastenToo() && now!.hold.spot ? 'Fastened' : ''].filter(Boolean).join('  '));
+  setHoverText([words, p.held !== null ? `Held by ${holdWords(now!.hold)} (${holds.indexOf(now!.hold) + 1} of ${holds.length})` : now!.hold.hole && now!.onto ? `Held by ${holdWords(now!.hold)}` : '', words && now!.onto && fastenToo() && now!.hold.spot ? 'Fastened' : ''].filter(Boolean).join('  '));
 }
 /** Which of its connectors it's held by, once Tab steps through them: what the connector is, and the side it's on as it stands in its own coordinates. */
-function holdWords({ spot, frame, item }: Hold) {
+function holdWords({ spot, frame, item, hole }: Hold) {
   if (!spot) return 'the middle of its underside';
-  const z = quatRotate(placing()!.what.items[item].pose.q, frame.z), k = [0, 1, 2].reduce((a, b) => (Math.abs(z[b]) > Math.abs(z[a]) ? b : a), 0);
+  const { part, pose } = placing()!.what.items[item], z = quatRotate(pose.q, frame.z), k = [0, 1, 2].reduce((a, b) => (Math.abs(z[b]) > Math.abs(z[a]) ? b : a), 0);
   const side = Math.abs(z[k]) > 0.99 ? [['right', 'left'], ['back', 'front'], ['top', 'bottom']][k][z[k] > 0 ? 0 : 1] : null;
-  const circle = spot.circles?.length ? ` ${fmtNum(2 * Math.max(...spot.circles))} mm circle’s center` : '';
-  return `${circle ? `the${circle}` : `the ${wordFor(spot)}`}${side ? `, ${side} side` : ''}`;
+  const name = pointName(part, spot);
+  return `the ${hole ? name.replace('center of the ', '') : name}${side ? `, ${side} side` : ''}`;
 }
-
-const WORDS: Record<string, string> = { centroid: 'middle of the face', vertex: 'corner', 'edge-mid': 'middle of the edge', mid: 'middle of the edge', end: 'end of the edge', 'axis-mid': 'middle of the axis', 'axis-start': 'end of the axis', 'axis-end': 'end of the axis' };
-const wordFor = (s: Spot) => (s.circles || s.how === 'arc-center' || s.how === 'center' ? 'center' : WORDS[s.how] ?? 'connector');
 
 const again = () => { if (last) { rested = null; placingHover(last.hit, last.x, last.y, last.shift); view.renderer?.invalidate(); } };
 
@@ -427,7 +487,7 @@ export function placingClick(hit: Hit, x: number, y: number, shift: boolean) {
   const { pose, hold, onto } = now, wanted = fastenToo() && onto;
   if (wanted && !hold.spot) toast(`${p.what.name} has no flat face to fasten, so it has no mate.`, 'info');
   // A ball's middle looks up where its underside looks down, so its mate is turned the other way and has the distance.
-  const mate = wanted && hold.spot ? { key: p.what.items[hold.item].key, ca: pointedAt(hold.spot), b: onto.instance, cb: onto.connector, ...(hold.above ? { flip: !onto.flip, quarter: (4 - p.quarter) % 4, z: hold.above } : { flip: onto.flip, quarter: p.quarter, z: onto.z }) } : null;
+  const mate = wanted && hold.spot ? { key: p.what.items[hold.item].key, ca: pointedAt(hold.spot), b: onto.instance, cb: onto.connector, ...(hold.above ? { flip: !onto.flip, quarter: (4 - onto.quarter) % 4, z: hold.above } : { flip: onto.flip, quarter: onto.quarter, z: onto.z }) } : null;
   if (!(p.what.own ? p.what.own.put(pose, mate) : put(p.what, pose, mate))) return;
   over = aimed = now = null;
   p.what.own?.left();
@@ -464,4 +524,4 @@ export function placingMarks() {
   };
 }
 /** What the tests look at. */
-export const placingNow = () => now && { pose: now.pose, onto: now.onto && { instance: now.onto.instance, how: now.onto.connector.how }, holds: holds.length };
+export const placingNow = () => now && { pose: now.pose, onto: now.onto && { instance: now.onto.instance, how: now.onto.connector.how }, holds: holds.length, hole: now.hold.hole ?? null };

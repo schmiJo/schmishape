@@ -18,8 +18,9 @@ import { drawExploded, explodeClick, explodeDown, explodeHint, explodeHover, exp
 import { standardOf } from '../standard/parts';
 import { isInner } from './sub';
 import { mouthsUnder, underPointer } from './pointer';
+import { pointName } from './words';
 import { canHoldElse, flipPlacing, nextHold, placeAtOrigin, placing, placingClick, placingHover, placingMarks, stopPlacing, turnPlacing } from './placing';
-import { adjustedFrame, apply, IDENTITY, MATE_OFFSETS, type DragGoal, type Frame, type Near, type Pose } from './solver';
+import { adjustedFrame, apply, IDENTITY, MATE_OFFSETS, type DragGoal, type Frame, type MateType, type Near, type Pose } from './solver';
 import { keysOf } from '../shortcuts';
 
 export const ARROW = 62, GRAB = 7;
@@ -217,8 +218,17 @@ const spotScreen = (instance: string, s: Spot) => {
   return i ? cam().project(apply(i.pose, s.frame.o)) : ([0, 0] as [number, number]);
 };
 
+/** The mates that turn about their connector, which is nearly always the center of something round. */
+const TURNS: MateType[] = ['revolute', 'cylindrical', 'pin-slot', 'ball'];
+const isCenter = (s: Spot) => !!s.circles || s.how === 'center' || s.how === 'arc-center';
+
+/** The connector that's meant: the nearest, or for a mate that turns the center of the round edge or hole the pointer is on. With Shift any of them can be had. */
 function closest(x: number, y: number) {
   if (!spots) return null;
+  if (!shiftHeld && TURNS.includes(mateDraft()?.type as MateType)) {
+    const middle = spots.list.filter(isCenter).map((s) => { const [sx, sy] = spotScreen(spots!.instance, s); return { s, d: Math.hypot(sx - x, sy - y) }; }).filter(({ s, d }) => s.kind === 'edge' || d < (s.circles?.[0] ?? 0) / cam().worldPerPixel + 6).sort((a, b) => a.d - b.d)[0];
+    if (middle) return middle.s;
+  }
   let best: Spot | null = null, bestD = Infinity;
   for (const s of spots.list) {
     const [sx, sy] = spotScreen(spots.instance, s);
@@ -238,9 +248,10 @@ function spotsAt(hit: { kind: string; id: number } | null, x: number, y: number)
   const owner = ownerOfHit(hit), key = owner && hit!.kind === 'face' ? owner.part.faces[owner.local]?.key : null;
   const m = mouthsUnder(hit, x, y, ({ instance, part, mouth: { chain, way }, off }) => {
     if (off > MIDDLE * cam().worldPerPixel || !instanceById(instance.id)) return false;
-    // A hole's own faces, and the floor of one that has one, have connectors themselves.
-    return owner?.instance.id !== instance.id || (!!chain.open[way > 0 ? 0 : 1] && !chain.segments.some((s) => s.face === key) && !(hit!.kind === 'edge' && part.edges[owner.local]?.center));
-  })[0];
+    // A hole's own faces and rims, and the floor of one that has one, have connectors themselves. An edge that's only passed near on the way to it doesn't count.
+    const rim = hit?.kind === 'edge' && owner ? part.edges[owner.local]?.center : null, t = rim ? dot(sub(rim, chain.origin), chain.axis) : 0;
+    return owner?.instance.id !== instance.id || (!!chain.open[way > 0 ? 0 : 1] && !chain.segments.some((s) => s.face === key) && !(rim && t > chain.from - 1e-4 && t < chain.to + 1e-4 && Math.hypot(...sub(sub(rim, chain.origin), scale(chain.axis, t))) < 1e-4));
+  }, true)[0];
   if (m) {
     const { chain, way } = m.mouth, o = add(chain.origin, scale(chain.axis, way > 0 ? chain.to : chain.from));
     const rim = m.part.edges.findIndex((e) => !!e?.center && !!e.radius && Math.abs(e.radius - m.r) < 1e-4 && Math.hypot(...sub(e.center, o)) < 1e-4);
@@ -263,7 +274,8 @@ export function asmHover(hit: { kind: string; id: number } | null, x: number, y:
       nearest = next;
       invalidate();
     }
-    setHoverText(spots ? `${spots.label}  ${spots.list.length ? 'Click to use this connector. Hold Shift to stay on this face or edge.' : ''}` : '');
+    const on = spots && partOf(instanceById(spots.instance)!);
+    setHoverText(spots ? `${spots.label}${nearest && on ? `: ${pointName(on, nearest)}` : ''}  ${spots.list.length ? 'Click to use this connector. Hold Shift to stay on this face or edge.' : ''}` : '');
     return;
   }
   spots = null;

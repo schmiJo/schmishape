@@ -36,9 +36,12 @@ function insideOf(part: PartMesh): (p: V3) => boolean {
   return test;
 }
 
+const points = new WeakMap<PartMesh, { deep: number; at: V3[] }>();
 const COUNT = 400;
 /** Points spread evenly over a part's surface, each a little way into it. The same ones every time. */
 function under(part: PartMesh, deep: number): V3[] {
+  const had = points.get(part);
+  if (had?.deep === deep) return had.at;
   const { positions: P, indices: I } = part, at = (i: number): V3 => [P[I[i] * 3], P[I[i] * 3 + 1], P[I[i] * 3 + 2]];
   const sizes = new Float64Array(I.length / 3);
   let all = 0;
@@ -54,6 +57,7 @@ function under(part: PartMesh, deep: number): V3[] {
       out.push(sub(add(a, add(scale(e, u), scale(f, v))), scale(normalize(cross(e, f)), deep)));
     }
   }
+  points.set(part, { deep, at: out });
   return out;
 }
 
