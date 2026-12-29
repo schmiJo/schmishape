@@ -67,7 +67,7 @@ check('the slider has no mark for it yet', !s.marks.some(([at]) => at === 40), J
 await shot('checks-out');
 await release();
 s = await finished();
-check('then they’re there', !s.pending && /^Nothing breaks in the/.test(s.says) && s.marks.some(([at, is]) => at === 40 && is === 'works'), JSON.stringify([s.says, s.marks]));
+check('then they’re there', !s.pending && /^Everything builds in the/.test(s.says) && s.marks.some(([at, is]) => at === 40 && is === 'works'), JSON.stringify([s.says, s.marks]));
 
 console.log('after one that breaks');
 await slide('wide', 57);
@@ -94,7 +94,7 @@ await until(() => window.schmishape.preview.shown()?.values.wide === 50);
 await slide('wide', 40);
 await wait(100);
 s = await look();
-check('back at one that’s known, that’s there at once with its answer', s.v === 40 && !s.pending && /^Nothing breaks/.test(s.says), JSON.stringify([s.v, s.says]));
+check('back at one that’s known, that’s there at once with its answer', s.v === 40 && !s.pending && /^Everything builds/.test(s.says), JSON.stringify([s.v, s.says]));
 await slide('wide', 30);
 await wait(100);
 s = await look();
@@ -154,6 +154,6 @@ s = await look();
 check('it’s shown with its parts in place before the checks too', s.pending && s.scene && s.drawn, JSON.stringify(s));
 await release();
 s = await finished();
-check('and they follow', /^Nothing breaks/.test(s.says), s.says);
+check('and they follow', /^Everything builds/.test(s.says), s.says);
 await S(() => window.schmishape.preview.closePreview());
 await t.done();

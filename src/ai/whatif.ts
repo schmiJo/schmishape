@@ -133,6 +133,22 @@ export function compareStudio(t: Pick<Tab, 'name'>, was: Built, now: Built) {
   };
 }
 
+/**
+ * What a feature made and wouldn't any more, although it still builds: a cut that comes out at the other side loses its
+ * floor. A face keeps its name while it's there, whatever its size.
+ */
+function facesGone(was: Built, now: Built) {
+  if (was.failed.size || now.failed.size) return {};
+  const left = new Set(now.studio.parts.flatMap((p) => p.faces.map((f) => f?.name))), there = new Set(now.bodies.keys());
+  const features: any[] = JSON.parse(was.studio.text ?? '{}').features ?? [], gone = new Map<string, string[]>();
+  // A part that's gone altogether is told as that.
+  for (const p of was.studio.parts) if (there.has(p.kernel)) for (const f of p.faces) if (f && !left.has(f.name)) {
+    const id = /^f\d+/.exec(f.name)?.[0], by = features.find((x) => `f${x.id}` === id), of = by ? `${id} ${by.name}` : p.label;
+    gone.set(of, [...(gone.get(of) ?? []), f.name]);
+  }
+  return gone.size ? { faces_gone: [...gone].map(([feature, names]) => ({ feature, faces: names.length, names: [...new Set(names)] })) } : {};
+}
+
 type Parts = Map<string, StudioParts>;
 /** For a preview, which draws what was worked out and stops asking when the values have moved on. It's filled in as far as the run gets. */
 export interface Watch { signal: AbortSignal; was: Parts; now: Parts; assemblies: Map<string, AssemblyData>; /** Engines to go on with from one run to the next, so that only what's different is built. */ kept?: Kept; /** Nobody waits for it, so it leaves the engine to go on with to whoever does. */ side?: boolean; /** The sketches of a Part Studio to say where they'd be. */ placing?: { tab: string; sketches: number[] };
@@ -427,7 +443,7 @@ async function whatWould(values: Record<string, Value>, of: Tab | undefined, ker
       continue;
     }
     const both = [a, b] as [Seen, Seen];
-    studios.push(compareStudio(t, both[0].built, both[1].built));
+    studios.push({ ...compareStudio(t, both[0].built, both[1].built), ...facesGone(both[0].built, both[1].built) });
     was.set(t.id, both[0].built.studio);
     now.set(t.id, both[1].built.studio);
     seen.set(t.id, both);
@@ -502,8 +518,9 @@ function answered({ took, studios, assemblies, drawings, stays, not }: { took: S
   const result = !Object.keys(took).length ? 'They have those values already.'
     : !studios.length && !not.length && !promises ? 'Nothing uses what would change.'
     : `${doubt}${broken ? `${broken} ${doubt ? 'more ' : ''}${broken === 1 ? 'thing' : 'things'} would break.` : besides ? '' : doubt ? 'Nothing else looked at would break.' : 'Nothing looked at would break.'}${besides ? `${broken ? ' ' : ''}${besides}.` : ''} Nothing has been changed.`;
+  const gone = studios.flatMap((x: any) => (x.faces_gone ?? []).map((g: any) => `${g.faces === 1 ? 'a face' : `${g.faces} faces`} of ${g.feature} in ${x.tab}`));
   return {
-    result,
+    result: gone.length ? `${result} The shape loses faces, though all of it builds: ${gone.join(', ')}.` : result,
     values: took,
     ...(studios.length ? { part_studios: studios } : {}),
     ...(assemblies.length ? { assemblies } : {}),

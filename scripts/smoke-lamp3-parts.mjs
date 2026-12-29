@@ -244,4 +244,30 @@ await part('A hole on a flat face', async () => {
   await cancel();
 });
 
+await part('What a value takes away', async () => {
+  await t.fresh();
+  await variable('deep', 5);
+  await add('Box', box(40, 30, 10));
+  await add('Sketch 1', sketch(rect(1, 10, 10, 20, 10), { origin: [0, 0, 10] }));
+  await add('Pocket', { type: 'extrude', sketch: 2, start: '-deep', length: 'deep', mode: 'remove' });
+  await t.settle(400);
+  await S(() => { window.schmishape.preview.openPreview('deep'); });
+  await page.waitForFunction(() => { const p = window.schmishape.preview, r = p.rows()[0]; return r && p.rangeOf(r).points.length > 1 && !p.rangeOf(r).left; }, { timeout: 60000, polling: 100 });
+  const said = (id) => text(id).then((x) => x.replaceAll('\u00a0', ' '));
+  const boxOf = '[data-preview=deep] .preview-value';
+  await press(boxOf); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('12'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => { const p = window.schmishape.preview; return p.shown()?.values?.deep === 12 && !p.shown().pending; }, { timeout: 20000, polling: 100 }).catch(() => {});
+  await t.settle(500);
+  const says = await said('preview-says'), ends = await said('preview-ends'), verdict = await said('preview-verdict');
+  check('a pocket that goes through is said to lose its floor', /a face of Pocket disappears/.test(says) && !/Nothing breaks/.test(says), says);
+  check('under the slider too, with the value tried', /Above \d.*a face of Pocket disappears \(tried 1\d/.test(ends) && !/Nothing breaks/.test(ends), ends);
+  check('and it isn’t said to work there', /^Builds/.test(verdict), verdict);
+  await t.shot('gone');
+  await press(boxOf); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('7'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => { const p = window.schmishape.preview; return p.shown()?.values?.deep === 7 && !p.shown().pending; }, { timeout: 20000, polling: 100 }).catch(() => {});
+  await t.settle(500);
+  check('one that only gets deeper loses nothing', /^Everything builds in the 1 Part Studio looked at\./.test(await said('preview-says')), await said('preview-says'));
+  await S(() => { window.schmishape.preview.closePreview(); });
+});
+
 await t.done();
