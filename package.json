@@ -1,7 +1,8 @@
 {
   "name": "schmishape",
   "private": true,
-  "version": "1.0.51",
+  "version": "1.0.52",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "engine": "node scripts/build-engine.mjs",
@@ -65,6 +66,10 @@
         "to": "kernel/schmishape-kernel"
       },
       {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      },
+      {
         "from": "desktop/third-party.txt",
         "to": "third-party.txt"
       }
@@ -75,9 +80,19 @@
     ],
     "fileAssociations": [
       {
+        "ext": "cshape",
+        "name": "CoreShape part",
+        "mimeType": "application/x-cshape"
+      },
+      {
         "ext": "coreshape",
         "name": "CoreShape part",
         "mimeType": "application/x-coreshape"
+      },
+      {
+        "ext": "sshape",
+        "name": "schmishape document",
+        "mimeType": "application/x-sshape"
       },
       {
         "ext": "schmishape",

@@ -3,7 +3,7 @@
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -22,7 +22,7 @@ const check = (name, ok, detail = '') => { ok ? passed++ : failures.push(name); 
 // The sandbox needs the installed package's rights, which a test has no way to have.
 const flags = ['--no-sandbox', '--ozone-platform=headless', ...(process.env.REAL_GPU ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), `--user-data-dir=${join(dir, 'profile')}`];
 const [bin, args] = packaged ? [packaged, []] : [createRequire(import.meta.url)('electron'), [join(root, 'desktop/test-main.mjs')]];
-const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.schmishape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_DOCUMENTS: join(dir, 'documents'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer') };
+const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.sshape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_DOCUMENTS: join(dir, 'documents'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer') };
 delete env.ELECTRON_RUN_AS_NODE;
 const problems = [];
 
@@ -78,7 +78,7 @@ const box = (page, size) => page.evaluate((s) => window.schmishape.mutate('featu
 const keys = async (page, k, shift) => { await page.keyboard.down('Control'); if (shift) await page.keyboard.down('Shift'); await page.keyboard.press(k); if (shift) await page.keyboard.up('Shift'); await page.keyboard.up('Control'); await wait(1200); };
 const pass = async (...files) => { const c = spawn(bin, [...args, ...flags, ...files], { env, stdio: 'ignore' }); await new Promise((r) => c.once('exit', r)); await wait(3000); };
 
-const made = (name) => join(dir, 'documents/schmishape', `${name}.schmishape`);
+const made = (name) => join(dir, 'documents/schmishape', `${name}.sshape`);
 const holdsOf = (path) => { try { const e = JSON.parse(readFileSync(path, 'utf8')).entries; return Object.entries(e).filter(([k]) => k.startsWith('schmishape.document.')).reduce((n, [, v]) => n + (JSON.parse(v).features?.length ?? 0), 0); } catch { return -1; } };
 
 /** What another program writes into the file of the open document. */
@@ -174,6 +174,15 @@ async function manyWindows() {
   check('each was saved by itself, into a file of its own', await until(() => existsSync(join(dir, 'documents/schmishape')) && names().length === 3, 15_000), JSON.stringify(existsSync(join(dir, 'documents/schmishape')) && names()));
   await two.evaluate(() => { const t = document.querySelector('input.title'); t.value = 'Bracket / left'; t.dispatchEvent(new Event('change', { bubbles: true })); });
   check('a new name for the document is one for its file', await until(() => existsSync(made('Bracket left')) && names().length === 3, 10_000), names().join());
+  const call = (page, name) => page.evaluate((v) => { const t = document.querySelector('input.title'); t.value = v; t.dispatchEvent(new Event('change', { bubbles: true })); }, name);
+  // From before the ending was .sshape.
+  const before = (name) => join(dir, 'documents/schmishape', `${name}.schmishape`);
+  writeFileSync(before('Taken'), 'an older one');
+  await call(two, 'Taken');
+  check('a name that’s taken under the old ending is taken', await until(() => existsSync(made('Taken 2')), 10_000) && !existsSync(made('Taken')) && readFileSync(before('Taken'), 'utf8') === 'an older one', names().join());
+  rmSync(before('Taken'));
+  await call(two, 'Bracket left');
+  await until(() => existsSync(made('Bracket left')), 10_000);
   await box(two, 4);
   await close(two);
   check('it closes without a question, with the last change in the file', asked() === 0 && (await windows(a)).length === 2 && holdsOf(made('Bracket left')) === 2, `${asked()} asked, ${holdsOf(made('Bracket left'))} features`);
@@ -196,8 +205,15 @@ async function manyWindows() {
   await close(three);
   await Promise.race([ended, wait(8000)]);
   check('the last one closes without a question', asked() === asks && a.child.exitCode !== null, `${asked()} asked`);
+  // Its file gets the old ending, as one from before has.
+  const at = join(dir, 'profile/state.json'), was = JSON.parse(readFileSync(at, 'utf8')), last = Object.values(was.windows).find((w) => w.path?.endsWith('.sshape')), old = last.path.replace(/sshape$/, 'schmishape');
+  if (existsSync(last.path)) renameSync(last.path, old);
+  last.path = old;
+  writeFileSync(at, JSON.stringify(was));
   a = await start();
   check('and is there at the next start, by itself', (await state(a.page)).n === 2 && (await windows(a)).length === 1, JSON.stringify([await state(a.page), (await windows(a)).length]));
+  await call(a.page, 'From before');
+  check('a file with the old ending keeps it with a new name', await until(() => existsSync(before('From before')), 10_000) && !existsSync(made('From before')) && holdsOf(before('From before')) === 2, names().join());
   const fresh = await another(a, () => pass());
   check('a number that’s used again starts empty', (await state(fresh)).n === 0);
   await box(fresh, 6); await wait(1200);
@@ -263,7 +279,7 @@ async function theRest() {
   // Trying a bridge that's gone is said in the console, and is as it should be.
   problems.splice(0, problems.length, ...problems.filter((p) => !/ERR_(CONNECTION|INCOMPLETE|EMPTY)/.test(p)));
   const partText = await a.page.evaluate(() => window.schmishape.documentText());
-  const part = join(dir, 'bracket é.coreshape');
+  const part = join(dir, 'bracket é.cshape');
   writeFileSync(part, partText);
 
   console.log('a file opened while it runs');
@@ -322,7 +338,7 @@ async function theRest() {
     const library = join(dir, 'library'), outside = join(dir, 'outside');
     for (const d of [join(library, 'grippers/old'), join(library, '.hidden'), join(library, 'node_modules'), outside]) mkdirSync(d, { recursive: true });
     const file = JSON.stringify(first);
-    for (const f of ['top.schmishape', 'grippers/old/nested.schmishape', '.hidden/hidden.schmishape', 'node_modules/package.schmishape', 'swapped.schmishape']) writeFileSync(join(library, f), file);
+    for (const f of ['top.sshape', 'grippers/old/nested.schmishape', '.hidden/hidden.schmishape', 'node_modules/package.schmishape', 'swapped.schmishape']) writeFileSync(join(library, f), file);
     writeFileSync(join(library, 'notes.txt'), 'x');
     writeFileSync(join(outside, 'secret.schmishape'), file);
     symlinkSync(outside, join(library, 'way-out'));
@@ -332,7 +348,7 @@ async function theRest() {
     const can = (what, id, more) => a.page.evaluate((w, i, m) => window.schmishapeDesktop[w](i, m).then(() => true, () => false), what, id, more);
     let found = await listing();
     const names = () => found.files.map((f) => f.name).sort().join();
-    check('it has what was opened and saved with the app, and looks nowhere else unasked', names() === ['Untitled document.schmishape', 'bracket é.coreshape', 'other.schmishape', 'picked.schmishape'].sort().join() && !found.folders.length, names());
+    check('it has what was opened and saved with the app, and looks nowhere else unasked', names() === ['Untitled document.sshape', 'bracket é.cshape', 'other.schmishape', 'picked.sshape'].sort().join() && !found.folders.length, names());
     check('and knows which one is open', found.files.filter((f) => f.open).map((f) => f.name).join() === 'other.schmishape');
     await a.page.keyboard.down('Shift');
     await a.page.keyboard.press('D');
@@ -341,10 +357,10 @@ async function theRest() {
     await a.page.click('[data-testid=documents-add]');
     await a.page.waitForSelector('[data-document="nested.schmishape"]', { timeout: 10000 });
     found = await listing();
-    check('a folder that’s added is looked through, but not hidden ones, packages or links', names() === ['Untitled document.schmishape', 'bracket é.coreshape', 'other.schmishape', 'picked.schmishape', 'top.schmishape', 'nested.schmishape', 'swapped.schmishape'].sort().join(), names());
+    check('a folder that’s added is looked through, but not hidden ones, packages or links', names() === ['Untitled document.sshape', 'bracket é.cshape', 'other.schmishape', 'picked.sshape', 'top.sshape', 'nested.schmishape', 'swapped.schmishape'].sort().join(), names());
     const idOf = (name) => found.files.find((f) => f.name === name).id;
-    check('the page gets ids, not paths it could use', await can('read', idOf('top.schmishape')) && !(await can('read', join(library, 'top.schmishape'))) && !(await can('read', join(outside, 'secret.schmishape'))) && !(await can('read', join(library, 'notes.txt'))));
-    check('one in the list can’t be written', !(await can('write', idOf('top.schmishape'), 'x')) && readFileSync(join(library, 'top.schmishape'), 'utf8') === file);
+    check('the page gets ids, not paths it could use', await can('read', idOf('top.sshape')) && !(await can('read', join(library, 'top.sshape'))) && !(await can('read', join(outside, 'secret.schmishape'))) && !(await can('read', join(library, 'notes.txt'))));
+    check('one in the list can’t be written', !(await can('write', idOf('top.sshape'), 'x')) && readFileSync(join(library, 'top.sshape'), 'utf8') === file);
     rmSync(join(library, 'swapped.schmishape'));
     symlinkSync(join(outside, 'secret.schmishape'), join(library, 'swapped.schmishape'));
     check('nor read or opened once a link out of the folder is in its place', !(await can('read', idOf('swapped.schmishape'))) && !(await can('opened', idOf('swapped.schmishape'))) && !(await can('setDocument', idOf('swapped.schmishape'))));
@@ -360,25 +376,25 @@ async function theRest() {
     const said = await a.page.$eval('[data-document="swapped.schmishape"]', (e) => (e.querySelector('img') ? 'pictured before' : e.querySelector('.document-why').textContent));
     check('which its card says, in words, unless it had its picture before', said === 'pictured before' || said === 'It can’t be read. That file isn’t in the list of documents any more.', said);
     check('they get their pictures here too', (await a.page.$$eval('.document', (e) => e.filter((x) => x.querySelector('img')).length)) >= 4);
-    await a.page.click('[data-document="top.schmishape"]');
+    await a.page.click('[data-document="top.sshape"]');
     await a.page.waitForFunction(() => window.schmishape.documents.preview()?.shown, { timeout: 60000 });
     check('and one that’s chosen is previewed', true);
     if (process.env.SCHMISHAPE_TEST_SHOTS) await a.page.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, 'desktop.png') });
     await a.page.click('[data-testid=documents-show]');
     await wait(300);
-    check('Show in folder shows it', existsSync(env.SCHMISHAPE_TEST_SHOWN) && readFileSync(env.SCHMISHAPE_TEST_SHOWN, 'utf8') === join(realpathSync(library), 'top.schmishape'));
+    check('Show in folder shows it', existsSync(env.SCHMISHAPE_TEST_SHOWN) && readFileSync(env.SCHMISHAPE_TEST_SHOWN, 'utf8') === join(realpathSync(library), 'top.sshape'));
     const was = await state(a.page), old = a.page;
     a.page = await another(a, () => old.click('[data-testid=documents-open]'));
     check('opening one from the list takes a window of its own', (await state(a.page)).n === 2 && JSON.stringify((await state(old)).tabs) === JSON.stringify(was.tabs));
     await closeIt(old);
     check('and the one it was opened from, which is saved, closes', (await windows(a)).length === 1);
-    writeFileSync(join(library, 'top.schmishape'), '');
+    writeFileSync(join(library, 'top.sshape'), '');
     await keys(a.page, 's', true);
-    check('one that’s opened from it is saved into from then on', readFileSync(join(library, 'top.schmishape'), 'utf8').length > 100, (await state(a.page)).toasts.join());
+    check('one that’s opened from it is saved into from then on', readFileSync(join(library, 'top.sshape'), 'utf8').length > 100, (await state(a.page)).toasts.join());
     await a.stop();
     a = await start();
     found = await listing();
-    check('the folder is remembered after a restart', found.folders.length === 1 && found.files.some((f) => f.name === 'nested.schmishape') && found.files.find((f) => f.open)?.name === 'top.schmishape', names());
+    check('the folder is remembered after a restart', found.folders.length === 1 && found.files.some((f) => f.name === 'nested.schmishape') && found.files.find((f) => f.open)?.name === 'top.sshape', names());
     check('and only the window closed last is there again', (await windows(a)).length === 1, `${(await windows(a)).length} open`);
     const nested = idOf('nested.schmishape');
     await a.page.evaluate((id) => window.schmishapeDesktop.removeFolder(id), found.folders[0].id);
@@ -577,7 +593,7 @@ async function theKernel() {
 
     console.log('a document from one to the other');
     // Or others, as a list with colons between them. They're only copied.
-    for (const file of (process.env.SCHMISHAPE_TEST_DOCUMENTS ?? join(root, 'examples/robot-arm.schmishape')).split(':')) {
+    for (const file of (process.env.SCHMISHAPE_TEST_DOCUMENTS ?? join(root, 'examples/robot-arm.sshape')).split(':')) {
       const at = join(dir, `both-${basename(file)}`), saw = [];
       // Each from the file as it is, and then each from what the other saved.
       for (const [native, anew] of [[true, true], [false, true], [true, false], [false, false]]) {

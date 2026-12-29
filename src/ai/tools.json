@@ -716,12 +716,12 @@
     },
     {
       "name": "document_save",
-      "description": "Saves the whole document, every tab of it, to a .schmishape file, as the app's own Save the whole document does. The person can open it again from the app's menu. The path is relative to the folder Claude Code was started in and has to stay inside it.",
-      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.schmishape." } }, "required": ["path"] }
+      "description": "Saves the whole document, every tab of it, to a .sshape file, as the app's own Save the whole document does. The person can open it again from the app's menu. The path is relative to the folder Claude Code was started in and has to stay inside it.",
+      "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.sshape." } }, "required": ["path"] }
     },
     {
       "name": "export_file",
-      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP, STL or 3MF, which is what to give a slicer, with each part's name and color, a Part Studio as a .coreshape file with its history, a sheet metal part's flat pattern as DXF, with OUTLINE, HOLES, BEND_UP, BEND_DOWN and BEND_NOTES as its layers, an assembly as a robot, a .zip with its URDF and meshes, where the answer says which joints have no limits and what had to be left out, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
+      "description": "Saves the open tab to a file: a Part Studio or an assembly as STEP, STL or 3MF, which is what to give a slicer, with each part's name and color, a Part Studio as a .cshape file with its history, a sheet metal part's flat pattern as DXF, with OUTLINE, HOLES, BEND_UP, BEND_DOWN and BEND_NOTES as its layers, an assembly as a robot, a .zip with its URDF and meshes, where the answer says which joints have no limits and what had to be left out, a drawing as PDF, SVG, DXF or PNG. The path is relative to the folder Claude Code was started in, has to stay inside it, and has to end in the format.",
       "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "Like bracket.step." }, "body": { "type": "string", "description": "For a flat pattern: which part, like f2, where the Part Studio has several sheet metal parts. For a 3MF: the one part to save, all of them if left out." }, "instance": { "type": "string", "description": "For a 3MF of one part of an assembly, by its id or name." }, "up": { "type": "string", "description": "For a 3MF of one part: turns it to lie on the bed this way up, said as in print_check. As it's modelled if left out." } }, "required": ["path"] }
     }
   ]

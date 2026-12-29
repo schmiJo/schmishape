@@ -45,7 +45,7 @@ const MEASURES: Record<string, string> = { diameter: 'Diameter', radius: 'Radius
 export const dimName = (c: { type?: string; a?: string; b?: string }) => MEASURES[c.type ?? ''] ?? (c.b ? 'Distance' : 'Length');
 
 /**
- * Where a dimension's label goes is how you like your drawing, not part of the model, and a .coreshape reader refuses
+ * Where a dimension's label goes is how you like your drawing, not part of the model, and a .cshape reader refuses
  * fields it doesn't know. So it's kept in this browser, by feature and constraint.
  */
 const PLACES_KEY = 'schmishape.dimension-places';

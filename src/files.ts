@@ -107,7 +107,7 @@ export async function saveDocument() {
       if (desktop) toast(`${handle.name} couldn't be written. ${(e as Error).message}`, 'error');
     }
   }
-  const h = await saveBlob(new Blob([text], { type: 'application/json' }), `${safeName()}.coreshape`, 'CoreShape document', '.coreshape');
+  const h = await saveBlob(new Blob([text], { type: 'application/json' }), `${safeName()}.cshape`, 'CoreShape document', '.cshape');
   if (h) {
     handles.set(tab, h);
     markStudioSaved(tab);
@@ -128,8 +128,8 @@ export async function saveWholeDocument(version?: { id: string; name: string }, 
       toast(`Saved ${known.name}`);
       return;
     }
-    const name = `${docName()}${version ? ` - ${version.name.replace(/[^\w\- ]+/g, '').trim()}` : ''}.schmishape`;
-    const h = await saveBlob(new Blob([text], { type: 'application/json' }), name, 'schmishape document', '.schmishape');
+    const name = `${docName()}${version ? ` - ${version.name.replace(/[^\w\- ]+/g, '').trim()}` : ''}.sshape`;
+    const h = await saveBlob(new Blob([text], { type: 'application/json' }), name, 'schmishape document', '.sshape');
     if (desktop && h && !version) {
       await desktop.setDocument(h.id);
       markSaved();
@@ -144,7 +144,7 @@ const inAnother = async (handle: any) => (await desktop?.openWindow?.(handle.id,
 
 /** Opens a whole document file. In a browser that's in place of this one, which is kept as a version first. */
 export async function openWholeDocument() {
-  const f = await pickFile('.schmishape,.json', [{ description: 'schmishape document', accept: { 'application/json': ['.schmishape', '.json'] } }]);
+  const f = await pickFile('.sshape,.schmishape,.json', [{ description: 'schmishape document', accept: { 'application/json': ['.sshape', '.schmishape', '.json'] } }]);
   if (!f) return;
   const picked = lastPicked;
   try {
@@ -158,7 +158,7 @@ export async function openWholeDocument() {
 
 export async function openFile() {
   lastPicked = null;
-  const f = await pickFile('.coreshape,.schmishape,.json,.step,.stp,.p21,.stl', [{ description: 'Document, STEP or STL file', accept: { 'application/json': ['.coreshape', '.schmishape', '.json'], 'application/octet-stream': ['.step', '.stp', '.p21', '.stl'] } }]);
+  const f = await pickFile('.cshape,.sshape,.coreshape,.schmishape,.json,.step,.stp,.p21,.stl', [{ description: 'Document, STEP or STL file', accept: { 'application/json': ['.cshape', '.sshape', '.coreshape', '.schmishape', '.json'], 'application/octet-stream': ['.step', '.stp', '.p21', '.stl'] } }]);
   if (f) await openGiven(f, lastPicked);
 }
 

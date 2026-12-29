@@ -43,7 +43,7 @@ const box = (s) => ({ type: 'solid', shape: 'box', dx: s, dy: s, dz: s, at: { or
 
 const docs = [];
 const file = (path) => { for (const [key, v] of Object.entries(JSON.parse(readFileSync(path, 'utf8')).entries)) if (key.includes('.document.')) docs.push([`${path.split('/').pop().replace('.schmishape', '')} ${key.split('.').pop()}`, JSON.parse(v)]); };
-for (const folder of [join(root, 'examples'), ...args]) for (const f of readdirSync(folder).sort()) if (f.endsWith('.schmishape')) file(join(folder, f));
+for (const folder of [join(root, 'examples'), ...args]) for (const f of readdirSync(folder).sort()) if (/\.(sshape|schmishape)$/.test(f)) file(join(folder, f));
 // One of nearly every feature, from the kernel's own tests.
 const kinds = [join(root, '../core_shape'), join(root, '../../core_shape')].map((p) => join(p, 'crates/document/tests/every_kind.json')).find(existsSync);
 if (kinds) JSON.parse(readFileSync(kinds, 'utf8')).forEach((d, i) => docs.push([`every kind ${i}`, d]));

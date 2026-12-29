@@ -29,7 +29,7 @@ export const can = (): 'folders' | 'old-package' | 'no-picker' => (desktop ? (de
 
 // The same limits as desktop/main.mjs has.
 const DEPTH = 6, MOST = 2000, ENTRIES = 40_000, PATIENT = 5000;
-const isDocument = (name: string) => /\.(schmishape|coreshape)$/i.test(name);
+const isDocument = (name: string) => /\.(cshape|sshape|coreshape|schmishape)$/i.test(name);
 
 /** The folders of a browser, with those it couldn't keep, which are there until the page closes. */
 const unkept: KeptFolder[] = [];

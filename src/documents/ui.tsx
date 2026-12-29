@@ -32,7 +32,7 @@ function when(t: number, long = false) {
 }
 const bytes = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const sizes = (v: readonly number[]) => `${v.map(fmtNum).join(' × ')} mm`;
-const bare = (name: string) => name.replace(/\.(schmishape|coreshape)$/i, '');
+const bare = (name: string) => name.replace(/\.(cshape|sshape|coreshape|schmishape)$/i, '');
 
 // ----- The menus -----
 
@@ -267,7 +267,7 @@ function Nothing() {
         <Show when={!query().trim()} fallback={<p>No document’s name has “{query().trim()}” in it.</p>}>
           <Show when={source() === 'files'} fallback={<p>No versions are kept yet. One is made each time you open another document, and with Versions, beside Undo.</p>}>
             <Show when={can() === 'folders'} fallback={<p>No file is open.</p>}>
-              <p>Your .schmishape and .coreshape files appear here once you’ve said which folder to look in, such as Documents. Folders in it are looked in too. Files are only read.</p>
+              <p>Your .sshape and .cshape files appear here once you’ve said which folder to look in, such as Documents. Folders in it are looked in too. Files are only read.</p>
               <Show when={!found().files?.folders.length}><button class="btn primary" data-testid="documents-add" onClick={add}>Choose a folder</button></Show>
             </Show>
           </Show>

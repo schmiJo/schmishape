@@ -5,9 +5,9 @@ import { open } from './harness.mjs';
 
 const t = await open('robot');
 const { page, check, near, wait, settle, shot } = t;
-const example = readFileSync(new URL('../examples/robot-arm.schmishape', import.meta.url), 'utf8');
+const example = readFileSync(new URL('../examples/robot-arm.sshape', import.meta.url), 'utf8');
 await page.evaluate((text) => {
-  window.showOpenFilePicker = async () => [{ name: 'robot-arm.schmishape', getFile: async () => new File([text], 'robot-arm.schmishape') }];
+  window.showOpenFilePicker = async () => [{ name: 'robot-arm.sshape', getFile: async () => new File([text], 'robot-arm.sshape') }];
 }, example);
 await page.keyboard.down('Control'); await page.keyboard.press('o'); await page.keyboard.up('Control');
 await page.waitForFunction(() => document.querySelectorAll('[data-testid=instances] .asm-row').length === 18, { timeout: 60000 });

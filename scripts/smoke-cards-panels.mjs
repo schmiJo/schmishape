@@ -52,8 +52,8 @@ await goes('onshape', () => search('Import from Onshape'));
 await goes('print', () => search('Print check'));
 
 console.log('in an assembly');
-const text = readFileSync(new URL('../examples/robot-arm.schmishape', import.meta.url), 'utf8');
-await page.evaluate((text) => { window.showOpenFilePicker = async () => [{ name: 'robot-arm.schmishape', getFile: async () => new File([text], 'robot-arm.schmishape') }]; }, text);
+const text = readFileSync(new URL('../examples/robot-arm.sshape', import.meta.url), 'utf8');
+await page.evaluate((text) => { window.showOpenFilePicker = async () => [{ name: 'robot-arm.sshape', getFile: async () => new File([text], 'robot-arm.sshape') }]; }, text);
 await page.keyboard.down('Control'); await page.keyboard.press('o'); await page.keyboard.up('Control');
 await page.waitForFunction(() => document.querySelectorAll('[data-testid=instances] .asm-row').length === 18, { timeout: 60000 });
 await settle(1500);

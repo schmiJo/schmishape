@@ -81,7 +81,7 @@ export const blobHashes = (doc: string) => hashesIn(doc, HASH);
 /** Only the texts, which the kernel wants back. It never hears of the pictures. */
 export const textHashes = (doc: string) => hashesIn(doc, TEXT_HASH);
 
-/** The hashes of the imports a document still has whole, as a `.coreshape` file does, if they're at least this long. */
+/** The hashes of the imports a document still has whole, as a `.cshape` file does, if they're at least this long. */
 export async function wholeHashes(doc: string, least: number): Promise<string[]> {
   if (doc.length < least) return [];
   try {

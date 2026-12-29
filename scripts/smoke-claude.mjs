@@ -417,12 +417,13 @@ const gone = await a.call('tab_delete', { tab: 'Seat' });
 const without = (await a.call('tabs_list')).json.tabs.map((x) => x.name);
 const back = await a.call('tab_restore');
 check('it can delete a tab, and put it back with all in it', gone.ok && !without.includes('Seat') && back.ok && (await a.call('features_list')).json?.length === 8, `${gone.text} ${without} ${back.text}`);
-const whole = await a.call('document_save', { path: 'all.schmishape' });
-const saved = whole.ok ? JSON.parse(readFileSync(join(folder, 'all.schmishape'), 'utf8')) : {};
+const whole = await a.call('document_save', { path: 'all.sshape' });
+const saved = whole.ok ? JSON.parse(readFileSync(join(folder, 'all.sshape'), 'utf8')) : {};
 check('it can save the whole document', saved.format === 'schmishape-document' && JSON.parse(saved.entries['schmishape.tabs']).tabs.length === 8, whole.text);
-check('only in its folder, and only as that', !(await a.call('document_save', { path: '../all.schmishape' })).ok && !existsSync(join(folder, '../all.schmishape')) && !(await a.call('document_save', { path: 'all.step' })).ok);
-const part = await a.call('export_file', { path: 'seat.coreshape' });
-check('and a Part Studio with its history', part.ok && JSON.parse(readFileSync(join(folder, 'seat.coreshape'), 'utf8')).features?.length === 8, part.text);
+check('only in its folder, and only as that', !(await a.call('document_save', { path: '../all.sshape' })).ok && !existsSync(join(folder, '../all.sshape')) && !(await a.call('document_save', { path: 'all.step' })).ok);
+const part = await a.call('export_file', { path: 'seat.cshape' });
+check('and a Part Studio with its history', part.ok && JSON.parse(readFileSync(join(folder, 'seat.cshape'), 'utf8')).features?.length === 8, part.text);
+check('and under the ending it had before', (await a.call('export_file', { path: 'seat before.coreshape' })).ok && readFileSync(join(folder, 'seat before.coreshape'), 'utf8') === readFileSync(join(folder, 'seat.cshape'), 'utf8'));
 for (const name of ['Angle', 'Bearing', 'Seat']) await a.call('tab_delete', { tab: name });
 check('the tabs it deleted are gone', (await a.call('tabs_list')).json.tabs.length === 5);
 
@@ -431,8 +432,8 @@ check('the panel lists what it did and what was refused', deeds.length > 30 && d
 
 // The file opens again whole, as the person would open it. With the bridge connected the network is never idle.
 await page.evaluate((text) => {
-  window.showOpenFilePicker = async () => [{ kind: 'file', name: 'all.schmishape', getFile: async () => new File([text], 'all.schmishape') }];
-}, readFileSync(join(folder, 'all.schmishape'), 'utf8'));
+  window.showOpenFilePicker = async () => [{ kind: 'file', name: 'all.sshape', getFile: async () => new File([text], 'all.sshape') }];
+}, readFileSync(join(folder, 'all.sshape'), 'utf8'));
 await page.click('[data-testid=file-menu]');
 await settle();
 await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.$eval('.app-menu [data-command="open.document"]', (e) => e.click())]);

@@ -23,7 +23,7 @@ await page.evaluate(async (plate) => {
   for (const [path, name, extra] of [[[], 'b plate', 0], [['drill', 'gears'], 'a gear 10', 900], [['drill', 'gears'], 'a gear 9', 100], [['drill'], 'housing', 4000]]) {
     let at = cad;
     for (const p of path) at = await at.getDirectoryHandle(p, { create: true });
-    const w = await (await at.getFileHandle(`${name}.coreshape`, { create: true })).createWritable();
+    const w = await (await at.getFileHandle(`${name}.cshape`, { create: true })).createWritable();
     await w.write(body + ' '.repeat(extra));
     await w.close();
     await new Promise((r) => setTimeout(r, 20));
@@ -40,7 +40,7 @@ check('a right click offers a folder to add while there’s nothing', (await men
 await item('Add a folder…');
 await page.waitForSelector('.document');
 await quietDocs();
-check('which then lists its documents, newest first', (await names()).join() === 'housing.coreshape,a gear 9.coreshape,a gear 10.coreshape,b plate.coreshape', (await names()).join());
+check('which then lists its documents, newest first', (await names()).join() === 'housing.cshape,a gear 9.cshape,a gear 10.cshape,b plate.cshape', (await names()).join());
 l = await box('.documents-cards');
 await right(l.x + l.w / 2, l.y + l.h - 20);
 await shot('menu');
@@ -50,16 +50,16 @@ check('from which the view changes', (await text('.documents-columns button, .do
 await shot('list');
 await page.click('[data-sort=name]');
 await wait(80);
-check('a column’s name sorts by it, 9 before 10', (await names()).join() === 'a gear 9.coreshape,a gear 10.coreshape,b plate.coreshape,housing.coreshape', (await names()).join());
+check('a column’s name sorts by it, 9 before 10', (await names()).join() === 'a gear 9.cshape,a gear 10.cshape,b plate.cshape,housing.cshape', (await names()).join());
 await page.click('[data-sort=name]');
 await wait(80);
-check('and again the other way round', (await names())[0] === 'housing.coreshape', (await names()).join());
+check('and again the other way round', (await names())[0] === 'housing.cshape', (await names()).join());
 await page.click('[data-sort=size]');
 await wait(80);
-check('by size the largest is first', (await names()).join() === 'housing.coreshape,a gear 10.coreshape,a gear 9.coreshape,b plate.coreshape', (await names()).join());
+check('by size the largest is first', (await names()).join() === 'housing.cshape,a gear 10.cshape,a gear 9.cshape,b plate.cshape', (await names()).join());
 check('no row is wider than the list', await page.$eval('.documents-cards', (e) => e.scrollWidth <= e.clientWidth));
 await page.keyboard.press('ArrowDown'); await wait(60); await page.keyboard.press('ArrowDown'); await wait(200);
-check('the arrow keys go along the rows', (await page.$eval('.document.on', (e) => e.dataset.document)) === 'a gear 10.coreshape');
+check('the arrow keys go along the rows', (await page.$eval('.document.on', (e) => e.dataset.document)) === 'a gear 10.cshape');
 const row = await box('.document.on');
 await right(row.x + 60, row.y + 10);
 check('a right click on one has its own menu', (await menu()).join() === 'Open', (await menu()).join());
@@ -70,11 +70,11 @@ check('Esc closes the menu only', !(await menu().catch(() => [])).length && !!(a
 await view('folders');
 await settle(400);
 const tree = () => page.$$eval('.documents-tree .tree-row', (l) => l.map((e) => `${Math.round((parseFloat(e.style.paddingLeft) - 8) / 14)} ${e.dataset.folder ?? e.dataset.document}`));
-await page.click('.document-row[data-document="a gear 9.coreshape"]');
+await page.click('.document-row[data-document="a gear 9.cshape"]');
 await page.waitForFunction(() => document.querySelector('[data-testid=documents-parts]'), { timeout: 60_000 });
 await settle(300);
 await shot('folders');
-check('by folder, they’re in their folders', (await tree()).join('|') === '0 CAD|1 drill|2 gears|3 a gear 10.coreshape|3 a gear 9.coreshape|2 housing.coreshape|1 b plate.coreshape', (await tree()).join('|'));
+check('by folder, they’re in their folders', (await tree()).join('|') === '0 CAD|1 drill|2 gears|3 a gear 10.cshape|3 a gear 9.cshape|2 housing.cshape|1 b plate.cshape', (await tree()).join('|'));
 const [a, b] = [await box('.documents-tree'), await box('.documents-preview')];
 check('on the left, with the one that’s chosen large on the right', b.x > a.x + a.w - 2 && b.w > 2 * a.w && (await page.$eval('.documents-preview h3', (e) => e.textContent)) === 'a gear 9', JSON.stringify([a, b]));
 const m = await box('[data-testid=documents-model]'), clip = { x: m.x + 40, y: m.y + 60, width: m.w - 80, height: m.h - 100 };

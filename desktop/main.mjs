@@ -32,7 +32,8 @@ const site = join(newer ?? root, 'dist');
 const HOME = 'app://localhost/';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const POLICY = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: data: http://127.0.0.1:*; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
-const OPENS = new Set(['.coreshape', '.schmishape']);
+// .coreshape and .schmishape are what .cshape and .sshape were called at first.
+const OPENS = new Set(['.cshape', '.sshape', '.coreshape', '.schmishape']);
 /** What's brought into a document of its own when it's opened with the app. It's never saved into, and isn't in the list of documents. */
 const BRINGS = new Set(['.stl']);
 
@@ -294,12 +295,17 @@ ipcMain.handle('set-document', async (e, id) => { const w = mine(e), path = awai
 // the file was when this window last read or wrote it.
 const stampOf = (path) => stat(path).then((s) => `${s.mtimeMs}-${s.size}`, () => null);
 const PLACE = () => join(app.getPath('documents'), 'schmishape');
-/** A path in there for a document of this name, that no file has yet and no window. */
+/**
+ * A path in there for a document of this name, that no file has yet and no window, under either ending: in the list they'd
+ * look the same. One that has a file keeps its ending.
+ */
 async function freePath(name, folder = PLACE(), own = null) {
   const plain = String(name).replace(/[\u0000-\u001f/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 80) || 'Untitled document';
   for (let i = 1; ; i++) {
-    const path = join(folder, `${plain}${i > 1 ? ` ${i}` : ''}.schmishape`);
-    if (path === own || (!holds(path) && (await stampOf(path)) === null)) return path;
+    const at = join(folder, `${plain}${i > 1 ? ` ${i}` : ''}`), both = [`${at}.sshape`, `${at}.schmishape`];
+    if (both.includes(own)) return own;
+    const taken = await Promise.all(both.map(async (path) => !!holds(path) || (await stampOf(path)) !== null));
+    if (!taken.includes(true)) return own?.endsWith('.schmishape') ? both[1] : both[0];
   }
 }
 ipcMain.handle('file-state', async (e) => {

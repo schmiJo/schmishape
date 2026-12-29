@@ -272,7 +272,7 @@ const told = await run('explode_set', { name: 'By Claude', automatic: true });
 check('Claude can have one worked out too', told.ok && told.json.steps.length === made.length && (await state()).explodes.length === 2, told.text.slice(0, 300));
 
 console.log('A real one: the robot arm among the examples');
-await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.evaluate((x) => void window.schmishape.openDocumentFile(x, 'robot-arm.schmishape'), readFileSync(new URL('../examples/robot-arm.schmishape', import.meta.url), 'utf8'))]);
+await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.evaluate((x) => void window.schmishape.openDocumentFile(x, 'robot-arm.sshape'), readFileSync(new URL('../examples/robot-arm.sshape', import.meta.url), 'utf8'))]);
 await page.waitForFunction(() => window.schmishape?.runTool && !document.querySelector('.spinner'), { timeout: 120000 });
 await settle(800);
 await does('tab_open', { tab: 'Robot arm' });

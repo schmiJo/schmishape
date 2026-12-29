@@ -78,7 +78,7 @@ const sourceOf = (c: Pick<Content, 'tabs' | 'entries'>): Looked => ({ tabs: c.ta
 /** What's in a file. The errors are for reading. */
 export function contentOf(text: string, name: string): Content {
   let d: Omit<Content, 'tabs' | 'first' | 'heavy'>;
-  if (isDocumentFile(text) || /\.schmishape$/i.test(name)) d = readDocument(text);
+  if (isDocumentFile(text) || /\.(sshape|schmishape)$/i.test(name)) d = readDocument(text);
   else {
     // One Part Studio, which is shown as a document with nothing else in it.
     let part: any = null;

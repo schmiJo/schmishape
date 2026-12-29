@@ -173,7 +173,7 @@ The dialogs show a query as one pick of however many it finds (`src/features/ask
 
 ## Files, and when both changed
 
-**The `.schmishape` file stays the document, and the text is a view of it.**
+**The `.sshape` file stays the document, and the text is a view of it.**
 
 1. **For agents, two tools and no file:** `text_read` gives a tab's text with a stamp, and `text_write` takes a whole text or pairs of old and new passages.
    Reading 5 thousand characters and sending 600 is what saves the most.

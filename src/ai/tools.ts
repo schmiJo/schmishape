@@ -1017,14 +1017,14 @@ function flatOf(body?: string) {
   return part.flat;
 }
 
-const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', '3mf', 'dxf', 'coreshape'], assembly: ['step', 'stl', '3mf', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
+const FILES: Record<string, string[]> = { 'part-studio': ['step', 'stl', '3mf', 'dxf', 'cshape'], assembly: ['step', 'stl', '3mf', 'zip'], drawing: ['pdf', 'svg', 'dxf', 'png'] };
 async function exportFile(a: any): Promise<Answer> {
   const path = String(a.path ?? ''), body: string | undefined = a.body;
   const kind = activeTab()?.kind ?? 'folder';
-  const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step') ?? '';
+  const format = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase().replace(/^stp$/, 'step').replace(/^coreshape$/, 'cshape') ?? '';
   if (!FILES[kind]?.includes(format)) throw new Refused(`${activeTab()?.name} can be saved as ${FILES[kind]?.join(', ')}, by what the path ends in.`);
   // It's saved from what the kernel has, and not from the shape of last time.
-  if (format !== 'coreshape' && stopped() === null) await tabsSettled();
+  if (format !== 'cshape' && stopped() === null) await tabsSettled();
   if (format === '3mf') {
     const made = await threeMfFor(a);
     if (typeof made === 'string') throw new Refused(made);
@@ -1044,7 +1044,7 @@ async function exportFile(a: any): Promise<Answer> {
     const data = await assemblyFile(format as 'step' | 'stl');
     return { content: [], file: format === 'step' ? { text: data } : { base64: data } };
   }
-  if (format === 'coreshape') return { content: [], file: { text: await wholeText(tabDocumentText(activeTabId()) ?? '') } };
+  if (format === 'cshape') return { content: [], file: { text: await wholeText(tabDocumentText(activeTabId()) ?? '') } };
   if (!doc.solid) throw new Refused('There is no part to save in this Part Studio yet.');
   if (format === 'dxf') return { content: [], file: { text: flatDxf(flatOf(body)) } };
   if (format === 'step') {
@@ -1532,7 +1532,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
     case 'drawing_show': needs('drawing'); return say(await showDrawing());
     case 'drawing_edit': needs('drawing'); return say(await editDrawing(a));
     case 'document_save': {
-      if (!/\.schmishape$/i.test(String(a.path ?? ''))) throw new Refused('The whole document is saved as a .schmishape file, so the path has to end in that.');
+      if (!/\.(sshape|schmishape)$/i.test(String(a.path ?? ''))) throw new Refused('The whole document is saved as a .sshape file, so the path has to end in that.');
       return { content: [], file: { text: await documentFile() } };
     }
     case 'export_file': return exportFile(a);
