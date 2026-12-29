@@ -73,9 +73,9 @@ const housing = (await does('instance_add', { tab: 't1' })).added[0];
 await does('instance_edit', { instance: housing, fixed: true });
 const lid = (await does('instance_add', { tab: 'Cover' })).added[0];
 await does('instance_edit', { instance: lid, position: [0, 0, 50] });
-await does('mate_set', { type: 'fastened', name: 'Lid seat', first: { instance: lid, face: flat(await faces(lid), [0, 0, -1]) }, second: { instance: housing, face: flat(await faces(housing), [0, 0, -1]) }, offset: { z: -50 } });
+await does('mate_set', { type: 'fastened', name: 'Lid seat', flip: false, first: { instance: lid, face: flat(await faces(lid), [0, 0, -1]) }, second: { instance: housing, face: flat(await faces(housing), [0, 0, -1]) }, offset: { z: -50 } });
 const shaft = (await does('instance_add', { tab: 'Drive' })).added[0];
-await does('mate_set', { type: 'revolute', name: 'Turning', first: { instance: shaft, face: flat(await faces(shaft), [1, 0, 0]) }, second: { instance: housing, face: round(await faces(housing), 8) } });
+await does('mate_set', { type: 'revolute', name: 'Turning', flip: false, first: { instance: shaft, face: flat(await faces(shaft), [1, 0, 0]) }, second: { instance: housing, face: round(await faces(housing), 8) } });
 const crank = await does('instance_add', { tab: 'Crank' });
 await does('mate_set', { type: 'fastened', name: 'Crank seat', first: { instance: crank.added[0], face: round(await faces(crank.added[0]), 8) }, second: { instance: shaft, face: flat(await faces(shaft), [-1, 0, 0]) }, flip: true });
 // A hole's wall is two faces, half of it each.
@@ -320,7 +320,7 @@ const shut = (await does('instance_add', { tab: 'Closed' })).added, [leftHalf, r
 await does('instance_edit', { instance: leftHalf, fixed: true });
 await does('group_add', { instances: [leftHalf, rightHalf, motor] });
 const ends = async (id) => flat(await faces(id), [0, -1, 0]);
-await does('mate_set', { type: 'slider', name: 'Stroke', first: { instance: slider, face: await ends(slider) }, second: { instance: motor, face: await ends(motor) }, offset: { y: -16 } });
+await does('mate_set', { type: 'slider', name: 'Stroke', flip: false, first: { instance: slider, face: await ends(slider) }, second: { instance: motor, face: await ends(motor) }, offset: { y: -16 } });
 await does('explode_set', { name: 'Out', automatic: true });
 await settle(500);
 const outBy = (await state()).explodes.at(-1).steps, whenOff = (id) => outBy.findIndex((x) => x.instances[0] === id);

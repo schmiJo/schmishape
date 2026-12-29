@@ -57,6 +57,36 @@ const standard = async (kind, fasten, every) => {
   await page.evaluate((f, e) => { const box = [...document.querySelectorAll('label.check')].find((l) => /Fasten/.test(l.innerText)).querySelector('input'); if (box.checked !== f) box.click(); const all = document.querySelector('[data-testid=standard-every]'); if (all.checked !== e) all.click(); }, fasten, every);
   await settle(400);
 };
+/** A tool as Claude calls it. */
+const call = async (tool, args = {}) => {
+  const r = await page.evaluate((n, a) => window.schmishape.runTool(n, a), tool, args), said = r.content.map((c) => c.text ?? '').join('\n');
+  await settle(200);
+  let json = null;
+  try { json = JSON.parse(said); } catch { /* Refused in words. */ }
+  return { ok: !r.isError, json, said };
+};
+const does = async (tool, args) => { const r = await call(tool, args); if (!r.ok) check(`${tool} works`, false, r.said.slice(0, 300)); return r.json; };
+/** A part of one's own from the Insert list, following the pointer. */
+const carry = async (studio, fasten = true) => {
+  await t.command('asm.insert');
+  await page.waitForSelector('[data-testid=insert-dialog] .insert-row', { timeout: 8000 });
+  await page.evaluate((f) => { const box = [...document.querySelectorAll('label.check')].find((l) => /Fasten/.test(l.innerText)).querySelector('input'); if (box.checked !== f) box.click(); }, fasten);
+  const h = await page.evaluateHandle((n) => [...document.querySelectorAll('.insert-group')].find((x) => x.querySelector('.studio').textContent.trim() === n)?.querySelector('.part'), studio);
+  const r = await h.asElement().boundingBox();
+  await page.mouse.click(r.x + 40, r.y + r.height / 2);
+  await page.waitForFunction(() => window.schmishape.placing.placing(), { timeout: 8000 });
+  await settle(200);
+};
+/** Studios with a round pin each, by their names, radii and lengths, and back in the lamp's assembly. */
+const pins = async (...list) => {
+  for (const [name, radius, height] of list) {
+    await does('tab_new', { kind: 'part-studio', name });
+    await does('feature_add', { feature: { type: 'solid', shape: 'cylinder', radius, height, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+  }
+  await page.evaluate(() => window.schmishape.tabs.activateTab('t2'));
+  await page.waitForFunction(() => window.schmishape.assembly.asm().instances.length > 5 && window.schmishape.mesh()?.indices.length, { timeout: 60000 });
+  await settle(400);
+};
 /** Where the shaft of a screw or of its copy comes out, `up` mm from its end, on the screen. */
 const tip = (id, up = 1) => page.evaluate((id, up) => {
   const s = window.schmishape, a = s.assembly, c = a.copies().find((x) => x.id === id), { p, q: [x, y, z, w] } = c ? c.pose : a.instanceById(id).pose, h = a.partOf(c ? c.of : a.instanceById(id)).min[2] + up;
@@ -261,6 +291,166 @@ await part('From where to where they touch', async () => {
   await shot('stretch');
 });
 
+await part('A place that’s taken on the original', async () => {
+  await drop('i24', 'i22');
+  await front();
+  await behind();
+  await standard('iso7089', true, false);
+  await click(await tip('i19'));
+  let d = await data();
+  check('a washer goes on the screw, and only on that one', d.mates.at(-1).b === 'i19' && d.copies.length === 1, say([d.mates.at(-1).b, d.copies]));
+  await page.keyboard.press('Escape');
+  await settle(200);
+  const mates = d.mates.length;
+  await standard('iso4032', true, false);
+  await click(await tip('r21.1.i19'));
+  d = await data();
+  const nut = d.instances.at(-1).pose.p;
+  check('a nut on its copy, where the washer is on the original, is put down there without a mate', d.names.length === 13 && d.mates.length === mates && d.copies.length === 1 && near(nut[0], d.copies[0].p[0], 1e-3) && near(nut[2], d.copies[0].p[2], 1e-3), say([d.mates.length - mates, nut, d.copies]));
+  check('and it’s said why', /M5×25 <1> has something else there, so this one is only put down, without a mate/.test(await toasts()), await toasts());
+});
+
+await part('Own parts on copies', async () => {
+  await pins(['Cap', 2.5, 4], ['Long cap', 2.5, 9]);
+  await front();
+  await behind();
+  await carry('Cap');
+  const end = await tip('r21.1.i19', 0);
+  await page.mouse.move(end[0] + 30, end[1] + 20);
+  await page.mouse.move(end[0] + 2, end[1] - 1, { steps: 4 });
+  await settle(300);
+  const hint = await page.evaluate(() => document.querySelector('.hint, [data-testid=hint]')?.textContent ?? '');
+  check('it snaps to the copy, and says it’s one', (await page.evaluate(() => window.schmishape.placing.placingNow()?.onto?.instance)) === 'r21.1.i19' && /a copy, and on 1 more like it/.test(await page.evaluate(() => document.body.innerText)), hint);
+  await shot('own-on-copy');
+  await click(end);
+  let d = await data(), m = d.mates.at(-1), cap = d.instances.at(-1);
+  check('a click fastens it to the original, and it comes along on the copy', m.a === cap.id && m.b === 'i19' && d.replicates[0].of.includes(cap.id) && d.copies.some((c) => c.of === cap.id && near(c.p[0], d.copies[0].p[0], 1e-3) && near(c.p[2], d.copies[0].p[2], 1e-3)), say([m.a, m.b, d.copies]));
+  const held = await free();
+  check('and nothing is loose', held === '3', held);
+  await page.keyboard.press('Escape');
+  await undo();
+  check('as one step to undo', (await data()).copies.length === 1);
+  await carry('Cap');
+  await click(await tip('i19', 0));
+  d = await data();
+  check('on the original it’s only there', d.mates.at(-1).b === 'i19' && d.copies.length === 1);
+  await page.keyboard.press('Escape');
+  await carry('Long cap');
+  await click(await tip('r21.1.i19', 0));
+  let e = await data();
+  check('another part, where that one is on the original, is put down without a mate, and it’s said', e.instances.length === d.instances.length + 1 && e.mates.length === d.mates.length && e.copies.length === 1 && /has something else there/.test(await toasts()), say([e.mates.length, d.mates.length, await toasts()]));
+  await page.keyboard.press('Escape');
+  await undo();
+  await carry('Cap');
+  await click(await tip('r21.1.i19', 0));
+  e = await data();
+  check('the same one again has the one there copied along', e.instances.length === d.instances.length && e.copies.length === 2, say(e.copies));
+  await page.keyboard.press('Escape');
+  await undo();
+  await carry('Cap', false);
+  await click(await tip('r21.1.i19', 0));
+  e = await data();
+  check('without a mate asked for, it’s put down on the copy alone', e.mates.length === d.mates.length && e.copies.length === 1 && near(e.instances.at(-1).pose.p[0], e.copies[0].p[0], 1e-3), say(e.instances.at(-1).pose.p));
+});
+
+await part('Own parts in a hole looked straight into', async () => {
+  await drop('i26');
+  await pins(['Stud', 3.3, 20], ['Drum', 20, 5]);
+  await keys('Shift', 'Digit6');
+  await settle(600);
+  await page.keyboard.press('KeyF');
+  await settle(600);
+  const hole = await onScreen('i1', [30, -4, -80.2]), onto = () => page.evaluate(() => window.schmishape.placing.placingNow()?.onto ?? null);
+  await carry('Stud');
+  await page.mouse.move(hole[0] + 60, hole[1]);
+  await page.mouse.move(hole[0] + 3, hole[1] - 2, { steps: 4 });
+  await settle(300);
+  check('a pin that fits goes in from its open middle', (await onto())?.instance === 'i1', say(await onto()));
+  await shot('own-in-hole');
+  await click(hole, [4, 3]);
+  const d = await data(), m = d.mates.at(-1), p = d.instances.at(-1).pose.p;
+  check('and a click fastens it there', m.a === d.instances.at(-1).id && m.b === 'i1' && near(p[0], 12.5018, 1e-3) && near(p[1], 0, 1e-3), say([m.b, p]));
+  await page.keyboard.press('Escape');
+  await undo();
+  await carry('Drum');
+  await page.mouse.move(hole[0] + 60, hole[1]);
+  await page.mouse.move(hole[0] + 3, hole[1] - 2, { steps: 4 });
+  await settle(300);
+  const z = await page.evaluate(() => window.schmishape.placing.placingNow()?.pose.p[2]);
+  check('one that doesn’t go in goes on what’s seen through it', z > 5, say([z, await onto()]));
+});
+
+await part('A countersunk screw’s size', async () => {
+  await drop('i26');
+  const add = await does('standard_part_add', { kind: 'iso10642', size: 'M5', length: 20, instance: 'i1', face: 'f19:bore.3' }), id = add.added[0];
+  const now = () => page.evaluate((id) => { const a = window.schmishape.assembly, m = a.asm().mates.find((x) => x.a === id); return { z: a.instanceById(id).pose.p[2], offset: m.offset.z, back: !!m.back }; }, id);
+  const five = await now();
+  await does('instance_edit', { instance: id, size: 'M6' });
+  const six = await now(), up = (13.44 - 11.2) / 2;
+  check('a larger head stands higher, by half of what it’s wider, on a mate as they always were', near(six.z - five.z, up, 1e-6) && near(six.offset - five.offset, up, 1e-6) && !six.back, say([five, six]));
+  await does('instance_edit', { instance: id, size: 'M5' });
+  check('and back', near((await now()).z, five.z, 1e-6));
+  await page.evaluate((id) => window.schmishape.assembly.change((d) => { const m = d.mates.find((x) => x.a === id); m.back = true; m.offset.z = -m.offset.z; }), id);
+  await settle(300);
+  const other = await now();
+  check('a mate whose offset counts the other way has it in the same place', near(other.z, five.z, 1e-6) && near(other.offset, -five.offset, 1e-6) && other.back, say(other));
+  await does('instance_edit', { instance: id, size: 'M6' });
+  const its = await now();
+  check('and its larger head stands just as high', near(its.z, six.z, 1e-6) && near(its.offset, -six.offset, 1e-6), say([six, its]));
+});
+
+await part('What Claude puts on washers', async () => {
+  await drop('i11', 'i13');
+  const hole = { instance: 'i1', face: 'f15:side.1{f10:end}' }, y = async (r) => (await data()).instances.find((i) => i.id === r.added[0]).pose.p[1];
+  let r = await does('standard_part_add', { kind: 'iso4762', ...hole });
+  check('the end with nothing on it takes a screw, and the washer on the other is told of', near(await y(r), 10.2, 1e-3) && /^i9 .*other_side: true/.test(r.on_the_other_side ?? ''), say([await y(r), r.on_the_other_side]));
+  await undo();
+  r = await does('standard_part_add', { kind: 'iso4762', ...hole, other_side: true });
+  check('a screw lies on the washer, and it’s said', near(await y(r), -11.2, 1e-3) && /^i9 /.test(r.lies_on ?? '') && !r.runs_into, say(r));
+  await undo();
+  for (const kind of ['iso4032', 'iso7089']) {
+    r = await does('standard_part_add', { kind, ...hole, other_side: true });
+    check(`and so does a ${kind === 'iso4032' ? 'nut' : 'washer'}`, near(await y(r), -11.2, 1e-3) && /^i9 /.test(r.lies_on ?? ''), say(r.lies_on));
+    await undo();
+  }
+  for (const face of ['f2:side.0', 'f2:hole.0.side.0']) {
+    r = await does('standard_part_add', { kind: 'iso4762', instance: 'i9', face });
+    check(`given the washer’s ${face === 'f2:side.0' ? 'outside' : 'hole'}, it’s on its free side`, near(await y(r), -11.2, 1e-3) && /M5×30/.test(r.part), say([await y(r), r.part]));
+    await undo();
+  }
+  await does('standard_part_add', { kind: 'iso7089', ...hole, other_side: true });
+  r = await does('standard_part_add', { kind: 'iso4762', ...hole, other_side: true });
+  check('on two washers it’s on the upper one', near(await y(r), -12.2, 1e-3), say(await y(r)));
+  await drop('i19', 'i22', 'i17', 'i24', 'i15');
+  const arm = { instance: 'i3', face: 'f2:side.6' };
+  const w = await does('standard_part_add', { kind: 'iso7089', size: 'M5', ...arm, every_like_hole: true });
+  r = await does('standard_part_add', { kind: 'iso4762', length: 25, ...arm, every_like_hole: true });
+  let d = await data();
+  check('with every_like_hole it’s copied along with the washers', new RegExp(`^${w.added[0]} `).test(r.lies_on ?? '') && r.copied_by?.join() === w.replicate && r.copies === 1 && d.copies.filter((c) => c.of === r.added[0]).length === 1, say([w, r]));
+});
+
+await part('The side Claude’s mates are on', async () => {
+  await page.evaluate(() => window.schmishape.assembly.change((d) => { Object.assign(d, { mates: [], replicates: [], explodes: [], positions: [], instances: d.instances.filter((i) => ['i1', 'i2'].includes(i.id)) }); d.instances.forEach((i, n) => { i.pose = { p: [n * 150, 0, 0], q: [0, 0, 0, 1] }; }); }));
+  await settle(300);
+  const ends = { type: 'revolute', first: { instance: 'i2', face: 'f2:end', near: [0, -8, 0] }, second: { instance: 'i1', face: 'f15:side.1{f10:end}', near: [0, -14, 0] } }, y = async () => (await data()).instances[1].pose.p[1];
+  let r = await does('mate_set', ends);
+  const clear = await y(), chosen = (await data()).mates[0];
+  check('with no side given it’s the clear one, which the answer says', r.side_chosen?.flip === false && !r.side_chosen.note && /positive/.test(r.side_chosen.offset_z) && near(clear, -22.2, 1e-3) && !chosen.flip, say([r.side_chosen, clear]));
+  await does('mate_set', { id: r.mate, offset: { z: 5 } });
+  check('and a positive offset takes them apart', near((await y()) - clear, -5, 1e-3), say([clear, await y()]));
+  const shown = (await call('assembly_show')).json.mates[0];
+  await undo();
+  await undo();
+  r = await does('mate_set', { type: shown.type, first: shown.first, second: shown.second, flip: shown.flip, offset: shown.offset, offset_z_away_from_second: shown.offset_z_away_from_second });
+  check('what assembly_show says of it makes the same one again', near((await y()) - clear, -5, 1e-3) && !r.side_chosen, say([shown, await y()]));
+  await undo();
+  r = await does('mate_set', { ...ends, flip: true });
+  check('a side that’s given is kept, though they’re in each other', !r.side_chosen && (await data()).mates[0].flip === true && Math.abs((await y()) - clear) > 1, say([r.side_chosen, await y()]));
+  await undo();
+  r = await does('mate_set', { ...ends, flip: false, offset: { z: 5 } });
+  check('and its offset counts as it always did', near((await y()) - clear, 5, 1e-3) && !(await data()).mates[0].back, say(await y()));
+});
+
 if (!only || 'the parts list'.includes(only)) {
   console.log('\nThe parts list');
   await lamp();
@@ -273,6 +463,34 @@ if (!only || 'the parts list'.includes(only)) {
   const said = await page.evaluate(() => [...window.said]);
   check('while it’s being worked out it never says there are no parts', !said.some((s) => /Insert parts/.test(s)), say(said));
   check('and then it’s there', /Head/.test(await page.evaluate(() => document.querySelector('[data-testid=parts-list]')?.innerText ?? '')));
+}
+
+if (!only || 'a version that’s restored'.includes(only)) {
+  console.log('\nA version that’s restored');
+  await lamp();
+  await page.click('[data-testid=file-menu]');
+  await wait(100);
+  await t.command('versions');
+  await page.waitForSelector('[data-testid=version-name]');
+  await page.type('[data-testid=version-name]', 'Whole');
+  await page.click('[data-testid=version-create]');
+  await page.waitForSelector('[data-version=Whole]');
+  await drop('i26');
+  // The page is loaded anew, so what's said there is noted from its start on.
+  await page.evaluateOnNewDocument(() => { window.said = []; new MutationObserver(() => { const s = document.querySelector('[data-testid=parts-none]')?.textContent; if (s && window.said.at(-1) !== s) window.said.push(s); }).observe(document, { subtree: true, childList: true, characterData: true }); });
+  // Slower, so that every step of it is long enough to be seen.
+  await page.emulateCPUThrottling(4);
+  await page.$eval('[data-version=Whole] [data-action=restore]', (e) => e.click());
+  await settle(200);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.$eval('[data-version=Whole] [data-action=confirm]', (e) => e.click())]);
+  // As soon as there's a window to ask, with the parts still being built.
+  for (let k = 0; k < 400 && !(await page.$('[data-testid=parts-none], [data-testid=parts-list]')); k++) { await t.command('asm.parts').catch(() => {}); await wait(20); }
+  await shot('restoring');
+  await page.waitForFunction(() => /Head/.test(document.querySelector('[data-testid=parts-list]')?.innerText ?? ''), { timeout: 90000 }).catch(() => {});
+  await page.emulateCPUThrottling(null);
+  const said = await page.evaluate(() => window.said);
+  check('while its parts are built again the list says so, and not that there are none', said.length > 0 && !said.some((s) => /Insert parts/.test(s)), say(said));
+  check('and then it’s all there', (await data()).instances.length === 13 && /Head/.test(await page.evaluate(() => document.querySelector('[data-testid=parts-list]')?.innerText ?? '')));
 }
 
 await t.done();

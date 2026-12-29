@@ -91,7 +91,7 @@ for (const [x, y] of [[25, 35], [50, 5]]) {
   await page.evaluate(() => { const a = window.schmishape.assembly; for (const m of [...a.asm().mates]) a.deleteMate(m.id); });
   const wall = faces.filter((f) => f.surface === 'cylinder' && Math.abs(f.radius - 2) < 1e-6).find((f) => Math.abs(Math.hypot(f.center[0] - x, f.center[1] - y) - 2) < 0.01);
   const own = (await does('connectors_list', { instance: 'i2' })).find((f) => f.normal?.[2] > 0.9);
-  await does('mate_set', { type: 'fastened', first: { instance: 'i2', face: own.face }, second: { instance: 'i1', face: wall.face, near: [x, y, 5] } });
+  await does('mate_set', { type: 'fastened', flip: false, first: { instance: 'i2', face: own.face }, second: { instance: 'i1', face: wall.face, near: [x, y, 5] } });
   const s = await pin();
   check(`mate_set puts it in the hole at ${x}, ${y}`, dist(s.at, [x, y, 5]) < 1e-6, JSON.stringify([wall.face, s.at]));
 }
@@ -149,7 +149,7 @@ const edits = async (list) => { await does('tab_open', { tab: 'Arm' }); for (con
 const reach = (l) => { const [a, b, c] = arm(l); return edits([[1, a], [3, { ...b, bodies: ['f2'] }], [4, { ...c, bodies: ['f2'] }]]); };
 const mateAt = async (near, face = armTop) => {
   await page.evaluate(() => { const a = window.schmishape.assembly; for (const m of [...a.asm().mates]) a.deleteMate(m.id); });
-  await does('mate_set', { type: 'fastened', first: { instance: 'i2', face: pinTop }, second: { instance: 'i1', face, near } });
+  await does('mate_set', { type: 'fastened', flip: false, first: { instance: 'i2', face: pinTop }, second: { instance: 'i1', face, near } });
   return pin();
 };
 for (const [what, x, y] of [['large hole', 0, 20], ['screw hole beside it', 12, 32], ['corner', 20, 0], ['middle of its far edge', 20, 20]]) {

@@ -40,7 +40,7 @@ const seat = await round(11), hole = await round(2.75);
 const added = await does('standard_part_add', { kind: 'bearing', instance: 'i1', face: seat, size_by: { bore: 'shaft_d', outside: 'seat_d' } });
 const [outer, inner] = added?.added ?? [];
 check('a bearing is put in by its bore and what’s round it: 608', /608/.test(added?.part ?? '') && added?.size_by?.bore === 'shaft_d', JSON.stringify(added));
-await does('mate_set', { name: 'On shaft', type: 'fastened', first: { instance: 'i2', face: 'f1:start' }, second: { instance: inner, face: 'f4:side.0' } });
+await does('mate_set', { name: 'On shaft', type: 'fastened', flip: false, first: { instance: 'i2', face: 'f1:start' }, second: { instance: inner, face: 'f4:side.0' } });
 const screw = (await does('standard_part_add', { kind: 'iso4762', instance: 'i1', face: hole, size_by: { thread: 'screw_d', length: 'wall + 8' } }))?.added?.[0];
 let a = await asm();
 const first = a;

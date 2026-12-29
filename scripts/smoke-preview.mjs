@@ -69,7 +69,7 @@ await settle();
 check('a document to try it on', made.ok, made.text.slice(0, 900));
 // The pocket's end wall, which is gone once the plate is shorter than the pocket is long.
 const wall = await page.evaluate(() => { const a = window.schmishape.assembly; return a.partOf(a.asm().instances[0]).faces.find((f) => Math.abs(f.center[0] - 30) < 1e-6 && Math.abs(f.normal[0]) > 0.9)?.name; });
-const pinned = await run('mate_set', { type: 'fastened', first: { instance: 'i2', face: 'f1:start' }, second: { instance: 'i1', face: wall } });
+const pinned = await run('mate_set', { type: 'fastened', flip: false, first: { instance: 'i2', face: 'f1:start' }, second: { instance: 'i1', face: wall } });
 const end = await page.evaluate(() => { const a = window.schmishape.assembly, i = a.asm().instances; return i.map((x) => x.id).join(); });
 check('with a pin mated to the pocket’s end', pinned.ok, `${wall} ${end} ${pinned.text.slice(0, 300)}`);
 await run('mate_set', { id: pinned.json?.id ?? pinned.json?.mate ?? 'm3', name: 'Pin on wall' });
