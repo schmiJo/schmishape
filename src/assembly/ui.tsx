@@ -330,6 +330,20 @@ function InnerJoint(props: { mate: MateData; sub: string; openMenu: (m: Menu) =>
   );
 }
 
+/** One of the parts a mate joins, as short as it can be told: its number only where there are several, of a standard part its size, and of a Part Studio's only part that nobody has named the studio's name. */
+function Joined(props: { id: string }) {
+  const parts = () => {
+    const i = instanceById(props.id), part = i && partOf(i), std = i && !i.name && standardOf(i.tab);
+    if (!i) return ['gone', ''];
+    const label = i.name ?? (std ? `${std.kind === 'iso4032' ? 'nut ' : std.kind === 'iso7089' ? 'washer ' : std.kind === 'bearing' ? 'bearing ' : ''}${std.size}${std.length === undefined ? '' : `×${std.length}`}` : part?.label === 'Part 1' && studioPrefix(i) ? studioPrefix(i).slice(0, -2) : studioPrefix(i) + (part?.label ?? 'Part'));
+    const alone = !!i.name || !asm().instances.some((o) => o !== i && !o.name && partOf(o)?.label === part?.label && (std || o.tab === i.tab));
+    return [label, alone ? '' : ` <${i.number}>`];
+  };
+  return <><span class="asm-end">{parts()[0]}</span><span class="asm-no">{parts()[1]}</span></>;
+}
+/** The name a mate got by itself, "Revolute 1": its icon says the first word already, so that's left out where the list is narrow. */
+const numbered = (m: MateData) => { const kind = `${mateTypeName(m.type)} `, n = m.name.startsWith(kind) ? m.name.slice(kind.length) : ''; return /^\d+$/.test(n) ? { kind, n } : null; };
+
 function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
   const failure = () => mateFailures().get(props.mate.id);
   const who = () => {
@@ -362,7 +376,7 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
       classList={{ selected: lit(), off: props.mate.suppressed, failed: !!failure() }}
       data-mate={props.mate.id}
       tabIndex={0}
-      data-tip={failure() ?? who()}
+      data-tip={failure() ?? (who() ? `${props.mate.name}: ${who()}` : undefined)}
       onClick={(e) => { if (coupling()) pickRelationMate(props.mate.id); else clickRow(matePicks, e); }}
       onDblClick={() => { if (!coupling()) editMate(props.mate.id); }}
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
@@ -377,7 +391,7 @@ function MateRow(props: { mate: MateData; openMenu: (m: Menu) => void }) {
       }}
     >
       <Icon name={mateIcon(props.mate.type)} />
-      <Show when={renamingMate() === props.mate.id} fallback={<span class="feature-name">{props.mate.name}</span>}>
+      <Show when={renamingMate() === props.mate.id} fallback={<><span class="feature-name asm-mate"><Show when={numbered(props.mate)} fallback={props.mate.name}>{(n) => <><span class="asm-kind">{n().kind}</span>{n().n}</>}</Show></span><span class="asm-who"><Joined id={props.mate.a} /><span class="asm-to">–</span><Joined id={props.mate.b} /></span></>}>
         <RenameInput value={props.mate.name} label="Mate name" commit={(name) => renameMate(props.mate.id, name)} done={() => setRenamingMate(null)} />
       </Show>
       <For each={MATE_LIMITS[props.mate.type] ?? []}>{(k) => <JointCell mate={props.mate} which={k} />}</For>

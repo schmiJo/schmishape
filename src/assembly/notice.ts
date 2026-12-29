@@ -4,6 +4,7 @@ import { toast } from '../store/ui';
 import { shared } from '../store/variables';
 import { consequences, movedTogether, newClashes, partIn, some, stranded, type Clashes, type Moved, type Side, type Stranded } from './aftermath';
 import { checkInterference, setReport } from './report';
+import { topOf } from './sub';
 import { knownStudio, loadStudio, type StudioParts } from './parts';
 import { assemblyOf, tabName } from './source';
 import { changeHooks, everything, instanceName, mateFailures, reading, suppose } from './store';
@@ -46,6 +47,8 @@ changeHooks.followed = (was, now) => {
   });
   if (still) return;
   untold = { tab, was };
+  // What goes on inside a subassembly that's put in is its own assembly's.
+  const together = (a: string, b: string) => topOf(a) !== null && topOf(a) === topOf(b) && !was.data.instances.some((i) => i.id === a);
   const failed = failing(now, mateFailures()).map((m) => m.id);
   timer = window.setTimeout(async () => {
     const until = performance.now() + LOOK, over = () => mine !== turn || activeTabId() !== tab || !!reading() || performance.now() > until;
@@ -54,7 +57,7 @@ changeHooks.followed = (was, now) => {
     try {
       const before = await suppose(JSON.parse(JSON.stringify(was.data)), partIn(was), shared());
       const lost = everything(now.data).filter((m) => failed.includes(m.id) && !before.failures.has(m.id)).map((m) => m.name);
-      const behind = stranded(was, now), { found } = await newClashes(was, now, () => (engine ??= new Engine()), over);
+      const behind = stranded(was, now), { found } = await newClashes(was, now, () => (engine ??= new Engine()), over, together);
       if (mine === turn && activeTabId() === tab) show(noticeOf(lost, behind, found), found.length > 0);
     } catch (e) {
       // What it would have said is still found by the interference check.

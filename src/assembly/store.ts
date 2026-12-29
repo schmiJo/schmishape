@@ -1,4 +1,4 @@
-import { sideFor } from './sides';
+import { inEachOther, sideFor } from './sides';
 import { createSignal } from 'solid-js';
 import { numberOr, returnShared, setDoc, setMesh, storage } from '../store/doc';
 import { assemblyHooks, tabById, tabDocumentText, tabs } from '../store/tabs';
@@ -14,7 +14,7 @@ import { loopTies, mechanismOf, type Mechanism, type MechanismPart } from './mec
 import { drive, driveJoints } from './drive';
 import { fmtNum } from '../features/words';
 import { add, quatAxis, quatMul, quatNormalize, quatRotate, scale, sub, dot, type V3 } from '../viewport/math';
-import { dragTo, freedom, IDENTITY, jointValue, loopedWith, MATE_LIMITS, MATE_OFFSETS, mateFrames, mateTypeName, poseFrom, poseOnto, secondFrame, snapFirst, snapPose, snapSecond, solve, type DragGoal, type JointRef, type Limits, type MateType, type Offset, type Pose, type Range, type SolverBody, type SolverMate, type SolverRelation, type SolveResult, turnedBy, unwound } from './solver';
+import { adjustedFrame, apply, dragTo, freedom, IDENTITY, jointValue, loopedWith, MATE_LIMITS, MATE_OFFSETS, mateFrames, mateTypeName, poseFrom, poseOnto, secondFrame, snapFirst, snapPose, snapSecond, solve, type DragGoal, type JointRef, type Limits, type MateType, type Offset, type Pose, type Range, type SolverBody, type SolverMate, type SolverRelation, type SolveResult, turnedBy, unwound } from './solver';
 import { isTrial, standardOf } from '../standard/parts';
 import { nextSize, sizeTrouble } from '../standard/sized';
 import { shortName } from '../standard/tables';
@@ -61,6 +61,8 @@ export interface MateDraft {
   flip: boolean;
   quarter: number;
   back?: true;
+  /** The way round its parts already sat when they were picked. They stay there, and turning the mate over turns them from there. */
+  keep?: { flip: boolean; quarter: number };
   offset: Offset;
   limits: Limits;
   /** What was typed for those that are expressions, as a mate keeps it. */
@@ -99,7 +101,7 @@ const stack = () => {
 export const instanceById = (id: string) => asm().instances.find((i) => i.id === id);
 /** Other parts than the Part Studios have now, while `suppose` works out where they'd go. */
 let supposed: ((i: InstanceData) => PartMesh | undefined) | null = null;
-let supposedSubs: SubData[] | undefined;
+let supposedSubs: SubData[] | undefined, supposedAll: InstanceData[] | undefined;
 export const partOf = (i: InstanceData): PartMesh | undefined => (supposed ? supposed(i) : tabById(i.tab) || isTrial(i.tab) ? knownStudio(i.tab)?.parts.find((p) => p.body === i.body) : undefined);
 const studioCount = () => tabs().filter((t) => t.kind === 'part-studio' && !standardOf(t.id)).length;
 
@@ -118,7 +120,7 @@ export function instanceName(i: InstanceData) {
   const top = topOf(i.id), s = top && (supposed ? supposedSubs : asm().subs)?.find((x) => x.id === top);
   return s ? `${subName(s)}: ${ownName(i)}` : ownName(i);
 }
-/** As in Onshape's list: "Part 1 <1>". With several Part Studios it says which one, since each has its own Part 1. */
+/** As in Onshape's list: "Part 1 <1>". Where that alone doesn't say which part it is, its Part Studio's name goes before it. */
 export function ownName(i: InstanceData) {
   if (i.name) return i.name;
   const label = partOf(i)?.label ?? 'Part', standard = standardOf(i.tab);
@@ -126,11 +128,30 @@ export function ownName(i: InstanceData) {
   if (standard) return `${shortName(standard)}${/,.*$/.exec(label)?.[0] ?? ''} <${i.number}>`;
   return `${studioPrefix(i)}${label} <${i.number}>`;
 }
-/** The Part Studio's name as it stands before the part's, or nothing where there's no need of it. */
+/** The Part Studio's name as it stands before the part's, or nothing where there's no need of it: it's for parts nobody has named, and those with a namesake from another one. */
 export function studioPrefix(i: InstanceData) {
-  const tab = i.name || standardOf(i.tab) || studioCount() < 2 ? undefined : tabById(i.tab);
+  const label = partOf(i)?.label ?? 'Part', tab = i.name || standardOf(i.tab) || studioCount() < 2 || !(/^Part( \d+)?$/.test(label) || alike(label, i.tab)) ? undefined : tabById(i.tab);
   return tab ? `${tab.name}: ` : '';
 }
+let labels: { of: InstanceData[]; tabs: Map<string, Set<string>> } | null = null;
+/** Whether a part of another Part Studio in this assembly has this name too. */
+function alike(label: string, tab: string): boolean {
+  const all = supposedAll ?? asm().instances;
+  if (labels?.of !== all) {
+    const tabs = new Map<string, Set<string>>();
+    for (const i of all) if (!i.name && !standardOf(i.tab)) { const l = partOf(i)?.label ?? 'Part'; tabs.set(l, (tabs.get(l) ?? new Set()).add(i.tab)); }
+    labels = { of: all, tabs };
+    // For all the names that are asked for at once. A part can be renamed with the assembly as it was.
+    queueMicrotask(() => { labels = null; });
+  }
+  const from = labels.tabs.get(label);
+  return !!from && from.size > (from.has(tab) ? 1 : 0);
+}
+/** An instance by any name it goes by here: with its Part Studio's too, where that isn't needed. */
+export const instanceCalled = (name: unknown) => {
+  const all = asm().instances;
+  return all.find((i) => instanceName(i) === name) ?? all.find((i) => !i.name && `${tabById(i.tab)?.name}: ${partOf(i)?.label} <${i.number}>` === name);
+};
 
 /** Why an instance can't be shown, or hasn't the size it should have. */
 export function instanceProblem(i: InstanceData): string | null {
@@ -529,12 +550,14 @@ export async function suppose(data: AssemblyData, parts: (i: InstanceData) => Pa
   const kept = [...shapes], told = untold;
   supposed = (i) => parts(i) ?? brought.get(i.tab)?.parts.find((p) => p.body === i.body);
   supposedSubs = data.subs;
+  supposedAll = data.instances;
   untold = why;
   try {
     keepJoints(data, stood);
     return { ...settle(data), untold: why, brought, patterns: new Map((data.patterns ?? []).flatMap((p) => { const wrong = p.suppressed ? null : patternProblem(p); return wrong ? [[p.id, wrong] as const] : []; })), names: new Map(data.instances.map((i) => [i.id, instanceName(i)])), gone: data.instances.filter((i) => !partOf(i)).map((i) => i.id) };
   } finally {
     supposed = null;
+    supposedAll = undefined;
     untold = told;
     shapes.clear();
     for (const [id, s] of kept) shapes.set(id, s);
@@ -1026,6 +1049,7 @@ export function putDown(what: Loose, at: Pose, fasten: Fastening | null, also?: 
   const ids = new Map<string, string>(), pose = (): Pose => ({ p: [...at.p], q: [...at.q] });
   const free = (used: Set<number>) => { let n = 1; while (used.has(n)) n++; return n; };
   let sub = '';
+  const before = snapshot();
   change((data) => {
     if (what.assembly) {
       const number = free(new Set((data.subs ?? []).filter((s) => s.tab === what.tab && !isInner(s.id)).map((s) => s.number)));
@@ -1043,6 +1067,7 @@ export function putDown(what: Loose, at: Pose, fasten: Fastening | null, also?: 
     if (a) fastenTo(data, a, fasten);
     also?.(data, [...ids.values()]);
   });
+  sayMoved(before);
   if (sub) selectSub(sub);
   else selectInstances([...ids.values()]);
   return true;
@@ -1544,7 +1569,10 @@ function previewDraft() {
         light = [...along];
         const side = loose[mover === a ? 0 : 1];
         const go = (from: Pose, to: Pose) => { for (const i of data.instances) if (side!.has(i.id)) i.pose = poseOnto(to, poseFrom(from, i.pose)); };
-        if (side && !(was && how(was) === how(mate))) go(mover.pose, mover === a ? snapFirst(toSolverMate(mate), b.pose) : snapSecond(toSolverMate(mate), a.pose));
+        const snap = (m: MateData) => (mover === a ? snapFirst(toSolverMate(m), b.pose) : snapSecond(toSolverMate(m), a.pose)), { keep } = draft;
+        // As far as the mate now is from the one they already sat in, and no turn or travel besides.
+        if (side && !was && keep) go(mover.pose, poseOnto(snap(mate), poseFrom(snap({ ...mate, ...keep, offset: undefined, back: undefined, typed: undefined }), mover.pose)));
+        else if (side && !(was && how(was) === how(mate))) go(mover.pose, snap(mate));
         else if (side && was && JSON.stringify([jointOf(was).offset, was.back]) !== JSON.stringify([jointOf(mate).offset, mate.back])) {
           // An edit that leaves the connectors as they were leaves the joint where it has got to, only as far off as it's now meant to be.
           const place = (m: MateData, at: Pose) => { const f = secondFrame(toSolverMate(m)); return poseOnto(at, snapPose({ o: [0, 0, 0], x: [1, 0, 0], z: [0, 0, 1] }, f)); };
@@ -1685,12 +1713,47 @@ export function pickConnector(picked: PickedConnector) {
 /** The mates that hold a part on one side of the other. */
 export const TWO_SIDED: MateType[] = ['fastened', 'revolute', 'slider', 'cylindrical', 'planar', 'pin-slot'];
 /** The side of the second connector a mate being made goes to, and which way its offset counts there. */
-export function sideOfDraft({ first, second, type, quarter, flip }: MateDraft, keep: boolean): { side: Pick<MateDraft, 'flip' | 'back'>; inside: boolean } | null {
+export function sideOfDraft(draft: MateDraft, keep: boolean): { side: Partial<Pick<MateDraft, 'flip' | 'back' | 'quarter' | 'keep'>>; inside: boolean } | null {
+  const { first, second, type, quarter, flip } = draft, sat = keep ? null : satAlready(draft);
   const [a, b] = [first, second].map((x) => { const i = x && instanceById(x.instance), part = i && partOf(i); return part ? { part, frame: x!.connector.frame } : null; });
-  if (!a || !b || !TWO_SIDED.includes(type)) return null;
-  const side = sideFor(a, b, type, quarter, keep ? flip : undefined);
+  if (!a || !b || !TWO_SIDED.includes(type)) return keep ? null : { side: { ...sat, keep: sat ?? undefined }, inside: false };
+  if (sat) return { side: { ...sat, keep: sat, back: sideFor(a, b, type, sat.quarter, sat.flip).back || undefined }, inside: false };
+  let side = sideFor(a, b, type, quarter, keep ? flip : undefined);
+  if (!keep) {
+    // Not there yet, they turn no further than they have to, unless that has one in the other.
+    const near = nearestTurn(draft, side.flip), at = near === quarter ? side : sideFor(a, b, type, near, side.flip), turn = at.inside && !side.inside ? quarter : near;
+    if (turn === near) side = at;
+    return { side: { flip: side.flip, back: side.back || undefined, quarter: turn, keep: undefined }, inside: side.inside };
+  }
   return { side: { flip: side.flip, back: side.back || undefined }, inside: side.inside };
 }
+/** The quarter turn of the second connector that has the two's sideways directions nearest to each other as the parts are now. */
+function nearestTurn({ first, second }: Pick<MateDraft, 'first' | 'second'>, flip: boolean): number {
+  const x = quatRotate(instanceById(first!.instance)!.pose.q, first!.connector.frame.x), on = instanceById(second!.instance)!.pose.q;
+  const turns = [0, 1, 2, 3].map((q) => dot(x, quatRotate(on, adjustedFrame(second!.connector.frame, flip, q).x))), most = Math.max(...turns);
+  return turns.findIndex((v) => v > most - 1e-6);
+}
+/** How far parts may be from where a mate has them for it to be taken that they were put there: a share of the smaller one's size, and the cosine of how far they may be turned. */
+const BESIDE = 0.1, LEVEL = Math.cos((8 * Math.PI) / 180);
+/** The way round two parts already sit as a new mate would have them, clear of each other, or null if they aren't there yet. */
+function satAlready({ id, name, type, first, second }: MateDraft): { flip: boolean; quarter: number } | null {
+  const i = first && instanceById(first.instance), j = second && instanceById(second.instance), a = i && partOf(i), b = j && partOf(j);
+  if (!i || !j || !a || !b) return null;
+  const bodies = solverBodies(asm()).filter((x) => x.id === i.id || x.id === j.id).map((x) => ({ ...x, fixed: x.id === j.id })), mid = apply(i.pose, a.center);
+  const z = [i, j].map((x, n) => quatRotate(x.pose.q, [first, second][n]!.connector.frame.z));
+  let best: { flip: boolean; quarter: number; pose: Pose; off: number } | null = null;
+  for (const flip of [false, true]) {
+    if (['ball', 'tangent'].includes(type) ? flip : dot(z[0], z[1]) * (flip ? -1 : 1) < LEVEL) continue;
+    const quarter = ['ball', 'tangent', 'parallel', 'width'].includes(type) ? 0 : nearestTurn({ first, second }, flip);
+    const mate: MateData = { id, name, type, a: i.id, b: j.id, ca: first!.connector, cb: second!.connector, flip, quarter, suppressed: false };
+    const at = solve(bodies, liveMates({ ...asm(), mates: [mate], groups: [], relations: [] }, new Map()), { quick: true, whole: true }), pose = at.failed.length ? undefined : at.poses.get(i.id);
+    if (!pose || Math.abs(dot4(pose.q, i.pose.q)) < Math.cos((4 * Math.PI) / 180)) continue;
+    const off = Math.hypot(...sub(apply(pose, a.center), mid));
+    if (off < BESIDE * Math.min(a.size, b.size) && (!best || off < best.off)) best = { flip, quarter, pose, off };
+  }
+  return best && inEachOther(a, best.pose, b, j.pose) < 0.003 ? { flip: best.flip, quarter: best.quarter } : null;
+}
+const dot4 = (a: readonly number[], b: readonly number[]) => a.reduce((s, v, k) => s + v * b[k], 0);
 /** Turns a mate's first part over. Unless it has an offset that was there before, that goes on counting away from the other part. */
 export function flipDraft() {
   const draft = mateDraft();
@@ -1705,6 +1768,8 @@ export function acceptMate() {
   setMateDraft(null);
   commit(draft.before);
   setSelectedMate(draft.id);
+  // Where it brought the parts, one can be inside another.
+  if (!draft.inner) sayMoved(draft.before);
 }
 
 export function cancelMate() {
@@ -1983,6 +2048,12 @@ function sayNew(text: string) {
   // What was there stands where it did, so before it is now without what's new.
   const data = asm(), before = parseAssembly(text), now = sideOf(data), had = new Set(before.instances.map((i) => i.id)), kept = (id: string) => isInner(id) || had.has(id);
   changeHooks.followed({ ...now, data: { ...now.data, instances: now.data.instances.filter((i) => kept(i.id)), mates: now.data.mates.filter((m) => kept(m.a) && kept(m.b)), replicates: before.replicates, patterns: before.patterns } }, now);
+}
+
+/** The same after a change that may only have moved some. */
+function sayMoved(text: string) {
+  const now = sideOf(asm());
+  changeHooks.followed({ ...now, data: JSON.parse(text) }, now);
 }
 
 export function cancelExtra() {

@@ -7,7 +7,8 @@ import type { ConnectorRef, JointValue, LoadsData, MateData, PatternData, Positi
 import { replicateFrom, replicatePlaces } from '../assembly/extras';
 import { canGoOn, checkTravel, goOn, jointWay, positionWay, touching, travel, travelStale, stretches, type Close, type Only, type Way } from '../assembly/travel';
 import { assemblyFile, checkInterference, clashes, clashesStale, distanceBetween, partsMass, partsRows, readPartsList, unchecked } from '../assembly/report';
-import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, limitedHere, instanceById, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, sideOfDraft, startMate, TWO_SIDED, unreadable, theirLimits, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
+import { pointName } from '../assembly/words';
+import { acceptMate, asm, asmCanUndo, asmFreedom, asmUndo, assemblyRead, cancelMate, copies, deleteExtra, deleteInstances, deleteMate, editInstance, editMate, extraDraft, groupInstances, insertParts, limitedHere, instanceById, instanceCalled, instanceName, instanceProblem, jointPoses, jointValues, mateDraft, mateFailures, numberFor, partOf, patternProblem, positionJoints, positionProblem, posesNow, savePosition, selectedInstances, selectedMate, setExplode, setJoints, setPattern, setRelation, setReplicate, showExplode, sideOfDraft, TWO_SIDED, startMate, unreadable, theirLimits, updateDraft, type MateDraft, type PickedConnector, type RelationDraft } from '../assembly/store';
 import { relationRests, relationWords } from '../assembly/relations';
 import { parseAssembly } from '../assembly/model';
 import { isPart, loadStudio } from '../assembly/parts';
@@ -113,7 +114,7 @@ function needs(kind: 'part-studio' | 'assembly' | 'drawing') {
 }
 
 function findInstance(id: unknown) {
-  const i = instanceById(String(id)) ?? asm().instances.find((x) => instanceName(x) === id);
+  const i = instanceById(String(id)) ?? instanceCalled(id);
   if (!i) throw new Refused(`There's no instance ${id}. ${asm().instances.length ? `They are ${asm().instances.map((x) => `${x.id} ${instanceName(x)}`).join(', ')}.` : 'Add one with instance_add.'}`);
   return i;
 }
@@ -342,8 +343,10 @@ async function setMate(a: any) {
   Object.assign(to, amounts);
   for (const k of ['flip', 'quarter', 'name', 'suppressed'] as const) if (a[k] !== undefined) (to as any)[k] = a[k];
   // Where nobody says which, it goes on the side a click would have it on.
-  const chosen = !was && a.flip === undefined ? sideOfDraft({ ...mateDraft()!, ...to } as MateDraft, false) : null;
-  Object.assign(to, chosen?.side);
+  const found = was ? null : sideOfDraft({ ...mateDraft()!, ...to } as MateDraft, false), chosen = a.flip === undefined && TWO_SIDED.includes(a.type) ? found : null;
+  if (chosen) Object.assign(to, chosen.side, a.quarter === undefined ? {} : { quarter: a.quarter });
+  // Told a side, parts that already sit there still aren't turned about it.
+  else if (found?.side.keep) Object.assign(to, { keep: found.side.keep }, a.quarter === undefined && (a.flip ?? found.side.flip) === found.side.flip ? { quarter: found.side.quarter } : {}, a.flip === undefined ? { flip: found.side.flip } : {});
   if (a.offset_z_away_from_second !== undefined) to.back = a.offset_z_away_from_second || undefined;
   updateDraft(to);
   const draft = mateDraft()!;
@@ -355,7 +358,7 @@ async function setMate(a: any) {
   return {
     mate: draft.id,
     ...(chosen ? { side_chosen: {
-      flip: draft.flip, ...(MATE_OFFSETS[draft.type]?.includes('z') && draft.back === chosen.side.back ? { offset_z: 'positive takes them apart' } : {}),
+      flip: draft.flip, quarter: draft.quarter, ...(chosen.side.keep ? { stays: 'They already sat right, so they weren\'t turned.' } : {}), ...(MATE_OFFSETS[draft.type]?.includes('z') && draft.back === chosen.side.back ? { offset_z: 'positive takes them apart' } : {}),
       ...(chosen.inside ? { note: 'The two are partly inside each other on this side as well, at least at some turn. assembly_check says how much, where they are now.' } : {}),
     } } : {}),
   };
@@ -610,7 +613,7 @@ const PATIENCE = 50_000;
 function instancesCalled(ref: unknown): string[] {
   // The checks themselves say a part's name with its number, or a copy's.
   const copy = /^(.*) <copy (\d+)>$/.exec(String(ref)), of = copies().find((c, n) => c.id === ref || (copy && n + 1 === Number(copy[2]) && partOf(c.of)?.label === copy[1]))?.of.id;
-  const all = asm().instances.filter((x) => x.id === ref || x.id === of || instanceName(x) === ref || x.name === ref || `${partOf(x)?.label} <${x.number}>` === ref);
+  const all = asm().instances.filter((x) => x.id === ref || x.id === of || instanceCalled(ref)?.id === x.id || x.name === ref || `${partOf(x)?.label} <${x.number}>` === ref);
   const out = all.length ? all : asm().instances.filter((x) => partOf(x)?.label === ref);
   return out.length ? out.map((x) => x.id) : [findInstance(ref).id];
 }
@@ -1426,7 +1429,10 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'connectors_list': {
       needs('assembly');
-      if (a.face !== undefined) return say(spotsOn(a.instance, a.face).spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how, ...(s.circles ? { circle_radii: s.circles.map((x) => r3([x])[0]) } : {}) })));
+      if (a.face !== undefined) {
+        const { part, spots } = spotsOn(a.instance, a.face);
+        return say(spots.map((s) => ({ at: r3(s.frame.o), z: r3(s.frame.z), what: s.how, name: pointName(part, s), ...(s.circles ? { circle_radii: s.circles.map((x) => r3([x])[0]) } : {}) })));
+      }
       return say(facesOf(a.instance).part.faces.filter(Boolean).map((f) => ({ face: f.key, surface: f.surface, center: r3(f.center), normal: r3(f.normal), ...(f.radius ? { radius: r3([f.radius])[0] } : {}) })));
     }
     case 'mate_set': needs('assembly'); return assemblyChange(() => setMate(a));
@@ -1495,7 +1501,7 @@ async function runApp(name: string, a: any): Promise<Answer> {
     }
     case 'distance': {
       needs('assembly');
-      const [x, y] = [a.a, a.b].map((id: any) => { const i = asm().instances.find((k) => k.id === id) ?? asm().instances.find((k) => instanceName(k) === id); if (!i) throw new Refused(`There's no instance ${JSON.stringify(id)}. assembly_show lists them.`); return i.id; });
+      const [x, y] = [a.a, a.b].map((id: any) => { const i = asm().instances.find((k) => k.id === id) ?? instanceCalled(id); if (!i) throw new Refused(`There's no instance ${JSON.stringify(id)}. assembly_show lists them.`); return i.id; });
       if (x === y) throw new Refused('That\'s one instance twice.');
       const d = await distanceBetween(x, y);
       if (typeof d === 'string') throw new Refused(d);
