@@ -477,6 +477,8 @@ function drawDraftShape(ctx: CanvasRenderingContext2D, s: SketchSession) {
     ctx.fillStyle = 'rgba(255,182,30,0.12)';
     ctx.fillRect(x, y, Math.abs(d.b[0] - d.a[0]), Math.abs(d.b[1] - d.a[1]));
     ctx.lineWidth = 1;
+    // Dashed when it takes what it touches.
+    ctx.setLineDash(d.b[0] < d.a[0] ? [4, 3] : []);
     ctx.strokeRect(x + 0.5, y + 0.5, Math.abs(d.b[0] - d.a[0]), Math.abs(d.b[1] - d.a[1]));
   }
 }
