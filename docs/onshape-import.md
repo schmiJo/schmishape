@@ -241,11 +241,20 @@ a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/c
 
 ## Told by the names alone
 
-- A corner whose wall has become part of another is where its curves meet in the sketch, or right above. Not solved: a block just as high as the one it's joined to, whose
-  end never had a face of its own here.
+- A corner whose wall has become part of another is where its curves meet in the sketch, or right above. That also tells the ends
+  of a block just as high as what it's joined to, whose end never had a face of its own here: a plain extrude starts where it's drawn, so its start is there and its end
+  is what else is above.
 - An edge between two faces may be given with three or more, where one of the two was made of several.
 - A fillet's own edges and corners have no more of a name than the fillet. Of its edges, the one in the sketch's plane is round a picked area. Of its corners, an extrude
   never goes to one in the plane it starts in.
 - Where two rounds use up an end between them, Onshape has a corner or an end there and here it's halfway along one round face.
 - Two circles of one size that lie over each other are given a distance on the side they're measured on, which is how far apart their middles are.
+- Onshape draws a sketch at the sizes it had last. Copies in a pattern are held where they belong from the solved first one: turned about the pattern's middle or
+  shifted, as they were drawn to it. They don't follow the first when it's changed here later. A pattern whose own spacing or angle has changed since isn't noticed.
+- The solver stops within about 1e-11 mm and its answer is rounded to 12 digits. At a line that touches a circle that's enough for an edge 1e-5 mm long in the part, so a
+  line held only by touching a circle at each end is put on their common tangent exactly, and a point held to a linked one exactly there. Nothing moves by more than 1e-6 mm.
+- What Onshape's answer gives the state ERROR makes nothing there, so it's suppressed here and that's said. A sketch with an error is still drawn, and so are those with a
+  warning.
+- A mirrored or repeated part that touches the one it's of becomes one part with it in the engine, which has no choice about that. In Onshape the two stay apart, so
+  it's said. Where they're to be joined to a third part anyway, the grown one is joined to it.
 - What trimming leaves of a construction arc isn't counted when a sketch's points are numbered.

@@ -6,6 +6,8 @@ import { alike, cornerNear, DIGITS, idParts, linkFor, moveUses, offBy, outsideOf
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { acrossIt, wrongSides, nearlyLevel } from './sides';
 import { drawnNames } from './drawn';
+import { copiesMoved, holdAt } from './patterns';
+import { linkedExactly, touchingExactly } from './touching';
 import { compareShapes, readShapes, saidOf, shapesHere } from './compare';
 import { Finished } from './finished';
 import { countSteps, spanOf, type Known } from './steps';
@@ -183,6 +185,8 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       if (!notes.some((n) => n.of === f && n.what === what)) notes.push({ feature: name, what, of: f });
     };
     let built = true;
+    // Onshape says itself what fails there. A sketch that does is still drawn.
+    const dead = wrong(f) && !f.suppressed && f.featureType !== 'newSketch', saidBefore = notes.length;
 
     const value = (id: string, otherwise?: number): Amount => {
       const p = param(f, id);
@@ -373,7 +377,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
     const push = async (type: string, rest: Json, more: Partial<Made> = {}, from: number[] = []): Promise<number> => {
       const id = next++;
       model.profiles.set(id, from);
-      const why = await model.add({ id, name, type, ...(f.suppressed ? { suppressed: true } : {}), ...rest });
+      const why = await model.add({ id, name, type, ...(f.suppressed || dead ? { suppressed: true } : {}), ...rest });
       if (why) throw new Refused();
       if (!made.has(f.featureId)) made.set(f.featureId, { id, type, ...more });
       return id;
@@ -646,6 +650,17 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             }
             if (!better) break;
           }
+          // What's patterned goes along with what it's a copy of.
+          if (s.patterns.length) {
+            const moved = copiesMoved(s.patterns, (ref) => {
+              const [id, k] = ref.split('.'), e = solved.sketch.entities.find((x: Json) => `${x.id}` === id), g = e?.type === 'projected' ? e.geometry : e;
+              return (k ? g?.[k] : g?.at) ?? null;
+            });
+            if (moved.size) {
+              begun = holdAt({ ...begun, entities: solved.sketch.entities }, moved);
+              solved = await model.solve(begun, context, values);
+            }
+          }
           // Sizes alone may only just tell that a line is level, and a solver stops a little short of that. What's drawn level
           // in Onshape and all but level here is said to be.
           const level = nearlyLevel(s.sketch.entities, solved.sketch.entities);
@@ -656,6 +671,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
           }
           if (wrong.length) note(`${wrong.length === 1 ? 'one of its sizes is' : `${wrong.length} of its sizes are`} measured to the other side of its line than in Onshape. Check it`);
           if (solved.dropped.length) note(`${solved.dropped.length === 1 ? 'one constraint' : `${solved.dropped.length} constraints`} didn’t agree with the rest here and ${solved.dropped.length === 1 ? 'was' : 'were'} left out, so check its size`);
+          solved = { ...solved, sketch: touchingExactly(linkedExactly(solved.sketch)) };
           await push('constrained_sketch', { plane, sketch: solved.sketch }, { sketch: s, frame, solved: solved.sketch, plane, position, on: where.ref } as Partial<Drawn>);
           const d = made.get(f.featureId) as Drawn;
           sketches.push(Object.assign(d, { entities: solved.sketch.entities }));
@@ -919,7 +935,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             const kept = scopeOfCopies(of as number[], model.features);
             copies = { of, ...(kept ? { bodies: kept } : {}) };
           }
-          const type = f.featureType === 'mirror' ? 'mirror' : 'pattern';
+          const type = f.featureType === 'mirror' ? 'mirror' : 'pattern', before = (await model.bodies()).length;
           if (type === 'mirror') {
             const [p] = picked('mirrorPlane');
             if (!p) unmatched('plane');
@@ -945,8 +961,13 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             const operation = ({ ADD: 'union', REMOVE: 'subtract', INTERSECT: 'intersect' } as Json)[word('operationType')];
             // What's copied is joined on as well, and isn't a part of its own any more.
             const joined = operation === 'union' && !on('defaultScope') ? parts.filter((b) => !to.includes(b)) : [];
-            if (own.length) await push('boolean', { name: `${name} (joined)`, operation, tools: [...own, ...joined], bodies: on('defaultScope') && operation === 'union' ? parts : to });
+            // The copy may have become one with what it's of. Then that's what is joined, and it can't be taken away on its own.
+            if (!own.length && operation !== 'union' && !f.suppressed && !dead) note('has copies that grew together with the part they’re of, so they weren’t taken from the others. Check it');
+            if (own.length || joined.length) await push('boolean', { name: `${name} (joined)`, operation, tools: [...own, ...joined], bodies: on('defaultScope') && operation === 'union' ? parts : to });
           }
+          // A copy that touches what it's of becomes one with it here, and there's no telling the engine not to.
+          const many = parts && (word('operationType') || 'NEW') === 'NEW' && !f.suppressed && !dead ? parts.length * (type === 'mirror' ? 1 : value('instanceCount').value - 1) : 0;
+          if (many && (await model.bodies()).length < before + many) note('has copies that grew together with parts they touch. In Onshape they’re parts of their own, so check it');
           break;
         }
         case 'booleanBodies': {
@@ -1104,7 +1125,13 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
         default:
           cannot(`${String(f.featureType ?? 'this kind')} features aren’t carried over yet`);
       }
-      if (built) done++;
+      // What was said on the way is about a shape it doesn't make in Onshape either.
+      if (dead) {
+        notes.length = saidBefore;
+        settledBy.delete(name);
+        note('has an error in Onshape and makes nothing there, so it’s suppressed here');
+      }
+      if (built || dead) done++;
     } catch (e) {
       missing.set(f.featureId, name);
       if (e instanceof Refused) note(`couldn’t be built here, so it’s suppressed${wrong(f) ? '. It has an error in Onshape too' : ''}`);
