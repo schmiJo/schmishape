@@ -840,6 +840,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             await push(f.featureType, { edges: 'all', ...rest, suppressed: true });
             note('its edges couldn’t be matched, so it’s suppressed. Edit it, pick them again and unsuppress it');
             made.delete(f.featureId);
+            missing.set(f.featureId, name);
             built = false;
           }
           break;
