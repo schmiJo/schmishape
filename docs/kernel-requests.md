@@ -272,3 +272,13 @@ lines 2 (0, 8)–(35, 8), 3 (35, 8)–(35, -10) and 4 (35, -10)–(0, -8), with 
 The app now says it that way as a sketch is trimmed, changed or opened (`src/sketch/touching.ts`). A sketch from before that
 isn't opened stays open. Wanted: the solver puts such ends in one place, or an arrangement takes ends as joined that
 constraints hold together.
+
+## A chamfer with two distances that runs on past the face beside it
+
+Wished for on 2026-12-30. `"overflow": "move"` isn't taken together with `distance2`. A ledge 3 wide before a wall, and a chamfer
+in the corner 2 up the wall and 4 along the ledge: Onshape keeps the slope and lets the ledge's front face grow up to it.
+
+## A fillet along an edge that's neither straight nor round
+
+Wished for on 2026-12-30. The rim a chamfer leaves on an elliptical edge is a spline, and a fillet on it is refused as
+"straight and circular edges only".
