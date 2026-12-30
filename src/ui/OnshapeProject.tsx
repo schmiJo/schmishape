@@ -8,7 +8,6 @@ const ROWS: [Sort, string, string][] = [
   ['studios', 'Part Studios', ''],
   ['assemblies', 'Assemblies', ''],
   ['variables', 'Variable Studios', ''],
-  ['mates', 'Limits of the mates', 'How far each joint goes. The assemblies work without'],
   ['folders', 'Folders of the tabs', 'Without it the tabs come in one row'],
 ];
 

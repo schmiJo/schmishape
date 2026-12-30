@@ -7,6 +7,7 @@ import { madeCopy, sharedByName, sharedFolders, type Value } from '../store/vari
 import { convertAssembly, usedBy, wantedBy, type AssemblyHere, type PartHere } from './assembly';
 import { convertStudio } from './convert';
 import { setBrought, type Brought } from './open';
+import { countedParts, type Maker } from './ids';
 import { bodiesPicked, matchParts, type Found, type Wanted } from './parts';
 import { Engine } from '../engine/client';
 import type { Piece, TabThere } from './project';
@@ -127,7 +128,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
   }
 
   // ----- The parts, where assemblies need them -----
-  const wanted = new Map<string, Wanted[]>(), parts = new Map<string, { studio: StudioParts; found: Map<string, Found> } | { why: string }>();
+  const wanted = new Map<string, Wanted[]>(), parts = new Map<string, { studio: StudioParts; found: Map<string, Found>; makers: Map<string, Maker> } | { why: string }>();
   for (const d of definitions.values()) wantedBy(d, wanted);
   const needed = [...wanted.keys()].filter((e) => texts.has(e));
   for (const [i, e] of needed.entries()) {
@@ -136,7 +137,8 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     try {
       const studio = await loadStudio(tab, texts.get(e)!);
       if (studio.error) throw new Error(studio.error);
-      const found = matchParts(studio, wanted.get(e)!, sure.get(e), await bodiesPicked(answers.get(e)!, texts.get(e)!), line.done === line.total);
+      const picked = await bodiesPicked(answers.get(e)!, texts.get(e)!), makers = countedParts(answers.get(e)!, texts.get(e)!, wanted.get(e)!.map((w) => w.partId), sure.get(e) ?? {}, picked.by);
+      const found = matchParts(studio, wanted.get(e)!, sure.get(e), picked.bodies, line.done === line.total, makers);
       // The assemblies have the parts' names, and a Part Studio's own answer doesn't.
       const doc = JSON.parse(texts.get(e)!), called: Record<string, Json> = { ...doc.app?.parts };
       for (const w of wanted.get(e)!) {
@@ -149,10 +151,10 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
         const now = JSON.stringify({ ...doc, app: { ...doc.app, parts: called } }, null, 2);
         fillQuietly(tab, now);
         texts.set(e, now);
-        parts.set(e, { studio: stillStudio(tab, now) ?? studio, found });
-      } else parts.set(e, { studio, found });
+        parts.set(e, { studio: stillStudio(tab, now) ?? studio, found, makers });
+      } else parts.set(e, { studio, found, makers });
       const guessed = wanted.get(e)!.filter((w) => found.get(w.partId)?.guessed).map((w) => w.name);
-      if (guessed.length) line.notes = [...line.notes, { feature: guessed.join(', '), what: `${guessed.length === 1 ? 'was' : 'were'} only told by where the assemblies’ mates are, or by being the one part there. Check ${guessed.length === 1 ? 'it' : 'them'} in the assemblies` }];
+      if (guessed.length) line.notes = [...line.notes, { feature: guessed.join(', '), what: `${guessed.length === 1 ? 'was' : 'were'} only told by the order things were made in, by where the assemblies’ mates are, or by being the one part there. Check ${guessed.length === 1 ? 'it' : 'them'} in the assemblies` }];
     } catch (x) {
       parts.set(e, { why: `wasn’t placed, as ${line.name} can’t be built here` });
       line.notes = [...line.notes, { feature: line.name, what: `can’t be built: ${(x as Error).message.replace(/\.$/, '')}` }];
@@ -164,13 +166,20 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     if (!there) return { why: nameOf(e) ? `wasn’t placed, as ${nameOf(e)} isn’t here` : 'wasn’t placed, as its Part Studio isn’t in the document’s list' };
     if ('why' in there) return there;
     const f = there.found.get(id), p = f && there.studio.parts.find((x) => x.kernel === f.kernel);
-    if (!p) return { why: there.studio.parts.length ? `wasn’t placed, as it can’t be told which part of ${nameOf(e)} it is` : `wasn’t placed, as ${nameOf(e)} has no part here` };
+    const m = p ? null : there.makers.get(id);
+    if (m && !m.split) {
+      const n = there.studio.parts.filter((x) => x.body.split('.')[0] === m.here).length;
+      if (!n) return { why: `wasn’t placed, as “${m.name}” in ${nameOf(e)}, which makes it, isn’t built here yet` };
+      if (n < m.all.length) return { why: `wasn’t placed, as “${m.name}” in ${nameOf(e)} makes only ${n} of its ${m.all.length} parts here` };
+    }
+    if (m && !m.here) return { why: `wasn’t placed, as “${m.name}” in ${nameOf(e)}, which makes it, isn’t built here yet` };
+    // With no part left that nothing else is, it's one that isn't built. Otherwise it may be one of those.
+    if (!p) return { why: there.studio.parts.length > there.found.size ? `wasn’t placed, as it can’t be told which part of ${nameOf(e)} it is` : `wasn’t placed, as it isn’t built in ${nameOf(e)} yet` };
     return { tab: made.get(e)!, body: p.body, label: p.label, part: p };
   };
 
   // ----- Assemblies, those that are used in others first -----
   const done = new Map<string, AssemblyHere | null>();
-  const mates = new Map(of('mates').map((p) => [eid(p), p]));
   const assemble = async (e: string): Promise<void> => {
     if (done.has(e)) return;
     done.set(e, null);
@@ -180,11 +189,11 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     const name = nameOf(e)!, tab = made.get(e)!;
     progress(`Assembly ${[...done.keys()].filter((k) => definitions.has(k)).length} of ${definitions.size}: ${name}`);
     try {
-      const features = await json(mates.get(e)), c = convertAssembly(d, features, { part, assembly: (x) => done.get(x) ?? null, variables: known });
+      const c = convertAssembly(d, { part, assembly: (x) => done.get(x) ?? null });
       fillQuietly(tab, JSON.stringify(c.data));
       done.set(e, { tab, name, data: c.data, made: c });
       const joints = c.data.mates.filter((m) => !m.id.includes('/')).length;
-      results.push({ name, kind: 'assembly', done: c.placed, total: c.parts, mates: joints, notes: [...c.notes, ...(joints && !features ? [{ feature: 'Limits', what: 'of its mates weren’t fetched, so its joints go all the way' }] : [])] });
+      results.push({ name, kind: 'assembly', done: c.placed, total: c.parts, mates: joints, notes: c.notes });
     } catch (x) {
       error(name, `It couldn’t be put together. ${(x as Error).message}`);
     }

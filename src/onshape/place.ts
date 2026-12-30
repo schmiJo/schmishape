@@ -52,7 +52,7 @@ const nearest = (turn: number) => turn - 360 * Math.round(turn / 360);
 
 export type Joined = Pick<MateData, 'type' | 'a' | 'b' | 'ca' | 'cb' | 'flip' | 'quarter' | 'offset' | 'limits'>;
 /** `sense` is which way the joint counts up here as against Onshape, for what's coupled with it. */
-export type Join = { mate: Joined; sense: 1 | -1; note?: string; /** Its limits would hold counted the other way too, and Onshape doesn't say which way it counts. */ unsure?: boolean } | { why: string };
+export type Join = { mate: Joined; sense: 1 | -1; note?: string; /** Its turn's limits would hold counted the other way too, and no answer has shown yet which way that is. */ unsure?: boolean } | { why: string };
 
 /** Which of a joint's offsets hold it still, by its type. The other ones are where it has got to. */
 const HELD: Partial<Record<MateType, (keyof Offset)[]>> = { fastened: ['x', 'y', 'z'], revolute: ['z'], slider: ['x', 'y'], planar: ['z'], 'pin-slot': ['z'] };
@@ -81,8 +81,9 @@ export function join(type: MateType, a: End, b: End, limits?: Limits): Join {
     if (!r || r.every((v) => v === null)) continue;
     const slack = k === 'turn' ? 1e-3 : 1e-4;
     const same = k === 'turn' ? sense : type === 'pin-slot' && dot(wa.x, ca.x) < 0 ? -1 : type === 'pin-slot' ? 1 : sense;
-    // Which of its two parts Onshape counts as the one that moves isn't written anywhere. Where it is now has to be within.
-    const at = [1, -1].map((s) => within(s * theirs[k], r, k, slack)), i = at.findIndex((v) => v !== null);
+    // Onshape counts where the first part is, along the second one's Z. Real answers show that for travel; for turns it's
+    // taken to be the same, unless only the other way has it within its limits.
+    const at = [1, -1].map((s) => (s < 0 && k === 'travel' ? null : within(s * theirs[k], r, k, slack))), i = at.findIndex((v) => v !== null);
     if (i < 0) { note = 'has limits, and is outside them now, so they were left out. Set them again'; continue; }
     if (i === 0 && at[1] !== null && !(r[0] !== null && r[1] !== null && Math.abs(r[0] + r[1]) < slack && Math.abs(at[0]!) < slack)) unsure = true;
     const s = (i ? -same : same) as 1 | -1, by = ours[k] - s * at[i]!;

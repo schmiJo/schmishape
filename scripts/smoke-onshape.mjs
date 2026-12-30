@@ -178,5 +178,20 @@ other.features[0].constraints = other.features[0].constraints.filter((c) => !JSO
 box = await again(JSON.stringify(other));
 check('And the other rectangle where that’s the one', near(box.now.volume, higher) && !/whole sketch/.test(box.says), `${box.now.volume} ${box.says.slice(-300)}`);
 
+// Parts told apart by the order of their ids: a sketch has the name of what's made of it, and one feature isn't built.
+const { countOf, countedParts } = await import('../src/onshape/ids.ts');
+const NEW = choice('operationType', 'NEW');
+const there = JSON.stringify({ features: [feature('newSketch', 'a', 'Case'), feature('extrude', 'b', 'Case', NEW), feature('extrude', 'c', 'Rib', choice('operationType', 'ADD')), feature('circularPattern', 'd', 'Teeth', NEW, choice('patternType', 'FEATURE')), feature('extrude', 'e', 'Lid', NEW), feature('extrude', 'f', 'Wires', NEW)] });
+const brought = JSON.stringify({ features: [{ id: 1, type: 'constrained_sketch', name: 'Case' }, { id: 2, type: 'extrude', name: 'Case' }, { id: 3, type: 'extrude', name: 'Lid', suppressed: true }, { id: 4, type: 'extrude', name: 'Wires' }] });
+const tellings = (ids, known = {}, by = {}) => ids.map((id) => { const m = countedParts(there, brought, ids, known, by).get(id); return m ? `${m.name} ${m.here} ${m.all.length}` : '-'; }).join();
+check('A part’s id is a count and a number', ['JHD', 'RwBH', 'SwBDB', 'x', 'J'].map((id) => { const c = countOf(id); return c ? `${c.made}.${c.nth}` : '-'; }).join() === '7.0,112.1,112.16,-,-', JSON.stringify(countOf('SwBDB')));
+check('Which feature made each is told by their order', tellings(['RwBH', 'JHD', 'RCBD', 'RwBD']) === 'Wires f4 2,Case f2 1,Lid null 1,Wires f4 2', tellings(['RwBH', 'JHD', 'RCBD', 'RwBD']));
+check('And not where there are fewer', tellings(['JHD', 'RwBD']) === '-,-', tellings(['JHD', 'RwBD']));
+check('But next to one that’s known it is', tellings(['JHD', 'RwBD'], { RCBD: 'f9' }, { RCBD: 'e' }) === 'Case f2 1,Wires f4 1', tellings(['JHD', 'RwBD'], {}, { RCBD: 'e' }));
+const cutToo = (after) => { const doc = JSON.parse(there); doc.features.splice(after, 0, feature('extrude', 'g', 'Letters', choice('operationType', 'REMOVE'))); return JSON.stringify(doc); };
+check('With a cut between them it’s a guess', !countedParts(cutToo(6), brought, ['JHD', 'RCBD', 'RwBD'], {}, {}).get('RwBD')?.sure && countedParts(there, brought, ['JHD', 'RCBD', 'RwBD'], {}, {}).get('RwBD')?.sure === true);
+check('What a cut makes pieces of counts from the cut', countedParts(cutToo(6), brought, ['RxBD', 'RxBH'], {}, { RwBD: 'f' }).get('RxBD')?.name === 'Letters');
+check('Ids that go against the order tell nothing', tellings(['JHD', 'RwBD'], {}, { JHD: 'f', RwBD: 'b' }) === '-,-');
+
 check('Nothing was sent to Onshape', went.length === 0, went.join());
 await t.done();

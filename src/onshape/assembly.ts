@@ -5,14 +5,13 @@ import { apply, IDENTITY, solve, type Limits, type MateType, type Pose, type Ran
 import { anchors, bringUp } from '../assembly/sub';
 import { quatFromBasis, quatNormalize, quatRotate, type V3 } from '../viewport/math';
 import type { Note } from './convert';
-import { readExpression } from './expression';
 import { inMm, type Wanted } from './parts';
 import { join, type End, type Join, type System } from './place';
 import type { Json } from './sketch';
 
 /**
- * An assembly from Onshape's answers: its definition, which has every part's place and the mates, and if it was fetched
- * its feature list, which alone has the mates' limits. Plain data: the caller has the parts and the other assemblies.
+ * An assembly from Onshape's answers: its definition, which has every part's place, and the mates with
+ * their limits. Plain data: the caller has the parts and the other assemblies.
  */
 
 export interface PartHere { tab: string; body: string; label: string; part: PartMesh }
@@ -20,7 +19,6 @@ export interface AssemblyHere { tab: string; name: string; data: AssemblyData; m
 export interface Surroundings {
   part: (eid: string, partId: string) => PartHere | { why: string };
   assembly: (eid: string) => AssemblyHere | null;
-  variables: Map<string, number>;
 }
 export interface Made {
   data: AssemblyData;
@@ -44,6 +42,7 @@ const systemOf = (cs: Json): System => ({ o: inMm(cs.origin), x: cs.xAxis, z: cs
 /** `Arm <2>` as its name and number. */
 const parted = (name: string) => { const m = /^(.*?)\s*<(\d+)>\s*$/.exec(name ?? ''); return { base: m ? m[1] : name ?? '', number: m ? Number(m[2]) : 0 }; };
 
+const near = (a: Pose, b: Pose) => a.p.every((v, k) => Math.abs(v - b.p[k]) < 1e-5) && Math.abs(a.q.reduce((n, v, k) => n + v * b.q[k], 0)) > 1 - 1e-12;
 const MATES: Record<string, MateType> = { FASTENED: 'fastened', REVOLUTE: 'revolute', SLIDER: 'slider', CYLINDRICAL: 'cylindrical', PIN_SLOT: 'pin-slot', PLANAR: 'planar', BALL: 'ball', PARALLEL: 'parallel' };
 const RELATIONS: Record<string, RelationData['type']> = { GEAR: 'gear', LINEAR: 'linear', SCREW: 'screw', RACK_AND_PINION: 'rack' };
 
@@ -72,10 +71,11 @@ export function wantedBy(definition: Json, into: Map<string, Wanted[]>) {
     const list = into.get(i.elementId) ?? [];
     into.set(i.elementId, list);
     let w = list.find((x) => x.partId === i.partId);
-    if (!w) list.push((w = { partId: i.partId, name: parted(i.name).base, at: [] }));
+    if (!w) list.push((w = { partId: i.partId, name: parted(i.name).base, at: [], put: new Set() }));
     return w;
   };
   for (const i of all.values()) entry(i);
+  for (const o of definition.rootAssembly.occurrences ?? []) entry(all.get(way(o.path)))?.put.add(`${definition.rootAssembly.elementId}: ${o.path.slice(0, -1).join('/')} ${(o.transform ?? []).map((v: number) => v.toFixed(9)).join(' ')}`);
   for (const p of definition.parts ?? []) {
     const w = p.documentId === did ? into.get(p.elementId)?.find((x) => x.partId === p.partId) : null;
     for (const c of p.mateConnectors ?? []) if (w && c.mateConnectorCS) w.at.push(systemOf(c.mateConnectorCS));
@@ -85,26 +85,14 @@ export function wantedBy(definition: Json, into: Map<string, Wanted[]>) {
   }
 }
 
-/** Older answers wrap each thing as its type and a message. */
-const bare = (v: Json): Json => v?.message ?? v;
-export function limitsOf(features: Json | null, id: string, variables: Map<string, number>): { limits?: Limits; lost?: boolean; cone?: boolean } {
-  const f = (features?.features ?? []).map(bare).find((x: Json) => x?.featureId === id), given = (f?.parameters ?? []).map(bare);
-  const at = (name: string) => given.find((p: Json) => p?.parameterId === name);
-  if (at('limitsEnabled')?.value !== true) return {};
-  let lost = false;
-  const read = (name: string) => {
-    const p = at(name);
-    if (!p || p.isNull === true || !p.expression) return null;
-    const v = readExpression(String(p.expression), variables)?.value;
-    if (v !== undefined && Number.isFinite(v)) return v;
-    lost = true;
-    return null;
-  };
-  const travel: Range = [read('limitZMin'), read('limitZMax')], turn: Range = [read('limitAxialZMin'), read('limitAxialZMax')], some = (r: Range) => r.some((v) => v !== null);
-  return { limits: { ...(some(travel) ? { travel } : {}), ...(some(turn) ? { turn } : {}) }, lost, cone: read('limitEulerConeAngleMax') !== null };
+/** A mate's limits as the definition has them, in metres and, as far as is known, radians. */
+export function limitsOf(d: Json): { limits?: Limits; cone?: boolean } {
+  const given = d.mateLimits ?? {}, at = (name: string, by: number) => (Number.isFinite(given[name]) ? given[name] * by : null);
+  const travel: Range = [at('limitZMin', 1000), at('limitZMax', 1000)], turn: Range = [at('limitAxialZMin', 180 / Math.PI), at('limitAxialZMax', 180 / Math.PI)], some = (r: Range) => r.some((v) => v !== null);
+  return { limits: { ...(some(travel) ? { travel } : {}), ...(some(turn) ? { turn } : {}) }, cone: at('limitEulerConeAngleMax', 1) !== null };
 }
 
-export function convertAssembly(definition: Json, features: Json | null, here: Surroundings): Made {
+export function convertAssembly(definition: Json, here: Surroundings): Made {
   const root = definition.rootAssembly, did = root.documentId, all = instancesIn(definition);
   const data = emptyAssembly(), ids = new Map<string, string>(), mates: Made['mates'] = new Map(), notes: Note[] = [];
   const meshes = new Map<string, PartMesh>(), subs = new Map<string, AssemblyHere>(), numbers = new Map<string, Set<number>>();
@@ -128,6 +116,7 @@ export function convertAssembly(definition: Json, features: Json | null, here: S
   const place = (w: string, i: Json, alone: boolean): string | null => {
     const no = (why: string) => { say(i.name, why); return null; };
     if (i.type === 'Feature') return null;
+    if (i.status === 'DeletedElement') return no('is of a tab that was deleted in Onshape');
     if (i.suppressed) return no('is suppressed in Onshape and was left out');
     if (i.isStandardContent) return no('is standard content from Onshape and wasn’t placed. There are standard parts here to put in its place');
     if (i.documentId !== did) return no('is a part of another document in Onshape and wasn’t placed');
@@ -152,6 +141,7 @@ export function convertAssembly(definition: Json, features: Json | null, here: S
 
   for (const i of root.instances ?? []) {
     if (i.type !== 'Assembly') { place(i.id, i, true); continue; }
+    if (i.status === 'DeletedElement') { say(i.name, 'is of a tab that was deleted in Onshape, so there’s nothing of it'); continue; }
     if (i.suppressed) { say(i.name, 'is suppressed in Onshape and was left out'); continue; }
     if (i.documentId !== did) { say(i.name, 'is an assembly of another document in Onshape and wasn’t placed'); continue; }
     const n = parted(i.name), of = here.assembly(i.elementId), fixed = !!occurrences.get(i.id)?.fixed;
@@ -178,6 +168,19 @@ export function convertAssembly(definition: Json, features: Json | null, here: S
       data.instances.push({ ...x, id: `${id}/${x.id}`, pose: placeIn(w) ?? compose(at, x.pose), fixed: false, hidden: !!(occurrences.get(w)?.hidden ?? x.hidden) } satisfies InstanceData);
     }
     if (fixed) fix(id);
+  }
+  // A group holds all of a subassembly together, even one that has nothing else in it. So does calling it rigid.
+  const grouped = new Set<string>((root.features ?? []).filter((f: Json) => f.featureType === 'mateGroup' && !f.suppressed).flatMap((f: Json) => (f.featureData?.occurrences ?? []).map((x: Json) => way(x.occurrence ?? []))));
+  const rigid = (i: Json) => grouped.has(i.id) || !!definition.subAssemblies?.find((s: Json) => s.elementId === i.elementId)?.isRigid;
+  for (const i of root.instances ?? []) {
+    const id = ids.get(i.id), sub = id && data.subs?.find((s) => s.id === id);
+    if (!sub || !rigid(i)) continue;
+    const own = new Map(data.instances.map((x) => [x.id, x.pose])), inside = subs.get(id)!.data.instances;
+    if (!inside.length) continue;
+    // It's one piece here if its parts are to each other as in its own tab. They can all be off from where it says it is.
+    const really = compose(own.get(`${id}/${inside[0].id}`)!, inverse(inside[0].pose));
+    if (inside.every((x) => near(own.get(`${id}/${x.id}`)!, compose(really, x.pose)))) { sub.locked = true; sub.at = really; }
+    else group(parted(i.name).base, inside.map((x) => `${id}/${x.id}`));
   }
   const ofTab = (tab: string) => [...subs.values()].find((s) => s.tab === tab);
   if (data.subs) bringUp(data, (tab) => ofTab(tab)?.data ?? null, (tab) => ofTab(tab)?.name ?? '');
@@ -206,7 +209,7 @@ export function convertAssembly(definition: Json, features: Json | null, here: S
     }
     const [as, bs] = held.map(ends);
     if (!as.length || !bs.length) return say(name, 'was left out, as one of its parts isn’t here');
-    const read = limitsOf(features, f.id, here.variables);
+    const read = limitsOf(d);
     let made = null as Join | null;
     for (const a of as) for (const b of bs) if (a.id !== b.id && !(made && 'mate' in made)) { const got = join(type, a, b, read.limits); if (!made || 'mate' in got) made = got; }
     if (!made || 'why' in made) {
@@ -216,7 +219,6 @@ export function convertAssembly(definition: Json, features: Json | null, here: S
     }
     if (made.note) say(name, made.note);
     if (made.unsure) unsure.push(name);
-    if (read.lost) say(name, 'has a limit that can’t be worked out here. Set it again');
     if (read.cone) say(name, 'limits how far a ball tilts, which a mate here can’t');
     const id = next('m');
     data.mates.push({ id, name: named(name), ...made.mate, suppressed: !!f.suppressed });
@@ -248,7 +250,7 @@ export function convertAssembly(definition: Json, features: Json | null, here: S
       else group(name, (f.featureData?.occurrences ?? []).flatMap((x: Json) => { const id = ids.get(way(x.occurrence ?? [])); return id ? holders(id) : []; }));
     } else if (f.featureType !== 'mateRelation' && f.featureType !== 'mateConnector') say(name, `is a kind of feature that can’t be brought over yet, ${f.featureType}`);
   }
-  if (unsure.length) say(unsure.join(', '), `${unsure.length === 1 ? 'has limits' : 'have limits'}. Check which way they go, as Onshape doesn’t say from which side it counts`);
+  if (unsure.length) say(unsure.join(', '), `${unsure.length === 1 ? 'has limits' : 'have limits'}. Check which way they turn, as Onshape doesn’t say from which side it counts`);
   // A relation can come before its mates in the list.
   for (const f of listed) if (f.featureType === 'mateRelation') relation(f, f.featureData?.name || f.id);
   for (const p of root.patterns ?? []) {
@@ -268,6 +270,11 @@ export function convertAssembly(definition: Json, features: Json | null, here: S
       if (m) { m.suppressed = true; say(m.name, 'can’t hold together with the other mates here, and was suppressed'); }
     }
   }
-  const wanted = [...all].filter(([w, i]) => i.type !== 'Assembly' && i.type !== 'Feature' && !w.split('\n').some((_, k, l) => all.get(way(l.slice(0, k + 1)))?.suppressed));
+  // Many are left out for one and the same reason.
+  const left = new Map<string, string[]>();
+  for (const n of notes) if (n.what.startsWith('wasn’t placed')) left.set(n.what, [...(left.get(n.what) ?? []), n.feature]);
+  const told = [...left].map(([what, of]): Note => (of.length === 1 ? { feature: of[0], what } : { feature: `${of.slice(0, 4).join(', ')}${of.length > 4 ? ` and ${of.length - 4} more` : ''}`, what: what.replace('wasn’t placed, as it ', 'weren’t placed, as each ').replace('wasn’t', 'weren’t').replace('which makes it,', 'which makes them,') }));
+  notes.splice(0, notes.length, ...told, ...notes.filter((n) => !n.what.startsWith('wasn’t placed')));
+  const wanted = [...all].filter(([w, i]) => i.type !== 'Assembly' && i.type !== 'Feature' && i.status !== 'DeletedElement' && !w.split('\n').some((_, k, l) => all.get(way(l.slice(0, k + 1)))?.suppressed));
   return { data, ids, mates, notes, parts: wanted.length, placed: wanted.filter(([w]) => ids.has(w)).length };
 }
