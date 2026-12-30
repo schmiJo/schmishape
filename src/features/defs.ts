@@ -1890,7 +1890,7 @@ export const DEFS: FeatureDef[] = ([
       TANGENT,
       {
         key: 'overflow', label: 'Where it’s tight', kind: 'segment', options: [{ value: '', label: 'Automatic' }, { value: 'keep', label: 'Keep edges' }, { value: 'move', label: 'Keep angle' }], when: (v) => v.sizes !== 'two',
-        hint: 'What gives way where a wall is lower than the chamfer. Keep edges leaves the wall’s far edge where it is and makes the chamfer flatter. Keep angle lets the face past the wall grow.',
+        hint: 'What gives way where a wall is lower than the chamfer. Automatic keeps the angle there and lets the face past the wall grow. Keep angle does the same with any other edge in the way. Keep edges leaves the wall’s far edge where it is and makes the chamfer flatter.',
       },
     ],
     defaults: () => ({ edges: [], sizes: 'one', distance: '2', distance1: '2', distance2: '4', flip: false, flipped: [], overflow: '', propagate: true }),

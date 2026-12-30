@@ -387,13 +387,20 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
      * gives way. Where the engine can't do that, it's made with the edge left alone, and that's said.
      */
     const blend = async (type: string, rest: Json) => {
+      // A chamfer goes on being flatter than asked for if there's no other way.
+      const ways: Json[] = [{ overflow: 'move' }, {}, ...(type === 'chamfer' ? [{ overflow: 'keep' }] : [])];
       const id = next, kept = model.refusals.length;
-      try { await push(type, { ...rest, overflow: 'move' }); return; } catch (e) { if (!(e instanceof Refused)) throw e; }
-      await model.drop(id);
-      model.refusals.length = kept;
-      next = id;
-      await push(type, rest);
-      note(KEEPS_EDGE);
+      for (const [i, way] of ways.entries()) {
+        try { await push(type, { ...rest, ...way }); } catch (e) {
+          if (!(e instanceof Refused) || i === ways.length - 1) throw e;
+          await model.drop(id);
+          model.refusals.length = kept;
+          next = id;
+          continue;
+        }
+        if (i) note(KEEPS_EDGE);
+        return;
+      }
     };
     const areasOf = async (s: Drawn, imprint: boolean, others: number[] = []): Promise<Area[]> => {
       const r = await model.ask('sketch_arrangement', { sketch: s.solved, context: { plane: s.plane, position: s.position, ...(others.length ? { with: others } : {}) }, ...(imprint ? { imprint: true } : {}) });

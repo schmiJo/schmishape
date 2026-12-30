@@ -94,7 +94,23 @@ console.log('\nwhere it’s tight');
   s = await choose('keep');
   check('Keep edges makes it flatter', !s.failed && near(s.volume, 4800 - 40 * 12) && last(s).overflow === 'keep', `${s.failed} ${s.volume}`);
   s = await choose('');
-  check('Automatic is what it was', !s.failed && s.volume === plain && last(s).overflow === undefined, `${s.failed} ${JSON.stringify(last(s))}`);
+  check('Automatic keeps the angle too', !s.failed && s.volume === plain && near(plain, 4800 - 40 * 16) && last(s).overflow === undefined, `${s.failed} ${plain} ${JSON.stringify(last(s))}`);
+  // Below a wall of 3 there's a round, which can't grow.
+  await t.fresh();
+  await mutate('feature_add', { feature: box(40, 30, 10), name: 'Plate' });
+  await mutate('feature_add', { feature: { type: 'fillet', edges: { between: ['f1:start', 'f1:side.0'] }, radius: 7 }, name: 'Fillet 1' });
+  const bare = (await state()).volume;
+  await t.command('chamfer');
+  await page.evaluate(() => window.schmishape.dialogSetValue('edges', [{ between: ['f1:end', 'f1:side.0'] }]));
+  await t.type('distance', '5');
+  await settle(700);
+  const why = await error();
+  check('where the face past the wall can’t grow it’s refused, and the error says what to click', /can’t grow to meet it. Choose Keep edges/.test(why ?? '') && !/f\d+[:.]|\(\d/.test(why), String(why));
+  await page.click('[data-choice="overflow:keep"]');
+  await settle(700);
+  await t.accept();
+  s = await state();
+  check('and that helps', !s.failed && near(s.volume, bare - 40 * 7.5), `${s.failed} ${s.volume} ${bare}`);
 }
 
 await t.done();

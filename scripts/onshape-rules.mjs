@@ -238,9 +238,9 @@ await test('where it’s tight', async () => {
   check('A chamfer higher than its wall keeps its angle', near(r.volume, 18000 - 60 * 70) && r.features.at(-1).overflow === 'move', told(r));
   r = await bring(...plate, twice);
   check('Two distances that are the same are one', near(r.volume, 18000 - 60 * 70) && r.features.at(-1).distance2 === undefined && !/which side/.test(r.says), told(r));
-  refuse = (name, args) => name === 'feature_add' && args.feature.overflow === 'move';
+  refuse = (name, args) => name === 'feature_add' && args.feature.type === 'chamfer' && args.feature.overflow !== 'keep';
   try { r = await bring(...plate, wide); } finally { refuse = null; }
-  check('Where that can’t be made it’s made with the edge left alone, and says so', near(r.volume, 18000 - 60 * 60) && r.features.at(-1).overflow === undefined && r.features.length === 3 && /Bevel: couldn’t be made with the edges beside it giving way/.test(r.says) && !r.refusals.length, told(r));
+  check('Where that can’t be made it’s made with the edge left alone, and says so', near(r.volume, 18000 - 60 * 60) && r.features.at(-1).overflow === 'keep' && r.features.length === 3 && /Bevel: couldn’t be made with the edges beside it giving way/.test(r.says) && !r.refusals.length, told(r));
 });
 
 const corner = (a, b) => ({ queryType: 'SWEPT_EDGE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', `r.${a}`), curve('Fs', `r.${b}`)) });
