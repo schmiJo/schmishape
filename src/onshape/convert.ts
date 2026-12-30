@@ -561,8 +561,8 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
                 const named = steps.get(parts.step), near = [...new Set([...(about.length > 6 ? [] : about), ...(named ? [named] : [])])].flatMap((x) => { const id = made.get(x)?.id, l = id !== undefined ? linkFor(all, a.uses, parts.kind, id, !about.includes(x)) : null; return l ? [{ id, l, off: offBy(l.shape, a.uses) }] : []; }).sort((a, b) => a.off - b.off);
                 if (near.length && near.every((x) => x === near[0] || x.off > 1.5 * near[0].off || JSON.stringify(x.l.shape) === JSON.stringify(near[0].l.shape))) { link = near[0].l; maker = near[0].id; }
               }
-              // A name may go back to what made a thing at first. If something later has one right there, that's what is meant.
-              if (link?.near && maker !== undefined && parts && offBy(link.shape, a.uses) > 1) {
+              // A name may go back to what made a thing at first. If something later has a round edge right there, that's what is meant.
+              if (link?.near && maker !== undefined && parts && a.uses.every((u) => u.type === 'CONCENTRIC') && offBy(link.shape, a.uses) > 1) {
                 const off = offBy(link.shape, a.uses), first = maker;
                 const later = all.filter((c) => c.from && !c.joint && !('sketch' in c.from) && c.by > first && (parts.kind === 0) === (c.shape.type === 'point')).map((c) => ({ c, d: offBy(c.shape, a.uses) })).filter((x) => x.d < off / 5).sort((x, y) => x.d - y.d);
                 if (later.length && later.every((x) => alike(x.c.shape, later[0].c.shape) || x.d > 3 * later[0].d)) { link = { from: later[0].c.from, shape: later[0].c.shape, near: true }; maker = later[0].c.by; }
