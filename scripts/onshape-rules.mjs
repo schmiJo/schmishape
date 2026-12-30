@@ -437,13 +437,16 @@ await test('which side of a chamfer', async () => {
 });
 
 await test('mirrored part', async () => {
-  const whole = named({ queryType: 'SWEPT_BODY', operationId: ['Fe.opExtrude'], entityType: 'BODY' }), about = (p) => feature('mirror', 'Fm', 'Mirror', choice('patternType', 'PART'), choice('operationType', 'NEW'), pick('entities', whole), pick('mirrorPlane', p));
+  const whole = named({ queryType: 'SWEPT_BODY', operationId: ['Fe.opExtrude'], entityType: 'BODY' }), about = (p, mode = 'NEW') => feature('mirror', 'Fm', 'Mirror', choice('patternType', 'PART'), choice('operationType', mode), pick('entities', whole), pick('mirrorPlane', p), ...(mode === 'ADD' ? [pick('booleanScope', said('qCreatedBy(id + "Fu", EntityType.BODY)'))] : []));
   const aside = feature('cPlane', 'Fq', 'Aside', choice('cplaneType', 'OFFSET'), pick('entities', plane('Right')), amount('offset', '-10 mm'));
   let r = await bring(...plate, aside, about(flat('Fq')), drawn('Fp', named({ queryType: 'COPY', operationId: ['Fm.opPattern'], instanceName: '1', entityType: 'FACE', derivedFrom: end('Fe', false) }), [circle('c', -50, 15, 3)]), extrude('Fx', region('Fp'), 'REMOVE', ...deep(4), flag('oppositeDirection', true), flag('defaultScope', true)));
   const own = (await list('bodies_list')).map((b) => [b.box_min[0], b.volume]).sort((a, b) => a[0] - b[0]);
   check('A face of a mirrored part is found on the copy, not on the first', own.length === 2 && near(own[0][0], -80) && near(own[0][1], 18000 - 36 * Math.PI) && near(own[1][1], 18000) && !/grew together/.test(r.says), JSON.stringify(own) + told(r));
   r = await bring(...plate, about(plane('Right')));
   check('A copy that becomes one with the part it touches is said, as Onshape keeps the two apart', r.volumes.length === 1 ? /grew together/.test(r.says) : r.volumes.length === 2 && !/grew together/.test(r.says), told(r));
+  // A second plate under both, which they're joined to: three parts become one, and that's what was asked for.
+  r = await bring(...plate, drawn('Fg', plane('Top'), box('g', -60, 0, 120, 30)), extrude('Fu', region('Fg'), 'NEW', ...deep(5), flag('oppositeDirection', true)), about(plane('Right'), 'ADD'));
+  check('One that’s to be joined isn’t', near(r.volume, 54000) && r.volumes.length === 1 && !/grew together/.test(r.says), told(r));
 });
 
 await test('split corner', async () => {

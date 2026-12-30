@@ -965,7 +965,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
           }
           // A copy that touches what it's of becomes one with it here, and there's no telling the engine not to.
           const many = parts && (word('operationType') || 'NEW') === 'NEW' && !f.suppressed && !dead ? parts.length * (type === 'mirror' ? 1 : value('instanceCount').value - 1) : 0;
-          if ((await model.bodies()).length < before + many) note('has copies that grew together with parts they touch. In Onshape they’re parts of their own, so check it');
+          if (many && (await model.bodies()).length < before + many) note('has copies that grew together with parts they touch. In Onshape they’re parts of their own, so check it');
           break;
         }
         case 'booleanBodies': {
