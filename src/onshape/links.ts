@@ -7,7 +7,7 @@ export type Shape = { type: 'point'; at: V2 } | { type: 'line'; start: V2; end: 
 /** What one of a sketch's constraints says of something outside it. */
 export interface Use { type: string; own: Shape[]; /** It's the line two things are mirrored about. */ about?: boolean; value?: number; direction?: string }
 export interface Link { from: Json; shape: Shape }
-interface Candidate extends Link { /** The feature that made it. */ by: number; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link }
+interface Candidate extends Link { /** The feature that made it. */ by: number; /** All that had a hand in it. */ of?: number[]; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link }
 
 const EPS = 2e-5;
 const sub = (a: V2, b: V2): V2 => [a[0] - b[0], a[1] - b[1]];
@@ -139,11 +139,12 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
       for (const k of ['start', 'end', 'center']) if (g[k]) point(`.${k}`, g[k]);
     }
   }
-  const steps = (keys: Json[]) => Math.max(0, ...keys.flatMap((k) => [madeBy(String(k)), ...copiesIn(String(k)).filter((c) => c.number).map((c) => c.by)]));
+  const every = (keys: Json[]) => keys.flatMap((k) => [madeBy(String(k)), ...copiesIn(String(k)).filter((c) => c.number).map((c) => c.by)]), steps = (keys: Json[]) => Math.max(0, ...every(keys));
   for (const e of await model.edges()) {
-    const by = steps(e.select?.between ?? []);
+    const keys = e.select?.between ?? [], by = steps(keys), n = out.length;
     if (e.curve === 'line' && e.start && e.end) straight(e.start, e.end, { edge: e.select }, by);
     else if (e.curve === 'circle' && e.center && e.radius && e.axis) round(e.center, e.axis, e.radius, e.start && e.end && len(sub(see(e.start), see(e.end))) > 1e-9 ? [e.start, e.end] : null, { edge: e.select }, by);
+    for (const c of out.slice(n)) c.of = every(keys);
   }
   const lines = out.filter((c) => c.from?.edge && c.shape.type === 'line') as (Candidate & { shape: { start: V2; end: V2 } })[];
   for (const [i, a] of lines.entries()) for (const b of lines.slice(i + 1)) {
@@ -152,7 +153,7 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
     const c = m && len(sub(p!, q!)) > EPS ? (await model.corners()).find((x) => at(see(x.at), m)) : null;
     if (m && c) out.push({ from: a.from, by: a.by, shape: { type: 'line', start: p!, end: q! }, joint: { from: { vertex: c.vertex }, shape: { type: 'point', at: m } } });
   }
-  for (const c of await model.corners()) out.push({ from: { vertex: c.vertex }, by: steps(c.vertex?.faces ?? []), shape: { type: 'point', at: see(c.at) } });
+  for (const c of await model.corners()) out.push({ from: { vertex: c.vertex }, by: steps(c.vertex?.faces ?? []), of: every(c.vertex?.faces ?? []), shape: { type: 'point', at: see(c.at) } });
   return out;
 }
 
@@ -186,7 +187,9 @@ export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by
     if (one) return { ...one, near: true };
     break;
   }
-  const one = nearest(own.filter((c) => kind === 0 ? c.shape.type === 'point' : c.shape.type !== 'point'), uses);
+  const right = (c: Candidate) => (kind === 0 ? c.shape.type === 'point' : c.shape.type !== 'point');
+  // What a later feature had a hand in may still be this one's: its faces may have been joined to others here.
+  const one = nearest(own.filter(right), uses) ?? nearest(all.filter((c) => c.of?.includes(by) && right(c)), uses);
   return one && { ...one, near: true };
 }
 /** How far something is from being what a constraint means. What goes the wrong way isn't it at any distance. */
@@ -235,3 +238,9 @@ function exactly(all: Candidate[], uses: Use[], kind: number | null, by: number 
   const first = left.find((c) => c.fixed) ?? left[0];
   return left.every((c) => alike(c.shape, first.shape)) ? first : null;
 }
+
+/** The same, with the sketch's own things moved over by this much. */
+export const moveUses = (uses: Use[], [x, y]: V2): Use[] => {
+  const m = (p: V2): V2 => [p[0] + x, p[1] + y];
+  return uses.map((u) => ({ ...u, own: u.own.map((s) => (s.type === 'point' ? { ...s, at: m(s.at) } : s.type === 'line' ? { ...s, start: m(s.start), end: m(s.end) } : { ...s, center: m(s.center) })) }));
+};

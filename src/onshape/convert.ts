@@ -2,7 +2,7 @@ import { readExpression, tidy, type Amount } from './expression';
 import { readQuery } from './query';
 import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
 import { areaAround, edgesAround, type Area } from './areas';
-import { DIGITS, idParts, linkFor, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
+import { DIGITS, idParts, linkFor, moveUses, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { countSteps, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
@@ -414,9 +414,13 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const outside = async (asked: Asked[]) => {
             const all = await outsideOf(model, frame, sketches);
             const out: ('origin' | 'x_axis' | 'y_axis' | Link | null)[] = [];
+            // How far the drawing as a whole has moved since it was kept, by the points whose names say where they are now.
+            const moves: [number, number][] = [], again: { at: number; uses: Asked['uses']; kind: number; by: number }[] = [];
+            const moved = (a: Asked, to: Link['shape']) => { const u = a.uses.find((x) => x.type === 'COINCIDENT' && x.own[0]?.type === 'point'); if (u && to.type === 'point') { const p = (u.own[0] as { at: [number, number] }).at; moves.push([to.at[0] - p[0], to.at[1] - p[1]]); } };
             for (const a of asked) {
               const q = read(a.query), b = base(q), by = names.maker(q.says);
               if (b === 'origin' && Math.hypot(...into(frame, [0, 0, 0]).slice(0, 2)) < 1e-9) { out.push('origin'); continue; }
+              if ((b as string) === 'origin') { out.push({ from: { vertex: { point: [0, 0, 0] } }, shape: { type: 'point', at: into(frame, [0, 0, 0]).slice(0, 2) as [number, number] } }); continue; }
               const flat = b && b !== 'origin' ? BASES[b] : by?.type === 'plane' ? await model.frame(by.id) : null;
               if (flat) { out.push(axisOf(frame, flat)); continue; }
               const parts = q.id ? idParts(q.id) : null;
@@ -427,10 +431,19 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
                 const found = parts.kind === 0 ? (await names.corners(x)) : (await names.edges(x));
                 if (found.all.length !== 1 || !found.sure) continue;
                 const one = found.all[0], of = all.find((c) => c.from && ('vertex' in one ? c.from.vertex === one.vertex : c.from.edge === one.select));
-                if (of) { link = of; break; }
+                if (of) { link = of; moved(a, of.shape); break; }
               }
+              const maker = op ? made.get(op)?.id : undefined;
+              if ((!link || link.near) && parts && maker !== undefined) again.push({ at: out.length, uses: a.uses, kind: parts.kind, by: maker });
               if (link?.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
               out.push(link?.fixed ?? link);
+            }
+            const [m] = moves, size = m ? Math.hypot(...m) : 0;
+            if (moves.length > 1 && size > 0.01 && moves.every((x) => Math.hypot(x[0] - m[0], x[1] - m[1]) < 0.2 * size)) for (const r of again) {
+              const link = linkFor(all, moveUses(r.uses, m), r.kind, r.by);
+              if (!link) continue;
+              out[r.at] = link.fixed ?? link;
+              note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
             }
             return out;
           };
@@ -738,6 +751,18 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const some = (...ids: string[]) => value(ids.find((x) => param(f, x)?.expression) ?? ids[0]);
           const groups = new Map<Drawn, string[]>();
           for (const p of picked('locations')) {
+            const all = /qUniqueVertices\(.*?qCreatedBy\(id \+ "([^"]+)"/.exec(p.string)?.[1];
+            if (all) {
+              // Every place there is in a sketch: the points in it, or else the middles and ends of what's drawn.
+              const s = made.get(all) as Drawn | undefined, given = param(f, 'locations').queries.find((q: Json) => q.queryString === p.string)?.deterministicIds?.length ?? 0;
+              if (!s?.sketch) unmatched('place', { ...p, region: all });
+              const list = s!.solved.entities.filter((e: Json) => !e.construction && e.type !== 'projected'), alone = list.filter((e: Json) => e.type === 'point').map((e: Json) => `${e.id}`), round = list.filter((e: Json) => e.type === 'circle').map((e: Json) => `${e.id}.center`);
+              const at = alone.length ? alone : round;
+              if (!at.length) unmatched('place', p);
+              if (given && given > at.length) note('may have places that aren’t here, so check them');
+              groups.set(s!, [...new Set([...(groups.get(s!) ?? []), ...at])]);
+              continue;
+            }
             const s = names.maker(p.says) as Drawn | undefined;
             const ref = s?.sketch?.refs.get(p.says?.sketchEntityId);
             if (!s || !ref) unmatched('place', p);
