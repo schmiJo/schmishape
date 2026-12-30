@@ -7,8 +7,8 @@ description: |
   Parametric CAD with an exact kernel: sketches with constraints, features with a history,
   assemblies with mates, sheet metal, drawings, STEP, STL and 3MF.
 
-  An early version. Known fault: hollowing a closed part made of overlapping boxes can leave a
-  thin sheet of wall standing inside without saying so.
+  An early version. Known fault: hollowing a part whose round or slanted bosses or
+  pockets overlap can leave a wall standing inside, or one too thin, without saying so.
 # scripts/snap.sh puts the app's own here.
 version: '0'
 license: AGPL-3.0-only
