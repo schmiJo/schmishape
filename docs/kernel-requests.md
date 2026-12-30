@@ -290,3 +290,6 @@ The two-distance chamfer: done in 08b61ba, in the app as "Run on past edges".
 Found on 2026-12-30. A rib whose outline has a step with slanted flanks stands on a plate, and a fillet of 8 goes round its foot
 on that side. The flanks are shorter than 8. The straight walls before and after the step build, and the slanted flank and the
 step's front are refused: "came out reaching past the part itself", alone and together. Onshape builds it.
+
+The user said yes to the fillet along a chamfered rim on 2026-12-30, after the stepped rib. Made-up cases: `5c-round-wider-than-its-faces.json`,
+and `5d-steeper-chamfer-refused.json`, where the 1 mm chamfer before it is refused on a steeper face.
