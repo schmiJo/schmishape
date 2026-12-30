@@ -837,13 +837,15 @@ async function editDrawing(a: any) {
 const BASICS = ['The CoreShape document format', 'Dimensions', 'Names', 'Features', 'Edge selections', 'Constrained sketches'];
 /** Parts of those that few need, given when they're asked for. */
 const ASIDE = ['Text', 'Projected geometry', 'Fillets with two radii, and conic ones', 'Chamfers with two distances'];
+/** How an app keeps large texts apart from a document, which is nothing for who models in one. */
+const STORING = /^A file's text can be large[^]*?\n\n/m;
 const NOT_HERE = ['Projects and assemblies', 'Drawings', 'Rules a reader enforces'];
 let guide: { title: string; text: string }[] | null = null;
 async function formatGuide(section?: string) {
   guide ??= (await serial(() => engine.call('format_guide'))).text.replace(/\[([^\]\n]+)\]\(#[^)\n]*\)/g, '$1').split(/^(?=##? )/m).map((text) => ({ title: /^#+ (.*)/.exec(text)?.[1].trim() ?? '', text: text.trim() })).filter((x) => x.text && !NOT_HERE.includes(x.title)).concat({ title: 'Curves by a formula', text: defs.kernel.curves }, { title: 'The model as text', text: defs.kernel.text });
   // The app's own is named in the tool's description, as this is as long as it may be.
   const others = guide.filter((x) => !BASICS.includes(x.title) && x.text !== defs.kernel.curves).map((x) => x.title);
-  if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text.split(/^(?=### )/m).filter((t) => !ASIDE.includes(/^### (.*)/.exec(t)?.[1].trim() ?? '')).join('').trim()).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${[...ASIDE, ...others].join(', ')}.`;
+  if (section === undefined) return `${guide.filter((x) => BASICS.includes(x.title)).map((x) => x.text.split(/^(?=### )/m).filter((t) => !ASIDE.includes(/^### (.*)/.exec(t)?.[1].trim() ?? '')).join('').replace(STORING, '').trim()).join('\n\n')}\n\n${defs.kernel.guide}\n\nMore sections, for format_guide's section: ${[...ASIDE, ...others].join(', ')}.`;
   // The text points to parts of its sections by name too, such as Lofts and Thin walls.
   const inside = guide.flatMap((x) => x.text.split(/^(?=### )/m).slice(1)).map((text) => ({ title: /^#+ (.*)/.exec(text)![1].trim(), text: text.trim() }));
   const asked = section.trim().toLowerCase(), is = (x: { title: string }) => x.title.toLowerCase() === asked, has = (x: { title: string }) => x.title.toLowerCase().includes(asked);

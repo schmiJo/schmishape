@@ -214,9 +214,10 @@ await part('The dot of a snap', async () => {
   // Fitted with F, the view goes and the pointer stays.
   await page.mouse.move(x - 60, y + 60, { steps: 2 });
   await page.mouse.wheel({ deltaY: -500 });
-  await t.wait(300);
   const at = async () => { const [a, b] = await spot(); return [a + box0.x, b + box0.y]; };
-  const near = await at();
+  // Until the view is where the wheel takes it, which on a busy computer is later.
+  let near = await at();
+  for (let i = 0, still = 0; i < 40 && still < 3; i++) { await t.wait(100); const now = await at(); still = Math.hypot(now[0] - near[0], now[1] - near[1]) < 0.01 ? still + 1 : 0; near = now; }
   await page.mouse.move(near[0] - 20, near[1] + 20, { steps: 3 }); await page.mouse.move(near[0] + 1, near[1] + 1, { steps: 4 });
   const shown = await dot(...near);
   await page.keyboard.press('f');
