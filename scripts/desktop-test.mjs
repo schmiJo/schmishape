@@ -269,6 +269,10 @@ async function onshape() {
   ] });
   const TABS = JSON.stringify([{ id: E[0], name: 'Disc v1.2', type: 'Part Studio', elementType: 'PARTSTUDIO' }, { id: E[1], name: 'Response plate', type: 'Part Studio', elementType: 'PARTSTUDIO' }, { id: E[2], name: 'All of it', type: 'Assembly', elementType: 'ASSEMBLY' }]);
 
+  // A whole project: one of each kind of tab there is.
+  const P = 'f'.repeat(24), T = ['4', '5', '6', '7', '8', '9', 'ab', 'cd', 'ef'].map((x) => x.repeat(24 / x.length));
+  const WHOLE = JSON.stringify([['Base', 'PARTSTUDIO'], ['Arm', 'PARTSTUDIO'], ['Sizes', 'VARIABLESTUDIO'], ['Joint', 'ASSEMBLY'], ['Machine', 'ASSEMBLY'], ['Machine parts', 'BILLOFMATERIALS'], ['Motor.step', 'BLOB'], ['Sheet', 'APPLICATION', 'onshape-app/drawing'], ['Odd one', 'TABLE']].map(([name, elementType, dataType], i) => ({ id: T[i], name, elementType, dataType })));
+
   // What was sent, and what the next request gets if it's not the usual.
   const sent = [], badly = [];
   let next = null;
@@ -279,7 +283,7 @@ async function onshape() {
     if (q.headers.authorization !== `On ${ACCESS}:HmacSHA256:${sign}` || !/^[a-z0-9]{16,}$/i.test(q.headers['on-nonce'])) badly.push(q.url);
     if (next) return next(a, q);
     a.writeHead(200, { 'content-type': 'application/json', 'x-rate-limit-remaining': '2987' });
-    a.end(path.endsWith('/elements') ? TABS : path.endsWith('/features') ? depth(path.includes(E[1]) ? 3 : 5) : '{}');
+    a.end(path.endsWith('/elements') ? (path.includes(P) ? WHOLE : TABS) : path.endsWith('/features') ? depth(path.includes(E[1]) ? 3 : 5) : '{}');
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   env.SCHMISHAPE_TEST_ONSHAPE = String(site.address().port);
@@ -443,6 +447,35 @@ async function onshape() {
   check('after one that failed the others aren’t asked for', sent.length === n + 1 && /^Disc v1\.2: The keys/.test(await text('wrong')), await text('wrong'));
   next = null;
 
+  // A whole document: what's saved is known, and only the rest is asked for.
+  await fill('limit', '500');
+  await fill('address', `https://cad.onshape.com/documents/${P}/w/${W}`);
+  await press('list'); await idle();
+  const inside = (x) => page.$eval(sel('project'), (e, q) => e.querySelector(q)?.textContent ?? '', x);
+  check('a whole document says what it takes', (await cost('fetch')) === 5 && /2 Part Studios2 calls/.test(await text('project')) && /1 Variable Studio1 call/.test(await text('project')), await text('project'));
+  check('and what has nothing to fetch, by name', /Motor\.step/.test(await text('project')) && /drawing.*Sheet/.test(await text('project')) && /materials follow/.test(await text('project')) && /Odd one/.test(await text('project')));
+  await page.click(`[data-tab="${T[0]}"]`); await press('bring'); await idle(); await up(page);
+  check('a Part Studio that was fetched by itself isn’t asked for again', (await cost('fetch')) === 4 && /1 saved, 1 call/.test(await inside('[data-sort=studios]')), await inside('[data-sort=studios]'));
+  await page.click('[data-sort=mates] input'); await page.click('[data-sort=folders] input');
+  check('the extras count when they’re ticked', (await cost('fetch')) === 7, await text('fetch'));
+  await page.click('[data-sort=mates] input'); await page.click('[data-sort=folders] input');
+  for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`project-${value}`); }
+  const from = sent.length, asked = () => sent.slice(from).map((s) => s.path.replace(/.*\/api\/v\d+\//, '').replace(/d\/f+\/w\/a+/, '').replace(/[0-9a-f]{24}/, (e) => T.indexOf(e)));
+  next = (r) => { next = status(503); r.writeHead(200); r.end('[]'); };
+  await press('fetch'); await idle();
+  check('after a refusal no more is asked for, and what came is kept', sent.length === from + 2 && (await cost('fetch')) === 3 && /^Joint: .*fault of its own.*1 of 4 were fetched/.test(await text('wrong')), `${await text('wrong')} / ${await text('fetch')}`);
+  next = null;
+  await fill('limit', String((await today()) + 2));
+  check('with less left for today it offers what fits', (await cost('fetch')) === 2 && /first 2 of 3/.test(await text('fetch')), await text('fetch'));
+  await press('fetch'); await idle();
+  check('and fetches just that', sent.length === from + 4 && (await off('fetch')) === true, await text('fetch'));
+  await fill('limit', '500');
+  await press('fetch'); await idle();
+  check('and goes on later from there', sent.length === from + 5 && /saved on this computer/.test(await text('whole')), asked().join());
+  check('each one asked for by its own address, the refused one last', asked().join() === 'variables//e/2/variables,assemblies//e/3,assemblies//e/4,partstudios//e/1/features,assemblies//e/3', asked().join());
+  check('fetching all of it again says what that takes', (await cost('fetch-again')) === 5);
+  check('a point in the history has no variables to ask for', /point in the history/.test((await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'fetch'), { kind: 'variables', host: 'cad.onshape.com', did: P, wvm: 'm', wvmid: W, eid: T[2] })).error) && sent.length === from + 5);
+
   // Without the network and without keys.
   await press('forget'); await idle();
   check('forgetting the keys removes them', !existsSync(join(profile, 'onshape/keys')) && (await page.$(sel('keys-form'))) !== null);
@@ -460,7 +493,7 @@ async function onshape() {
   await press('again'); await idle();
   check('a call without a network is said so', /can’t be reached/.test(await text('wrong')), await text('wrong'));
   const answers = all(join(profile, 'onshape/answers'));
-  check('the saved answers say what and when', answers.filter((f) => f.endsWith('.about.json')).every((f) => { const x = JSON.parse(readFileSync(f, 'utf8')); return x.when > 1.7e12 && /^https:\/\/cad\.onshape\.com\/api\//.test(x.from) && ['tabs', 'features'].includes(x.what); }) && answers.length >= 8, `${answers.length} files`);
+  check('the saved answers say what and when', answers.filter((f) => f.endsWith('.about.json')).every((f) => { const x = JSON.parse(readFileSync(f, 'utf8')); return x.when > 1.7e12 && /^https:\/\/cad\.onshape\.com\/api\//.test(x.from) && ['tabs', 'features', 'variables', 'assembly', 'mates', 'folders'].includes(x.what); }) && answers.length >= 8, `${answers.length} files`);
   await wait(2500);
   found = await leaked();
   check('the secret is still nowhere', !found.length, found.join());

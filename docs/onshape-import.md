@@ -4,12 +4,12 @@ The rule for all of it: an Onshape account has few API calls (2,500 a year per u
 one call for a whole Part Studio can give is never fetched step by step.
 
 **Doc** marks what Onshape's public documentation says (<https://onshape-public.github.io/docs/>, read on 2026-12-30).
-**Guess** marks what it doesn't say, or what's only known from elsewhere. No real call has been made yet, so nothing here
-has been tried, and that goes for the first step too.
+**Guess** marks what it doesn't say, or what's only known from elsewhere. Feature lists and a list of tabs have come from real calls since 2026-12-30;
+nothing else here has been tried.
 
 ## What's there
 
-`desktop/onshape.mjs` makes every request, in the main process. It knows two:
+`desktop/onshape.mjs` makes every request, in the main process. It knows these, and those of a whole document below:
 
 | For | Request | Calls |
 |---|---|---|
@@ -117,6 +117,32 @@ then import so many Part Studios for so many calls. The matrices place the parts
 | **Most** | **7** |
 
 An assembly takes 1 or 2, and these for each Part Studio in it.
+
+## A whole document
+
+The panel lists what there is to fetch with a call each, and one click fetches what isn't saved. **Seen** marks what a real answer has shown.
+
+| | Calls |
+|---|---|
+| The list of tabs | 1 |
+| Each Part Studio, `…/features` | n |
+| Each Variable Studio, `…/variables` | v |
+| Each assembly, its definition | m |
+| Each assembly's feature list, for its mates' limits, if ticked | m |
+| The tabs' folders, `…/contents`, if ticked | 1 |
+
+So 1 + n + v + m, and with both extras 2 + n + v + 2m, less what's saved. Variables and assemblies are asked for before the Part Studios.
+It stops at the first refusal, and what was refused goes last the next time. With fewer calls left for the day it offers as many as fit.
+
+- **Seen**: the list has `elementType` PARTSTUDIO, ASSEMBLY, VARIABLESTUDIO, BILLOFMATERIALS, BLOB (uploaded files, with `filename`) and APPLICATION
+  (a drawing has `dataType` `onshape-app/drawing`). It has no folders. **Guess**: that it's in the order of the tab bar.
+- **Seen**: a Part Studio can use variables that none of its features assigns, in a feature Onshape has no fault with, and nothing in its answer says
+  where they're from: `imports` only has the standard library. In a project with Variable Studios about half the Part Studios did. So those are
+  needed, and which one a variable is from is told by its name.
+- **Doc**: `GET /variables/d/{did}/{wv}/{wvid}/e/{eid}/variables` gives a list of `{variableStudioReference, variables: [{name, type, value, expression,
+  description}]}`, for a workspace or a version but not for a point in the history. **Guess**: that `value` can be missing.
+- **Doc**: `GET /documents/d/{did}/{wvm}/{wvmid}/contents` gives `folders` as groups in groups. **Guess**: what a tab in one is called there.
+- Uploaded files are downloaded by the person and opened here. Drawings can't come over, and bills of materials follow from the assemblies.
 
 ## Trying the guesses: one document, at most 20 calls
 

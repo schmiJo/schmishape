@@ -3,19 +3,15 @@ import { desktop, type OnshapeState, type OnshapeWhat } from '../desktop';
 import { brought, linkIn, openAnswers, setOnshapeOpen } from '../onshape/open';
 import { toast } from '../store/ui';
 import { Icon } from './icons';
+import { calls, said } from './onshape-words';
+import { OnshapeProject } from './OnshapeProject';
+import type { TabThere } from '../onshape/project';
 
 const EXPLORER = 'https://cad.onshape.com/glassworks/explorer/#/PartStudio/getPartStudioFeatures';
 type Link = NonNullable<ReturnType<typeof linkIn>>;
 type Answers = { name: string; text: string }[];
 
-const calls = (n: number) => `${n || 'no'} ${n === 1 ? 'call' : 'calls'}`;
 const day = (t: number) => new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
-/** What the app says went wrong comes back beside the answer, and is thrown here. */
-async function said<T>(asked: Promise<{ is: T; error?: undefined } | { error: string }>): Promise<T> {
-  const r = await asked;
-  if (r.error !== undefined) throw new Error(r.error);
-  return r.is;
-}
 
 /** Brings a Part Studio over from Onshape with its history: by itself in the desktop app, or from what Onshape's own API Explorer gives for it. */
 export function OnshapePanel() {
@@ -77,13 +73,13 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
   const [known, { refetch: look }] = createResource(() => props.link && JSON.stringify(props.link), async (key) => {
     const l = JSON.parse(key) as Link;
     const list = await said(onshape.get(what(l, 'tabs'), 'saved'));
-    const tabs = list && (JSON.parse(list.text) as { id: string; name: string; elementType: string }[]);
+    const tabs = list && (JSON.parse(list.text) as TabThere[]);
     const studios = tabs ? tabs.filter((t) => t.elementType === 'PARTSTUDIO').map((t) => ({ eid: t.id, name: t.name })) : l.eid ? [{ eid: l.eid, name: '' }] : [];
     const times = await said(onshape.when(studios.map((s) => what(l, 'features', s.eid))));
     const other = tabs?.find((t) => t.id === l.eid && t.elementType !== 'PARTSTUDIO')?.name;
     // A tab that isn't listed yet is taken by itself. In the list it's ticked from the start.
     setTicked((before) => { const still = before.filter((e) => studios.some((s) => s.eid === e)); return still.length ? still : studios.filter((s) => s.eid === l.eid).map((s) => s.eid); });
-    return { key, link: l, listed: list?.when, studios: studios.map((s, i) => ({ ...s, when: times[i] })), other };
+    return { key, link: l, listed: list?.when, tabs: tabs || [], studios: studios.map((s, i) => ({ ...s, when: times[i] })), other };
   });
   /** Only what belongs to the address there now, so that a button never means another one. */
   const here = () => (!known.error && props.link && known.latest?.key === JSON.stringify(props.link) ? known.latest : undefined);
@@ -145,6 +141,8 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
                     <span>{h().studios.length ? `Listed ${day(t())}` : 'There’s no Part Studio in that document.'}</span>
                     <Show when={!fixed()}><button class="link" data-testid="onshape-relist" disabled={!may(1)} onClick={() => void list('again')}>List again, 1 call</button></Show>
                   </div>
+                  <OnshapeProject at={h().link} tabs={h().tabs} busy={props.busy} keys={!!state.latest?.stored} room={room()} stamp={h().studios.map((s) => s.when).join()} run={run} />
+                  <Show when={h().studios.length}><h3>Single Part Studios</h3></Show>
                   <For each={h().studios}>
                     {(s) => (
                       <label class="check">
@@ -153,7 +151,7 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
                       </label>
                     )}
                   </For>
-                  <Show when={h().other}><p>{h().other} isn’t a Part Studio, and can’t be brought over yet.</p></Show>
+                  <Show when={h().other}><p>{h().other} isn’t a Part Studio, and can’t be imported by itself.</p></Show>
                 </>
               )}
             </Show>

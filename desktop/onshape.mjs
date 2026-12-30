@@ -16,18 +16,27 @@ class Plain extends Error {}
 
 /**
  * All that's ever asked for. From v9 on, a feature's picks come with the ids Onshape has for the edges and faces, and
- * these three settings are those of its documentation.
+ * these three settings are those of its documentation. What docs/onshape-import.md says is a guess has only been read
+ * about: the answer is kept whatever its form, as it was paid for.
  */
+const place = (w) => `d/${w.did}/${w.wvm}/${w.wvmid}`;
 const ENDPOINTS = {
-  tabs: (w) => `/api/v10/documents/d/${w.did}/${w.wvm}/${w.wvmid}/elements`,
-  features: (w) => `/api/v9/partstudios/d/${w.did}/${w.wvm}/${w.wvmid}/e/${w.eid}/features?rollbackBarIndex=-1&includeGeometryIds=true&noSketchGeometry=false`,
+  tabs: (w) => `/api/v10/documents/${place(w)}/elements`,
+  folders: (w) => `/api/v10/documents/${place(w)}/contents`,
+  features: (w) => `/api/v9/partstudios/${place(w)}/e/${w.eid}/features?rollbackBarIndex=-1&includeGeometryIds=true&noSketchGeometry=false`,
+  variables: (w) => `/api/v9/variables/${place(w)}/e/${w.eid}/variables?includeValuesAndReferencedVariables=true`,
+  assembly: (w) => `/api/v9/assemblies/${place(w)}/e/${w.eid}?includeMateFeatures=true&includeMateConnectors=true&includeNonSolids=true&excludeSuppressed=false`,
+  mates: (w) => `/api/v9/assemblies/${place(w)}/e/${w.eid}/features`,
 };
+/** Those that are of the document and not of one of its tabs. */
+const WHOLE = ['tabs', 'folders'];
 const isId = (x) => typeof x === 'string' && /^\w{1,64}$/.test(x);
 /** Where a request goes. The page only names what it wants, so nothing else can be reached from there. */
 function asked(w) {
   const host = String(w?.host).toLowerCase();
-  if (!Object.hasOwn(ENDPOINTS, w?.kind) || !/^([a-z0-9-]+\.)+onshape\.com$/.test(host) || ![w.did, w.wvmid].every(isId) || !['w', 'v', 'm'].includes(w.wvm) || (w.kind === 'features' && !isId(w.eid))) throw new Plain('That isn’t the address of a tab in an Onshape document.');
-  return { host, path: ENDPOINTS[w.kind](w) };
+  if (!Object.hasOwn(ENDPOINTS, w?.kind) || !/^([a-z0-9-]+\.)+onshape\.com$/.test(host) || ![w.did, w.wvmid].every(isId) || !['w', 'v', 'm'].includes(w.wvm) || (!WHOLE.includes(w.kind) && !isId(w.eid))) throw new Plain('That isn’t the address of a tab in an Onshape document.');
+  if (w.kind === 'variables' && w.wvm === 'm') throw new Plain('Onshape gives variables only for a workspace or a version, not for a point in the history. Nothing was sent.');
+  return { host, path: ENDPOINTS[w.kind](w), kind: w.kind };
 }
 
 const folder = () => join(app.getPath('userData'), 'onshape');
@@ -94,14 +103,15 @@ function keys() {
 let left = null;
 
 const minutes = (seconds) => (seconds > 90 ? `${Math.ceil(seconds / 60)} minutes` : 'a minute');
-function refusal(status, headers, host) {
+const KINDS = { features: 'a Part Studio', variables: 'a Variable Studio', assembly: 'an assembly', mates: 'an assembly' };
+function refusal(status, headers, host, kind) {
   if (status >= 300 && status < 400) {
     let to = '';
     try { to = new URL(headers.location, `https://${host}`).host; } catch { /* It doesn't say where. */ }
     if (!to || to === host) return 'Onshape sends this on to another place, and the app doesn’t follow it, as that would be one more call.';
     return `Onshape sends this on to another address, ${to}. The app doesn’t follow it, as your keys are only for ${host}.`;
   }
-  if (status === 400) return 'Onshape can’t give this for that tab. It may not be a Part Studio.';
+  if (status === 400) return KINDS[kind] ? `Onshape can’t give this for that tab. It may not be ${KINDS[kind]}.` : 'Onshape can’t give this for that document.';
   if (status === 401) return `Onshape doesn’t accept the keys. They may be deleted, or made for another address than ${host}, or this computer’s clock may be wrong.`;
   if (status === 402) return 'Onshape says this year’s calls are used up.';
   if (status === 403) return 'The keys aren’t allowed to read that. They need read access, and the document has to be yours or shared with you.';
@@ -126,13 +136,13 @@ function signed(path, [access, secret]) {
   const signature = createHmac('sha256', secret).update(`GET\n${nonce}\n${date}\n${type}\n${at}\n${query}\n`.toLowerCase()).digest('base64');
   return { Date: date, 'On-Nonce': nonce, 'Content-Type': type, Authorization: `On ${access}:HmacSHA256:${signature}` };
 }
-const send = ({ host, path }, pair) => new Promise((done, fail) => {
+const send = ({ host, path, kind }, pair) => new Promise((done, fail) => {
   const headers = { ...signed(path, pair), Accept: 'application/json', 'Accept-Encoding': 'identity', 'User-Agent': 'schmishape' };
   const request = way.request({ host, path, headers, method: 'GET', agent: false, signal: AbortSignal.timeout(way.patience) }, async (answer) => {
     try {
       const n = answer.headers['x-rate-limit-remaining'];
       if (/^\d+$/.test(n)) left = Number(n);
-      if (answer.statusCode !== 200) throw new Plain(refusal(answer.statusCode, answer.headers, host));
+      if (answer.statusCode !== 200) throw new Plain(refusal(answer.statusCode, answer.headers, host, kind));
       const parts = [];
       let size = Number(answer.headers['content-length']) || 0;
       const large = () => { if (size > LARGEST) throw new Plain('That’s too large for the app to take.'); };
