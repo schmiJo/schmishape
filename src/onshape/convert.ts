@@ -1061,6 +1061,14 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             for (let left = points; ; ) {
               const id = next, kept = model.refusals.length;
               try { await push('hole', { ...what, ...only, ...from }, { places: left.map((x) => `${s.id}/${x}`) }); break; } catch (e) {
+                if (start === 'PART' && from.from_sketch && e instanceof Refused && /doesn['’]t reach the part/.test(model.refusals.at(-1)?.why ?? '')) {
+                  // Nothing's there in its middle, as deep as it goes.
+                  await model.drop(id);
+                  [next, model.refusals.length] = [id, kept];
+                  delete from.from_sketch;
+                  note('starts where its middle first meets the part. Check how deep it is');
+                  continue;
+                }
                 const n = e instanceof Refused ? /\bhole (\d+) at \([^)]*\) doesn['’]t reach the part/.exec(model.refusals.at(-1)?.why ?? '')?.[1] : undefined;
                 if (n === undefined || left.length < 2 || !left[Number(n)]) throw e;
                 await model.drop(id);

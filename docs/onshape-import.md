@@ -220,3 +220,16 @@ That's 13, with 7 spare. If 1 fails with 401, the signature is wrong and nothing
 
 `desktop/onshape.mjs` would need each of these in its list, and POST for exactly two of them. The STEP file isn't JSON, so
 that answer has to be kept as it comes.
+
+## What the finished shapes tell
+
+`GET /partstudios/…/bodydetails`, 1 call, asked for at the features' own `sourceMicroversion`. All **Seen**, in two Part Studios. The import uses
+a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/compare.ts` compares what was built with it, face by face.
+
+- Sizes are in metres. Bodies, faces, edges and corners have the ids the features' picks use, so a pick that's still there says where it is.
+  One gets a new number when a later feature changes it.
+- Things numbered by one step are of one feature. Where most of them are here says which.
+- An edge that's picked for a fillet and still there at the end wasn't rounded: Onshape passes over smooth edges.
+- What a fillet or an equal chamfer took off is told by the face it left. It's taken only if there are just as many as are missing.
+- A plane along a line, at no angle and without a second pick, is level with the x axis. Seen once: a sketch on it and the finished part both say so.
+- A hole that starts at a part starts on the face its sketch is on, also where a narrower one is there already.

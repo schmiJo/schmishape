@@ -6,6 +6,10 @@ import { nativeKernel } from './kernel-sides.mjs';
 registerHooks({ resolve(s, c, n) { try { return n(s, c); } catch (e) { if (s.startsWith('.')) return n(`${s}.ts`, c); throw e; } } });
 const { convertStudio } = await import('../src/onshape/convert.ts');
 const { countSteps } = await import('../src/onshape/steps.ts');
+const { compareShapes, readShapes, shapesHere } = await import('../src/onshape/compare.ts');
+const { Finished } = await import('../src/onshape/finished.ts');
+const { linkFor } = await import('../src/onshape/links.ts');
+const { nearlyLevel } = await import('../src/onshape/sides.ts');
 const { drawnNames } = await import('../src/onshape/drawn.ts');
 
 const check = (name, ok, info = '') => console.log(JSON.stringify({ name, ok: !!ok, info: String(info).slice(0, 900) }));
@@ -42,9 +46,10 @@ const kernel = nativeKernel();
 await kernel.ready;
 const call = async (name, args) => { try { return { ok: true, text: await kernel.call(name, args) }; } catch (e) { return { ok: false, text: e.message }; } };
 const list = async (what) => JSON.parse((await call(what, {})).text);
+let shapes = null;
 const bring = async (...features) => {
   await call('document_new', {});
-  const made = await convertStudio(JSON.stringify({ btType: 'BTFeatureListResponse-2457', features }), call);
+  const made = await convertStudio(JSON.stringify({ btType: 'BTFeatureListResponse-2457', features }), call, shapes);
   await call('document_open', { text: made.text });
   const bodies = await list('bodies_list').catch(() => []);
   return { ...made, says: made.notes.map((n) => `${n.feature}: ${n.what}`).join('\n'), features: JSON.parse(made.text).features, volumes: bodies.map((b) => b.volume).sort((a, b) => a - b), volume: bodies.reduce((n, b) => n + b.volume, 0) };
@@ -159,5 +164,97 @@ await test('counting', async () => {
   check('and not taken when it doesn’t', ![5, 7, 8].some((n) => c.get(n)?.sure), JSON.stringify([...c]));
   const name = drawnNames([drawn('d', plane('Top'), [line('l', 0, 0, 1, 0, 9), line('m', 9, 0, 0, 1, 9), circle('k', 3, 3, 1)])], new Map([[10, { feature: 'd', operation: 'wireOp' }]]), new Map());
   check('What’s drawn is numbered curves first, then ends, then middles', ['JKB', 'JKF', 'JKJ', 'JKA', 'JKE', 'JKM', 'JKQ', 'JKU'].map((id) => name(id)?.sketchEntityId).join() === 'l,m,k,l.start,l.end,m.end,k.center,', ['JKB', 'JKF', 'JKJ', 'JKA', 'JKE', 'JKM', 'JKQ', 'JKU'].map((id) => name(id)?.sketchEntityId).join());
+});
+// What Onshape would answer for the parts that are here now. `id` gives a thing its name in Onshape, by what it is and where.
+const finishedNow = async (id = () => null) => {
+  const [bodies, faces, edges] = [await list('bodies_list'), await list('faces_list'), await list('edges_list')], at = (v) => ({ x: v[0] / 1000, y: v[1] / 1000, z: v[2] / 1000 }), way = (v) => ({ x: v[0], y: v[1], z: v[2] });
+  return JSON.stringify({ bodies: bodies.map((b, n) => {
+    const own = edges.filter((e) => (e.body ?? bodies[0].body) === b.body).map((e, i) => ({ e, id: id('edge', e) ?? `R${n}${i}E` }));
+    const outer = [at(b.box_min), at(b.box_max)];
+    return {
+      id: `J${n}D`, type: 'SOLID', properties: { name: `Part ${n}` }, vertices: [],
+      edges: own.map(({ e, id: name }) => ({ id: name, curve: { type: e.curve.toUpperCase() }, geometry: { startPoint: at(e.start), endPoint: at(e.end), midPoint: at(e.midpoint), quarterPoint: at(e.midpoint), length: e.length / 1000 } })),
+      faces: faces.filter((f) => (f.body ?? bodies[0].body) === b.body).map((f, i) => ({
+        id: id('face', f) ?? `R${n}${i}G`, area: f.area / 1e6, orientation: true, box: { minCorner: outer[0], maxCorner: outer[1] },
+        surface: { type: f.surface.toUpperCase(), origin: at(f.axis?.point ?? f.center), ...(f.normal ? { normal: way(f.normal) } : {}), ...(f.axis ? { axis: way(f.axis.direction) } : {}), ...(f.radius ? { radius: f.radius / 1000 } : {}) },
+        loops: [{ coedges: own.filter(({ e }) => [f.key, f.name].some((k) => e.select.between?.includes(k))).map(({ id: name }) => ({ edgeId: name })) }],
+      })),
+    };
+  }) });
+};
+const hereNow = async () => shapesHere(await list('bodies_list'), await list('faces_list'), await list('edges_list'));
+
+await test('compare', async () => {
+  await bring(...plate);
+  const there = readShapes(JSON.parse(await finishedNow()));
+  let c = compareShapes(there, await hereNow());
+  check('A part is the same when each of its faces is there', c.parts.length === 1 && c.parts[0].same && c.parts[0].faces.found === 6 && !c.extra.length, JSON.stringify(c));
+  await bring(plate[0], extrude('Fe', region('Fs'), 'NEW', ...deep(10.01)));
+  c = compareShapes(there, await hereNow());
+  check('and not when it’s a hundredth of a millimetre thicker', !c.parts[0].same && c.parts[0].faces.missing.length > 0 && near(c.parts[0].box, 0.01, 1e-6), JSON.stringify(c).slice(0, 700));
+  await bring(...plate, drawn('Fc', named(end('Fe', false)), [circle('c', 20, 15, 4)]), extrude('Fx', region('Fc'), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('oppositeDirection', true)));
+  c = compareShapes(there, await hereNow());
+  check('or has a hole it hasn’t there', !c.parts[0].same && c.parts[0].faces.extra.some((f) => /round/.test(f.what)), JSON.stringify(c).slice(0, 700));
+  check('Without the finished shapes there’s nothing to compare', readShapes({ message: 'no' }) === null);
+});
+
+const corner = (a, b) => ({ queryType: 'SWEPT_EDGE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', `r.${a}`), curve('Fs', `r.${b}`)) });
+for (const [kind, size, ...how] of [['fillet', 'radius'], ['chamfer', 'width', choice('chamferType', 'EQUAL_OFFSETS')]]) await test(kind, async () => {
+  const on = (q) => feature(kind, 'Fk', 'Corner', ...how, amount(size, '3 mm'), pick('entities', q));
+  shapes = null;
+  const meant = await bring(...plate, on(named(corner('bottom', 'right'))));
+  const there = await finishedNow(), lost = named({ queryType: 'GONE', operationId: ['Fnone.op'] }, 'JAE');
+  const without = await bring(...plate, on(lost));
+  check(`A ${kind} whose edge isn’t told is left out without the finished shapes, and says so`, near(without.volume, 18000) && /couldn’t be matched/.test(without.says), told(without));
+  shapes = there;
+  const r = await bring(...plate, on(lost));
+  const c = compareShapes(readShapes(JSON.parse(there)), await hereNow());
+  check(`With them it’s on the edge where they have what it left, and says so`, near(r.volume, meant.volume) && r.volume < 17999 && c.parts[0].same && /found by the finished shapes/.test(r.says), told(r) + JSON.stringify(c).slice(0, 300));
+  const two = await bring(...plate, feature(kind, 'Fk', 'Corner', ...how, amount(size, '3 mm'), pick('entities', lost, named({ queryType: 'GONE', operationId: ['Fnone.op'] }, 'JAI'))));
+  check('but not if they show fewer than are missing', near(two.volume, 18000) && /couldn’t be matched/.test(two.says), told(two));
+  shapes = null;
+});
+
+await test('still there', async () => {
+  const [a, b] = [corner('bottom', 'right'), corner('top', 'left')], round = (...q) => feature('fillet', 'Fk', 'Round', amount('radius', '3 mm'), pick('entities', ...q));
+  const one = await bring(...plate, round(named(a)));
+  shapes = await finishedNow((sort, e) => (sort === 'edge' && near(e.midpoint[0], 0) && near(e.midpoint[1], 30) ? 'JAE' : null));
+  const r = await bring(...plate, round(named(a, 'JAA'), named(b, 'JAE')));
+  shapes = null;
+  check('An edge picked for a fillet that’s still there at the end wasn’t rounded', near(r.volume, one.volume) && /still there/.test(r.says), told(r));
+});
+
+await test('level', async () => {
+  const bent = (end) => nearlyLevel([{ id: 1, type: 'line', start: [0, 0], end: [40, 0] }], [{ id: 1, type: 'line', start: [0, 0], end }]);
+  check('A line drawn level that comes out hardly tilted is meant level', bent([40, 0.05])[0]?.type === 'horizontal' && !bent([40, 0]).length && !bent([40, 5]).length, JSON.stringify(bent([40, 0.05])));
+  // Through a line that slants in all three directions, at no angle: level with the x axis.
+  const slant = feature('cPlane', 'Fm', 'Slant', choice('cplaneType', 'THREE_POINT'), pick('entities', ...[['left', 'bottom', true], ['right', 'bottom', true], ['top', 'left', false]].map(([a, b, start]) => named({ queryType: 'CAP_VERTEX', isStart: start, operationId: ['Fe.opExtrude'], entityType: 'VERTEX', disambiguationData: from(curve('Fs', `r.${a}`), curve('Fs', `r.${b}`)) }))));
+  const r = await bring(...plate, slant, drawn('Fd', flat('Fm'), [line('l', 5, 5, 0.6, 0.8, 20)]), feature('cPlane', 'Fn', 'Along', choice('cplaneType', 'LINE_ANGLE'), pick('entities', named(curve('Fd', 'l'))), amount('angle', '0 deg')));
+  const p = r.features.find((f) => f.plane_type === 'line_angle'), n = p?.reference?.normal;
+  check('A plane along a line, at no angle, is level with the x axis, and says to check it', n && near(n[0], 0) && Math.abs(n[1]) > 0.01 && /Check which way/.test(r.says), JSON.stringify(p) + told(r));
+});
+
+await test('older', async () => {
+  // Drawn when the plate was 50 wide: the line lies where its side was. Now that's at 60, and another part has one at 52.
+  const side = (x, by) => ({ by, from: { edge: x }, shape: { type: 'line', start: [x, 0], end: [x, 30] } }), uses = [{ type: 'COINCIDENT', own: [{ type: 'line', start: [50, 5], end: [50, 25] }] }];
+  const one = linkFor([side(0, 2), side(60, 2), side(52, 4)], uses, 1, 2);
+  check('What’s linked to a side that has moved since goes to the nearest one of the same feature, as a guess', one?.from.edge === 60 && one.near, JSON.stringify(one));
+  const none = linkFor([side(0, 2), side(60, 2)], uses, 1, null);
+  check('and nowhere when it isn’t known which feature made it', !none, JSON.stringify(none));
+});
+
+await test('hole on a face', async () => {
+  // A wider hole drilled where a narrower one is already: it starts on the face, not where the narrow one ends.
+  const face = named(end('Fe', false)), hole = (id, d, h) => feature('hole', id, id, choice('styleV2', 'SIMPLE'), choice('startStyle', 'PART'), pick('locations', said('qUniqueVertices(qConstructionFilter(qSketchFilter(qCreatedBy(id + "Fp", EntityType.VERTEX), SketchObject.YES), ConstructionObject.NO))')), pick('scope', said('qCreatedBy(id + "Fe", EntityType.BODY)')), amount('holeDiameterV3', `${d} mm`), amount('holeDepthV3', `${h} mm`), choice('endStyleV2', 'BLIND'), amount('tipAngle', '180 deg'));
+  const r = await bring(...plate, drawn('Fp', face, [point('p', 20, 15)]), hole('Fh', 4, 6), hole('Fi', 6, 8));
+  const h = r.features.filter((f) => f.type === 'hole');
+  check('A hole on a face of a part starts on that face, also round a narrower one', h.length === 2 && h.every((x) => x.from_sketch && !x.suppressed) && near(r.volume, 18000 - 9 * 8 * Math.PI, 40), JSON.stringify(h) + told(r));
+});
+
+await test('fellows', async () => {
+  const at = (x) => ({ x: x / 1000, y: 0, z: 0 }), answer = { bodies: [{ id: 'JKD', type: 'SOLID', faces: [], edges: [], vertices: [['JHA', 1], ['JHE', 2], ['JHI', 9]].map(([id, x]) => ({ id, point: at(x) })) }] };
+  const here = [[1, 'f7:start'], [2, 'f7:end'], [9, 'f5:end']].map(([x, k]) => ({ at: [x, 0, 0], vertex: { faces: ['f5:side.1', k] } }));
+  const f = new Finished(answer);
+  check('What was made in one step is by the feature that most of it is by here', f.makerOf('H', [5, 7], here, []) === 7 && f.makerOf('Z', [5, 7], here, []) === undefined, `${f.makerOf('H', [5, 7], here, [])}`);
 });
 kernel.end();
