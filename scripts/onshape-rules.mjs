@@ -321,6 +321,22 @@ await test('grown together', async () => {
   check('A corner whose wall has become part of another is still found', near(r.volume, 30000) && near(p?.origin?.[0], 80) && !/may not be/.test(r.says), JSON.stringify(p) + told(r));
 });
 
+await test('just as high', async () => {
+  // The block is as high as what it's joined to, so both its ends and two of its walls are part of the plate's at once.
+  const at = (isStart, k, l) => ({ queryType: 'MERGE', operationId: ['Fj.boolean'], entityType: 'VERTEX', derivedFrom: [{ queryType: 'CAP_VERTEX', isStart, operationId: ['Fj.opExtrude'], entityType: 'VERTEX', disambiguationData: from(curve('Ft', `t.${k}`), curve('Ft', `t.${l}`)) }] });
+  const seen = [];
+  for (const isStart of [false, true]) for (const k of ['bottom', 'top']) {
+    const r = await bring(...plate, drawn('Ft', plane('Top'), box('t', 60, 0, 20, 30)), extrude('Fj', region('Ft'), 'ADD', ...deep(10), flag('defaultScope', true)),
+      feature('cPlane', 'Fm', 'Through', choice('cplaneType', 'PLANE_POINT'), pick('entities', plane('Top'), named(at(isStart, k, 'right')))));
+    seen.push(/may not/.test(r.says) ? told(r) : JSON.stringify(r.features.at(-1).point ?? r.says));
+  }
+  check('A corner of a block just as high as what it’s joined to is found, at its start and at its end', new Set(seen).size === 4 && seen.every((x) => /f4:side/.test(x)) && seen.slice(0, 2).every((x) => /f2:end/.test(x)) && seen.slice(2).every((x) => /f2:start/.test(x)), seen.join(' '));
+  const edge = named({ queryType: 'CAP_EDGE', isStart: false, operationId: ['Fj.opExtrude'], entityType: 'EDGE', disambiguationData: from(curve('Ft', 't.right')) });
+  const r = await bring(...plate, drawn('Ft', plane('Top'), box('t', 60, 0, 20, 30)), extrude('Fj', region('Ft'), 'ADD', ...deep(10), flag('defaultScope', true)), feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '2 mm'), pick('entities', edge)));
+  const low = (await list('faces_list')).filter((f) => f.key === 'f2:start')[0]?.area;
+  check('and so is the edge along its end', near(r.volume, 24000 - 60) && near(low, 2400), low + told(r));
+});
+
 await test('one edge of three faces', async () => {
   const q = { queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], derivedFrom: [end('Fe', false), { queryType: 'SWEPT_FACE', operationId: ['Fgone.opExtrude'], disambiguationData: from(curve('Fgone', 'x')) }, side('left')] };
   const r = await bring(...plate, feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '5 mm'), pick('entities', named(q))));

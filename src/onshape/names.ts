@@ -259,6 +259,13 @@ export class Names {
         if (!by) return NONE;
         const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);
         const wanted = this.sources(q);
+        if (!cap.all.length && typeof q.isStart === 'boolean' && wanted.size && this.plain(by.id)) {
+          // The end is part of another face, as with a corner. Of the wall's level edges, the one it starts from is where it's drawn.
+          const walls = (await this.faces({ ...q, queryType: 'SWEPT_FACE' }, copies)).all, from = [...wanted][0].split('/')[0], n = this.model.normalOf(from), o = this.model.endsOf([...wanted][0])?.[0];
+          const up = (p: V3) => (n && o ? dot(minus(p, o), n) : NaN);
+          const level = all.filter((e) => e.faces.some((f) => walls.includes(f)) && Math.abs(up(e.start ?? e.midpoint) - up(e.end ?? e.midpoint)) < 1e-6 && Math.abs(up(e.start ?? e.midpoint)) < 1e-6 === q.isStart);
+          if (level.length) return { all: level, sure: level.length === 1 };
+        }
         const round = all.filter((e) => e.faces.some((f) => cap.all.includes(f)));
         const wall = this.model.lofted(wanted), held = wall ? round.filter((e) => e.faces.some((f) => !cap.all.includes(f) && this.model.holds(f, wall[0]))) : [];
         if (held.length) return { all: held, sure: held.length === 1 };
@@ -316,6 +323,11 @@ export class Names {
     const met = ends[0]?.filter((p) => ends.every((e) => e?.some((q) => size(minus(p, q)) < 1e-6))) ?? [], n = this.model.normalOf([...curves][0].split('/')[0]);
     return !!n && met.some((p) => { const d = minus(at, p), up = dot(d, n); return size(minus(d, straight ? [n[0] * up, n[1] * up, n[2] * up] : [0, 0, 0])) < 1e-5; });
   }
+  /** Whether it's an extrude that starts on what it's drawn on. */
+  private plain(id: number): boolean {
+    const f = this.model.features.find((x) => x.id === id);
+    return f?.type === 'extrude' && !f.start && !f.symmetric;
+  }
   /** Where corners of several features have become one, each of their names is its. What one can't tell, as its faces are part of others now, another may. */
   private async sameCorner(names: Json[], copies: { by: number; number: number }[]): Promise<Found<Corner>> {
     const found = await Promise.all(names.map((d) => this.corners(d, copies)));
@@ -352,7 +364,14 @@ export class Names {
     const mine = all.filter((c) => (c.vertex.faces ?? []).every((k: string) => this.inCopy(k, copies)));
     if (q.queryType === 'CAP_VERTEX') {
       const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);
-      const wanted = this.sources(q), found = this.closest(mine.filter((c) => on(c, cap.all)), wanted);
+      const wanted = this.sources(q);
+      // An end that became part of another face at once, as that's just as high, never had a name. A plain extrude starts where
+      // it's drawn, so its start is there and its end is what else is above where the curves meet.
+      if (!cap.all.length && typeof q.isStart === 'boolean' && wanted.size > 1 && this.plain(by.id)) {
+        const flat = mine.filter((c) => this.whereMet(wanted, c.at, false)), those = q.isStart ? flat : mine.filter((c) => !flat.includes(c) && this.whereMet(wanted, c.at, true));
+        return { all: those, sure: those.length === 1 };
+      }
+      const found = this.closest(mine.filter((c) => on(c, cap.all)), wanted);
       if (found.sure || found.all.length < 2) return found;
       // A wall that has become part of another isn't in the corner's name any more. It's still where its curves meet in the sketch,
       // or right above that. Of a copy, what it's a copy of is.
