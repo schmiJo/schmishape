@@ -4,6 +4,7 @@ import { convertSketch, param, type Asked, type Json, type SketchResult } from '
 import { areaAround, edgesAround, type Area } from './areas';
 import { DIGITS, idParts, linkFor, moveUses, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
+import { drawnNames } from './drawn';
 import { countSteps, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
 import { scopeOfCopies } from '../features/copies';
@@ -125,7 +126,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     }
   }
   /** A part that only its short id tells of: the one that the step in the id made, if that's a single one. */
-  const counted = countSteps(given.features, known, ids);
+  const counted = countSteps(given.features, known, ids), drawn = drawnNames(given.features, known, counted);
   const byStep = async (id: string): Promise<{ body: string; sure: boolean } | null> => {
     const parts = idParts(id), count = counted.get(stepOf(id) ?? -1), op = parts?.kind === 3 ? (steps.get(parts.step) ?? count?.feature) : undefined, by = op ? made.get(op) : undefined;
     if (!by) return null;
@@ -167,9 +168,14 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     const read = (q: Json): Picked => {
       const string = String(q.queryString ?? '');
       const region = q.featureId && String(q.btType).startsWith('BTMIndividualSketchRegionQuery') ? q.featureId : /qSketchRegion\(id \+ "([^"]+)"/.exec(string)?.[1];
-      return { string, id: q.deterministicIds?.[0], region, says: said.get(q) };
+      return { string, id: q.deterministicIds?.[0], region, says: said.get(q) ?? (q.deterministicIds?.[0] ? drawn(q.deterministicIds[0]) : null) };
     };
-    const picked = (id: string) => (param(f, id)?.queries ?? []).map(read) as Picked[];
+    // One that stands for all the points of a sketch gives the number of each.
+    const each = (q: Json): Picked[] => {
+      const all = !said.get(q) && (q.deterministicIds?.length ?? 0) > 1 ? (q.deterministicIds as string[]).map((id) => ({ ...read(q), string: '', region: undefined, id, says: drawn(id) })) : [];
+      return all.length && all.every((x) => x.says) ? all : [read(q)];
+    };
+    const picked = (id: string) => (param(f, id)?.queries ?? []).flatMap(each) as Picked[];
     /** Why something couldn't be matched: what it's on may not be here itself. */
     const unmatched = (what: string, p?: Picked): never => {
       const from = p ? [...mentioned(p.says), ...(p.region ? [p.region] : [])].filter((x) => missing.has(x)) : [], gone = from.length ? missing.get(from[0]) : undefined;
@@ -425,6 +431,9 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               if (flat) { out.push(axisOf(frame, flat)); continue; }
               const parts = q.id ? idParts(q.id) : null;
               const op = parts && (steps.get(parts.step) ?? counted.get(stepOf(q.id!)!)?.feature ?? steps.get(stepBefore(parts.step) ?? ''));
+              // Something drawn in another sketch is just that, wherever it is by now.
+              const other = q.says?.queryType === 'SKETCH_ENTITY' && by?.sketch ? by.sketch.refs.get(q.says.sketchEntityId) : null, named = other ? all.find((c) => c.from && 'sketch' in c.from && c.from.sketch === by!.id && `${c.from.entity}` === other) : null;
+              if (named) { moved(a, named.shape); out.push({ from: named.from, shape: named.shape }); continue; }
               let link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
               // Its name says more than what's nearest, where it's named anywhere.
               if ((!link || link.near) && q.id && parts && parts.kind < 2) for (const x of alsoSays.get(q.id) ?? []) {
@@ -438,12 +447,15 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               if (link?.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
               out.push(link?.fixed ?? link);
             }
-            const [m] = moves, size = m ? Math.hypot(...m) : 0;
-            if (moves.length > 1 && size > 0.01 && moves.every((x) => Math.hypot(x[0] - m[0], x[1] - m[1]) < 0.2 * size)) for (const r of again) {
-              const link = linkFor(all, moveUses(r.uses, m), r.kind, r.by);
+            // Two ids are never one thing, so what's certainly another's is out of the question. And a drawing that has moved
+            // as a whole is looked for where it is now.
+            const [m] = moves, size = m ? Math.hypot(...m) : 0, along = moves.length > 1 && size > 0.01 && moves.every((x) => Math.hypot(x[0] - m[0], x[1] - m[1]) < 0.2 * size);
+            const open = new Set(again.map((r) => r.at)), taken = new Set(out.flatMap((x, i) => (x && typeof x === 'object' && !open.has(i) ? [JSON.stringify(x.from)] : [])));
+            if (along || taken.size) for (const r of again) {
+              const link = linkFor(all.filter((c) => !c.from || !taken.has(JSON.stringify(c.from))), along ? moveUses(r.uses, m) : r.uses, r.kind, r.by);
               if (!link) continue;
               out[r.at] = link.fixed ?? link;
-              note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
+              if (along || link.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
             }
             return out;
           };

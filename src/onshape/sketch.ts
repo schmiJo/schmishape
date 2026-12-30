@@ -361,6 +361,9 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
         }
         const [la, lb] = [line(a), line(b)];
         // Between two lines the kernel measures from the middle of the first, which has to be one of the sketch's own.
+        // Onshape only gives two lines a distance where they're level with each other, and keeps them so.
+        const [m, n] = [la, lb].map((l) => l && sub(l[1], l[0]));
+        if (m && n && Math.abs(cross(m, n)) < 1e-6 * len(m) * len(n)) add('parallel', byId.has(a) ? { a, b } : { a: b, b: a });
         add('distance', { ...(la && lb && !byId.has(a) ? { a: b, b: a } : { a, b }), value: v.text });
         return true;
       }
