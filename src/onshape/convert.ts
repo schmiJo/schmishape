@@ -6,6 +6,7 @@ import { alike, cornerNear, DIGITS, idParts, linkFor, moveUses, offBy, outsideOf
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { acrossIt, wrongSides, nearlyLevel } from './sides';
 import { drawnNames } from './drawn';
+import { compareShapes, readShapes, saidOf, shapesHere } from './compare';
 import { Finished } from './finished';
 import { countSteps, spanOf, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
@@ -834,7 +835,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             if (!entities.lost && turned.of && !turned.lost) size.flipped = together(turned.list);
             else if (turned.of) note('has edges that go the other way round, which couldn’t be matched. Pick them again under “The other way round”');
             // Onshape's file says whether the sides are swapped, but nowhere which of them is the first to begin with.
-            if (Math.abs(first.value - second.value) > 1e-9) note('has two distances, and Onshape doesn’t say which side has the first. Check it, and swap the two sides if they’re the wrong way round');
+            if (Math.abs(first.value - second.value) > 1e-9) note(WHICH_SIDE);
           } else {
             size = { distance: value('width').text };
             if (kind && kind !== 'EQUAL_OFFSETS') note('is an equal chamfer here, and wasn’t in Onshape');
@@ -1123,8 +1124,28 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
   // Two ids for one part mean that something here isn't as it is there.
   const all = Object.values(bodies);
   for (const [id, b] of Object.entries(bodies)) if (all.filter((x) => x === b).length > 1) delete bodies[id];
-  return { bodies, waiting: waiting.size, text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features }), notes: notes.map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
+  // Which parts came out as they are in Onshape, where that can be told.
+  let there: ReturnType<typeof readShapes> = null;
+  try { if (shapes) there = readShapes(JSON.parse(shapes)); } catch { /* It isn't told, then. */ }
+  const told: typeof notes = [];
+  if (there?.length) {
+    const lists = await Promise.all(['bodies_list', 'faces_list', 'edges_list'].map((n) => model.ask(n)));
+    const found = compareShapes(there, shapesHere(lists[0], lists[1], lists[2]), bodies);
+    const madeAt = (id: string) => { const step = idParts(id)?.step, op = step === undefined ? undefined : (steps.get(step) ?? counted.get(stepOf(id) ?? -1)?.feature); return op === undefined ? -1 : given.features.findIndex((f: Json) => (f.message ?? f).featureId === op); };
+    const first = (ids: string[]) => { const at = Math.min(...ids.map(madeAt).filter((i) => i >= 0)), f = Number.isFinite(at) ? given.features[at] : null; return f ? titleOf(f.message ?? f, variables) : null; };
+    told.push(...saidOf(found, first).map((x) => ({ ...x, of: null })));
+    // A part that's the same says that its chamfers have the right side first.
+    const right = new Set(found.parts.flatMap((p) => (p.same && p.here ? [p.here] : [])));
+    for (const f of model.features.filter((x) => x.type === 'chamfer' && !x.suppressed)) {
+      const on = (await model.faces()).filter((x) => madeBy(x.name) === f.id).map((x) => x.body);
+      const at = on.length && on.every((b) => right.has(b)) ? notes.findIndex((n) => n.feature === f.name && n.what === WHICH_SIDE) : -1;
+      if (at >= 0) notes.splice(at, 1);
+    }
+  }
+  return { bodies, waiting: waiting.size, text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features }), notes: [...told, ...notes].map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
 }
+
+const WHICH_SIDE = 'has two distances, and Onshape doesn’t say which side has the first. Check it, and swap the two sides if they’re the wrong way round';
 
 /** A place in a sketch as a hole takes it. */
 const by = (s: Drawn, ref: string) => (/^\d+$/.test(ref) && s.solved.entities.find((e: Json) => `${e.id}` === ref)?.radius ? `${ref}.center` : ref);

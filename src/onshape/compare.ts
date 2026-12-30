@@ -262,3 +262,25 @@ export function compareShapes(there: Shape[], here: Shape[], known: Record<strin
   for (const s of scores) take(s.t, s.h, 'place');
   return { tolerance, parts: there.map((t) => compareTwo(t, pairs.get(t)?.here ?? null, pairs.get(t)?.by ?? null, tolerance)), extra: [...left].map((h) => h.id) };
 }
+
+/**
+ * What the comparison comes to, as plain sentences: how many parts are the same, then each part, those that differ first.
+ * `from`: the feature that made some of these faces, the earliest of them.
+ */
+export function saidOf(c: Comparison, from: (ids: string[]) => string | null = () => null): { feature: string; what: string }[] {
+  const differ = c.parts.filter((p) => !p.same), same = c.parts.filter((p) => p.same), n = c.parts.length;
+  if (!n) return [];
+  const mm = (v: number) => (v < 0.1 ? v.toFixed(3) : v.toFixed(1)), parts = (k: number) => (k === 1 ? 'one part' : `${k} parts`);
+  const all = !differ.length ? (n === 1 ? 'the part is the same as in Onshape' : `all ${n} parts are the same as in Onshape`) : `${same.length ? parts(same.length) : 'no part'} of ${n} ${same.length > 1 ? 'are' : 'is'} the same as in Onshape, and ${parts(differ.length)} ${differ.length > 1 ? 'differ' : 'differs'}`;
+  const more = c.extra.length ? `. ${c.extra.length === 1 ? 'One part here isn’t' : `${c.extra.length} parts here aren’t`} in Onshape` : '';
+  return [
+    { feature: 'Compared with the finished shapes', what: all + more },
+    ...differ.map((p) => {
+      if (!p.here) return { feature: p.name, what: 'differs: this part is in Onshape and wasn’t found here' };
+      const lost = p.faces.of - p.faces.found, extra = p.faces.extra.length, first = from(p.faces.missing.flatMap((o) => o.id.split(', ')));
+      const what = lost ? `${lost} of its ${p.faces.of} faces ${lost === 1 ? 'isn’t' : 'aren’t'} as in Onshape` : extra ? `it has ${extra === 1 ? 'a face' : `${extra} faces`} here that Onshape doesn’t have` : 'its faces are there, and its edges aren’t all as in Onshape';
+      return { feature: p.name, what: `differs: ${what}${p.box !== null && p.box > c.tolerance ? `, and it’s ${mm(p.box)} mm off in size` : ''}${first ? `. The earliest of those are from ${first}` : ''}` };
+    }),
+    ...same.map((p) => ({ feature: p.name, what: 'is the same as in Onshape' })),
+  ];
+}
