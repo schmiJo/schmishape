@@ -2,8 +2,9 @@ import { readExpression, tidy, type Amount } from './expression';
 import { readQuery } from './query';
 import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
 import { areaAround, edgesAround, type Area } from './areas';
-import { idParts, linkFor, outsideOf, stepBefore, type Link, type Placed } from './links';
+import { DIGITS, idParts, linkFor, moveUses, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
+import { countSteps, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
 import { scopeOfCopies } from '../features/copies';
 
@@ -106,25 +107,30 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   // The same thing is named in several ways, and one of them may say more than the one at hand.
   const said = new Map<Json, Json>();
   const alsoSays = new Map<string, Json[]>();
-  const steps = new Map<string, string>();
+  const steps = new Map<string, string>(), known = new Map<number, Known>(), ids = new Set<string>();
   for (const f of given.features) {
     for (const q of queriesIn([f.parameters, f.constraints])) {
       // One of a kind that isn't known only means that its feature is left for picking again.
       const says = (await readQuery(String(q.queryString ?? '')).catch(() => null)) as Json;
       said.set(q, says);
       const id = q.deterministicIds?.[0], op = String(says?.operationId?.[0] ?? '').split('.')[0], parts = id && idParts(id);
+      if (id) ids.add(id);
       if (!id || !op) continue;
-      if (parts) steps.set(parts.step, op);
-      const known = alsoSays.get(id) ?? [];
-      if (!known.some((x) => JSON.stringify(x) === JSON.stringify(says))) alsoSays.set(id, [...known, says]);
+      if (parts) {
+        steps.set(parts.step, op);
+        if (!['COPY', 'SPLIT', 'MERGE', 'INTERSECT', 'SPLIT_SURFACE_INTERSECT'].includes(says.queryType)) known.set(stepOf(id)!, { feature: op, operation: String(says.operationId[0]).split('.')[1] ?? '' });
+      }
+      const others = alsoSays.get(id) ?? [];
+      if (!others.some((x) => JSON.stringify(x) === JSON.stringify(says))) alsoSays.set(id, [...others, says]);
     }
   }
   /** A part that only its short id tells of: the one that the step in the id made, if that's a single one. */
-  const byStep = async (id: string): Promise<string | null> => {
-    const parts = idParts(id), op = parts?.kind === 3 ? steps.get(parts.step) : undefined, by = op ? made.get(op) : undefined;
+  const counted = countSteps(given.features, known, ids);
+  const byStep = async (id: string): Promise<{ body: string; sure: boolean } | null> => {
+    const parts = idParts(id), count = counted.get(stepOf(id) ?? -1), op = parts?.kind === 3 ? (steps.get(parts.step) ?? count?.feature) : undefined, by = op ? made.get(op) : undefined;
     if (!by) return null;
-    const own = (await model.bodies()).filter((b) => madeBy(b) === by.id);
-    return own.length === 1 ? own[0] : null;
+    const live = await model.bodies(), own = live.filter((b) => madeBy(b) === by.id);
+    return own.length === 1 ? { body: own[0], sure: steps.has(parts!.step) || !!count?.sure || live.length === 1 } : null;
   };
   const wrong = (f: Json) => given.featureStates?.[f.featureId]?.featureStatus === 'ERROR';
 
@@ -205,8 +211,13 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       const by = names.maker(p.says);
       if (by?.type === 'plane') return { ref: by.id, frame: (await model.frame(by.id)) ?? unmatched(what, p) };
       if (p.says?.queryType === 'IMPRINT' && by?.sketch) {
-        const s = by as Drawn;
-        return { ref: s.plane.on_plane ?? s.plane.on_face ?? s.plane, frame: s.frame };
+        const s = by as Drawn, at = s.plane.on_face;
+        if (at && !(await model.faces()).some((x) => x.key === at)) {
+          // The face that sketch is on has been cut away or joined to another since, but where it was hasn't changed.
+          const { on_face, ...rest } = s.plane;
+          return { ref: rest, frame: s.frame };
+        }
+        return { ref: s.plane.on_plane ?? at ?? s.plane, frame: s.frame };
       }
       const found = await facesOf(p);
       const flat = found.all.filter((x) => x.surface === 'plane' && x.normal);
@@ -228,7 +239,9 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
         return found.all.length ? found.all.map((x) => ({ on_face: x.key })) : null;
       }
       const found = await edgesOf(p);
-      return found.all.length && found.sure ? found.all.map((e) => e.select) : null;
+      if (!found.all.length || !found.sure) return null;
+      // Where a face runs on into itself there's no corner to take off, and Onshape passes over it too.
+      return found.all.filter((e) => !Array.isArray(e.select?.between) || e.select.between[0] !== e.select.between[1]).map((e) => e.select);
     };
     const point = async (p: Picked, what: string): Promise<{ ref: Json; vertex: Json; at: V3 }> => {
       if (base(p) === 'origin') return { ref: 'origin', vertex: { point: [0, 0, 0] }, at: [0, 0, 0] };
@@ -259,7 +272,11 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     const body = async (p: Picked): Promise<string | null> => {
       const others = (p.id ? (alsoSays.get(p.id) ?? []) : []).filter((q) => q.entityType === 'BODY' && names.maker(q));
       const best = [p.says, ...others].sort((a, b) => depth(b) - depth(a))[0];
-      return (await names.body(best, p.id)) ?? (p.id ? byStep(p.id) : null);
+      const named = await names.body(best, p.id);
+      if (named || !p.id) return named;
+      const one = await byStep(p.id);
+      if (one && !one.sure) note('acts on the part that was most likely meant, as Onshape only gives a number for it. Check it');
+      return one?.body ?? null;
     };
     const bodies = async (id: string, what: string): Promise<string[]> => {
       const list = picked(id), out = new Set<string>();
@@ -333,6 +350,15 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           solid.push(...(await faces(p, 'face')));
           continue;
         }
+        if (!best && !(await areasOf(of, false)).length) {
+          // What's drawn doesn't close on its own, so edges of the part close it: the area with most of what's named round it.
+          for (const says of ways) {
+            const s = names.maker(says) as Drawn | undefined;
+            if (!s?.sketch) continue;
+            const found = areaAround(await areasOf(s, true), s, await edgesAround(says, s, names), true);
+            if (found) { best = { s, others: [], area: found.area, sure: false }; break; }
+          }
+        }
         if (best) {
           const { s, area, others, sure } = best;
           if (!takes.some((t) => t.s === s && t.region === area.id)) takes.push({ s, region: area.id, imprint: !!area.imprint, others });
@@ -388,23 +414,36 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const outside = async (asked: Asked[]) => {
             const all = await outsideOf(model, frame, sketches);
             const out: ('origin' | 'x_axis' | 'y_axis' | Link | null)[] = [];
+            // How far the drawing as a whole has moved since it was kept, by the points whose names say where they are now.
+            const moves: [number, number][] = [], again: { at: number; uses: Asked['uses']; kind: number; by: number }[] = [];
+            const moved = (a: Asked, to: Link['shape']) => { const u = a.uses.find((x) => x.type === 'COINCIDENT' && x.own[0]?.type === 'point'); if (u && to.type === 'point') { const p = (u.own[0] as { at: [number, number] }).at; moves.push([to.at[0] - p[0], to.at[1] - p[1]]); } };
             for (const a of asked) {
               const q = read(a.query), b = base(q), by = names.maker(q.says);
               if (b === 'origin' && Math.hypot(...into(frame, [0, 0, 0]).slice(0, 2)) < 1e-9) { out.push('origin'); continue; }
+              if ((b as string) === 'origin') { out.push({ from: { vertex: { point: [0, 0, 0] } }, shape: { type: 'point', at: into(frame, [0, 0, 0]).slice(0, 2) as [number, number] } }); continue; }
               const flat = b && b !== 'origin' ? BASES[b] : by?.type === 'plane' ? await model.frame(by.id) : null;
               if (flat) { out.push(axisOf(frame, flat)); continue; }
               const parts = q.id ? idParts(q.id) : null;
-              const op = parts && (steps.get(parts.step) ?? steps.get(stepBefore(parts.step) ?? ''));
+              const op = parts && (steps.get(parts.step) ?? counted.get(stepOf(q.id!)!)?.feature ?? steps.get(stepBefore(parts.step) ?? ''));
               let link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
               // Its name says more than what's nearest, where it's named anywhere.
               if ((!link || link.near) && q.id && parts && parts.kind < 2) for (const x of alsoSays.get(q.id) ?? []) {
                 const found = parts.kind === 0 ? (await names.corners(x)) : (await names.edges(x));
                 if (found.all.length !== 1 || !found.sure) continue;
                 const one = found.all[0], of = all.find((c) => c.from && ('vertex' in one ? c.from.vertex === one.vertex : c.from.edge === one.select));
-                if (of) { link = of; break; }
+                if (of) { link = of; moved(a, of.shape); break; }
               }
+              const maker = op ? made.get(op)?.id : undefined;
+              if ((!link || link.near) && parts && maker !== undefined) again.push({ at: out.length, uses: a.uses, kind: parts.kind, by: maker });
               if (link?.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
               out.push(link?.fixed ?? link);
+            }
+            const [m] = moves, size = m ? Math.hypot(...m) : 0;
+            if (moves.length > 1 && size > 0.01 && moves.every((x) => Math.hypot(x[0] - m[0], x[1] - m[1]) < 0.2 * size)) for (const r of again) {
+              const link = linkFor(all, moveUses(r.uses, m), r.kind, r.by);
+              if (!link) continue;
+              out[r.at] = link.fixed ?? link;
+              note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
             }
             return out;
           };
@@ -712,6 +751,18 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const some = (...ids: string[]) => value(ids.find((x) => param(f, x)?.expression) ?? ids[0]);
           const groups = new Map<Drawn, string[]>();
           for (const p of picked('locations')) {
+            const all = /qUniqueVertices\(.*?qCreatedBy\(id \+ "([^"]+)"/.exec(p.string)?.[1];
+            if (all) {
+              // Every place there is in a sketch: the points in it, or else the middles and ends of what's drawn.
+              const s = made.get(all) as Drawn | undefined, given = param(f, 'locations').queries.find((q: Json) => q.queryString === p.string)?.deterministicIds?.length ?? 0;
+              if (!s?.sketch) unmatched('place', { ...p, region: all });
+              const list = s!.solved.entities.filter((e: Json) => !e.construction && e.type !== 'projected'), alone = list.filter((e: Json) => e.type === 'point').map((e: Json) => `${e.id}`), round = list.filter((e: Json) => e.type === 'circle').map((e: Json) => `${e.id}.center`);
+              const at = alone.length ? alone : round;
+              if (!at.length) unmatched('place', p);
+              if (given && given > at.length) note('may have places that aren’t here, so check them');
+              groups.set(s!, [...new Set([...(groups.get(s!) ?? []), ...at])]);
+              continue;
+            }
             const s = names.maker(p.says) as Drawn | undefined;
             const ref = s?.sketch?.refs.get(p.says?.sketchEntityId);
             if (!s || !ref) unmatched('place', p);
@@ -785,11 +836,12 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   }
   // The ones assemblies ask for: those named in the features, and what's the first and only part of a step.
   const bodies: Record<string, string> = {}, live = await model.bodies();
-  for (const [step] of steps) {
+  const letters = (n: number) => { let s = ''; do { s += DIGITS[n % 64]; n = Math.floor(n / 64); } while (n); return s; };
+  for (const step of new Set([...steps.keys(), ...[...counted.keys()].map(letters)])) {
     const id = `${step.length === 1 ? 'J' : 'R'}${step}D`, only = await byStep(id);
-    if (only) bodies[id] = only;
+    if (only?.sure) bodies[id] = only.body;
   }
-  for (const [id, b] of names.bodyIds) if (names.certain.has(id) && live.includes(b)) bodies[id] = b; else delete bodies[id];
+  for (const [id, b] of names.bodyIds) if (names.certain.has(id) && live.includes(b)) bodies[id] = b; else if (bodies[id] !== b) delete bodies[id];
   // Two ids for one part mean that something here isn't as it is there.
   const all = Object.values(bodies);
   for (const [id, b] of Object.entries(bodies)) if (all.filter((x) => x === b).length > 1) delete bodies[id];

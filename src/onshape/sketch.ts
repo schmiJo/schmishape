@@ -274,6 +274,23 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
           const p = mid ?? (pa ? a : b);
           const l = mid ? only : pa ? b : a;
           if (!p || !l || !at.has(p) || !curve(l)) return false;
+          if (curve(l)!.type === 'point') {
+            // Two edges here that are one there: halfway is where they meet.
+            add('coincident', { a: p, b: l });
+            return true;
+          }
+          if (curve(l)!.type === 'arc') {
+            // Halfway along an arc is on it, and on the line through its centre that its ends are mirrored about.
+            const id = next++, c = at.get(`${l}.center`)!, q = at.get(p)!;
+            entities.push({ id, type: 'line', start: r(c), end: r(q), construction: true });
+            at.set(`${id}.start`, c), at.set(`${id}.end`, q);
+            add('coincident', { a: `${id}.start`, b: `${l}.center` });
+            add('coincident', { a: `${id}.end`, b: p });
+            add('coincident', { a: p, b: l });
+            add('symmetric', { a: `${l}.start`, b: `${l}.end`, about: `${id}` });
+            return true;
+          }
+          if (curve(l)!.type === 'circle') return false;
           add('midpoint', { point: p, line: l });
         }
         return true;
@@ -326,6 +343,17 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
         const v = amount();
         if (!v || !a || !b) return false;
         const way = param(c, 'direction')?.value;
+        // None at all is no size: the kernel can only hold what isn't zero, so it's said as what lies on what.
+        if (Math.abs(v.value) < 1e-9) {
+          const [m, n] = [line(a), line(b)], [own, other] = m && n && !byId.has(a) ? [b, a] : [a, b];
+          if (pa && pb && way === 'HORIZONTAL') add('vertical', { a, b });
+          else if (pa && pb && way === 'VERTICAL') add('horizontal', { a, b });
+          else if ((pa || m) && (pb || n)) {
+            if (m && n) add('parallel', { a: own, b: other });
+            add('coincident', m && n ? { a: `${own}.start`, b: other } : { a, b });
+          } else return false;
+          return true;
+        }
         if (pa && pb && (way === 'HORIZONTAL' || way === 'VERTICAL')) {
           const k = way === 'HORIZONTAL' ? 0 : 1;
           add(way === 'HORIZONTAL' ? 'horizontal_distance' : 'vertical_distance', { ...(pb[k] < pa[k] ? { a: b, b: a } : { a, b }), value: v.text });
