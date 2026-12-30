@@ -132,7 +132,9 @@ kernel's name, for those it's certain of. For the others `parts.ts` goes by:
 - **Seen**: the ids themselves. After the first letter comes a count, one digit after `J` and two after `R` and `S`, the lowest first, in the
   digits of base 64. It goes up from feature to feature: so it did for all parts picked in 19 Part Studios, but for one that was split. What's
   left is the part's number among those of one feature, `D`, `H`, `L` and so on. Where as many features make parts as there are counts, it's told
-  which made which. It also tells which feature a missing part waits for. Of several parts of one feature it isn't told which is which, so they're
+  which made which. **Seen**: a cut that
+  leaves a part in pieces gives them new ids too, which count from the cut. So with a cut in between it's only a guess, and said as one.
+  It also tells which feature a missing part waits for. Of several parts of one feature it isn't told which is which, so they're
   only placed if they're all put in the same place, or if something else tells them apart;
 - a single part in a Part Studio that came over whole, and where the mates are. A guess never goes against the ids.
 

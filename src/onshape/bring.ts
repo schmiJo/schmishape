@@ -154,7 +154,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
         parts.set(e, { studio: stillStudio(tab, now) ?? studio, found, makers });
       } else parts.set(e, { studio, found, makers });
       const guessed = wanted.get(e)!.filter((w) => found.get(w.partId)?.guessed).map((w) => w.name);
-      if (guessed.length) line.notes = [...line.notes, { feature: guessed.join(', '), what: `${guessed.length === 1 ? 'was' : 'were'} only told by where the assemblies’ mates are, or by being the one part there. Check ${guessed.length === 1 ? 'it' : 'them'} in the assemblies` }];
+      if (guessed.length) line.notes = [...line.notes, { feature: guessed.join(', '), what: `${guessed.length === 1 ? 'was' : 'were'} only told by the order things were made in, by where the assemblies’ mates are, or by being the one part there. Check ${guessed.length === 1 ? 'it' : 'them'} in the assemblies` }];
     } catch (x) {
       parts.set(e, { why: `wasn’t placed, as ${line.name} can’t be built here` });
       line.notes = [...line.notes, { feature: line.name, what: `can’t be built: ${(x as Error).message.replace(/\.$/, '')}` }];
@@ -167,11 +167,12 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     if ('why' in there) return there;
     const f = there.found.get(id), p = f && there.studio.parts.find((x) => x.kernel === f.kernel);
     const m = p ? null : there.makers.get(id);
-    if (m) {
+    if (m && !m.split) {
       const n = there.studio.parts.filter((x) => x.body.split('.')[0] === m.here).length;
       if (!n) return { why: `wasn’t placed, as “${m.name}” in ${nameOf(e)}, which makes it, isn’t built here yet` };
       if (n < m.all.length) return { why: `wasn’t placed, as “${m.name}” in ${nameOf(e)} makes only ${n} of its ${m.all.length} parts here` };
     }
+    if (m && !m.here) return { why: `wasn’t placed, as “${m.name}” in ${nameOf(e)}, which makes it, isn’t built here yet` };
     // With no part left that nothing else is, it's one that isn't built. Otherwise it may be one of those.
     if (!p) return { why: there.studio.parts.length > there.found.size ? `wasn’t placed, as it can’t be told which part of ${nameOf(e)} it is` : `wasn’t placed, as it isn’t built in ${nameOf(e)} yet` };
     return { tab: made.get(e)!, body: p.body, label: p.label, part: p };

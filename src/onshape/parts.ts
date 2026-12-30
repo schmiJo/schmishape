@@ -80,10 +80,10 @@ export function matchParts(studio: StudioParts, wanted: Wanted[], known: Record<
     if (!m || bodies.length !== m.all.length) continue;
     // Which of several is which isn't told, and makes no difference if they're all put in the same places.
     const put = m.all.map((id) => [...wanted.find((x) => x.partId === id)!.put].sort().join());
-    if (put.every((x) => x === put[0])) take(w, bodies[m.all.indexOf(w.partId)], false);
+    if (put.every((x) => x === put[0])) take(w, bodies[m.all.indexOf(w.partId)], !m.sure);
   }
   // What the ids say made it holds for a guess too.
-  const may = (w: Wanted, p: PartMesh) => { const m = counted.get(w.partId); return !m || m.split || p.body.split('.')[0] === m.here; };
+  const may = (w: Wanted, p: PartMesh) => { const m = counted.get(w.partId); return !m || m.split || !m.sure || p.body.split('.')[0] === m.here; };
   const only = studio.parts.length === 1 && wanted.length === 1;
   if (only && whole) take(wanted[0], studio.parts[0], false);
   // By its mates: the part that most of the places are on, if no other has as many. Where features are missing not all are.
