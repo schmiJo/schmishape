@@ -1,0 +1,142 @@
+# Import from Onshape: what's there, and the plan for the next step
+
+The rule for all of it: an Onshape account has few API calls (2,500 a year per user on Free and Standard), so whatever
+one call for a whole Part Studio can give is never fetched step by step.
+
+**Doc** marks what Onshape's public documentation says (<https://onshape-public.github.io/docs/>, read on 2026-12-30).
+**Guess** marks what it doesn't say, or what's only known from elsewhere. No real call has been made yet, so nothing here
+has been tried, and that goes for the first step too.
+
+## What's there
+
+`desktop/onshape.mjs` makes every request, in the main process. It knows two:
+
+| For | Request | Calls |
+|---|---|---|
+| A document's tabs | `GET /api/v10/documents/d/{did}/{wvm}/{wvmid}/elements` | 1 |
+| A Part Studio's features | `GET /api/v9/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/features?rollbackBarIndex=-1&includeGeometryIds=true&noSketchGeometry=false` | 1 |
+
+- It counts each request before it's sent, in `onshape/calls.json` in the app's user data. Onshape counts only those it
+  answers with 2xx or 3xx (**Doc**), so the app's count is never the lower of the two for what the app sent. Calls made
+  with the same keys by other programs aren't in it.
+- No header says what's left of the year. `X-Rate-Limit-Remaining` is for one endpoint within a time window of unknown
+  length (**Doc**). When the year is used up the answer is 402 (**Doc**).
+- Requests carry a signature and not the secret, as described under *API Keys, Request signature* (**Doc**). Keys are
+  only valid on the address they were made on, `cad.onshape.com` or the company's own (**Doc**).
+- Redirects aren't followed at all: each would be one more call, as 3xx counts (**Doc**).
+- Answers are kept in `onshape/answers`, the raw one beside a note of what it is and when it came.
+- Not handled: the configuration in an address. The features come as in the default one.
+
+Onshape's terms forbid using the API to gather data from public documents by automated means (**Doc**, *API Limits*). It's
+for the person's own documents.
+
+## (a) Finding the edges and faces that Onshape names
+
+Three sources, in the order to use them.
+
+1. **The history in the query, no call.** `src/onshape/query.ts` already unpacks it: "the edge at the end of this extrude,
+   from that sketch line". It's independent of ids and is right wherever it can be followed.
+2. **`GET …/partstudios/…/e/{eid}/bodydetails`, 1 call for the whole Part Studio.** The bodies with their faces, edges and
+   vertices, each with an id. **Doc**: these ids are what goes into `deterministicIds`. **Doc** (changelog, 1.186): from v9
+   on, the features' queries come with their `deterministicIds`. So a pick is an id, the id has a shape and a place, and
+   the edge or face of ours in the same place is the one.
+   - **Guess**: that it gives curve and surface types with their numbers (axis, radius, end points), in meters.
+   - **Guess, and the one that decides most**: which state the ids in the feature list are for. An edge that was filleted
+     isn't in the finished model, so its id can't be in `bodydetails` at the end of the list.
+   - **Doc**: ids can change with every change of the model. All calls for one Part Studio have to be for the same state, so
+     the next step should ask for a version, or for the microversion that the first answer names.
+3. **`POST …/partstudios/…/e/{eid}/featurescript`, 1 call for the whole Part Studio.** One function that goes through all the
+   feature ids and gives, for each, the faces it made: `transientQueriesToStrings(evaluateQuery(context, qCreatedBy(…)))`.
+   With that a filleted edge can be worked out: the fillet's face lies between two faces that are still there, and the edge
+   was between those two. **Doc**: the endpoint, that it takes a function, those three functions and `rollbackBarIndex`.
+   - **Guess**: that one function may loop over all features and return a map, without running into a time limit.
+   - **Guess**: that a key with read access may do it. **Doc** says that POST typically needs write access.
+   - **Guess**: that it works on a version. The documentation only shows it on a workspace.
+
+Asking for `bodydetails` once for each step, rolled back to it, would answer everything, but costs one call for each
+feature. It's the last resort, for single features, and only with the person's yes to the number.
+
+**To build**: match by history first. Otherwise take the id's geometry and look in our model, at that step, for the edge or
+face of the same kind in the same place within 1 µm. None or several means that it's left for picking again, as now.
+
+## (b) Comparing each part with the original
+
+`GET …/partstudios/…/e/{eid}/massproperties`, 1 call. **Doc**: for each body volume, area (`periphery`), centroid and inertia,
+the values each with a lower and upper bound. Its example puts all bodies together under `-all-`.
+
+- **Guess**: `massAsGroup=false` gives each part by itself, under the ids that `bodydetails` has too.
+- **Guess**: meters, square meters and so on. The example's numbers fit.
+- **Guess**: volume and area come for parts without a material too.
+
+Volume, area and centroid within Onshape's own bounds, together with the number of faces from `bodydetails`, is a strong sign that a
+part is the same. Mirrored parts have the same volume, which the centroid and inertia tell apart unless the part is
+symmetric. A tight bounding box takes the FeatureScript call (**Doc**: `evBox3d` with `tight`; the plain
+bounding box endpoint is only approximate), and can go into the same function as (a) 3.
+
+## (c) Exact shapes for what can't be rebuilt
+
+| Way | Requests | Calls |
+|---|---|---|
+| STEP of the whole Part Studio | `POST …/partstudios/…/e/{eid}/export/step` with `storeInDocument: false`, `GET /translations/{id}` until it's done, `GET /documents/d/{did}/externaldata/{fid}` | 3, and 1 for each time it isn't done yet |
+| Parasolid of the whole Part Studio | `GET …/partstudios/…/e/{eid}/parasolid`, then where it redirects to | 2 |
+
+Both ways are **Doc**, and so is that the redirect has to be signed anew. The full address of the Part Studio's Parasolid endpoint is a **Guess**: only the one for
+a part is shown. STEP is the one to take, as the app reads STEP and has no reader for Parasolid. To keep it at 3, the first look comes after 30 s and any further one is
+announced as a call. A webhook would save the looking, but needs a server.
+
+- **Guess**: that a key with read access may start an export that isn't stored in the document.
+- **Guess**: that the parts in the file have the names they have in Onshape, to tell which is which.
+- The export is the finished model. A loft in the middle of the history can't be had alone. So a part with a step that can't be rebuilt
+  comes in whole from the STEP file, with its rebuilt steps beside it, suppressed.
+- **Guess**: `bodydetails` can give splined surfaces exactly. If so, one missing face could be had without an export.
+
+## (d) Assemblies with their mates
+
+`GET /assemblies/d/{did}/{wvm}/{wvmid}/e/{eid}?includeMateFeatures=true&includeMateConnectors=true&includeNonSolids=false&excludeSuppressed=false`,
+1 call for an assembly.
+
+- **Doc**: the instances with the document, tab, part id, configuration and microversion of each, and every occurrence with its place as a 4 × 4
+  matrix, in meters, always from the top assembly and never from the one it's in.
+- **Doc**: the types of mates: fastened, slider, cylindrical, revolute, pin slot, planar, ball, parallel.
+- **Guess**: that subassemblies come in the same answer with their own mates, and that each mate has a coordinate system on both parts.
+- **Guess**: limits, offsets, gear and other relations and groups aren't in it. `GET …/assemblies/…/features` (**Doc** names it) is 1 more and
+  should have them.
+
+Then 1 call for the features of each Part Studio that has a part in it and isn't saved yet. Parts from other documents
+need that document to be readable with the same keys. The number is only known after the first call, so there are two buttons: read the assembly, and
+then import so many Part Studios for so many calls. The matrices place the parts even where a mate can't be brought over.
+
+## Calls for a Part Studio, all in all
+
+| | Calls |
+|---|---|
+| Rebuild (there now) | 1 |
+| and find its edges and faces | 1 or 2 more |
+| and compare it | 1 more |
+| and exact shapes, only if something can't be rebuilt | 3 more |
+| **Most** | **7** |
+
+An assembly takes 1 or 2, and these for each Part Studio in it.
+
+## Trying the guesses: one document, at most 20 calls
+
+The document is made for this, small and the person's own: a box from a sketch with a fillet on one edge, a hole, a shell and a loft, two
+parts, and an assembly with a revolute mate with limits. A **version** is made of it by hand, so that every answer is for one state
+and is never fetched twice. The keys have only read access. Each answer is saved and becomes a test.
+
+| # | Call | What it settles |
+|---|---|---|
+| 1 | tabs | the signature; the form of the list |
+| 2 | features | the form of v9; whether old picks have ids |
+| 3 | `bodydetails` | whether those ids are in it; units; what's said of curves and surfaces |
+| 4 | `massproperties` with `massAsGroup=false` | parts by themselves; units; parts without a material |
+| 5, 6 | `featurescript`, all features at once | read access; versions; the form of the answer. The second is for a mistake in the function |
+| 7 | `bodydetails` rolled back to before the fillet | whether it can be, and whether the fillet's id is in it |
+| 8 to 11 | STEP export, up to two looks, download | read access; names; time |
+| 12, 13 | assembly definition and features | mates, limits, subassemblies |
+
+That's 13, with 7 spare. If 1 fails with 401, the signature is wrong and nothing else is tried: a refused call doesn't count at Onshape
+(**Doc**). If 5 or 8 is refused for the lack of write access, the person decides whether to make a key that has it.
+
+`desktop/onshape.mjs` would need each of these in its list, and POST for exactly two of them. The STEP file isn't JSON, so
+that answer has to be kept as it comes.

@@ -1,18 +1,19 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl | --lending | --slow]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl | --lending | --onshape | --slow]
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
+import { createServer as createSite } from 'node:http';
 import { binary, box as block, grid, shifted, sphere, turned } from './stl-shapes.mjs';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--slow') ? 'slow' : process.argv.includes('--lending') ? 'lending' : process.argv.includes('--stl') ? 'stl' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
+const only = process.argv.includes('--slow') ? 'slow' : process.argv.includes('--onshape') ? 'onshape' : process.argv.includes('--lending') ? 'lending' : process.argv.includes('--stl') ? 'stl' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,9 +21,9 @@ let passed = 0;
 const failures = [];
 const check = (name, ok, detail = '') => { ok ? passed++ : failures.push(name); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `  (${detail})` : ''}`); };
 // The sandbox needs the installed package's rights, which a test has no way to have.
-const flags = ['--no-sandbox', '--ozone-platform=headless', ...(process.env.REAL_GPU ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), `--user-data-dir=${join(dir, 'profile')}`];
+const flags = ['--no-sandbox', '--password-store=basic', '--ozone-platform=headless', ...(process.env.REAL_GPU ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), `--user-data-dir=${join(dir, 'profile')}`];
 const [bin, args] = packaged ? [packaged, []] : [createRequire(import.meta.url)('electron'), [join(root, 'desktop/test-main.mjs')]];
-const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.sshape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_DOCUMENTS: join(dir, 'documents'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer') };
+const env = { ...process.env, SCHMISHAPE_TEST_SAVE: join(dir, 'picked.sshape'), XDG_DATA_HOME: join(dir, 'data'), SCHMISHAPE_TEST_FOLDER: join(dir, 'library'), SCHMISHAPE_TEST_SHOWN: join(dir, 'shown'), SCHMISHAPE_TEST_DOCUMENTS: join(dir, 'documents'), SCHMISHAPE_TEST_ASKED: join(dir, 'asked'), SCHMISHAPE_TEST_ANSWER: join(dir, 'answer'), SCHMISHAPE_TEST_REACHED: join(dir, 'reached') };
 delete env.ELECTRON_RUN_AS_NODE;
 const problems = [];
 
@@ -31,10 +32,11 @@ const until = async (is, most = 600_000) => { for (const t = Date.now(); Date.no
 
 const started = [];
 async function start(...files) {
-  const child = spawn(bin, [...args, ...flags, '--remote-debugging-port=0', ...files], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(bin, [...args, ...flags, '--remote-debugging-port=0', ...files], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   started.push(child);
+  let said = '';
+  child.stdout.on('data', (d) => { said += d; });
   const address = await new Promise((done, fail) => {
-    let said = '';
     const late = setTimeout(() => (child.kill(), fail(new Error(`It didn't start. It said: ${said}`))), 25000);
     child.stderr.on('data', (d) => {
       said += d;
@@ -48,7 +50,7 @@ async function start(...files) {
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.message));
   await up(page);
-  return { child, page, browser, stop: async () => { const gone = new Promise((r) => child.once('exit', r)); const open = (await browser.pages()).filter((x) => x.url().startsWith('app://')); if (!packaged && open.length === 1) await open[0].evaluate(() => console.log('close this window')).catch(() => {}); else for (const p of open) await p.close().catch(() => {}); await Promise.race([gone, wait(8000).then(() => child.kill())]); await browser.disconnect().catch(() => {}); } };
+  return { child, page, browser, said: () => said, stop: async () => { const gone = new Promise((r) => child.once('exit', r)); const open = (await browser.pages()).filter((x) => x.url().startsWith('app://')); if (!packaged && open.length === 1) await open[0].evaluate(() => console.log('close this window')).catch(() => {}); else for (const p of open) await p.close().catch(() => {}); await Promise.race([gone, wait(8000).then(() => child.kill())]); await browser.disconnect().catch(() => {}); } };
 }
 /** Up once it has opened what was there: what's modelled before that would be replaced by it. */
 const up = async (page) => { await page.waitForFunction(() => window.schmishape && !window.schmishape.opens?.() && (document.querySelector('[data-testid=empty]') || window.schmishape.doc.features.length || ['assembly', 'drawing'].includes(window.schmishape.tabs.activeTab()?.kind)), { timeout: 600000 }); await wait(1500); };
@@ -246,6 +248,231 @@ async function manyWindows() {
 }
 
 /** One window, what it's allowed, the files it opens and saves, the list of documents, and updates. */
+/** The import from Onshape with the person's keys, against a server of the test's own: what it sends, counts, keeps and says. */
+async function onshape() {
+  console.log('Onshape');
+  // A profile of its own, as what's imported would be in the way of the other tests.
+  const at = flags.findIndex((f) => f.startsWith('--user-data-dir=')), before = [flags[at], env.SCHMISHAPE_TEST_DOCUMENTS];
+  const profile = join(dir, 'onshape-profile');
+  flags[at] = `--user-data-dir=${profile}`;
+  env.SCHMISHAPE_TEST_DOCUMENTS = join(dir, 'onshape-documents');
+  const ACCESS = 'AccessKeyOfTheTest123456', SECRET = 'ThisSecretMustNeverBeSeenAnywhere0123456789abcdef';
+  const D = 'd'.repeat(24), W = 'a'.repeat(24), V = 'b'.repeat(24), E = ['1', '2', '3'].map((x) => x.repeat(24));
+  const tab = (e, wvm = 'w', id = W, host = 'cad.onshape.com') => `https://${host}/documents/${D}/${wvm}/${id}${e ? `/e/${e}` : ''}`;
+
+  const given = (btType, parameterId, more) => ({ btType, parameterId, ...more });
+  const depth = (mm) => JSON.stringify({ btType: 'BTFeatureListResponse-2457', features: [
+    { btType: 'BTMSketch-151', featureType: 'newSketch', featureId: 'Fs', name: 'Round', constraints: [], entities: [{ btType: 'BTMSketchCurve-4', entityId: 'c', centerId: 'c.center', geometry: { btType: 'BTCurveGeometryCircle-115', radius: 0.01, xCenter: 0, yCenter: 0, xDir: 1 } }],
+      parameters: [given('BTMParameterQueryList-148', 'sketchPlane', { queries: [{ btType: 'BTMIndividualQuery-138', deterministicIds: ['JDC'] }] })] },
+    { btType: 'BTMFeature-134', featureType: 'extrude', featureId: 'Fe', name: 'Disc', parameters: [given('BTMParameterEnum-145', 'bodyType', { value: 'SOLID' }), given('BTMParameterEnum-145', 'operationType', { value: 'NEW' }), given('BTMParameterEnum-145', 'endBound', { value: 'BLIND' }), given('BTMParameterQuantity-147', 'depth', { expression: `${mm} mm` }),
+      given('BTMParameterQueryList-148', 'entities', { queries: [{ btType: 'BTMIndividualSketchRegionQuery-140', featureId: 'Fs', queryString: 'query = qSketchRegion(id + "Fs", true);' }] })] },
+  ] });
+  const TABS = JSON.stringify([{ id: E[0], name: 'Disc v1.2', type: 'Part Studio', elementType: 'PARTSTUDIO' }, { id: E[1], name: 'Response plate', type: 'Part Studio', elementType: 'PARTSTUDIO' }, { id: E[2], name: 'All of it', type: 'Assembly', elementType: 'ASSEMBLY' }]);
+
+  // What was sent, and what the next request gets if it's not the usual.
+  const sent = [], badly = [];
+  let next = null;
+  const site = createSite((q, a) => {
+    const [path, query = ''] = q.url.split('?');
+    sent.push({ host: q.headers.host, path, method: q.method, headers: q.headers });
+    const sign = createHmac('sha256', SECRET).update(`${q.method}\n${q.headers['on-nonce']}\n${q.headers.date}\n${q.headers['content-type']}\n${path}\n${query}\n`.toLowerCase()).digest('base64');
+    if (q.headers.authorization !== `On ${ACCESS}:HmacSHA256:${sign}` || !/^[a-z0-9]{16,}$/i.test(q.headers['on-nonce'])) badly.push(q.url);
+    if (next) return next(a, q);
+    a.writeHead(200, { 'content-type': 'application/json', 'x-rate-limit-remaining': '2987' });
+    a.end(path.endsWith('/elements') ? TABS : path.endsWith('/features') ? depth(path.includes(E[1]) ? 3 : 5) : '{}');
+  });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  env.SCHMISHAPE_TEST_ONSHAPE = String(site.address().port);
+
+  const heard = [], outputs = [];
+  let a, page;
+  const attend = (p) => p.on('console', (m) => heard.push(m.text()));
+  const sel = (id) => `[data-testid=onshape-${id}]`;
+  const text = (id) => page.$eval(sel(id), (e) => e.textContent).catch(() => null);
+  const press = (id) => page.$eval(sel(id), (e) => e.click());
+  const off = (id) => page.$eval(sel(id), (e) => e.disabled).catch(() => null);
+  /** The number a button says. */
+  const cost = async (id) => Number(/(\d+|no) calls?$/.exec(await text(id))?.[1].replace('no', '0'));
+  const idle = async () => { await wait(150); await page.waitForFunction(() => !document.querySelector('[data-testid=onshape-limit]')?.disabled); await wait(150); };
+  const fill = async (id, value) => { await page.$eval(sel(id), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, value); await idle(); };
+  const panel = async () => {
+    await page.click('[data-testid=file-menu]');
+    await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+    await page.waitForSelector(sel('calls'));
+  };
+  const begin = async () => { a = await start(); page = a.page; outputs.push(a.said); attend(page); await panel(); };
+  const shot = async (name) => { if (!process.env.SCHMISHAPE_TEST_SHOTS) return; await page.setViewport({ width: 1280, height: 900 }); await wait(400); await page.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, `onshape-${name}.png`) }); await page.setViewport(null); };
+  const enter = async (secret = SECRET) => { await page.type(sel('access'), ACCESS); await page.type(sel('secret'), secret); await press('keep'); await idle(); };
+  const today = async () => Number(/^(\d+) of/.exec(await text('calls'))[1]);
+  const onDisk = () => { try { return Object.values(JSON.parse(readFileSync(join(profile, 'onshape/calls.json'), 'utf8')).days).reduce((n, k) => n + k, 0); } catch { return 0; } };
+  const all = (d) => (existsSync(d) ? readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : []);
+  /** Everywhere the secret could have got to. */
+  const leaked = async () => {
+    const page1 = await page.evaluate(async () => JSON.stringify([document.documentElement.outerHTML, [...document.querySelectorAll('input, textarea')].map((e) => e.value), { ...localStorage }, { ...sessionStorage }, window.schmishape.documentText(), await window.schmishapeDesktop.onshape.state(), Object.values(window).filter((v) => typeof v === 'string')]));
+    const forms = [SECRET, Buffer.from(SECRET).toString('base64'), Buffer.from(`${ACCESS}:${SECRET}`).toString('base64')];
+    const places = [['the page', page1], ['the console', heard.join('\n')], ['the log', outputs.map((f) => f()).join('\n')], ['what was sent', JSON.stringify(sent)], ...[...all(profile), ...all(env.SCHMISHAPE_TEST_DOCUMENTS)].map((f) => { try { return [f, readFileSync(f, 'latin1')]; } catch { return [f, '']; } })];
+    return places.filter(([, t]) => forms.some((f) => t.includes(f))).map(([w]) => w);
+  };
+
+  // Without a keyring.
+  delete env.SCHMISHAPE_TEST_KEYRING;
+  await begin();
+  check('without a keyring it says that the keys go when the app closes', /only kept until the app closes/.test(await text('safe')));
+  await fill('address', 'https://cad.onshape.com.example.org/documents/a/w/b/e/c');
+  check('an address elsewhere is refused', (await page.$(sel('tabs'))) === null && /isn’t the address/.test(await page.$eval('.onshape-panel', (e) => e.textContent)));
+  check('and by the app’s own side too', await page.evaluate(async () => {
+    const o = window.schmishapeDesktop.onshape, w = { kind: 'tabs', host: 'cad.onshape.com', did: 'a', wvm: 'w', wvmid: 'b' };
+    const tries = [{ ...w, host: 'cad.onshape.com.example.org' }, { ...w, host: 'example.org/x.onshape.com' }, { ...w, host: 'me@cad.onshape.com' }, { ...w, kind: 'users' }, { ...w, kind: 'constructor' }, { ...w, did: '../x' }, { ...w, wvm: 'x' }, { ...w, kind: 'features' }, null];
+    return (await Promise.all(tries.map((t) => o.get(t, 'again')))).every((r) => /isn’t the address/.test(r.error));
+  }));
+  await fill('address', tab(E[0]));
+  check('without keys nothing can be sent', (await off('bring')) === true && (await off('list')) === true && /need/.test(await page.evaluate((t) => window.schmishapeDesktop.onshape.get(t, 'fetch').then((r) => r.error), { kind: 'tabs', host: 'cad.onshape.com', did: D, wvm: 'w', wvmid: W })));
+  await enter();
+  check('they can be used', /until the app closes/.test(await text('keys')) && !existsSync(join(profile, 'onshape/keys')), await text('keys'));
+  check('and none of that has sent or counted anything', sent.length === 0 && onDisk() === 0);
+  let found = await leaked();
+  check('the secret is nowhere', !found.length, found.join());
+  await a.stop();
+  await begin();
+  check('and is forgotten at the next start', (await page.$(sel('keys-form'))) !== null);
+  await a.stop();
+
+  // With one.
+  env.SCHMISHAPE_TEST_KEYRING = '1';
+  await begin();
+  check('with a keyring it says they’re encrypted', /encrypted with its keyring/.test(await text('safe')));
+  await shot('keys');
+  await enter('short');
+  check('half a key is refused in words', /whole keys/.test(await text('wrong')), await text('wrong'));
+  await enter();
+  check('the keys are stored', /stored on this computer, encrypted/.test(await text('keys')) && existsSync(join(profile, 'onshape/keys')) && (await page.$(sel('keys-form'))) === null);
+
+  await fill('address', tab(E[0]));
+  check('a tab’s address says one call, and sends none yet', (await cost('bring')) === 1 && sent.length === 0, await text('bring'));
+  // The count has to be on the disk by the time the request is here.
+  let counted = -1;
+  next = (r) => { counted = onDisk(); next = null; r.writeHead(200, { 'x-rate-limit-remaining': '2987' }); r.end(depth(5)); };
+  await press('bring'); await idle();
+  await page.waitForSelector(sel('result')); await up(page);
+  check('one click is one call', sent.length === 1 && sent[0].method === 'GET' && sent[0].host === 'cad.onshape.com' && sent[0].path === `/api/v9/partstudios/d/${D}/w/${W}/e/${E[0]}/features`, JSON.stringify(sent.map((s) => s.path)));
+  check('which was counted before it was sent', counted === 1 && (await today()) === 1, `${counted}`);
+  check('and signed as Onshape wants it', badly.length === 0, badly.join());
+  check('the part is built from it', near((await state(page)).volume, Math.PI * 500), `${(await state(page)).volume}`);
+  check('what Onshape’s header says is left is shown', /2,987/.test(await text('calls')), await text('calls'));
+  check('the second time says no calls', (await cost('bring')) === 0 && /saved/.test(await text('tabs')), await text('tabs'));
+  await press('bring'); await idle(); await up(page);
+  check('and sends none', sent.length === 1 && (await state(page)).tabs.length >= 2 && (await today()) === 1);
+  check('fetching again says what it costs', (await cost('again')) === 1);
+  await press('again'); await idle(); await up(page);
+  check('and does just that', sent.length === 2 && (await today()) === 2);
+
+  await press('list'); await idle();
+  check('the document’s tabs take one', sent.length === 3 && sent[2].path === `/api/v10/documents/d/${D}/w/${W}/elements` && (await page.$$('.onshape-tabs [data-tab]')).length === 2, await text('tabs'));
+  check('with the one of the address ticked', (await page.$eval(`[data-tab="${E[0]}"]`, (e) => e.checked)) && !(await page.$eval(`[data-tab="${E[1]}"]`, (e) => e.checked)));
+  await page.click(`[data-tab="${E[1]}"]`); await idle();
+  check('ticking more counts only what isn’t saved', (await cost('bring')) === 1 && (await cost('again')) === 2, `${await text('bring')} / ${await text('again')}`);
+  for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`tabs-${value}`); }
+  await press('bring'); await idle(); await up(page);
+  check('and that’s what’s sent', sent.length === 4 && sent[3].path.includes(E[1]));
+  check('each opens under its tab’s name, whole', (await state(page)).tabs.filter((t) => t === 'Disc v1.2' || t === 'Response plate').length === 2, (await state(page)).tabs.join());
+
+  // Two windows, and one that's asked twice at once.
+  const other = await another(a, () => pass());
+  attend(other);
+  const what = { kind: 'features', host: 'cad.onshape.com', did: D, wvm: 'v', wvmid: V, eid: E[0] };
+  next = (r) => setTimeout(() => { next = null; r.writeHead(200); r.end(depth(5)); }, 700);
+  const twice = await Promise.all([page, other].map((p) => p.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'fetch'), what)));
+  check('two windows asking for the same share one call', sent.length === 5 && twice.every((r) => r.is?.text === depth(5)) && onDisk() === 5, `${sent.length} sent, ${onDisk()} counted`);
+  check('and both know the count', (await other.evaluate(() => window.schmishapeDesktop.onshape.state())).is.today === 5);
+  await fill('address', tab(E[0], 'v', V));
+  check('a version is never fetched again', /never changes/.test(await text('tabs')) && (await page.$(sel('again'))) === null && (await cost('bring')) === 0, await text('tabs'));
+  await closeIt(other);
+
+  // The limit.
+  await fill('limit', 'abc');
+  check('a limit has to be a number', /whole number/.test(await text('wrong')) && (await page.$eval(sel('limit'), (e) => e.value)) === '50');
+  await fill('limit', '6');
+  await fill('address', tab('', 'w', 'c'.repeat(24)));
+  await press('list'); await idle();
+  check('the last call under the limit goes out', sent.length === 6 && (await today()) === 6);
+  check('at the limit the buttons are off, and it says so', /limit is reached/.test(await text('full')) && (await off('relist')) === true, await text('full'));
+  const refused = await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'again'), what);
+  check('and nothing is sent whoever asks', /today’s limit of 6 calls, so nothing was sent/.test(refused.error) && sent.length === 6 && onDisk() === 6, refused.error);
+  await fill('address', tab(E[0]));
+  await press('bring'); await idle(); await up(page);
+  check('what’s saved can still be imported', sent.length === 6 && /2 of 2 features/.test(await text('result')), await text('result'));
+
+  // After a crash, which nothing can be saved in.
+  const died = new Promise((r) => a.child.once('exit', r));
+  a.child.kill('SIGKILL');
+  await died;
+  await begin();
+  check('the count, the limit and the keys are there after a crash', (await today()) === 6 && (await page.$eval(sel('limit'), (e) => e.value)) === '6' && (await page.$(sel('keys'))) !== null);
+  await fill('limit', '60');
+
+  // What goes wrong is said in words, and is one call each.
+  const status = (code, headers = {}) => (r) => { r.writeHead(code, headers); r.end('{"message": "RAW TEXT", "moreInfoUrl": ""}'); };
+  let elsewhere = 0;
+  const foreign = createSite((q, r) => { elsewhere++; r.end(); });
+  await new Promise((r) => foreign.listen(0, '127.0.0.1', r));
+  const wrongs = [
+    ['the wrong kind of tab', status(400), /may not be a Part Studio/], ['wrong keys', status(401), /doesn’t accept the keys/], ['the year used up', status(402), /year’s calls are used up/],
+    ['no right to it', status(403), /aren’t allowed to read/], ['gone', status(404), /can’t find that/], ['too often', status(429, { 'retry-after': '450' }), /pause.*8 minutes/], ['a fault there', status(503), /fault of its own/],
+    ['a redirect to another host', status(307, { location: `http://127.0.0.1:${foreign.address().port}/x` }), /another address, 127\.0\.0\.1.*doesn’t follow/], ['a redirect to the same one', status(307, { location: '/api/v9/other' }), /doesn’t follow/],
+    ['too large', (r) => { r.writeHead(200, { 'content-length': String(3e8) }); r.write('['); }, /too large/], ['no JSON', (r) => { r.writeHead(200); r.end('<html>'); }, /understands/],
+    ['cut off', (r) => { r.writeHead(200, { 'content-length': '999' }); r.write('['); setTimeout(() => r.destroy(), 50); }, /broke off/], ['no answer', () => {}, /too long/], ['hung up', (r) => r.destroy(), /broke off/],
+  ];
+  await fill('address', tab(E[0], 'w', 'e'.repeat(24)));
+  for (const [name, answer, says] of wrongs) {
+    const n = sent.length, c = onDisk();
+    next = answer;
+    await press('bring'); await idle(); await wait(300);
+    const t = await text('wrong');
+    check(`${name}: in words, and tried once`, says.test(t) && !/RAW|ECONN|Error|undefined|\d{3}\b/.test(t.replace(/127\.0\.0\.1:\d+/, '')) && sent.length === n + 1 && onDisk() === c + 1, `${t} ${sent.length - n} sent`);
+  }
+  check('the other host was never asked, with keys or without', elsewhere === 0);
+  check('and no fault was saved as an answer', (await cost('bring')) === 1);
+  // One of several fails: the rest isn't tried.
+  next = null;
+  await press('list'); await idle();
+  await page.click(`[data-tab="${E[1]}"]`); await idle();
+  next = status(403);
+  const n = sent.length;
+  check('two would be two calls', (await cost('bring')) === 2, await text('bring'));
+  await press('bring'); await idle();
+  check('after one that failed the others aren’t asked for', sent.length === n + 1 && /^Disc v1\.2: The keys/.test(await text('wrong')), await text('wrong'));
+  next = null;
+
+  // Without the network and without keys.
+  await press('forget'); await idle();
+  check('forgetting the keys removes them', !existsSync(join(profile, 'onshape/keys')) && (await page.$(sel('keys-form'))) !== null);
+  await a.stop();
+  site.closeAllConnections(); foreign.closeAllConnections();
+  await Promise.all([new Promise((r) => site.close(r)), new Promise((r) => foreign.close(r))]);
+  await begin();
+  const tabs0 = (await state(page)).tabs.length;
+  await fill('address', tab(E[0]));
+  await page.click(`[data-tab="${E[1]}"]`); await idle();
+  check('offline and without keys it’s all still there', (await cost('bring')) === 0 && (await off('bring')) === false, await text('bring'));
+  await press('bring'); await idle(); await up(page);
+  check('and opens', (await state(page)).tabs.length === tabs0 + 2 && (await page.$$(sel('result'))).length === 2, (await state(page)).tabs.join());
+  await enter();
+  await press('again'); await idle();
+  check('a call without a network is said so', /can’t be reached/.test(await text('wrong')), await text('wrong'));
+  const answers = all(join(profile, 'onshape/answers'));
+  check('the saved answers say what and when', answers.filter((f) => f.endsWith('.about.json')).every((f) => { const x = JSON.parse(readFileSync(f, 'utf8')); return x.when > 1.7e12 && /^https:\/\/cad\.onshape\.com\/api\//.test(x.from) && ['tabs', 'features'].includes(x.what); }) && answers.length >= 8, `${answers.length} files`);
+  await wait(2500);
+  found = await leaked();
+  check('the secret is still nowhere', !found.length, found.join());
+  check('and that would find it', (() => { const f = join(profile, 'here'); writeFileSync(f, `x${SECRET}x`); return all(profile).some((x) => x === f); })() && (await leaked()).length === 1);
+  // A count that can't be read isn't none.
+  writeFileSync(join(profile, 'onshape/calls.json'), '{');
+  check('with the count damaged nothing is sent', /can’t be read, so nothing is sent/.test((await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'again'), what)).error));
+  await a.stop();
+  [flags[at], env.SCHMISHAPE_TEST_DOCUMENTS] = before;
+  delete env.SCHMISHAPE_TEST_KEYRING;
+}
+
 async function theRest() {
   let a = await start();
   check('the kernel builds in the app', (await box(a.page, 10), near((await state(a.page)).volume, 1000)));
@@ -1397,6 +1624,7 @@ try {
   if ((!only || only === 'merge') && !packaged) await merging();
   if ((!only || only === 'windows') && !packaged) await manyWindows();
   if ((!only || only === 'outside') && !packaged) await outsideChanges();
+  if ((!only || only === 'onshape') && !packaged) await onshape();
   if (!only || only === 'rest') await theRest();
   if ((!only || only === 'tools') && !packaged) await ownTools();
   if (!only || only === 'kernel') await theKernel();
@@ -1410,6 +1638,10 @@ try {
   check('it ran to the end', false, e.message);
   // What it broke off in is still open.
   for (const c of started) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL');
+}
+if (!packaged) {
+  const reached = readFileSync(join(dir, 'reached'), 'utf8').trim().split('\n');
+  check('nothing tried to get to Onshape itself, and it would have been noticed', reached.length > 0 && reached.every((x) => x === 'guard.onshape.com.invalid'), [...new Set(reached)].join());
 }
 function near(a, b) { return Math.abs(a - b) < 1e-3 * b; }
 for (const p of new Set(problems)) console.log(`  problem: ${p}`);

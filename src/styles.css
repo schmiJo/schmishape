@@ -870,13 +870,27 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .onshape-panel ol.steps { margin: 6px 0; padding-left: 18px; color: var(--text-2); line-height: 1.45; }
 .onshape-panel ol.steps > li { margin: 6px 0; }
 .onshape-panel a { color: var(--text); text-underline-offset: 2px; }
-.onshape-panel input[type=text], .onshape-panel textarea { width: 100%; min-height: 24px; margin-top: 4px; padding: 3px 6px; background: var(--alloy-1); border: 1px solid transparent; border-radius: var(--radius); outline: none; }
-.onshape-panel :is(input[type=text], textarea):focus { background: var(--panel); border-color: var(--accent); }
+.onshape-panel :is(input[type=text], input[type=password]), .onshape-panel textarea { width: 100%; min-height: 24px; margin-top: 4px; padding: 3px 6px; background: var(--alloy-1); border: 1px solid transparent; border-radius: var(--radius); outline: none; }
+.onshape-panel :is(input[type=text], input[type=password], textarea):focus { background: var(--panel); border-color: var(--accent); }
 .onshape-panel input[type=file] { width: 100%; margin-top: 4px; }
 .onshape-panel ::file-selector-button { height: 26px; margin-right: 8px; padding: 0 10px; font: inherit; font-weight: 500; color: var(--text); background: var(--panel); border: 1px solid var(--alloy-3); border-radius: var(--radius); cursor: pointer; }
 .onshape-panel textarea { height: 44px; resize: vertical; font: 11px/1.45 ui-monospace, monospace; }
 .onshape-ids { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 6px; align-items: center; margin-top: 4px; }
 .onshape-ids code { overflow: hidden; text-overflow: ellipsis; font: 11px ui-monospace, monospace; }
+.onshape-panel .refused { color: var(--oxide); }
+.onshape-field { display: block; margin: 6px 0; }
+.onshape-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 6px 0; color: var(--text-2); }
+.onshape-panel .link { flex: none; margin: 0; }
+.onshape-panel .link:disabled { opacity: .45; text-decoration: none; }
+.onshape-keys, .onshape-tabs { margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--alloy-2); }
+.onshape-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.onshape-when { flex: none; color: var(--text-2); font-size: 11px; }
+.onshape-do { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.onshape-calls { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: 8px 0; }
+.onshape-panel .onshape-calls .input { width: 48px; height: 22px; min-height: 0; margin: 0; padding: 0 6px; text-align: right; }
+.onshape-calls p { flex-basis: 100%; font-size: 11px; }
+.onshape-panel summary { padding: 4px 0; color: var(--text-2); cursor: pointer; }
+.onshape-panel summary:hover { color: var(--text); }
 .claude-why { display: block; color: var(--text-2); font-size: 11px; user-select: text; }
 .status-claude { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: none; border: 0; color: var(--text-2); font: inherit; cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .status-claude::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--text-2); }

@@ -45,12 +45,24 @@ const answer = {
   ],
 };
 
+// Nothing may go to Onshape from here, whatever the panel does.
+const went = [];
+page.on('request', (r) => { if (/onshape\.com/i.test(new URL(r.url()).host)) went.push(r.url()); });
+
 console.log('The panel');
 await page.click('[data-testid=file-menu]');
 await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
 await t.settle(300);
 await page.type('[data-testid=onshape-address]', 'https://cad.onshape.com/documents/d1a2/w/b3c4/e/e5f6?renderMode=0');
 check('An address gives the ids the API Explorer asks for', (await page.$$eval('[data-testid=onshape-ids] code', (l) => l.map((e) => e.textContent).join(' '))) === 'd1a2 w b3c4 e5f6');
+check('In a browser there are no fields for keys', (await page.$('[data-testid=onshape-keys-form], [data-testid=onshape-calls]')) === null);
+const address = (v) => page.$eval('[data-testid=onshape-address]', (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, v).then(() => page.$eval('[data-testid=onshape-panel]', (e) => ({ says: e.textContent, ids: !!e.querySelector('[data-testid=onshape-ids]') })));
+let at = await address('https://cad.onshape.com/documents/d1a2/w/b3c4');
+check('A document’s address isn’t enough for the API Explorer, and it says so', !at.ids && /Open the Part Studio’s tab first/.test(at.says));
+at = await address('https://cad.onshape.com.example.org/documents/d1a2/w/b3c4/e/e5f6');
+check('One that only looks like Onshape’s is refused', !at.ids && /isn’t the address/.test(at.says));
+at = await address('https://my-company.onshape.com/documents/d1a2/v/b3c4/e/e5f6');
+check('A company’s own address is as good', at.ids);
 const paste = async (text) => {
   await page.$eval('[data-testid=onshape-text]', (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, text);
   await page.$eval('[data-testid=onshape-import]', (e) => e.click());
@@ -133,4 +145,5 @@ await paste(JSON.stringify({ ...answer, features: [drawn('Fo', 'Ring', 'Top', [s
 const rings = await page.evaluate(() => JSON.parse(window.schmishape.documentText()).features.find((f) => f.name === 'Ring')?.sketch.entities);
 check('It’s closed on them here, whether or not the first comes again at the end', rings?.length === 2 && rings.every((e) => e.type === 'spline' && e.closed === true && e.through_at.length === 4 && e.points.length === 7), JSON.stringify(rings));
 
+check('Nothing was sent to Onshape', went.length === 0, went.join());
 await t.done();

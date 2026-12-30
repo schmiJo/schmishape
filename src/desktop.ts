@@ -34,6 +34,8 @@ interface Desktop {
   /** Renames a file made so, and does nothing to any other. */
   fileName?: (name: string) => Promise<void>;
   onFileChanged?: (f: () => void) => void;
+  /** Brings what's asked for from Onshape. A package from before 2026-12-30 hasn't got it. */
+  onshape?: Onshape;
   // The list of documents. A package from before 2026-12-26 hasn't got these.
   /** The documents used with the app, and those in the folders added to it, which can be read by their ids. */
   documents?: () => Promise<Listing>;
@@ -43,6 +45,30 @@ interface Desktop {
   showInFolder?: (id: string) => Promise<void>;
   /** Says that one from the list is being opened, and so may be saved into from now on. */
   opened?: (id: string) => Promise<void>;
+}
+/** What can be asked of Onshape: a document's tabs, or a Part Studio's features. */
+export interface OnshapeWhat { kind: 'tabs' | 'features'; host: string; did: string; wvm: string; wvmid: string; eid?: string }
+export interface OnshapeState {
+  /** Where the keys are: kept encrypted, only here while the app is open, or nowhere. */
+  stored: 'kept' | 'open' | null;
+  /** Whether this computer has a keyring to encrypt them with. */
+  safe: boolean;
+  today: number;
+  year: number;
+  limit: number;
+  /** How many more requests of the last kind Onshape takes for now, if it said so. */
+  left: number | null;
+}
+type Said<T> = Promise<{ is: T; error?: undefined } | { error: string }>;
+interface Onshape {
+  state: () => Said<OnshapeState>;
+  /** When each was fetched, or null for one that isn't saved. */
+  when: (whats: OnshapeWhat[]) => Said<(number | null)[]>;
+  /** `saved` never sends anything, `fetch` only what isn't saved, and `again` always. Each is one request at most. */
+  get: (what: OnshapeWhat, how: 'saved' | 'fetch' | 'again') => Said<{ when: number; text: string } | null>;
+  keep: (access: string, secret: string) => Said<void>;
+  forget: () => Said<void>;
+  limit: (n: number) => Said<void>;
 }
 export interface Listing {
   /** Each by its path, with ~ for the person's own folder. */

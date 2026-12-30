@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('schmishapeDesktop', {
   fileMake: (name) => ipcRenderer.invoke('file-make', name),
   fileName: (name) => ipcRenderer.invoke('file-name', name),
   onFileChanged: (f) => { ipcRenderer.on('file-changed', () => f()); },
+  /** Onshape, which only the main process talks to. See onshape.mjs. */
+  onshape: Object.fromEntries(['state', 'when', 'get', 'keep', 'forget', 'limit'].map((name) => [name, (...given) => ipcRenderer.invoke(`onshape-${name}`, ...given)])),
   /** Calls back with each file opened with the app, from now on and from before. */
   onOpen: (f) => {
     ipcRenderer.on('open', (_e, file) => f(file));

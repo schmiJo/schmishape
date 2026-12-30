@@ -7,6 +7,7 @@ import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile 
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { serveOnshape } from './onshape.mjs';
 import { SHELL } from './shell.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -397,6 +398,8 @@ ipcMain.handle('show-in-folder', async (e, id) => {
   shell.showItemInFolder(path);
 });
 ipcMain.handle('ready', (e) => { const w = mine(e); for (const p of w.waiting.splice(0)) w.win.webContents.send('open', hand(p)); });
+
+serveOnshape(mine);
 
 /** The colors of the window itself and of what the computer draws in it, and what's there before the page is. */
 const follow = () => { nativeTheme.themeSource = state.theme === 'light' || state.theme === 'dark' ? state.theme : 'system'; };
