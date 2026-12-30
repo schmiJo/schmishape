@@ -271,10 +271,24 @@ export class Names {
         if (!by) return NONE;
         const wanted = this.sources(q), own = all.filter((e) => e.faces.some((f) => madeBy(f.name) === by.id));
         const held = this.betweenLofted(own.filter((e) => e.faces.every((f) => madeBy(f.name) === by.id)), wanted, copies);
-        return held.length ? { all: held, sure: held.length === 1 } : this.closest(own, wanted);
+        if (held.length) return { all: held, sure: held.length === 1 };
+        const found = this.closest(own, wanted);
+        return found.sure ? found : (this.byEnd(own, wanted) ?? found);
       }
     }
     return NONE;
+  }
+  /** Three sides of the drawing a loft starts or ends on are the end that they go round. These are the edges of that, by what's left of the name. */
+  private byEnd(edges: Edge[], wanted: Set<string>): Found<Edge> | null {
+    for (const l of this.model.features.filter((f) => f.type === 'loft')) for (const [at, end] of [[0, 'start'], [-1, 'end']] as const) {
+      const s = l.sections?.at(at), sketch = `${typeof s === 'object' ? s?.sketch : s}/`, rest = new Set([...wanted].filter((w) => !w.startsWith(sketch)));
+      if (wanted.size - rest.size < 3 || !rest.size) continue;
+      // What's in braces only says which piece of a face it is.
+      const its = (f: Face) => f.key.replace(/\{.*\}/g, '').includes(`f${l.id}:${end}`);
+      const on = edges.filter((e) => e.faces.some(its) && e.faces.some((f) => !its(f) && [...f.from].some((c) => rest.has(c))));
+      if (on.length) return { all: on, sure: on.length === 1 };
+    }
+    return null;
   }
   /** The edges between two walls of a loft that a name gives the curves of. */
   private betweenLofted(edges: Edge[], wanted: Set<string>, copies: { by: number; number: number }[]): Edge[] {

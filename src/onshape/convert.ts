@@ -933,7 +933,9 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             const own = (await model.bodies()).filter((b) => madeBy(b) === made.get(f.featureId)!.id);
             const to = (await scope()).bodies ?? (await model.bodies()).filter((b) => !own.includes(b));
             const operation = ({ ADD: 'union', REMOVE: 'subtract', INTERSECT: 'intersect' } as Json)[word('operationType')];
-            if (own.length) await push('boolean', { name: `${name} (joined)`, operation, tools: own, bodies: on('defaultScope') && operation === 'union' ? parts : to });
+            // What's copied is joined on as well, and isn't a part of its own any more.
+            const joined = operation === 'union' && !on('defaultScope') ? parts.filter((b) => !to.includes(b)) : [];
+            if (own.length) await push('boolean', { name: `${name} (joined)`, operation, tools: [...own, ...joined], bodies: on('defaultScope') && operation === 'union' ? parts : to });
           }
           break;
         }
