@@ -274,6 +274,18 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
           const p = mid ?? (pa ? a : b);
           const l = mid ? only : pa ? b : a;
           if (!p || !l || !at.has(p) || !curve(l)) return false;
+          if (curve(l)!.type === 'arc') {
+            // Halfway along an arc is on it, and on the line through its centre that its ends are mirrored about.
+            const id = next++, c = at.get(`${l}.center`)!, q = at.get(p)!;
+            entities.push({ id, type: 'line', start: r(c), end: r(q), construction: true });
+            at.set(`${id}.start`, c), at.set(`${id}.end`, q);
+            add('coincident', { a: `${id}.start`, b: `${l}.center` });
+            add('coincident', { a: `${id}.end`, b: p });
+            add('coincident', { a: p, b: l });
+            add('symmetric', { a: `${l}.start`, b: `${l}.end`, about: `${id}` });
+            return true;
+          }
+          if (curve(l)!.type === 'circle') return false;
           add('midpoint', { point: p, line: l });
         }
         return true;

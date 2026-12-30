@@ -2,8 +2,9 @@ import { readExpression, tidy, type Amount } from './expression';
 import { readQuery } from './query';
 import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
 import { areaAround, edgesAround, type Area } from './areas';
-import { idParts, linkFor, outsideOf, stepBefore, type Link, type Placed } from './links';
+import { DIGITS, idParts, linkFor, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
+import { countSteps, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
 import { scopeOfCopies } from '../features/copies';
 
@@ -106,25 +107,30 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   // The same thing is named in several ways, and one of them may say more than the one at hand.
   const said = new Map<Json, Json>();
   const alsoSays = new Map<string, Json[]>();
-  const steps = new Map<string, string>();
+  const steps = new Map<string, string>(), known = new Map<number, Known>(), ids = new Set<string>();
   for (const f of given.features) {
     for (const q of queriesIn([f.parameters, f.constraints])) {
       // One of a kind that isn't known only means that its feature is left for picking again.
       const says = (await readQuery(String(q.queryString ?? '')).catch(() => null)) as Json;
       said.set(q, says);
       const id = q.deterministicIds?.[0], op = String(says?.operationId?.[0] ?? '').split('.')[0], parts = id && idParts(id);
+      if (id) ids.add(id);
       if (!id || !op) continue;
-      if (parts) steps.set(parts.step, op);
-      const known = alsoSays.get(id) ?? [];
-      if (!known.some((x) => JSON.stringify(x) === JSON.stringify(says))) alsoSays.set(id, [...known, says]);
+      if (parts) {
+        steps.set(parts.step, op);
+        if (!['COPY', 'SPLIT', 'MERGE', 'INTERSECT', 'SPLIT_SURFACE_INTERSECT'].includes(says.queryType)) known.set(stepOf(id)!, { feature: op, operation: String(says.operationId[0]).split('.')[1] ?? '' });
+      }
+      const others = alsoSays.get(id) ?? [];
+      if (!others.some((x) => JSON.stringify(x) === JSON.stringify(says))) alsoSays.set(id, [...others, says]);
     }
   }
   /** A part that only its short id tells of: the one that the step in the id made, if that's a single one. */
-  const byStep = async (id: string): Promise<string | null> => {
-    const parts = idParts(id), op = parts?.kind === 3 ? steps.get(parts.step) : undefined, by = op ? made.get(op) : undefined;
+  const counted = countSteps(given.features, known, ids);
+  const byStep = async (id: string): Promise<{ body: string; sure: boolean } | null> => {
+    const parts = idParts(id), count = counted.get(stepOf(id) ?? -1), op = parts?.kind === 3 ? (steps.get(parts.step) ?? count?.feature) : undefined, by = op ? made.get(op) : undefined;
     if (!by) return null;
-    const own = (await model.bodies()).filter((b) => madeBy(b) === by.id);
-    return own.length === 1 ? own[0] : null;
+    const live = await model.bodies(), own = live.filter((b) => madeBy(b) === by.id);
+    return own.length === 1 ? { body: own[0], sure: steps.has(parts!.step) || !!count?.sure || live.length === 1 } : null;
   };
   const wrong = (f: Json) => given.featureStates?.[f.featureId]?.featureStatus === 'ERROR';
 
@@ -259,7 +265,11 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     const body = async (p: Picked): Promise<string | null> => {
       const others = (p.id ? (alsoSays.get(p.id) ?? []) : []).filter((q) => q.entityType === 'BODY' && names.maker(q));
       const best = [p.says, ...others].sort((a, b) => depth(b) - depth(a))[0];
-      return (await names.body(best, p.id)) ?? (p.id ? byStep(p.id) : null);
+      const named = await names.body(best, p.id);
+      if (named || !p.id) return named;
+      const one = await byStep(p.id);
+      if (one && !one.sure) note('acts on the part that was most likely meant, as Onshape only gives a number for it. Check it');
+      return one?.body ?? null;
     };
     const bodies = async (id: string, what: string): Promise<string[]> => {
       const list = picked(id), out = new Set<string>();
@@ -785,9 +795,10 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   }
   // The ones assemblies ask for: those named in the features, and what's the first and only part of a step.
   const bodies: Record<string, string> = {}, live = await model.bodies();
-  for (const [step] of steps) {
+  const letters = (n: number) => { let s = ''; do { s += DIGITS[n % 64]; n = Math.floor(n / 64); } while (n); return s; };
+  for (const step of new Set([...steps.keys(), ...[...counted.keys()].map(letters)])) {
     const id = `${step.length === 1 ? 'J' : 'R'}${step}D`, only = await byStep(id);
-    if (only) bodies[id] = only;
+    if (only?.sure) bodies[id] = only.body;
   }
   for (const [id, b] of names.bodyIds) if (names.certain.has(id) && live.includes(b)) bodies[id] = b; else delete bodies[id];
   // Two ids for one part mean that something here isn't as it is there.

@@ -95,12 +95,17 @@ export interface Placed { id: number; frame: Frame; entities: Json[] }
  * What an Onshape id ends in says what it's of: a corner, an edge, a face or a body. What it starts with is the step that
  * made it. `JXg` and `KXaB` are both of step X.
  */
-const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+export const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 export function idParts(id: string): { step: string; kind: number } | null {
   const many = { I: [1, 0], J: [1, 1], K: [1, 2], L: [1, 3], Q: [2, 0], R: [2, 1], S: [2, 2], T: [2, 3] }[id[0]];
   if (!many || id.length !== 1 + many[0] + many[1]) return null;
   return { step: id.slice(1, 1 + many[0]), kind: many[1] ? DIGITS.indexOf(id[1 + many[0]]) % 4 : 0 };
 }
+/** The number of the step an id is of. */
+export const stepOf = (id: string): number | null => {
+  const s = idParts(id)?.step;
+  return s === undefined ? null : [...s].reduce((n, c, i) => n + DIGITS.indexOf(c) * 64 ** i, 0);
+};
 /** The step before this one, as each sketch takes two: its curves, and then the areas between them. */
 export const stepBefore = (step: string) => {
   const n = DIGITS.indexOf(step[0]);
