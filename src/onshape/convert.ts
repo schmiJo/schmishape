@@ -105,9 +105,9 @@ const depth = (q: Json): number => (q && typeof q === 'object' && !Array.isArray
 /**
  * Turns what Onshape's API gives for a Part Studio's features into a Part Studio here. Each is built in `kernel` as it's
  * read, since what a later one names is looked up in the model as it is by then. `shapes` is what Onshape gives for the
- * finished parts, if that was fetched: it tells where a thing is that was picked and is still there.
+ * finished parts, if that was fetched: it tells where a thing is that was picked and is still there. `far` hears how far it is.
  */
-export async function convertStudio(answer: string, kernel: Kernel, shapes?: string | null): Promise<Converted> {
+export async function convertStudio(answer: string, kernel: Kernel, shapes?: string | null, far: (part: number) => void = () => {}): Promise<Converted> {
   let given: Json;
   try {
     given = unwrap(JSON.parse(answer));
@@ -179,7 +179,8 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
     else parameters.push({ name: key, value: text });
     return true;
   };
-  for (const f of given.features) {
+  for (const [nth, f] of (given.features as Json[]).entries()) {
+    far(nth / given.features.length);
     const name = titleOf(f, variables);
     const note = (what: string) => {
       if (!notes.some((n) => n.of === f && n.what === what)) notes.push({ feature: name, what, of: f });

@@ -260,3 +260,11 @@ a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/c
 - A mirrored or repeated part stays a part of its own where it touches the one it's of, as in Onshape (`"mode": "new_body"`). What's to be joined or
   taken away is a step of its own after it.
 - What trimming leaves of a construction arc isn't counted when a sketch's points are numbered.
+
+## In the background
+
+An import runs in kernels of its own (`src/onshape/job.ts`), with the panel closed and a card in the corner that says how far it is.
+Tabs get their ids early and are added at the end, all at once (`addMade` in `src/store/tabs.ts`), so nothing of it is in the document
+if it's stopped or the page goes away, and nothing that's drawn meanwhile is overwritten. The shared variables are added right before
+the tabs, and wait for an open sketch or dialog. No tab is opened by itself: the card offers it. Empty tabs give way only if they're
+still empty by then, and the one on show only once the import is opened.

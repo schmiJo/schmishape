@@ -1,15 +1,16 @@
 import { loadStudio, stillStudio, type StudioParts } from '../assembly/parts';
-import { parseAssembly } from '../assembly/model';
-import { changeShared, storage } from '../store/doc';
+import { changeShared } from '../store/doc';
+import { session } from '../sketch/controller';
+import { dialogOpen } from '../ui/focus';
 import { newId } from '../store/folders';
-import { activateTab, addQuietly, deleteTabs, fillQuietly, tabDocumentText, tabs, tabsSettled, type Tab } from '../store/tabs';
-import { madeCopy, sharedByName, sharedFolders, type Value } from '../store/variables';
+import { activeTab, activeTabId, addMade, assemblyHooks, deleteTabs, drawingHooks, going, nextTabId, tabById, tabs, tabsSettled, type Tab } from '../store/tabs';
+import { madeCopy, sharedByName, sharedFolders, upToDate, type Value } from '../store/variables';
 import { convertAssembly, usedBy, wantedBy, type AssemblyHere, type PartHere } from './assembly';
 import { convertStudio } from './convert';
-import { setBrought, type Brought } from './open';
+import type { Run } from './job';
+import { isEmpty, opener, setBrought, summary, type Brought } from './open';
 import { countedParts, type Maker } from './ids';
 import { bodiesPicked, matchParts, type Found, type Wanted } from './parts';
-import { Engine } from '../engine/client';
 import { shapeOf, type Piece, type TabThere } from './project';
 import type { Json } from './sketch';
 import { borrowed, readVariables, withVariables } from './variables';
@@ -33,31 +34,38 @@ export function foldersOf(answer: Json): Map<string, string[]> {
   return out;
 }
 
-const isEmpty = (t: Tab) => {
-  if (t.kind === 'assembly') return !parseAssembly(storage.get(`schmishape.assembly.${t.id}`)).instances.length;
-  if (t.kind !== 'part-studio') return false;
-  const text = tabDocumentText(t.id);
-  try { return !text || !JSON.parse(text).features?.length; } catch { return false; }
-};
 /** Whether everything here is empty, so that the import can have the document to itself. */
 export const nothingHere = () => tabs().every(isEmpty);
 
-export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p: Piece) => Promise<string | null>, progress: (what: string) => void): Promise<void> {
+/** Something that's half done, which the shared variables can't change under. */
+const midway = () => {
+  if (session()) return 'the sketch is finished';
+  if (dialogOpen()) return 'the dialog is closed';
+  const kind = activeTab()?.kind, hooks = kind === 'assembly' ? assemblyHooks : kind === 'drawing' ? drawingHooks : null;
+  return hooks?.midway() ? 'what’s open is finished' : null;
+};
+/** How much of the time goes to building the Part Studios, and to reading their parts. Assemblies are the rest. */
+const BUILT = 0.72, READ = 0.94;
+
+/** Everything is made out of sight and added at the end, all at once, as the person may be at work in any tab by then. */
+export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p: Piece) => Promise<string | null>, run: Run) {
+  setBrought([]);
   const results: Brought[] = [];
   const text = async (p: Piece | undefined) => (p?.when ? await textOf(p) : null);
   const of = (sort: Piece['sort']) => pieces.filter((p) => p.sort === sort), eid = (p: Piece) => p.what.eid!;
   const json = async (p: Piece | undefined): Promise<Json | null> => { const t = await text(p); try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const error = (name: string, why: string) => results.push({ name, done: 0, total: 0, notes: [], error: why });
   await tabsSettled();
-  const empty = nothingHere() ? tabs().map((t) => t.id) : [];
+  const before = tabs().map((t) => t.id);
 
   // ----- Variables -----
-  progress('Reading the variables');
+  run.say('Reading what’s saved', '', 0);
   const given: { eid: string; name: string; text: string }[] = [];
   for (const p of of('variables')) { const t = await text(p); if (t) given.push({ eid: eid(p), name: p.name, text: t }); }
   const { studios: variableStudios, known } = readVariables(given);
   // One that's shared here already with another value stays as it is, and the Part Studios keep their own.
   const differs = (n: string) => { const s = sharedByName(n); return !!s && Math.abs(s.now - known.get(n)!) > 1e-9; };
+  const share = async (): Promise<Set<string>> => {
   const clash = new Set([...known.keys()].filter(differs));
   const set: Record<string, Value> = {}, notes: Record<string, string> = {};
   for (const s of variableStudios) for (const v of s.variables) {
@@ -72,35 +80,41 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     const folders = variableStudios.map((s) => ({ id: newId(), name: s.name, items: s.variables.filter((v) => v.name in set).map((v) => v.name) })).filter((f) => f.items.length);
     try { await changeShared({ set, notes, folders: [...sharedFolders(), ...folders] }); } catch (e) { shares = false; error('Variables', `They couldn’t be shared, so each Part Studio has its own. ${(e as Error).message}`); }
   }
-  for (const s of variableStudios) results.push({ name: s.name, kind: 'variables', done: s.variables.length, total: s.variables.length + s.notes.filter((n) => /can’t be/.test(n.what)).length, notes: s.notes });
+  results.unshift(...variableStudios.map((s): Brought => ({ name: s.name, kind: 'variables', done: s.variables.length, total: s.variables.length + s.notes.filter((n) => /can’t be/.test(n.what)).length, notes: s.notes })));
+  return shares ? new Set([...known.keys()].filter((n) => !clash.has(n))) : new Set();
+  };
 
   // ----- Part Studios -----
-  const texts = new Map<string, string>(), answers = new Map<string, string>(), sure = new Map<string, Record<string, string>>(), lines = new Map<string, Brought>();
+  const uses = new Map<string, string[]>(), texts = new Map<string, string>(), answers = new Map<string, string>(), sure = new Map<string, Record<string, string>>(), lines = new Map<string, Brought>();
   // An engine of its own to build them in, so that what's open stays as it is.
-  const studios = of('studios'), engine = new Engine();
+  const studios = of('studios'), engine = run.engine(), given0 = await Promise.all(studios.map(text));
+  // A longer answer takes longer, about by as much.
+  const long = given0.map((t) => t?.length ?? 0), all = long.reduce((a, b) => a + b, 0) || 1;
+  let through = 0;
   for (const [i, p] of studios.entries()) {
-    progress(`Part Studio ${i + 1} of ${studios.length}: ${p.name}`);
-    const answer = await text(p);
+    const step = `Part Studio ${i + 1} of ${studios.length}`, since = through, at = (x: number) => run.say(step, p.name, (BUILT * (since + x * long[i])) / all);
+    at(0);
+    through += long[i];
+    const answer = given0[i];
     if (!answer) { error(p.name, 'It hasn’t been fetched yet.'); continue; }
     try {
       const parsed = JSON.parse(answer), names = Array.isArray(parsed?.features) ? borrowed(parsed) : [], have = names.filter((n) => known.has(n));
       // Its finished shapes, if they were fetched, tell which things its features mean. It does without them too.
       const its = shapeOf(answer, eid(p), p.what), shapes = its && (await textOf({ ...p, what: its }).catch(() => null));
-      const c = await convertStudio(have.length ? JSON.stringify(withVariables(parsed, have, known)) : answer, (tool, args) => engine.call(tool, args), shapes);
-      let made = c.text;
-      if (shares) for (const n of have) if (!clash.has(n)) made = madeCopy(made, n);
+      const c = await convertStudio(have.length ? JSON.stringify(withVariables(parsed, have, known)) : answer, (tool, args) => engine.call(tool, args), shapes, at);
       const gone = names.filter((n) => !known.has(n));
-      texts.set(eid(p), made);
+      texts.set(eid(p), c.text);
+      uses.set(eid(p), have);
       answers.set(eid(p), answer);
       sure.set(eid(p), c.bodies);
       const line: Brought = { name: p.name, done: c.done - have.length, total: c.total - have.length, notes: [...(gone.length ? [{ feature: gone.map((n) => `#${n}`).join(', '), what: `${gone.length === 1 ? 'is' : 'are'} used and not assigned in it, and ${of('variables').some((v) => !v.when) ? 'may be in a Variable Studio that hasn’t been fetched' : 'no Variable Studio here has a value'}` }] : []), ...c.notes] };
       lines.set(eid(p), line);
       results.push(line);
     } catch (e) {
+      run.go();
       error(p.name, (e as Error).message);
     }
   }
-  engine.dispose();
 
   // ----- Tabs, in Onshape's order and folders -----
   const definitions = new Map<string, Json>();
@@ -109,25 +123,8 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     if (d?.rootAssembly) definitions.set(eid(p), d);
     else error(p.name, p.when ? 'What Onshape gave for it isn’t an assembly the app understands.' : 'It hasn’t been fetched yet.');
   }
-  const [folders] = of('folders'), inFolders = foldersOf(await json(folders)), made = new Map<string, string>(), folderTabs = new Map<string, string>();
-  const names = new Set(tabs().map((t) => t.name));
-  let top: string | null = null;
-  if (!empty.length && (texts.size || definitions.size)) {
-    let name = 'From Onshape';
-    for (let n = 2; names.has(name); n++) name = `From Onshape ${n}`;
-    top = addQuietly('folder', name, null);
-  }
-  for (const t of list) {
-    if (!texts.has(t.id) && !definitions.has(t.id)) continue;
-    let parent = top;
-    const path = inFolders.get(t.id) ?? [];
-    path.forEach((name, i) => {
-      const key = JSON.stringify(path.slice(0, i + 1));
-      parent = folderTabs.get(key) ?? addQuietly('folder', name, parent);
-      folderTabs.set(key, parent);
-    });
-    made.set(t.id, addQuietly(texts.has(t.id) ? 'part-studio' : 'assembly', t.name, parent, texts.get(t.id)));
-  }
+  const [folders] = of('folders'), inFolders = foldersOf(await json(folders)), made = new Map<string, string>(), data = new Map<string, string>();
+  for (const t of list) if (texts.has(t.id) || definitions.has(t.id)) made.set(t.id, nextTabId());
 
   // ----- The parts, where assemblies need them -----
   const wanted = new Map<string, Wanted[]>(), parts = new Map<string, { studio: StudioParts; found: Map<string, Found>; makers: Map<string, Maker> } | { why: string }>();
@@ -135,7 +132,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
   const needed = [...wanted.keys()].filter((e) => texts.has(e));
   for (const [i, e] of needed.entries()) {
     const line = lines.get(e)!, tab = made.get(e)!;
-    progress(`Building ${i + 1} of ${needed.length}: ${line.name}`);
+    run.say(`Reading the parts, ${i + 1} of ${needed.length}`, line.name, BUILT + ((READ - BUILT) * i) / needed.length);
     try {
       const studio = await loadStudio(tab, texts.get(e)!);
       if (studio.error) throw new Error(studio.error);
@@ -151,13 +148,13 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
       }
       if (found.size) {
         const now = JSON.stringify({ ...doc, app: { ...doc.app, parts: called } }, null, 2);
-        fillQuietly(tab, now);
         texts.set(e, now);
         parts.set(e, { studio: stillStudio(tab, now) ?? studio, found, makers });
       } else parts.set(e, { studio, found, makers });
       const guessed = wanted.get(e)!.filter((w) => found.get(w.partId)?.guessed).map((w) => w.name);
       if (guessed.length) line.notes = [...line.notes, { feature: guessed.join(', '), what: `${guessed.length === 1 ? 'was' : 'were'} only told by the order things were made in, by where the assemblies’ mates are, or by being the one part there. Check ${guessed.length === 1 ? 'it' : 'them'} in the assemblies` }];
     } catch (x) {
+      run.go();
       parts.set(e, { why: `wasn’t placed, as ${line.name} can’t be built here` });
       line.notes = [...line.notes, { feature: line.name, what: `can’t be built: ${(x as Error).message.replace(/\.$/, '')}` }];
     }
@@ -189,10 +186,11 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     if (!d) return;
     for (const inner of new Set(usedBy(d))) if (inner !== e) await assemble(inner);
     const name = nameOf(e)!, tab = made.get(e)!;
-    progress(`Assembly ${[...done.keys()].filter((k) => definitions.has(k)).length} of ${definitions.size}: ${name}`);
+    const nth = [...done.keys()].filter((k) => definitions.has(k)).length;
+    run.say(`Assembly ${nth} of ${definitions.size}`, name, READ + ((1 - READ) * (nth - 1)) / definitions.size);
     try {
       const c = convertAssembly(d, { part, assembly: (x) => done.get(x) ?? null });
-      fillQuietly(tab, JSON.stringify(c.data));
+      data.set(e, JSON.stringify(c.data));
       done.set(e, { tab, name, data: c.data, made: c });
       const joints = c.data.mates.filter((m) => !m.id.includes('/')).length;
       results.push({ name, kind: 'assembly', done: c.placed, total: c.parts, mates: joints, notes: c.notes });
@@ -202,12 +200,52 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
   };
   for (const e of definitions.keys()) await assemble(e);
 
-  // ----- What to look at -----
-  const inner = new Set([...definitions].flatMap(([e, d]) => usedBy(d).filter((x) => x !== e)));
-  const first = [...definitions.keys()].filter((e) => !inner.has(e) && done.get(e)?.data.instances.length).sort((a, b) => done.get(b)!.made.placed - done.get(a)!.made.placed)[0] ?? list.find((t) => made.has(t.id))?.id;
-  if (first) {
-    progress('Opening it');
-    if (await activateTab(made.get(first)!)) if (empty.length) await deleteTabs(empty, true);
+  // ----- Into the document -----
+  if (!made.size) { setBrought(results); throw new Error('None of it could be read.'); }
+  // A sketch or a dialog that's open is finished first, as the variables change every Part Studio that has them.
+  if (known.size) for (let why = midway(); why; why = midway()) {
+    run.say('Everything is built', `It comes in once ${why}`, 1);
+    await new Promise((r) => setTimeout(r, 400));
   }
+  run.say('Adding it to the document', '', 1);
+  const shared = await share();
+  for (const [e, had] of uses) {
+    let now = texts.get(e)!;
+    for (const n of had) if (shared.has(n)) now = madeCopy(now, n);
+    now = upToDate(now);
+    if (now === texts.get(e)) continue;
+    // Which of its variables are shared makes no difference to its parts.
+    stillStudio(made.get(e)!, now);
+    texts.set(e, now);
+  }
+  // Only what's still empty by now gives way, and never the tab that's on show.
+  const own = nothingHere(), tabsMade: (Tab & { text?: string })[] = [], folderTabs = new Map<string, string>(), names = new Set(tabs().map((t) => t.name));
+  const folder = (name: string, parent: string | null) => { const id = nextTabId(); tabsMade.push({ id, kind: 'folder', name, parent }); return id; };
+  let top: string | null = null;
+  if (!own) {
+    let name = 'From Onshape';
+    for (let n = 2; names.has(name); n++) name = `From Onshape ${n}`;
+    top = folder(name, null);
+  }
+  for (const t of list) {
+    const id = made.get(t.id);
+    if (!id) continue;
+    let parent = top;
+    const path = inFolders.get(t.id) ?? [];
+    path.forEach((name, i) => {
+      const key = JSON.stringify(path.slice(0, i + 1));
+      parent = folderTabs.get(key) ?? folder(name, parent);
+      folderTabs.set(key, parent);
+    });
+    const studio = texts.get(t.id);
+    tabsMade.push({ id, kind: studio ? 'part-studio' : 'assembly', name: t.name, parent, text: studio ?? data.get(t.id) });
+  }
+  addMade(tabsMade);
+  if (own) await deleteTabs(before.filter((id) => id !== activeTabId() && id !== going() && tabById(id) && isEmpty(tabById(id)!)), true);
   setBrought(results);
+
+  // ----- What to look at, once it's asked for -----
+  const inner = new Set([...definitions].flatMap(([e, d]) => usedBy(d).filter((x) => x !== e)));
+  const first = [...definitions.keys()].filter((e) => !inner.has(e) && done.get(e)?.data.instances.length).sort((a, b) => done.get(b)!.made.placed - done.get(a)!.made.placed)[0] ?? list.find((t) => made.has(t.id))!.id;
+  return { says: summary(results), open: opener(made.get(first)!, own ? activeTabId() : null) };
 }

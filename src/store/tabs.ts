@@ -132,17 +132,21 @@ function addTab(kind: TabKind, name?: string, beside: Tab | undefined = activeTa
   return t;
 }
 
-/** Makes a tab without opening it, last in a folder or at the top: a folder, or a Part Studio or an assembly with what's in it. Gives its id. */
-export function addQuietly(kind: 'part-studio' | 'assembly' | 'folder', name: string, parent: string | null, text?: string): string {
-  const id = `t${nextId++}`;
-  if (text) storage.set(keyFor(kind, id), text);
-  setTabs([...tabs(), { id, kind, name, parent }]);
+/** An id for a tab that's still being made, for others to name it by before it's there. */
+export const nextTabId = () => `t${nextId++}`;
+/** Adds tabs that were made elsewhere, with what's in them, all at once and without opening any: what's on show stays. */
+export function addMade(made: (Tab & { text?: string })[]) {
+  for (const t of made) if (t.text) storage.set(keyFor(t.kind, t.id), t.text);
+  setTabs([...tabs(), ...made.map(({ text: _, ...t }) => t)]);
   save();
+}
+/** Makes one tab without opening it, last in a folder or at the top. Gives its id. */
+export function addQuietly(kind: 'part-studio' | 'assembly' | 'folder', name: string, parent: string | null, text?: string): string {
+  const id = nextTabId();
+  addMade([{ id, kind, name, parent, text }]);
   return id;
 }
 const keyFor = (kind: TabKind, id: string) => (kind === 'assembly' ? `schmishape.assembly.${id}` : docKey(id));
-/** Changes what's in a tab made quietly, before it's ever been open. */
-export const fillQuietly = (id: string, text: string) => storage.set(keyFor(tabById(id)!.kind, id), text);
 
 /** The tabs shown since the page opened, in order, and which of them is on show, for the mouse's back and forward buttons. */
 let shown: string[] = [];

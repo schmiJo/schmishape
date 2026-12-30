@@ -6,11 +6,23 @@ import { Icon } from './icons';
 import { calls, said, day } from './onshape-words';
 import { OnshapeProject } from './OnshapeProject';
 import { OnshapeShapes } from './OnshapeShapes';
+import { Ticks } from './Ticks';
+import { job, runJob, running, type Run } from '../onshape/job';
 import type { TabThere } from '../onshape/project';
 
 const EXPLORER = 'https://cad.onshape.com/glassworks/explorer/#/PartStudio/getPartStudioFeatures';
 type Link = NonNullable<ReturnType<typeof linkIn>>;
 type Answers = { name: string; text: string }[];
+/** What's begun is there again when the panel is opened again, as it closes when an import starts. */
+const [address, setAddress] = createSignal(''), [wrong, setWrong] = createSignal(''), [ticked, setTicked] = createSignal<string[]>([]), [pasted, setPasted] = createSignal('');
+/** Imports in the background, with the panel out of the way. */
+export type Import = (work: (run: Run) => ReturnType<typeof openAnswers>) => Promise<void>;
+const inBackground: Import = async (work) => {
+  if (running()) return;
+  setWrong('');
+  setOnshapeOpen(false);
+  await runJob('import', work).catch((e) => setWrong(e.message));
+};
 
 
 const outcome = (b: Brought) => (
@@ -20,13 +32,9 @@ const Notes = (props: { of: Brought }) => <For each={props.of.notes}>{(n) => <p>
 
 /** Brings a Part Studio over from Onshape with its history: by itself in the desktop app, or from what Onshape's own API Explorer gives for it. */
 export function OnshapePanel() {
-  const [address, setAddress] = createSignal('');
-  const [busy, setBusy] = createSignal(false);
+  const [asking, setBusy] = createSignal(false), busy = () => asking() || running();
   const link = () => linkIn(address());
-  const open = async (answers: Answers) => {
-    setBusy(true);
-    await openAnswers(answers).finally(() => setBusy(false));
-  };
+  const open = (answers: Answers) => inBackground((run) => openAnswers(answers, run));
   const field = () => (
     <>
       <input type="text" spellcheck={false} aria-label="Address in Onshape" data-testid="onshape-address" placeholder="https://cad.onshape.com/documents/…" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} />
@@ -41,6 +49,7 @@ export function OnshapePanel() {
       </header>
       <div class="mass-body">
         <p>Brings over Part Studios with their sketches, variables and features, still editable, and assemblies with their mates.</p>
+        <Show when={running() && job()}>{(j) => <div class="onshape-now" data-testid="onshape-progress" role="status"><i class="spinner" /><span>{[j().step, j().name].filter(Boolean).join(': ')}</span><span class="onshape-when">{Math.round(j().part * 100)}%</span></div>}</Show>
         <Show when={desktop?.onshape} fallback={<ByFile link={link()} field={field} busy={busy()} open={open} />}>
           <ByKeys link={link()} field={field} busy={busy()} setBusy={setBusy} />
           <details>
@@ -67,9 +76,7 @@ export function OnshapePanel() {
 /** Asks Onshape with the person's own keys. Nothing is sent but by a click on a button that says how many calls it takes. */
 function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: boolean; setBusy: (b: boolean) => void }) {
   const onshape = desktop!.onshape!;
-  const [wrong, setWrong] = createSignal('');
   const [state, { refetch }] = createResource<OnshapeState>(() => said(onshape.state()).catch((e) => { setWrong(e.message); return { stored: null, safe: false, today: 0, year: 0, limit: 0, left: null }; }));
-  const [ticked, setTicked] = createSignal<string[]>([]);
   // Another window may have sent some meanwhile.
   onMount(() => window.addEventListener('focus', refetch));
   onCleanup(() => window.removeEventListener('focus', refetch));
@@ -97,6 +104,8 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
   const may = (n: number) => !props.busy && (!n || (!!state.latest?.stored && n <= room()));
 
   createEffect(on(() => JSON.stringify(props.link), () => setWrong(''), { defer: true }));
+  // An import that fetched something has changed what's saved, and the count.
+  createEffect(on(running, (now) => { if (!now) { void refetch(); if (props.link) void look(); } }, { defer: true }));
 
   const run = async (f: () => Promise<void>) => {
     if (props.busy) return;
@@ -107,10 +116,11 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
     props.setBusy(false);
   };
   const list = (how: 'fetch' | 'again') => run(async () => { await said(onshape.get(what(here()!.link, 'tabs'), how)); });
-  const bring = (again: boolean) => run(async () => {
-    const { link } = here()!, got: Answers = [];
+  const bring = (again: boolean) => inBackground(async (run) => {
+    const { link } = here()!, got: Answers = [], list = chosen(), sent = again ? list.length : missing(), fetched = sent ? 0.25 : 0.02;
     let stopped: Error | undefined;
-    for (const s of chosen()) {
+    for (const [i, s] of list.entries()) {
+      run.say(sent ? `Fetching ${i + 1} of ${list.length}` : 'Reading what’s saved', s.name || 'The Part Studio', (fetched * i) / list.length);
       // What was shown as saved is never sent for, so it's never more calls than the button said. After one that failed no other is tried.
       try {
         const a = await said(onshape.get(what(link, 'features', s.eid), again ? 'again' : s.when ? 'saved' : 'fetch'));
@@ -121,8 +131,12 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
         break;
       }
     }
-    await openAnswers(got);
-    if (stopped) throw stopped;
+    if (!got.length) throw stopped;
+    const came = await openAnswers(got, run, fetched);
+    if (!stopped) return came;
+    // What was fetched before is in, and the rest is said.
+    setWrong(stopped.message);
+    return { ...came, says: `${came.says}. The rest wasn’t fetched. ${stopped.message}` };
   });
 
   return (
@@ -147,17 +161,10 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
                     <span>{h().studios.length ? `Listed ${day(t())}` : 'There’s no Part Studio in that document.'}</span>
                     <Show when={!fixed()}><button class="link" data-testid="onshape-relist" disabled={!may(1)} onClick={() => void list('again')}>List again, 1 call</button></Show>
                   </div>
-                  <OnshapeProject at={h().link} tabs={h().tabs} busy={props.busy} keys={!!state.latest?.stored} room={room()} stamp={h().studios.map((s) => s.when).join()} run={run} />
+                  <OnshapeProject at={h().link} tabs={h().tabs} busy={props.busy} keys={!!state.latest?.stored} room={room()} stamp={h().studios.map((s) => s.when).join()} bring={inBackground} wrong={setWrong} />
                   <Show when={h().studios.length}><h3>Single Part Studios</h3></Show>
-                  <For each={h().studios}>
-                    {(s) => (
-                      <label class="check">
-                        <input type="checkbox" data-tab={s.eid} checked={ticked().includes(s.eid)} disabled={props.busy} onChange={(e) => setTicked(e.currentTarget.checked ? [...ticked(), s.eid] : ticked().filter((x) => x !== s.eid))} />
-                        <span class="onshape-name">{s.name}</span><span class="onshape-when">{s.when ? `saved ${day(s.when)}` : '1 call'}</span>
-                      </label>
-                    )}
-                  </For>
-                  <OnshapeShapes at={h().link} tabs={h().tabs} busy={props.busy} keys={!!state.latest?.stored} room={room()} stamp={h().studios.map((s) => s.when).join()} run={run} />
+                  <Show when={h().studios.length}><Ticks label="Part Studios" mark="tab" of={h().studios.map((s) => ({ ...s, id: s.eid }))} ticked={ticked()} setTicked={setTicked} disabled={props.busy} says={(s) => (s.when ? `saved ${day(s.when)}` : '1 call')} /></Show>
+                  <OnshapeShapes at={h().link} tabs={h().tabs} busy={props.busy} keys={!!state.latest?.stored} room={room()} stamp={h().studios.map((s) => s.when).join()} wrong={setWrong} />
                   <Show when={h().other}><p>{h().other} isn’t a Part Studio, and can’t be imported by itself.</p></Show>
                 </>
               )}
@@ -221,7 +228,6 @@ function Keys(props: { safe: boolean; keep: (access: string, secret: string) => 
 
 /** From the answer that Onshape's API Explorer gives, downloaded by the person. */
 function ByFile(props: { link: Link | null; field?: () => JSX.Element; busy: boolean; open: (answers: Answers) => Promise<void> }) {
-  const [pasted, setPasted] = createSignal('');
   const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('The browser didn’t allow copying. Select it and copy it.', 'error'));
   const ids = () => { const l = props.link; return l?.eid ? Object.entries({ did: l.did, wvm: l.wvm, wvmid: l.wvmid, eid: l.eid }) : null; };
   return (
@@ -254,7 +260,7 @@ function ByFile(props: { link: Link | null; field?: () => JSX.Element; busy: boo
         <Show when={pasted().trim()}>
           <button class="btn primary" data-testid="onshape-import" disabled={props.busy} onClick={async () => {
             await props.open([{ name: 'From Onshape', text: pasted() }]);
-            if (!brought().some((b) => b.error)) setPasted('');
+            if (!wrong()) setPasted('');
           }}>Import</button>
         </Show>
       </li>

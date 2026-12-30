@@ -66,11 +66,23 @@ at = await address('https://cad.onshape.com.example.org/documents/d1a2/w/b3c4/e/
 check('One that only looks like Onshape’s is refused', !at.ids && /isn’t the address/.test(at.says));
 at = await address('https://my-company.onshape.com/documents/d1a2/v/b3c4/e/e5f6');
 check('A company’s own address is as good', at.ids);
+/** How often an import showed something else by itself, or left the panel open. */
+let moved = 0;
 const paste = async (text) => {
   await page.$eval('[data-testid=onshape-text]', (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, text);
+  const at = await page.evaluate(() => window.schmishape.tabs.activeTabId());
   await page.$eval('[data-testid=onshape-import]', (e) => e.click());
-  await page.waitForSelector('[data-testid=onshape-result]');
+  await page.waitForFunction(() => ['done', 'failed'].includes(document.querySelector('[data-testid=onshape-job]')?.dataset.state), { timeout: 60000 });
+  if (at !== (await page.evaluate(() => window.schmishape.tabs.activeTabId())) || (await page.$('[data-testid=onshape-panel]'))) moved++;
+  // It's opened when that's asked for, and what's to check is in the panel.
+  if (await page.$('[data-testid=onshape-job-open]')) await page.$eval('[data-testid=onshape-job-open]', (e) => e.click());
+  else await page.$eval('[data-testid=onshape-job-details]', (e) => e.click());
   await t.settle(700);
+  if (!(await page.$('[data-testid=onshape-panel]'))) {
+    await page.click('[data-testid=file-menu]');
+    await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+  }
+  await page.waitForSelector('[data-testid=onshape-result]');
   return page.$eval('[data-testid=onshape-result]', (e) => e.textContent);
 };
 check('Something else is refused, saying what it has to be', /no feature list/.test(await paste('{"name": "x"}')));
@@ -206,6 +218,8 @@ const rules = spawnSync(process.execPath, ['--no-warnings', '--experimental-tran
 const outcomes = rules.stdout.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
 for (const r of outcomes) check(r.name, r.ok, r.info);
 check('All the rules were tried', rules.status === 0 && outcomes.length >= 20, `${outcomes.length} ${rules.status} ${rules.stderr.slice(-600)}`);
+
+check('No import went to another tab by itself, and the panel was out of the way', moved === 0, `${moved}`);
 
 check('Nothing was sent to Onshape', went.length === 0, went.join());
 await t.done();

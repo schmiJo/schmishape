@@ -309,7 +309,15 @@ async function onshape() {
   const off = (id) => page.$eval(sel(id), (e) => e.disabled).catch(() => null);
   /** The number a button says. */
   const cost = async (id) => Number(/(\d+|no) calls?$/.exec(await text(id))?.[1].replace('no', '0'));
-  const idle = async () => { await wait(150); await page.waitForFunction(() => !document.querySelector('[data-testid=onshape-limit]')?.disabled); await wait(150); };
+  /** Waits until nothing's going on. What was imported is opened, and the panel is back, as it closes for an import. */
+  const idle = async () => {
+    await wait(150);
+    await page.waitForFunction(() => !['running', 'stopping'].includes(document.querySelector('[data-testid=onshape-job]')?.dataset.state), { timeout: 60000 });
+    await page.evaluate(() => (document.querySelector('[data-testid=onshape-job-open]') ?? document.querySelector('[data-testid=onshape-job-details]'))?.click());
+    if (!(await page.$(sel('panel')))) await panel();
+    await page.waitForFunction(() => !document.querySelector('[data-testid=onshape-limit]')?.disabled);
+    await wait(150);
+  };
   const fill = async (id, value) => { await page.$eval(sel(id), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, value); await idle(); };
   const panel = async () => {
     await page.click('[data-testid=file-menu]');
@@ -385,6 +393,16 @@ async function onshape() {
   await press('list'); await idle();
   check('the document’s tabs take one', sent.length === 3 && sent[2].path === `/api/v10/documents/d/${D}/w/${W}/elements` && (await page.$$('.onshape-tabs [data-tab]')).length === 2, await text('tabs'));
   check('with the one of the address ticked', (await page.$eval(`[data-tab="${E[0]}"]`, (e) => e.checked)) && !(await page.$eval(`[data-tab="${E[1]}"]`, (e) => e.checked)));
+  const ticks = () => page.$$eval('.onshape-tabs [data-tab]', (l) => l.map((e) => +e.checked).join('')), boxed = () => page.$eval('[data-all=tab]', (e) => (e.indeterminate ? 'some' : e.checked ? 'all' : 'none'));
+  const some = await boxed();
+  await page.click('[data-all=tab]');
+  const every = [await ticks(), await boxed()];
+  await page.click('[data-all=tab]');
+  check('one box ticks all of them, and none', some === 'some' && every.join() === '11,all' && (await ticks()) === '00' && (await boxed()) === 'none' && (await off('bring')) === true, [some, every, await ticks()].join());
+  await page.click(`[data-tab="${E[0]}"]`);
+  await page.keyboard.down('Shift'); await page.click(`[data-tab="${E[1]}"]`); await page.keyboard.up('Shift');
+  check('Shift ticks from the last one on', (await ticks()) === '11');
+  await page.click(`[data-tab="${E[0]}"]`); await page.click(`[data-tab="${E[1]}"]`); await page.click(`[data-tab="${E[0]}"]`);
   await page.click(`[data-tab="${E[1]}"]`); await idle();
   check('ticking more counts only what isn’t saved', (await cost('bring')) === 1 && (await cost('again')) === 2, `${await text('bring')} / ${await text('again')}`);
   for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`tabs-${value}`); }
@@ -505,9 +523,23 @@ async function onshape() {
   // Putting it together from what's saved.
   await page.click('[data-sort=folders] input');
   await press('fetch'); await idle();
-  const whole = async (p) => {
+  const jobIs = (p, ...states) => p.waitForFunction((l) => l.includes(document.querySelector('[data-testid=onshape-job]')?.dataset.state ?? 'none'), { timeout: 60000 }, states);
+  const nowIn = (p) => p.evaluate(() => { const s = window.schmishape; return { at: s.tabs.activeTabId(), tabs: s.tabs.tabs().length, shared: s.variables.shared().length, panel: !!document.querySelector('[data-testid=onshape-panel]') }; });
+  const whole = async (p, during) => {
+    const before = await nowIn(p);
     await p.$eval(sel('import-all'), (e) => e.click());
-    await p.waitForFunction(() => !document.querySelector('[data-testid=onshape-progress]') && !document.querySelector('[data-testid=onshape-import-all]').disabled && document.querySelectorAll('[data-testid=onshape-result]').length > 4, { timeout: 60000 });
+    await jobIs(p, 'running');
+    if (during) await during();
+    const meanwhile = await nowIn(p);
+    if ((await p.$(sel('job'))) && (await p.$eval(sel('job'), (e) => e.dataset.state)) === 'running') check('nothing of it is in the document before all of it is', meanwhile.tabs === before.tabs && !meanwhile.panel, JSON.stringify([before, meanwhile]));
+    await jobIs(p, 'done', 'failed');
+    const after = await nowIn(p);
+    check('it’s in, and the tab on show is the one that was', after.at === before.at && after.tabs > before.tabs - 1 && !after.panel && /2 Part Studios with \d+ of \d+ features, 2 assemblies with/.test(await p.$eval(sel('job-says'), (e) => e.textContent)), JSON.stringify([before, after, await p.$eval(sel('job-says'), (e) => e.textContent)]));
+    if (p === page) await shot('job-done');
+    await p.$eval(sel('job-open'), (e) => e.click());
+    await wait(1500);
+    await p.click('[data-testid=file-menu]'); await p.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+    await p.waitForFunction(() => document.querySelectorAll('[data-testid=onshape-result]').length > 4);
     await wait(1500);
     return p.evaluate(() => {
       const s = window.schmishape, a = s.assembly.asm(), tabs = s.tabs.tabs(), t = (id) => tabs.find((x) => x.id === id);
@@ -520,7 +552,17 @@ async function onshape() {
     });
   };
   const n0 = sent.length;
-  let got = await whole(page);
+  // Stopped midway: as if it had never been.
+  const was0 = await nowIn(page);
+  await page.$eval(sel('import-all'), (e) => e.click());
+  await jobIs(page, 'running');
+  await page.$eval(sel('job-stop'), (e) => e.click());
+  await jobIs(page, 'none');
+  await wait(500);
+  const is0 = await nowIn(page);
+  check('one that’s stopped leaves nothing behind', is0.tabs === was0.tabs && is0.at === was0.at && is0.shared === was0.shared, JSON.stringify([was0, is0]));
+  await idle();
+  let got = await whole(page, () => shot('job'));
   const told = got.said.join('\n');
   if (process.env.SCHMISHAPE_TEST_SAY) console.log(JSON.stringify(got, null, 1));
   check('all of it is imported without a call', sent.length === n0 && (await cost('import-all')) === 0 && got.said.length === 5, `${sent.length - n0} sent, ${told}`);
@@ -552,6 +594,16 @@ async function onshape() {
   got = await whole(fresh);
   check('and it can be done again', got.tabs.filter((x) => x.endsWith('/Machine') || x === 'Machine').length === 2 && got.shared.length === 2 && !got.failures.length, got.tabs.join());
   await closeIt(fresh);
+  // Something made in the empty document while it's coming in is kept.
+  const drawn = await another(a, () => pass());
+  attend(drawn);
+  await drawn.click('[data-testid=file-menu]'); await drawn.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click()); await drawn.waitForSelector(sel('address'));
+  await drawn.$eval(sel('address'), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, `https://cad.onshape.com/documents/${P}/w/${W}`);
+  await drawn.waitForSelector(sel('import-all'));
+  got = await whole(drawn, () => drawn.evaluate(() => window.schmishape.mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 10, dy: 10, dz: 10, mode: 'new_body' }, name: 'Mine' })));
+  const mine = await drawn.evaluate(() => { const s = window.schmishape.tabs, t = s.tabs().find((x) => x.name === 'Part Studio 1'); return t && s.tabDocumentText(t.id); });
+  check('what’s made meanwhile stays, and the import goes beside it', /"Mine"/.test(mine ?? '') && got.tabs.includes('From Onshape/Machine') && got.open === 'Machine', `${got.tabs.join()} ${String(mine).slice(0, 80)}`);
+  await closeIt(drawn);
 
   // Without the network and without keys.
   await press('forget'); await idle();

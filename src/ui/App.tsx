@@ -32,6 +32,7 @@ import { printOpen } from '../print/check';
 import { PrintPanel } from './PrintPanel';
 import { VersionsPanel } from './VersionsPanel';
 import { ClaudePanel } from './ClaudePanel';
+import { OnshapeJob } from './OnshapeJob';
 import { OnshapePanel } from './OnshapePanel';
 import { onshapeOpen } from '../onshape/open';
 import { bootBridge, claudeOpen } from '../ai/bridge';
@@ -176,6 +177,7 @@ export function App() {
             <ImportCard />
           </Panels>
           <MeasureBox />
+          <OnshapeJob />
           <Readout />
         </div>
       </div>

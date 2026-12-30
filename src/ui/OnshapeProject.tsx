@@ -3,6 +3,8 @@ import { desktop } from '../desktop';
 import { bringProject, nothingHere } from '../onshape/bring';
 import { EXTRA, piecesOf, restOf, type Piece, type Sort, type TabThere, type Where } from '../onshape/project';
 import { calls, said } from './onshape-words';
+import { runJob } from '../onshape/job';
+import type { Import } from './OnshapePanel';
 
 const ROWS: [Sort, string, string][] = [
   ['studios', 'Part Studios', ''],
@@ -12,10 +14,9 @@ const ROWS: [Sort, string, string][] = [
 ];
 
 /** The whole document at once: what's saved of it, and one button that fetches the rest and says how many calls that is. */
-export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boolean; keys: boolean; room: number; /** Changes when something was fetched elsewhere in the panel. */ stamp: string; run: (f: () => Promise<void>) => Promise<void> }) {
+export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boolean; keys: boolean; room: number; /** Changes when something was fetched elsewhere in the panel. */ stamp: string; bring: Import; wrong: (why: string) => void }) {
   const onshape = desktop!.onshape!;
   const [extra, setExtra] = createSignal<Sort[]>([]);
-  const [progress, setProgress] = createSignal('');
   const [pieces, { refetch }] = createResource(() => JSON.stringify([props.at, props.tabs.map((t) => t.id), props.stamp]), async (): Promise<Piece[]> => {
     const all = piecesOf(props.tabs, props.at), times = await said(onshape.when(all.map((p) => p.what)));
     return all.map((p, i) => ({ ...p, when: times[i] }));
@@ -31,11 +32,11 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
   const may = (n: number) => !props.busy && !pieces.loading && n > 0 && props.keys && n <= props.room;
 
   /** One after another, each saved as it arrives. After one that failed no other is asked for. */
-  const fetchThem = (list: Piece[], how: 'fetch' | 'again') => props.run(async () => {
+  const fetchThem = (list: Piece[], how: 'fetch' | 'again') => { props.wrong(''); return runJob('fetch', async (run) => {
     let done = 0;
     try {
       for (const p of list) {
-        setProgress(`Fetching ${done + 1} of ${list.length}: ${p.name}`);
+        run.say(`Fetching ${done + 1} of ${list.length}`, p.name, done / list.length);
         try {
           await said(onshape.get(p.what, how));
         } catch (e) {
@@ -45,16 +46,16 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
         done++;
       }
     } finally {
-      setProgress('');
       await refetch();
     }
-  });
+  }).catch((e) => props.wrong(e.message)); };
 
   const ready = () => all().some((p) => p.when && (p.sort === 'studios' || p.sort === 'assemblies'));
-  const bring = () => props.run(async () => {
-    // Whatever's saved is used, ticked or not.
-    try { await bringProject(props.tabs, all(), async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, setProgress); } finally { setProgress(''); }
-  });
+  const bring = () => {
+    // Whatever's saved is used, ticked or not. The panel is gone by the time it's asked for.
+    const tabs = props.tabs, pieces = all();
+    return props.bring((run) => bringProject(tabs, pieces, async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, run));
+  };
 
   return (
     <div class="onshape-project" data-testid="onshape-project">
@@ -85,7 +86,6 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
       <Show when={ready()}>
         <p data-testid="onshape-whole">{missing().length ? 'What’s fetched' : 'All of it'} is saved on this computer, and can be imported again at any time with no calls, for instance after an update of the app. {nothingHere() ? '' : 'It goes into a folder of its own, beside what’s in this document.'}</p>
       </Show>
-      <Show when={progress()}><p data-testid="onshape-progress" role="status">{progress()}</p></Show>
       <For each={restOf(props.tabs, props.at)}>{(t) => <p class="onshape-rest">{t}</p>}</For>
       <Show when={props.at.wvm === 'w' && wanted().some((p) => p.when)}>
         <details>

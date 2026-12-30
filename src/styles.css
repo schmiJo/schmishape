@@ -879,6 +879,39 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .onshape-project { margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--alloy-2); }
 .onshape-project .check { display: flex; align-items: center; min-height: 22px; }
 .onshape-project .check:not(:has(input)) { padding-left: 19px; }
+.onshape-now { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 8px; background: var(--alloy-1); border-radius: var(--radius); }
+.onshape-now > .spinner { flex: none; border-top-color: var(--marker); }
+.onshape-now > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticks-all { margin-bottom: 2px; border-bottom: 1px solid var(--alloy-2); font-weight: 500; }
+.ticks-all .onshape-when { font-weight: 400; font-variant-numeric: tabular-nums; }
+
+/* What goes on in the background, in the corner */
+.job + .readout { margin-top: 0; }
+.job { display: flex; gap: 12px; flex: none; margin-top: auto; width: min(300px, 100%); padding: 12px; background: var(--panel); border: 1px solid var(--panel-line); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow); pointer-events: auto; animation: job-in .22s ease-out; }
+@keyframes job-in { from { opacity: 0; transform: translateY(8px); } }
+.job-ring { position: relative; display: grid; place-items: center; flex: none; width: 44px; height: 44px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.job-ring small { font-size: 9px; font-weight: 500; color: var(--text-2); }
+.job-ring > svg:first-child { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.job-ring circle { fill: none; stroke-width: 3; }
+.job-track { stroke: var(--alloy-2); }
+.job-far { stroke: var(--marker); stroke-linecap: round; transition: stroke-dasharray .4s ease-out; }
+.job-turn { stroke: light-dark(rgba(42, 47, 51, .28), rgba(255, 255, 255, .34)); stroke-linecap: round; transform-origin: center; animation: spin 1.5s linear infinite; }
+.job.done .job-ring { color: var(--marker-ink); }
+.job.failed .job-ring, .job.failed h2 { color: var(--oxide); }
+.job.failed .job-far { stroke: var(--oxide); }
+.job-body { flex: 1; min-width: 0; }
+.job-body header { display: flex; align-items: center; gap: 6px; min-height: 18px; }
+.job-body h2 { flex: 1; font-size: 12px; font-weight: 600; }
+.job-body header .mini { margin: -3px -4px -3px 0; }
+.job-time { color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.job-body p { margin: 2px 0 0; line-height: 1.4; }
+.job-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-step { color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.job-says { color: var(--text-2); overflow-wrap: anywhere; user-select: text; }
+.job-do { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.job-do .link { margin: 0; }
+.job:is(.running, .stopping) .job-do { margin-top: -15px; }
+.job:is(.running, .stopping) .job-step { padding-right: 40px; }
 .onshape-rest { margin: 4px 0; color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; }
 .onshape-ids { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 6px; align-items: center; margin-top: 4px; }
 .onshape-ids code { overflow: hidden; text-overflow: ellipsis; font: 11px ui-monospace, monospace; }
