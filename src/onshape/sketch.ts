@@ -414,6 +414,12 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
           add(way === 'HORIZONTAL' ? 'horizontal_distance' : 'vertical_distance', { ...(pb[k] < pa[k] ? { a: b, b: a } : { a, b }), value: v.text });
           return true;
         }
+        // Two of one radius that lie over each other are as far apart on the side they're measured on as their middles are.
+        const [ra, rb] = [a, b].map((x) => (byId.get(x) ?? outsiders.get(x)) as Json | undefined), [ca, cb] = [at.get(`${a}.center`), at.get(`${b}.center`)];
+        if (ra?.radius && rb?.radius && ca && cb && Math.abs(ra.radius - rb.radius) < 1e-6 && len(sub(ca, cb)) < ra.radius && v.value < ra.radius) {
+          add('distance', { a: `${a}.center`, b: `${b}.center`, value: v.text });
+          return true;
+        }
         const [la, lb] = [line(a), line(b)];
         // Between two lines the kernel measures from the middle of the first, which has to be one of the sketch's own.
         // Onshape only gives two lines a distance where they're level with each other, and keeps them so.
