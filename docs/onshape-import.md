@@ -93,8 +93,9 @@ announced as a call. A webhook would save the looking, but needs a server.
 ## (d) Assemblies with their mates
 
 There now: `src/onshape/bring.ts` puts a whole document together from what's saved, with no call, as often as wanted. `assembly.ts` converts
-an assembly, `place.ts` a mate, `parts.ts` finds the parts and `variables.ts` reads Variable Studios. No real assembly has been seen yet: it's
-all tested with made-up answers (`scripts/onshape-project.mjs`), and the first real one decides the guesses.
+an assembly, `place.ts` a mate, `parts.ts` finds the parts and `variables.ts` reads Variable Studios. It's
+tested with made-up answers (`scripts/onshape-project.mjs`). Six real assemblies have come since 2026-12-30, with fastened, revolute, slider and
+cylindrical mates and groups. Every part that was placed is where Onshape has it, before and after solving.
 
 `GET /assemblies/d/{did}/{wvm}/{wvmid}/e/{eid}?includeMateFeatures=true&includeMateConnectors=true&includeNonSolids=true&excludeSuppressed=false`,
 1 call for an assembly.
@@ -103,13 +104,18 @@ all tested with made-up answers (`scripts/onshape-project.mjs`), and the first r
   with their mate connectors. An occurrence has the way down to it and its place as a 4 × 4 matrix, a row after another, in meters, always from
   the top assembly. Ids have `/` and `+` in them.
 - **Doc**: the types of mates: fastened, slider, cylindrical, revolute, pin slot, planar, ball, parallel. Others are named and left out.
-- **Guess**, from what others who read it have published: a mate's `matedEntities` have `matedOccurrence` and `matedCS`, a coordinate system in that
-  part's own coordinates. An empty occurrence is the assembly's origin. Groups are `mateGroup`, relations `mateRelation` with `relationType`,
+- **Seen**: a mate's `matedEntities` have `matedOccurrence` and `matedCS`, a coordinate system in that part's own coordinates, and the two have Z the
+  same way. Groups are `mateGroup`.
+- **Guess**, as none of the six has any: an empty occurrence is the assembly's origin. Relations are `mateRelation` with `relationType`,
   `relationRatio` and `relationLength`; which way round the ratio goes isn't known, so it's said as something to check.
-- **Guess**: limits are only in `GET …/assemblies/…/e/{eid}/features`, 1 call more: `limitsEnabled`, `limitZMin` and `limitZMax` for travel,
-  `limitAxialZMin` and `limitAxialZMax` for turns, with `isNull` where there's none. Which of its two parts a joint is counted from isn't written
-  anywhere. If only one way has the joint within its limits now, that's the one; if both do, it's said as something to check.
-- **Guess**: whether a part inside a subassembly is fixed is only told by that assembly's own answer.
+- **Seen**: a mate's limits are in the definition, as `featureData.mateLimits`: `limitZMin` and `limitZMax` in meters, `{}` where there are none. So
+  its feature list isn't fetched. Travel is where the first of its two parts is, along the second one's Z. **Guess**: a turn's are called
+  `limitAxialZMin` and `limitAxialZMax`, in radians, and count the same way. If only the other way has it within its limits, that's taken, and
+  if both do, it's said as something to check.
+- **Seen**: whether a part inside a subassembly is fixed is only told by that assembly's own answer.
+- **Seen**: an instance of a tab that has since been deleted has `status` `DeletedElement`. There's nothing of it in the answer, so it's named.
+- **Seen**: a group can have a single subassembly in it, which holds all that's in there together. It comes over as one piece. All its parts can be
+  off from where its own occurrence is, by the same.
 - **Doc**: a part of another document has another `documentId`, and one of Onshape's own `isStandardContent`. Both are named and left out.
 - **Guess**: a derived part is a feature `importDerived`. None has been seen. It's the Part Studio's converter that has to do it.
 
@@ -119,11 +125,18 @@ that can't hold is left out or suppressed, and named. A fastened mate without su
 
 ### Which part is meant
 
-Onshape names a part by an id such as `JHD`, and here it goes by the feature that made it. **Wanted from the Part Studio's converter**:
-`bodies?: Record<string, string>` in what `convertStudio` gives, by Onshape's part id the kernel's name for the body, only for those that are
-certain. `bring.ts` uses it as soon as it's there. Until then `parts.ts` goes by picks of whole parts in the feature list, by a single part in a
-Part Studio that came over whole, and by where the mates are. What none of these tells isn't placed, and is named.
-`GET /partstudios/…/bodydetails` would settle it, at 1 call for each Part Studio.
+Onshape names a part by an id such as `JHD`, and here it goes by the feature that made it. The converter gives `bodies`, by Onshape's id the
+kernel's name, for those it's certain of. For the others `parts.ts` goes by:
+
+- picks of whole parts in the feature list, which say which feature made them;
+- **Seen**: the ids themselves. After the first letter comes a count, one digit after `J` and two after `R` and `S`, the lowest first, in the
+  digits of base 64. It goes up from feature to feature: so it did for all parts picked in 19 Part Studios, but for one that was split. What's
+  left is the part's number among those of one feature, `D`, `H`, `L` and so on. Where as many features make parts as there are counts, it's told
+  which made which. It also tells which feature a missing part waits for. Of several parts of one feature it isn't told which is which, so they're
+  only placed if they're all put in the same place, or if something else tells them apart;
+- a single part in a Part Studio that came over whole, and where the mates are. A guess never goes against the ids.
+
+What none of these tells isn't placed, and is named. `GET /partstudios/…/bodydetails` would settle it, at 1 call for each Part Studio.
 
 ## Calls for a Part Studio, all in all
 
@@ -135,7 +148,7 @@ Part Studio that came over whole, and by where the mates are. What none of these
 | and exact shapes, only if something can't be rebuilt | 3 more |
 | **Most** | **7** |
 
-An assembly takes 1 or 2, and the first of these for each Part Studio in it.
+An assembly takes 1, and the first of these for each Part Studio in it.
 
 ## A whole document
 
@@ -147,10 +160,9 @@ The panel lists what there is to fetch with a call each, and one click fetches w
 | Each Part Studio, `…/features` | n |
 | Each Variable Studio, `…/variables` | v |
 | Each assembly, its definition | m |
-| Each assembly's feature list, for its mates' limits, if ticked | m |
 | The tabs' folders, `…/contents`, if ticked | 1 |
 
-So 1 + n + v + m, and with both extras 2 + n + v + 2m, less what's saved. Variables and assemblies are asked for before the Part Studios.
+So 1 + n + v + m, and 1 more with the folders, less what's saved. Variables and assemblies are asked for before the Part Studios.
 It stops at the first refusal, and what was refused goes last the next time. With fewer calls left for the day it offers as many as fit.
 
 - **Seen**: the list has `elementType` PARTSTUDIO, ASSEMBLY, VARIABLESTUDIO, BILLOFMATERIALS, BLOB (uploaded files, with `filename`) and APPLICATION
@@ -158,8 +170,9 @@ It stops at the first refusal, and what was refused goes last the next time. Wit
 - **Seen**: a Part Studio can use variables that none of its features assigns, in a feature Onshape has no fault with, and nothing in its answer says
   where they're from: `imports` only has the standard library. In a project with Variable Studios about half the Part Studios did. So those are
   needed, and which one a variable is from is told by its name.
-- **Doc**: `GET /variables/d/{did}/{wv}/{wvid}/e/{eid}/variables` gives a list of `{variableStudioReference, variables: [{name, type, value, expression,
-  description}]}`, for a workspace or a version but not for a point in the history. **Guess**: that `value` can be missing.
+- **Seen**: `GET /variables/d/{did}/{wv}/{wvid}/e/{eid}/variables` gives a list of `{variableStudioReference, variables: [{name, type, value, expression,
+  description}]}`, for a workspace or a version but not for a point in the history. `value` is always text, such as
+  `0.01 meter`, also where the expression depends on another variable. **Guess**: that it can be missing.
 - **Doc**: `GET /documents/d/{did}/{wvm}/{wvmid}/contents` gives `folders` as groups in groups. **Guess**: what a tab in one is called there.
 - Uploaded files are downloaded by the person and opened here. Drawings can't come over, and bills of materials follow from the assemblies.
 

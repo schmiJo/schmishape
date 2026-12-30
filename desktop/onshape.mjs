@@ -26,7 +26,6 @@ const ENDPOINTS = {
   features: (w) => `/api/v9/partstudios/${place(w)}/e/${w.eid}/features?rollbackBarIndex=-1&includeGeometryIds=true&noSketchGeometry=false`,
   variables: (w) => `/api/v9/variables/${place(w)}/e/${w.eid}/variables?includeValuesAndReferencedVariables=true`,
   assembly: (w) => `/api/v9/assemblies/${place(w)}/e/${w.eid}?includeMateFeatures=true&includeMateConnectors=true&includeNonSolids=true&excludeSuppressed=false`,
-  mates: (w) => `/api/v9/assemblies/${place(w)}/e/${w.eid}/features`,
 };
 /** Those that are of the document and not of one of its tabs. */
 const WHOLE = ['tabs', 'folders'];
@@ -103,7 +102,7 @@ function keys() {
 let left = null;
 
 const minutes = (seconds) => (seconds > 90 ? `${Math.ceil(seconds / 60)} minutes` : 'a minute');
-const KINDS = { features: 'a Part Studio', variables: 'a Variable Studio', assembly: 'an assembly', mates: 'an assembly' };
+const KINDS = { features: 'a Part Studio', variables: 'a Variable Studio', assembly: 'an assembly' };
 function refusal(status, headers, host, kind) {
   if (status >= 300 && status < 400) {
     let to = '';

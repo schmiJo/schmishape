@@ -7,13 +7,13 @@ import type { OnshapeWhat } from '../desktop';
 
 export interface TabThere { id: string; name: string; elementType: string; dataType?: string; filename?: string }
 export interface Where { host: string; did: string; wvm: string; wvmid: string }
-/** The parts of a project that are fetched, by what the panel calls them. The last two can be done without. */
-export type Sort = 'variables' | 'studios' | 'assemblies' | 'mates' | 'folders';
-export const EXTRA: Sort[] = ['mates', 'folders'];
+/** The parts of a project that are fetched, by what the panel calls them. The folders can be done without. */
+export type Sort = 'variables' | 'studios' | 'assemblies' | 'folders';
+export const EXTRA: Sort[] = ['folders'];
 export interface Piece { sort: Sort; name: string; what: OnshapeWhat; when: number | null }
 
 const KIND: Record<Exclude<Sort, 'folders'>, [type: string, kind: OnshapeWhat['kind']]> = {
-  variables: ['VARIABLESTUDIO', 'variables'], studios: ['PARTSTUDIO', 'features'], assemblies: ['ASSEMBLY', 'assembly'], mates: ['ASSEMBLY', 'mates'],
+  variables: ['VARIABLESTUDIO', 'variables'], studios: ['PARTSTUDIO', 'features'], assemblies: ['ASSEMBLY', 'assembly'],
 };
 /**
  * Everything there is to ask for, a call each. The few that say how things belong together go first, so that if it stops
@@ -22,7 +22,7 @@ const KIND: Record<Exclude<Sort, 'folders'>, [type: string, kind: OnshapeWhat['k
 export function piecesOf(tabs: TabThere[], at: Where): Omit<Piece, 'when'>[] {
   const { host, did, wvm, wvmid } = at, where = { host, did, wvm, wvmid } as Omit<OnshapeWhat, 'kind'>;
   const of = (sort: keyof typeof KIND) => tabs.filter((t) => t.elementType === KIND[sort][0]).map((t) => ({ sort, name: t.name, what: { ...where, kind: KIND[sort][1], eid: t.id } }));
-  return [...(wvm === 'm' ? [] : of('variables')), ...of('assemblies'), ...of('studios'), ...of('mates'), { sort: 'folders', name: 'The folders', what: { ...where, kind: 'folders' } }];
+  return [...(wvm === 'm' ? [] : of('variables')), ...of('assemblies'), ...of('studios'), { sort: 'folders', name: 'The folders', what: { ...where, kind: 'folders' } }];
 }
 
 /** What of a document has nothing to fetch, in words. */
