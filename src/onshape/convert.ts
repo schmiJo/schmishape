@@ -796,6 +796,16 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             return { list: [...seen.values()], lost: all.filter((x) => !x).length, of: all.length };
           };
           const entities = await matched('entities');
+          if (entities.lost && (round || !kind || kind === 'EQUAL_OFFSETS')) {
+            // What it left in the finished part says which edges it took off, if they're just as many as are missing.
+            const have = new Set(entities.list.map((e) => JSON.stringify(e)));
+            const by = finished.takenOff(round, value(round ? 'radius' : 'width').value, await model.edges()).filter((g) => !g.some((e) => have.has(JSON.stringify(e.select))));
+            if (by.length === entities.lost) {
+              entities.list.push(...by.flat().map((e) => e.select));
+              settledBy.set(name, (settledBy.get(name) ?? 0) + by.length);
+              entities.lost = 0;
+            }
+          }
           let size: Json;
           if (round) size = { radius: value('radius').text };
           else if (kind === 'TWO_OFFSETS' || kind === 'OFFSET_ANGLE') {
@@ -870,7 +880,12 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             await push('plane', { plane_type: 'plane_point', plane: (await planeOf(flat!, 'plane')).ref, point: (await point(at!, 'point')).ref, ...flip });
           } else if (kind === 'LINE_ANGLE') {
             const flat = list.length > 1 ? await planeOf(list[1], 'plane') : null;
-            await push('plane', { plane_type: 'line_angle', line: await lineOf(list[0], 'line'), degrees: value('angle', 0).text, ...(flat ? { reference: flat.ref } : {}), ...flip });
+            const line = await lineOf(list[0], 'line'), of = sketches.find((x) => x.id === line.sketch), drawnLine = of?.solved.entities.find((x: Json) => x.id === line.line);
+            const edge = line.edge ? (await model.edges()).find((x) => JSON.stringify(x.select) === JSON.stringify(line.edge)) : null;
+            const along = flat ? null : drawnLine?.start && drawnLine.end ? minusV(outOf(of!.frame, drawnLine.end), outOf(of!.frame, drawnLine.start)) : edge?.start && edge.end ? minusV(edge.end, edge.start) : null;
+            // Seen once, where a sketch on it and the finished part both say so: at no angle it's level with the x axis.
+            const level = along && Math.abs(along[0]) > 1e-6 && Math.hypot(along[1], along[2]) > 1e-6 ? crossed(along, [1, 0, 0]) : null, up = level && times(level, (level[2] < 0 || (level[2] === 0 && level[1] > 0) ? -1 : 1) / size3(level));
+            await push('plane', { plane_type: 'line_angle', line, degrees: value('angle', 0).text, ...(flat ? { reference: flat.ref } : up ? { reference: { point: [0, 0, 0], normal: up } } : {}), ...flip });
             note('is a plane at an angle to a line. Check which way it’s turned');
           } else cannot(`planes of the kind “${kind.toLowerCase().replaceAll('_', ' ')}” aren’t carried over yet`);
           break;
@@ -1075,6 +1090,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       else throw e;
     }
   }
+  for (const [feature, n] of settledBy) notes.push({ feature, what: `${n === 1 ? 'one thing it’s' : `${n} things it’s`} made from ${n === 1 ? 'was' : 'were'} found by the finished shapes from Onshape`, of: null });
   // The ones assemblies ask for: those named in the features, and what's the first and only part of a step.
   const bodies: Record<string, string> = {}, live = await model.bodies();
   const letters = (n: number) => { let s = ''; do { s += DIGITS[n % 64]; n = Math.floor(n / 64); } while (n); return s; };

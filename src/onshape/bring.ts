@@ -10,7 +10,7 @@ import { setBrought, type Brought } from './open';
 import { countedParts, type Maker } from './ids';
 import { bodiesPicked, matchParts, type Found, type Wanted } from './parts';
 import { Engine } from '../engine/client';
-import type { Piece, TabThere } from './project';
+import { shapeOf, type Piece, type TabThere } from './project';
 import type { Json } from './sketch';
 import { borrowed, readVariables, withVariables } from './variables';
 
@@ -84,7 +84,9 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     if (!answer) { error(p.name, 'It hasn’t been fetched yet.'); continue; }
     try {
       const parsed = JSON.parse(answer), names = Array.isArray(parsed?.features) ? borrowed(parsed) : [], have = names.filter((n) => known.has(n));
-      const c = await convertStudio(have.length ? JSON.stringify(withVariables(parsed, have, known)) : answer, (tool, args) => engine.call(tool, args));
+      // Its finished shapes, if they were fetched, tell which things its features mean. It does without them too.
+      const its = shapeOf(answer, eid(p), p.what), shapes = its && (await textOf({ ...p, what: its }).catch(() => null));
+      const c = await convertStudio(have.length ? JSON.stringify(withVariables(parsed, have, known)) : answer, (tool, args) => engine.call(tool, args), shapes);
       let made = c.text;
       if (shares) for (const n of have) if (!clash.has(n)) made = madeCopy(made, n);
       const gone = names.filter((n) => !known.has(n));

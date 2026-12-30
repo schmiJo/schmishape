@@ -99,10 +99,12 @@ export class Model {
     const r = await this.kernel('feature_add', { id, name, feature: rest, mass: false });
     let why: string | null = null;
     if (!r.ok) why = r.text;
+    // One that's to be suppressed is only kept for its settings.
+    else if (suppressed) await this.kernel('feature_suppress', { id, suppressed: true });
     else {
       const last = JSON.parse(r.text.slice(r.text.indexOf('{'))).features.find((f: Json) => f.id === id);
       if (last?.error || last?.state === 'failed') why = String(last.error?.message ?? last.error ?? 'failed');
-      if (why || suppressed) await this.kernel('feature_suppress', { id, suppressed: true });
+      if (why) await this.kernel('feature_suppress', { id, suppressed: true });
     }
     // One that couldn't even be read isn't in the engine's history, and is written into the document all the same.
     if (r.ok) this.features.push(why ? { ...feature, suppressed: true } : feature);
