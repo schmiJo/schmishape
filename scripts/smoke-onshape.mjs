@@ -170,12 +170,13 @@ const other = JSON.parse(real);
 other.features[1].parameters.find((p) => p.parameterId === 'entities').queries[0].queryString = `query=qCompressed(1.0,"%${packed({ queryType: 'IMPRINT', operationId: [`${other.features[0].featureId}.imprint`], disambiguationData: [{ disambiguationType: 'TOPOLOGY', entities: ['bottom', 'right', 'top', 'left'].map((k) => [{ derivedFrom: { sketchEntityId: `H6kDCoLHWh2E.${k}` } }, k === 'bottom' || k === 'right' ? 1 : -1]) }] })}",id);`;
 other.features.pop();
 box = await again(JSON.stringify(other));
-check('A line on top of its side leaves it open which is meant, and it says so', /Extrude 1.*takes the whole sketch/.test(box.says), box.says.slice(-300));
+const higher = 59.34877321124075 * (46.33495211601257 - 13.728880323469642) * 25;
+check('The other rectangle is found with a line on top of its side too', near(box.now.volume, higher) && !/whole sketch/.test(box.says), `${box.now.volume} for ${higher} ${box.says.slice(-300)}`);
 const stray = 'hlLnFyffLTro';
 other.features[0].entities = other.features[0].entities.filter((e) => e.entityId !== stray);
 other.features[0].constraints = other.features[0].constraints.filter((c) => !JSON.stringify(c).includes(stray));
 box = await again(JSON.stringify(other));
-check('And the other rectangle where that’s the one', near(box.now.volume, 59.34877321124075 * (46.33495211601257 - 13.728880323469642) * 25) && !/whole sketch/.test(box.says), `${box.now.volume} ${box.says.slice(-300)}`);
+check('And the other rectangle where that’s the one', near(box.now.volume, higher) && !/whole sketch/.test(box.says), `${box.now.volume} ${box.says.slice(-300)}`);
 
 check('Nothing was sent to Onshape', went.length === 0, went.join());
 await t.done();

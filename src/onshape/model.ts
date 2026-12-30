@@ -38,6 +38,14 @@ export const into = (f: Frame, p: V3): [number, number, number] => {
 };
 export const outOf = (f: Frame, [u, v]: [number, number]): V3 => plus(f.origin, plus(times(f.x, u), times(f.y, v)));
 
+/** Whether a place in a sketch is on this line, arc or circle. */
+function runsThrough(g: Json, [u, v]: [number, number]): boolean {
+  if (g?.start && g.end && !g.center) {
+    const [dx, dy] = [g.end[0] - g.start[0], g.end[1] - g.start[1]], l = Math.hypot(dx, dy) || 1, [px, py] = [u - g.start[0], v - g.start[1]], along = (px * dx + py * dy) / l;
+    return Math.abs(px * dy - py * dx) / l < 1e-4 && along > -1e-4 && along < l + 1e-4;
+  }
+  return !!g?.center && Math.abs(Math.hypot(u - g.center[0], v - g.center[1]) - (g.radius ?? Math.hypot(g.start[0] - g.center[0], g.start[1] - g.center[1]))) < 1e-4;
+}
 /** `f2:side.3@f5.1` is `f2:side.3`, in copy 1 of f5. */
 export const copiesIn = (key: string) => [...key.replace(/[[{].*[\]}]/g, '').matchAll(/@f(\d+)\.(\d+)/g)].map((m) => ({ by: Number(m[1]), number: Number(m[2]) }));
 const inside = (key: string) => /\[(.*)\]/.exec(key)?.[1].split('|') ?? [];
@@ -141,6 +149,26 @@ export class Model {
     if (!p.start || !q.start || p.center || q.center) return false;
     const [dx, dy] = [p.end[0] - p.start[0], p.end[1] - p.start[1]], l = Math.hypot(dx, dy);
     return l > 0 && [q.start, q.end].every((c) => Math.abs(dx * (c[1] - p.start[1]) - dy * (c[0] - p.start[0])) / l < 1e-6);
+  }
+
+  /** Notes for a loft which curves of its other sections each wall ends on, as its walls are called after the first section only. */
+  async follow(id: number, sections: { id: number; frame: Frame; solved: Json }[]) {
+    const own = (f: Face) => madeBy(f.name) === id;
+    for (const e of await this.edges()) {
+      const wall = e.faces.find((f) => own(f) && !isCap(f.name)), cap = e.faces.find((f) => own(f) && isCap(f.name));
+      if (!wall || !cap) continue;
+      for (const s of sections) {
+        const [u, v, off] = into(s.frame, e.midpoint);
+        if (Math.abs(off) > 1e-4) continue;
+        for (const x of s.solved.entities as Json[]) {
+          const g = x.type === 'projected' ? x.geometry : x;
+          if (x.construction || !runsThrough(g, [u, v])) continue;
+          const has = this.also.get(wall.name) ?? [], name = `${s.id}/${x.id}`;
+          if (!has.includes(name)) this.also.set(wall.name, [...has, name]);
+        }
+      }
+    }
+    this.faceList = this.edgeList = this.cornerList = null;
   }
 
   private async remember() {

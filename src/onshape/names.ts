@@ -78,6 +78,19 @@ export class Names {
     return copies.every((c) => has.some((h) => h.by === c.by && h.number === c.number)) && has.every((h) => h.number === 0 || copies.some((c) => c.by === h.by && c.number === h.number));
   };
 
+  /** Of walls that fit a name as well as each other, those with no neighbours it leaves out: a loft's walls are named with the curves of the ones beside them. */
+  private async beside<T extends Face | Edge>(found: Found<T>, wanted: Set<string>): Promise<Found<T>> {
+    if (found.all.length < 2 || wanted.size < 3) return found;
+    const of = new Set([...wanted].map((w) => w.split('/')[0])), edges = await this.model.edges();
+    const stray = (x: T) => {
+      const walls = 'select' in x ? (x as Edge).faces.filter((f) => !isCap(f.name)) : [x as Face];
+      const near = walls.flatMap((w) => edges.filter((e) => e.faces.includes(w)).flatMap((e) => e.faces)).filter((f) => !isCap(f.name) && madeBy(f.name) === madeBy(walls[0].name));
+      return new Set(near.flatMap((f) => [...f.from]).filter((c) => of.has(c.split('/')[0]) && !wanted.has(c))).size;
+    };
+    const marks = found.all.map(stray), least = Math.min(...marks), top = found.all.filter((_, i) => marks[i] === least);
+    return top.length < found.all.length ? { all: top, sure: top.length === 1 } : found;
+  }
+
   /** The faces of the model that a name means. Where they've been joined to others since, it's those they lie in. */
   async faces(q: Json, copies: { by: number; number: number }[] = []): Promise<Found<Face>> {
     if (!q || typeof q !== 'object') return NONE;
@@ -86,8 +99,11 @@ export class Names {
     switch (q.queryType) {
       case 'MERGE': {
         const found = await Promise.all([q.derivedFrom ?? []].flat().map((d: Json) => this.faces(d, copies)));
-        const all = [...new Set(found.filter((f) => f.all.length).flatMap((f) => f.all))];
-        return { all, sure: all.length > 0 && found.some((f) => f.sure) };
+        // They're all in one face now, or in pieces of one, so what most of them come to is meant.
+        const told = found.filter((f) => f.all.length), all = [...new Set(told.flatMap((f) => f.all))];
+        const votes = all.map((x) => told.filter((f) => f.all.some((y) => sameSurface(x, y))).reduce((n, f) => n + (f.sure ? 1 : 0.1), 0)), most = Math.max(0, ...votes);
+        const top = all.filter((_, i) => votes[i] > most - 1e-9);
+        return { all: top, sure: top.length > 0 && told.some((f) => f.sure) && (told.length < 2 || top.every((x) => x === top[0] || sameSurface(x, top[0]))) };
       }
       case 'COPY': {
         const number = Number(q.instanceName);
@@ -154,7 +170,7 @@ export class Names {
       const best = Math.max(...f.all.map(score)), top = f.all.filter((x) => score(x) === best);
       return { all: top, sure: f.sure && top.length === 1 };
     };
-    const now = await piece(pick(live));
+    const now = await this.beside(await piece(pick(live)), wanted);
     if (now.all.length) return now;
     // It isn't there by its own name any more: it was joined to another face, on the same surface.
     const was = pick(this.model.gone());
@@ -212,7 +228,7 @@ export class Names {
         const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);
         const wanted = this.sources(q);
         const round = all.filter((e) => e.faces.some((f) => cap.all.includes(f)));
-        const e = this.closest(round, wanted);
+        const e = await this.beside(this.closest(round, wanted), wanted);
         return e;
       }
       case 'SWEPT_EDGE': {

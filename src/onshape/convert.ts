@@ -653,7 +653,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
             note('is an extrude here, as its second section is right above its first, to a thousandth of a millimetre');
             break;
           }
-          await push('loft', { sections, mode: MODES[word('operationType')] ?? 'new_body', ...(await scope()) }, {}, from);
+          const lofted = await push('loft', { sections, mode: MODES[word('operationType')] ?? 'new_body', ...(await scope()) }, {}, from);
+          await model.follow(lofted, from.slice(1).map((id) => sketches.find((x) => x.id === id)).flatMap((x) => (x ? [x] : [])));
           break;
         }
         case 'fillet':
