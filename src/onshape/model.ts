@@ -113,8 +113,10 @@ export class Model {
       if (r.ok) return { sketch: r.says.sketch, dropped };
       const among: Json[] = now.constraints.filter((c: Json) => (r.says?.constraints ?? []).includes(c.id));
       if (!among.length) break;
-      // A place that's only held goes first, then a constraint, and a dimension last, since it's what was asked for.
-      const rank = (c: Json) => (c.type === 'fix' ? 0 : c.value === undefined ? 1 : 2);
+      // A place that's only held goes first, then what holds to something outside, then a constraint, and a dimension last,
+      // since it's what was asked for.
+      const outside = new Set(now.entities.filter((e: Json) => e.type === 'projected').map((e: Json) => `${e.id}`));
+      const rank = (c: Json) => (c.type === 'fix' ? 0 : c.value !== undefined ? 3 : [c.a, c.b, c.about, c.point, c.line].some((x) => outside.has(String(x))) ? 1 : 2);
       among.sort((a, b) => rank(a) - rank(b) || b.id - a.id);
       let left: Json | null = null;
       for (const c of among.slice(0, 12)) if ((await one(without(now, [c.id]))).ok) { left = c; break; }
@@ -175,6 +177,8 @@ export class Model {
         const was = this.past.get(f.key.replace(/@f\d+\.\d+/g, ''));
         if (was?.from.size) { was.from.forEach((x) => f.from.add(x)); continue; }
         for (const e of edges) if (e.faces.includes(f)) for (const o of e.faces) if (o !== f && madeBy(o.name) === madeBy(f.name)) o.from.forEach((x) => f.from.add(x));
+        // Its own sides may all have gone on into those of an earlier feature.
+        if (!f.from.size) for (const e of edges) if (e.faces.includes(f)) for (const o of e.faces) if (o !== f && !isCap(o.name)) o.from.forEach((x) => f.from.add(x));
       }
       return faces;
     }));

@@ -40,7 +40,7 @@ export async function edgesAround(says: Json, own: Curves, names: Names): Promis
 }
 
 /** The area with these curves around it. Onshape gives each with 1 if it's walked as drawn, counter-clockwise round the area, or -1. */
-export function areaAround(areas: Area[], own: Curves, around: Around[]): { area: Area; sure: boolean } | null {
+export function areaAround(areas: Area[], own: Curves, around: Around[], loose = false): { area: Area; sure: boolean } | null {
   const known = around.filter((x) => x.curve || x.edge?.length);
   if (!known.length) return null;
   /** Whether it's walked as Onshape has it drawn, where that can be told. */
@@ -61,7 +61,7 @@ export function areaAround(areas: Area[], own: Curves, around: Around[]): { area
     // Onshape gives no more curves than it takes to tell an area from the others, so it has all of these, and maybe more.
     const marks = areas.map((a) => score([a.outer, ...a.holes], ways)[0]);
     const best = Math.max(0, ...marks);
-    if (best < (ways ? 0.999 : 0.5)) continue;
+    if (best < (loose ? 1e-9 : ways ? 0.999 : 0.5)) continue;
     let fits = areas.filter((_, i) => marks[i] > best - 1e-9);
     const most = (of: (a: Area) => number) => {
       const m = fits.map(of), top = Math.max(...m);

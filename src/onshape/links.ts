@@ -7,7 +7,7 @@ export type Shape = { type: 'point'; at: V2 } | { type: 'line'; start: V2; end: 
 /** What one of a sketch's constraints says of something outside it. */
 export interface Use { type: string; own: Shape[]; /** It's the line two things are mirrored about. */ about?: boolean; value?: number; direction?: string }
 export interface Link { from: Json; shape: Shape }
-interface Candidate extends Link { /** The feature that made it. */ by: number; fixed?: 'origin' | 'x_axis' | 'y_axis' }
+interface Candidate extends Link { /** The feature that made it. */ by: number; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link }
 
 const EPS = 2e-5;
 const sub = (a: V2, b: V2): V2 => [a[0] - b[0], a[1] - b[1]];
@@ -145,6 +145,13 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
     if (e.curve === 'line' && e.start && e.end) straight(e.start, e.end, { edge: e.select }, by);
     else if (e.curve === 'circle' && e.center && e.radius && e.axis) round(e.center, e.axis, e.radius, e.start && e.end && len(sub(see(e.start), see(e.end))) > 1e-9 ? [e.start, e.end] : null, { edge: e.select }, by);
   }
+  const lines = out.filter((c) => c.from?.edge && c.shape.type === 'line') as (Candidate & { shape: { start: V2; end: V2 } })[];
+  for (const [i, a] of lines.entries()) for (const b of lines.slice(i + 1)) {
+    if (a.by !== b.by || turn(a.shape, b.shape) > 1e-6 || Math.abs(len(sub(a.shape.start, a.shape.end)) - len(sub(b.shape.start, b.shape.end))) > EPS) continue;
+    const [m, p, q] = at(a.shape.end, b.shape.start) ? [a.shape.end, a.shape.start, b.shape.end] : at(a.shape.start, b.shape.end) ? [a.shape.start, a.shape.end, b.shape.start] : at(a.shape.end, b.shape.end) ? [a.shape.end, a.shape.start, b.shape.start] : at(a.shape.start, b.shape.start) ? [a.shape.start, a.shape.end, b.shape.end] : [];
+    const c = m && len(sub(p!, q!)) > EPS ? (await model.corners()).find((x) => at(see(x.at), m)) : null;
+    if (m && c) out.push({ from: a.from, by: a.by, shape: { type: 'line', start: p!, end: q! }, joint: { from: { vertex: c.vertex }, shape: { type: 'point', at: m } } });
+  }
   for (const c of await model.corners()) out.push({ from: { vertex: c.vertex }, by: steps(c.vertex?.faces ?? []), shape: { type: 'point', at: see(c.at) } });
   return out;
 }
@@ -158,16 +165,59 @@ const OLDER = [0.05, 0.25, 0.6, 1.5];
  * The one thing outside that these constraints can all be about, or null where it's none, or any of several. Onshape draws
  * a sketch as it was last edited, so where nothing's just there but it's known what made it, it's what is nearest.
  */
-export function linkFor(all: Candidate[], uses: Use[], kind: number | null, by: number | null): (Link & { fixed?: Candidate['fixed']; near?: boolean }) | null {
+export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by: number | null): (Link & { fixed?: Candidate['fixed']; near?: boolean }) | null {
+  const all = every.filter((c) => !c.joint);
+  if (kind === 1 && by !== null && uses.length && uses.every((u) => u.type === 'MIDPOINT' && u.own[0]?.type === 'point')) {
+    const p = (uses[0].own[0] as { at: V2 }).at;
+    const from = (c: Candidate) => { const l = c.shape as { start: V2; end: V2 }; return sub(p, [(l.start[0] + l.end[0]) / 2, (l.start[1] + l.end[1]) / 2]); }, far = (c: Candidate) => len(from(c));
+    const own = every.filter((c) => c.by === by && c.shape.type === 'line').sort((a, b) => far(a) - far(b));
+    // Mostly one size has changed since, so what's straight along from it comes first. It has to be the nearest by far.
+    for (const l of [own.filter((c) => from(c).some((x) => Math.abs(x) < EPS)), own]) {
+      const [one] = l, d = one ? far(one) : 0;
+      if (one && l.every((c) => (alike(c.shape, one.shape) && Math.abs(far(c) - d) < EPS) || far(c) > Math.max(1.2 * d, d + EPS))) return { ...(one.joint ?? { from: one.from, shape: one.shape }), ...(d > EPS ? { near: true } : {}) };
+    }
+  }
   const exact = exactly(all, uses, kind, by, EPS);
   if (exact || kind === null || by === null) return exact;
   const own = all.filter((c) => c.by === by);
   for (const e of OLDER) {
     if (!own.some((c) => uses.every((u) => fits(c.shape, u, e)))) continue;
     const one = exactly(own, uses, kind, by, e);
-    return one && { ...one, near: true };
+    if (one) return { ...one, near: true };
+    break;
   }
-  return null;
+  const one = nearest(own.filter((c) => kind === 0 ? c.shape.type === 'point' : c.shape.type !== 'point'), uses);
+  return one && { ...one, near: true };
+}
+/** How far something is from being what a constraint means. What goes the wrong way isn't it at any distance. */
+function farFrom(c: Shape, u: Use): number {
+  const [a] = u.own, p = a && middle(a), q = middle(c);
+  if (!a) return Infinity;
+  if (u.about) {
+    if (c.type !== 'line' || !u.own[1]) return Infinity;
+    const [m, n] = u.own.map((x) => (x.type === 'line' ? ([(x.start[0] + x.end[0]) / 2, (x.start[1] + x.end[1]) / 2] as V2) : middle(x)!));
+    return len(sub(across(m, c), n));
+  }
+  const toLine = (x: V2, l: { start: V2; end: V2 }) => { const d = sub(l.end, l.start), v = sub(x, l.start), t = Math.max(0, Math.min(1, (d[0] * v[0] + d[1] * v[1]) / (d[0] ** 2 + d[1] ** 2 || 1))); return len(sub(v, [d[0] * t, d[1] * t])); };
+  switch (u.type) {
+    case 'MIDPOINT': return a.type === 'point' && c.type === 'line' ? len(sub(a.at, [(c.start[0] + c.end[0]) / 2, (c.start[1] + c.end[1]) / 2])) : Infinity;
+    case 'COINCIDENT': return a.type === 'point' ? (c.type === 'point' ? len(sub(a.at, c.at)) : c.type === 'line' ? toLine(a.at, c) : Math.abs(len(sub(a.at, c.center)) - c.radius)) : a.type === 'line' && c.type === 'line' && turn(a, c) < 1e-6 ? toLine(a.start, c) : Infinity;
+    case 'CONCENTRIC': return p && q ? len(sub(p, q)) : Infinity;
+    case 'HORIZONTAL': case 'VERTICAL': return p && c.type === 'point' ? Math.abs(p[u.type === 'HORIZONTAL' ? 1 : 0] - c.at[u.type === 'HORIZONTAL' ? 1 : 0]) : Infinity;
+    case 'DISTANCE': {
+      const d = u.value === undefined ? NaN : Math.abs(apart(a, c) - Math.abs(u.value));
+      return Number.isFinite(d) ? d : Infinity;
+    }
+    default: return fits(c, u, 1e-3) ? 0 : Infinity;
+  }
+}
+/** What is nearest to all of these, if nothing else is about as near. */
+function nearest(all: Candidate[], uses: Use[]): Link | null {
+  const far = all.map((c) => ({ c, d: uses.reduce((n, u) => n + farFrom(c.shape, u), 0) })).filter((x) => x.d < Infinity).sort((a, b) => a.d - b.d), [one] = far;
+  if (!one) return null;
+  const level = uses.every((u) => u.type === 'HORIZONTAL') ? 1 : uses.every((u) => u.type === 'VERTICAL') ? 0 : null;
+  const as = (c: Shape) => alike(c, one.c.shape) || (level !== null && c.type === 'point' && one.c.shape.type === 'point' && same(c.at[level], one.c.shape.at[level]));
+  return far.every((x) => as(x.c.shape) || x.d > Math.max(1.5 * one.d, one.d + 0.05)) ? { from: one.c.from, shape: one.c.shape } : null;
 }
 function exactly(all: Candidate[], uses: Use[], kind: number | null, by: number | null, e: number): (Link & { fixed?: Candidate['fixed'] }) | null {
   if (!uses.length) return null;

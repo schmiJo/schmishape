@@ -211,8 +211,13 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       const by = names.maker(p.says);
       if (by?.type === 'plane') return { ref: by.id, frame: (await model.frame(by.id)) ?? unmatched(what, p) };
       if (p.says?.queryType === 'IMPRINT' && by?.sketch) {
-        const s = by as Drawn;
-        return { ref: s.plane.on_plane ?? s.plane.on_face ?? s.plane, frame: s.frame };
+        const s = by as Drawn, at = s.plane.on_face;
+        if (at && !(await model.faces()).some((x) => x.key === at)) {
+          // The face that sketch is on has been cut away or joined to another since, but where it was hasn't changed.
+          const { on_face, ...rest } = s.plane;
+          return { ref: rest, frame: s.frame };
+        }
+        return { ref: s.plane.on_plane ?? at ?? s.plane, frame: s.frame };
       }
       const found = await facesOf(p);
       const flat = found.all.filter((x) => x.surface === 'plane' && x.normal);
@@ -234,7 +239,9 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
         return found.all.length ? found.all.map((x) => ({ on_face: x.key })) : null;
       }
       const found = await edgesOf(p);
-      return found.all.length && found.sure ? found.all.map((e) => e.select) : null;
+      if (!found.all.length || !found.sure) return null;
+      // Where a face runs on into itself there's no corner to take off, and Onshape passes over it too.
+      return found.all.filter((e) => !Array.isArray(e.select?.between) || e.select.between[0] !== e.select.between[1]).map((e) => e.select);
     };
     const point = async (p: Picked, what: string): Promise<{ ref: Json; vertex: Json; at: V3 }> => {
       if (base(p) === 'origin') return { ref: 'origin', vertex: { point: [0, 0, 0] }, at: [0, 0, 0] };
@@ -343,6 +350,15 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           solid.push(...(await faces(p, 'face')));
           continue;
         }
+        if (!best && !(await areasOf(of, false)).length) {
+          // What's drawn doesn't close on its own, so edges of the part close it: the area with most of what's named round it.
+          for (const says of ways) {
+            const s = names.maker(says) as Drawn | undefined;
+            if (!s?.sketch) continue;
+            const found = areaAround(await areasOf(s, true), s, await edgesAround(says, s, names), true);
+            if (found) { best = { s, others: [], area: found.area, sure: false }; break; }
+          }
+        }
         if (best) {
           const { s, area, others, sure } = best;
           if (!takes.some((t) => t.s === s && t.region === area.id)) takes.push({ s, region: area.id, imprint: !!area.imprint, others });
@@ -404,7 +420,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               const flat = b && b !== 'origin' ? BASES[b] : by?.type === 'plane' ? await model.frame(by.id) : null;
               if (flat) { out.push(axisOf(frame, flat)); continue; }
               const parts = q.id ? idParts(q.id) : null;
-              const op = parts && (steps.get(parts.step) ?? steps.get(stepBefore(parts.step) ?? ''));
+              const op = parts && (steps.get(parts.step) ?? counted.get(stepOf(q.id!)!)?.feature ?? steps.get(stepBefore(parts.step) ?? ''));
               let link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
               // Its name says more than what's nearest, where it's named anywhere.
               if ((!link || link.near) && q.id && parts && parts.kind < 2) for (const x of alsoSays.get(q.id) ?? []) {
@@ -800,7 +816,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     const id = `${step.length === 1 ? 'J' : 'R'}${step}D`, only = await byStep(id);
     if (only?.sure) bodies[id] = only.body;
   }
-  for (const [id, b] of names.bodyIds) if (names.certain.has(id) && live.includes(b)) bodies[id] = b; else delete bodies[id];
+  for (const [id, b] of names.bodyIds) if (names.certain.has(id) && live.includes(b)) bodies[id] = b; else if (bodies[id] !== b) delete bodies[id];
   // Two ids for one part mean that something here isn't as it is there.
   const all = Object.values(bodies);
   for (const [id, b] of Object.entries(bodies)) if (all.filter((x) => x === b).length > 1) delete bodies[id];

@@ -41,7 +41,10 @@ export class Names {
         else if (x.queryType === 'IMPRINT' && d.disambiguationType === 'TOPOLOGY') walk(d.entities);
       }
     };
+    const told = (q?.disambiguationData ?? []).some((d: Json) => d.originals?.length);
     for (const d of q?.disambiguationData ?? []) {
+      // Which piece it is of what it was made from is another question.
+      if (told && !d.originals) continue;
       if (d.disambiguationType === 'ORIGINAL_DEPENDENCY' || d.originals) walk(d.originals ?? []);
       if (d.disambiguationType !== 'TOPOLOGY' && !Array.isArray(d.derivedFrom)) continue;
       if (d.derivedFrom && !d.originals) walk(d.derivedFrom);
@@ -141,7 +144,17 @@ export class Names {
       }
       return this.closest(all, wanted);
     };
-    const now = pick(live);
+    /** Of the pieces that one curve's wall is in, the one between the walls of these others. */
+    const piece = async (f: Found<Face>): Promise<Found<Face>> => {
+      const ends = (q.disambiguationData ?? []).filter((d: Json) => !d.originals).flatMap((d: Json) => [d.derivedFrom ?? []].flat()).flatMap((d: Json) => (d.disambiguationData ?? []).flatMap((x: Json) => x.entities ?? []));
+      if (f.all.length < 2 || !ends.length) return f;
+      const near = ends.map((e: Json) => { const out = new Set<string>(); for (const x of [(Array.isArray(e) ? e[0] : e)?.derivedFrom ?? []].flat()) for (const s of this.sources({ disambiguationData: [{ originals: [x] }] })) if (!wanted.has(s)) out.add(s); return out; });
+      const edges = await this.model.edges();
+      const score = (x: Face) => near.filter((l: Set<string>) => edges.some((e) => e.faces.includes(x) && e.faces.some((y) => y !== x && [...y.from].some((s) => l.has(s))))).length;
+      const best = Math.max(...f.all.map(score)), top = f.all.filter((x) => score(x) === best);
+      return { all: top, sure: f.sure && top.length === 1 };
+    };
+    const now = await piece(pick(live));
     if (now.all.length) return now;
     // It isn't there by its own name any more: it was joined to another face, on the same surface.
     const was = pick(this.model.gone());
