@@ -486,7 +486,7 @@ await test('mirrored part', async () => {
   const own = (await list('bodies_list')).map((b) => [b.box_min[0], b.volume]).sort((a, b) => a[0] - b[0]);
   check('A face of a mirrored part is found on the copy, not on the first', own.length === 2 && near(own[0][0], -80) && near(own[0][1], 18000 - 36 * Math.PI) && near(own[1][1], 18000) && !/grew together/.test(r.says), JSON.stringify(own) + told(r));
   r = await bring(...plate, about(plane('Right')));
-  check('A copy that becomes one with the part it touches is said, as Onshape keeps the two apart', r.volumes.length === 1 ? /grew together/.test(r.says) : r.volumes.length === 2 && !/grew together/.test(r.says), told(r));
+  check('A copy that touches what it’s of stays a part of its own', r.volumes.length === 2 && r.volumes.every((v) => near(v, 18000)) && r.features.at(-1).mode === 'new_body', told(r));
   // A second plate under both, which they're joined to: three parts become one, and that's what was asked for.
   r = await bring(...plate, drawn('Fg', plane('Top'), box('g', -60, 0, 120, 30)), extrude('Fu', region('Fg'), 'NEW', ...deep(5), flag('oppositeDirection', true)), about(plane('Right'), 'ADD'));
   check('One that’s to be joined isn’t', near(r.volume, 54000) && r.volumes.length === 1 && !/grew together/.test(r.says), told(r));

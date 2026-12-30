@@ -507,20 +507,21 @@ function copyOf(title: string, verb: string): FieldDef[] {
   return [
     { key: 'copyType', label: `${title} type`, kind: 'select', options: [{ value: 'part', label: `Part ${verb}` }, { value: 'feature', label: `Feature ${verb}` }] },
     { key: 'bodies', label: `Parts to ${verb}`, kind: 'parts', when: (v) => v.copyType !== 'feature', hint: verb === 'mirror' ? 'None picked means every part.' : undefined },
+    { key: 'apart', label: 'Keep copies apart', kind: 'check', when: (v) => v.copyType !== 'feature', hint: 'Every copy is a part of its own, even where it touches the first one. Otherwise they become one part there.' },
     { key: 'of', label: `Features to ${verb}`, kind: 'features', when: (v) => v.copyType === 'feature' },
   ];
 }
-const COPY_DEFAULTS = { copyType: 'part', bodies: [], of: [], every: false };
+const COPY_DEFAULTS = { copyType: 'part', bodies: [], of: [], every: false, apart: false };
 const copyMissing = (verb: string) => (v: Values) => (v.copyType === 'feature' && !v.of?.length ? `Click the features to ${verb}, in the list or in the view` : null);
 /**
  * A mirror waits for its plane anyway, but a pattern would start on every part as soon as it's opened, which can take long.
  * So it waits for a pick, unless it's one that was made to take every part.
  */
 const patternMissing = (v: Values) => copyMissing('pattern')(v) ?? (v.copyType !== 'feature' && !v.bodies?.length && !v.every ? 'Click the parts to pattern' : null);
-const copyJson = (v: Values) => (v.copyType === 'feature' ? { of: [...v.of] } : v.bodies?.length ? { bodies: [...v.bodies] } : {});
+const copyJson = (v: Values) => (v.copyType === 'feature' ? { of: [...v.of] } : { ...(v.bodies?.length ? { bodies: [...v.bodies] } : {}), ...(v.apart ? { mode: 'new_body' } : {}) });
 // The kernel writes a copy of the whole part with an empty `of`.
 /** `every` is a copy of all there is, with nothing picked. */
-const readCopy = (f: any): Values => (Array.isArray(f.of) && f.of.length ? { copyType: 'feature', of: [...f.of], bodies: [] } : { copyType: 'part', of: [], bodies: f.bodies ?? [], every: !f.bodies?.length });
+const readCopy = (f: any): Values => (Array.isArray(f.of) && f.of.length ? { copyType: 'feature', of: [...f.of], bodies: [], apart: false } : { copyType: 'part', of: [], bodies: f.bodies ?? [], every: !f.bodies?.length, apart: f.mode === 'new_body' });
 
 /** Onshape's plane types, in its order. */
 export const PLANE_TYPES = [

@@ -263,7 +263,7 @@ export const dialogIdle = () => (dialogFeature() === null || dialogMissing() ? n
 export const [merged, setMerged] = createSignal<string[][]>([]);
 async function findMerged(json: any) {
   const base = pickBase(), now = mesh();
-  const joins = json.mode === 'add' || json.type === 'mirror' || json.type === 'pattern';
+  const joins = json.mode === 'add' || ((json.type === 'mirror' || json.type === 'pattern') && json.mode !== 'new_body');
   const gone = joins && base && now && !showingFinal() ? base.mesh.parts.filter((p) => !p.sheet && !now.parts.some((q) => q.name === p.name)) : [];
   if (!gone.length) return setMerged([]);
   const faces = await faceList();

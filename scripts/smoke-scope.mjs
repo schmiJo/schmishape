@@ -52,6 +52,25 @@ await t.accept();
 let s = await state();
 check('and with the dialog', last(s).type === 'mirror' && last(s).bodies?.join() === 'f2', JSON.stringify(last(s)));
 
+console.log('Copies that touch what they’re of');
+await t.fresh();
+await add(box(40, 40, 20));
+await add({ type: 'mirror', plane: { point: [0, 0, 0], normal: [1, 0, 0] } });
+check('a mirrored part grows together with the one it touches', (await volumes()).join() === '64000', (await volumes()).join());
+await t.edit(2);
+await page.click('[data-field=apart]');
+await settle(500);
+await t.accept();
+check('and stays a part of its own with Keep copies apart', (await volumes()).join() === '32000,32000' && last(await state()).mode === 'new_body', `${await volumes()} ${JSON.stringify(last(await state()))}`);
+await t.edit(2);
+check('which is still ticked when it’s opened again', await page.$eval('[data-field=apart]', (e) => e.checked));
+await t.accept();
+check('and stays', (await volumes()).join() === '32000,32000', (await volumes()).join());
+await t.fresh();
+await add(box(40, 40, 20));
+await add({ type: 'pattern', direction: [1, 0, 0], count: 3, spacing: 40, mode: 'new_body' });
+check('so do repeated ones that touch each other', (await volumes()).join() === '32000,32000,32000', (await volumes()).join());
+
 console.log('A cut goes into the part');
 await t.fresh();
 await add(box(40, 40, 20));

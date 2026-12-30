@@ -257,6 +257,6 @@ a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/c
   line held only by touching a circle at each end is put on their common tangent exactly, and a point held to a linked one exactly there. Nothing moves by more than 1e-6 mm.
 - What Onshape's answer gives the state ERROR makes nothing there, so it's suppressed here and that's said. A sketch with an error is still drawn, and so are those with a
   warning.
-- A mirrored or repeated part that touches the one it's of becomes one part with it in the engine, which has no choice about that. In Onshape the two stay apart, so
-  it's said. Where they're to be joined to a third part anyway, the grown one is joined to it.
+- A mirrored or repeated part stays a part of its own where it touches the one it's of, as in Onshape (`"mode": "new_body"`). What's to be joined or
+  taken away is a step of its own after it.
 - What trimming leaves of a construction arc isn't counted when a sketch's points are numbered.
