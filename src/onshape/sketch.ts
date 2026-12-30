@@ -192,7 +192,7 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     const x = found[i];
     if (!x || typeof x === 'string') return void links.set(k, x);
     if (!x.from && x.shape.type !== 'line') return void links.set(k, null);
-    const id = next++, g = x.shape;
+    const id = next++, g = x.seam ?? x.shape;
     const { type, ...rest } = g;
     const geometry = { type, ...Object.fromEntries(Object.entries(rest).map(([n, v]) => [n, Array.isArray(v) ? r(v as V2) : tidy(v as number)])) };
     if ((x.cut || !x.from) && g.type === 'line') {
@@ -204,6 +204,16 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     outsiders.set(`${id}`, { id, ...geometry });
     if (g.type === 'point') at.set(`${id}`, g.at);
     else for (const n of ['start', 'end', 'center'] as const) if (n in g) at.set(`${id}.${n}`, (g as Json)[n]);
+    if (x.seam && g.type === 'arc' && x.shape.type === 'point') {
+      // Halfway along the arc: on it, and as far from its one end as from the other.
+      const p = x.shape.at, one = next++, two = next++;
+      entities.push({ id: one, type: 'line', start: r(g.start), end: r(p), construction: true }, { id: two, type: 'line', start: r(p), end: r(g.end), construction: true });
+      for (const [a, b] of [[`${one}.start`, `${id}.start`], [`${one}.end`, `${id}`], [`${two}.start`, `${one}.end`], [`${two}.end`, `${id}.end`]]) constraints.push({ id: constraints.length + 1, type: 'coincident', a, b });
+      constraints.push({ id: constraints.length + 1, type: 'equal', a: `${one}`, b: `${two}` });
+      at.set(`${one}.end`, p);
+      links.set(k, `${one}.end`);
+      return;
+    }
     if (x.half && g.type === 'line') {
       // Halfway along it, which is a point of the sketch's own that's held there.
       const middle: V2 = [(g.start[0] + g.end[0]) / 2, (g.start[1] + g.end[1]) / 2], point = next++;

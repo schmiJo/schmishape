@@ -619,7 +619,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               });
               out[i] = cornerNear(left, a.uses);
             });
-            asked.forEach((a, i) => { const id = a.query.deterministicIds?.[0], x = out[i]; if (id && x && typeof x === 'object' && x.from && !('sketch' in x.from)) settled.set(id, JSON.stringify(x.from)); });
+            asked.forEach((a, i) => { const id = a.query.deterministicIds?.[0], x = out[i]; if (id && x && typeof x === 'object' && x.from && !('seam' in x) && !('sketch' in x.from)) settled.set(id, JSON.stringify(x.from)); });
             return out;
           };
           const s = await convertSketch(f, variables, outside, place);

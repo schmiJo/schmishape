@@ -6,7 +6,7 @@ type V2 = [number, number];
 export type Shape = { type: 'point'; at: V2 } | { type: 'line'; start: V2; end: V2 } | { type: 'circle'; center: V2; radius: number } | { type: 'arc'; center: V2; radius: number; start: V2; end: V2 };
 /** What one of a sketch's constraints says of something outside it. */
 export interface Use { type: string; own: Shape[]; /** It's the line two things are mirrored about. */ about?: boolean; value?: number; direction?: string; /** It has a side on each of the two, so both are lines. */ lines?: boolean }
-export interface Link { from: Json; shape: Shape; /** It's the point halfway along this line that's meant. */ half?: boolean; /** Where a flat face cuts the sketch's plane, which nothing here can follow. */ cut?: boolean }
+export interface Link { from: Json; shape: Shape; /** It's the point halfway along this line that's meant. */ half?: boolean; /** Where a flat face cuts the sketch's plane, which nothing here can follow. */ cut?: boolean; /** It's the point halfway along this arc, where two rounds meet that are one face here. */ seam?: Shape }
 interface Candidate extends Link { /** The feature that made it. */ by: number; /** All that had a hand in it. */ of?: number[]; /** And all that its faces' names go back to. */ back?: number[]; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link; /** It's a face, seen as the line it cuts the plane in. */ face?: boolean; key?: string }
 
 const EPS = 2e-5;
@@ -164,6 +164,14 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
     const c = m && len(sub(p!, q!)) > EPS ? (await model.corners()).find((x) => at(see(x.at), m)) : null;
     if (m && c) out.push({ from: a.from, by: a.by, shape: { type: 'line', start: p!, end: q! }, joint: { from: { vertex: c.vertex }, shape: { type: 'point', at: m } } });
   }
+  // Two rounds that meet halfway across an end are one half-turn here. In Onshape they're two, with a corner between them. One edge's round is never as much.
+  for (const c of out.slice()) {
+    const l = c.shape;
+    if (l.type !== 'arc' || !c.from?.edge || c.joint || len(sub(l.start, l.end)) < 2 * l.radius - EPS) continue;
+    const e = (await model.edges()).find((x) => x.select === c.from.edge), f = e?.faces.find((x) => x.surface === 'cylinder' && model.features.some((y) => y.id === madeBy(x.key) && y.type === 'fillet'));
+    if (!f || !e) continue;
+    out.push({ from: c.from, by: c.by, of: c.of, back: c.back, seam: l, shape: { type: 'point', at: see(e.midpoint) } });
+  }
   for (const c of await model.corners()) out.push({ from: { vertex: c.vertex }, by: steps(c.vertex?.faces ?? []), of: every(c.vertex?.faces ?? []), back: named(c.vertex?.faces ?? []), shape: { type: 'point', at: see(c.at) } });
   return out;
 }
@@ -261,7 +269,7 @@ function pick(far: { c: Candidate; d: number }[], level: 0 | 1 | null): Link | n
   const [one] = far;
   if (!one) return null;
   const as = (c: Shape) => alike(c, one.c.shape) || (level !== null && c.type === 'point' && one.c.shape.type === 'point' && same(c.at[level], one.c.shape.at[level]));
-  return far.every((x) => as(x.c.shape) || x.d > Math.max(1.5 * one.d, one.d + 0.05)) ? { from: one.c.from, shape: one.c.shape, ...(one.c.cut ? { cut: true } : {}) } : null;
+  return far.every((x) => as(x.c.shape) || x.d > Math.max(1.5 * one.d, one.d + 0.05)) ? { from: one.c.from, shape: one.c.shape, ...(one.c.cut ? { cut: true } : {}), ...(one.c.seam ? { seam: one.c.seam } : {}) } : null;
 }
 function exactly(all: Candidate[], uses: Use[], kind: number | null, by: number | null, e: number): (Link & { fixed?: Candidate['fixed'] }) | null {
   if (!uses.length) return null;
