@@ -6,6 +6,7 @@ import { alike, cornerNear, DIGITS, idParts, linkFor, moveUses, offBy, outsideOf
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { acrossIt, wrongSides, nearlyLevel } from './sides';
 import { drawnNames } from './drawn';
+import { copiesMoved, holdAt } from './patterns';
 import { compareShapes, readShapes, saidOf, shapesHere } from './compare';
 import { Finished } from './finished';
 import { countSteps, spanOf, type Known } from './steps';
@@ -645,6 +646,17 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               if (!wrong.length) break;
             }
             if (!better) break;
+          }
+          // What's patterned goes along with what it's a copy of.
+          if (s.patterns.length) {
+            const moved = copiesMoved(s.patterns, (ref) => {
+              const [id, k] = ref.split('.'), e = solved.sketch.entities.find((x: Json) => `${x.id}` === id), g = e?.type === 'projected' ? e.geometry : e;
+              return (k ? g?.[k] : g?.at) ?? null;
+            });
+            if (moved.size) {
+              begun = holdAt({ ...begun, entities: solved.sketch.entities }, moved);
+              solved = await model.solve(begun, context, values);
+            }
           }
           // Sizes alone may only just tell that a line is level, and a solver stops a little short of that. What's drawn level
           // in Onshape and all but level here is said to be.

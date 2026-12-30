@@ -347,4 +347,17 @@ await test('trimmed', async () => {
   const ids = ['JKA', 'JKE', 'JKI', 'JKM'].map((id) => [plain(id)?.sketchEntityId, more(id)?.sketchEntityId]);
   check('What trimming leaves as construction isn’t counted when points are numbered', ids.some(([a]) => a === 'p') && ids.every(([a, b]) => a !== 'p' || b === 'p'), JSON.stringify(ids));
 });
+
+await test('patterns', async () => {
+  // Drawn when the bar was 5 long and the hole at the end of it 2 wide. It's 8 long now, and the hole 3.
+  const sized = (what, a, size) => held(what, text('localFirst', a), amount('length', `${size} mm`));
+  const bar = (id, x, y, dx, dy) => [line(id, x, y, dx, dy, 5), circle(`${id}.hole`, x + 5 * dx, y + 5 * dy, 1)];
+  const copy = (type, n, more) => held(type, ...Array.from({ length: n }, (_, k) => ['b.start', 'b.end', 'b.hole', 'b.hole.center'].map((p, i) => text(`localInstance${i},${k}`, k ? p.replace('b', `b${k}`) : p))).flat(), ...more);
+  const first = [held('FIX', text('localFirst', 'b.start')), held('HORIZONTAL', text('localFirst', 'b')), sized('LENGTH', 'b', 8), sized('RADIUS', 'b.hole', 1.5), held('COINCIDENT', text('localFirst', 'b.hole.center'), text('localSecond', 'b.end'))];
+  const ends = (r) => { const l = r.features[0].sketch.entities; return [l.filter((e) => e.type === 'line').map((e) => e.end.map((x) => +x.toFixed(4) + 0).join()).join(' '), l.filter((e) => e.type === 'circle').map((e) => [...e.center, e.radius].map((x) => +x.toFixed(4) + 0).join()).join(' ')].join(' | '); };
+  let r = await bring(drawn('Fr', plane('Top'), [point('m', 0, 0), ...bar('b', 10, 0, 1, 0), ...bar('b1', 0, 10, 0, 1), ...bar('b2', -10, 0, -1, 0)], [held('FIX', text('localFirst', 'm')), ...first, copy('CIRCULAR_PATTERN', 3, [text('localPivot', 'm')])]));
+  check('Copies round a point go along with the first when its sizes have changed since it was drawn', ends(r) === '18,0 0,18 -18,0 | 18,0,1.5 0,18,1.5 -18,0,1.5', ends(r) + told(r));
+  r = await bring(drawn('Fr', plane('Top'), [...bar('b', 10, 0, 1, 0), ...bar('b1', 10, 7, 1, 0), ...bar('b2', 10, 14, 1, 0)], [...first, copy('LINEAR_PATTERN', 3, [])]));
+  check('and so do copies in a row', ends(r) === '18,0 18,7 18,14 | 18,0,1.5 18,7,1.5 18,14,1.5', ends(r) + told(r));
+});
 kernel.end();

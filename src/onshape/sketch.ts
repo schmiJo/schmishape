@@ -7,6 +7,8 @@ type V2 = [number, number];
 /** Anything in Onshape's JSON, which is read by what it turns out to hold. */
 export type Json = any;
 
+/** A pattern in a sketch, with where its points and its middle were drawn. */
+export interface Pattern { middle: string | null; copies: { point: string; of: string; number: number; from: V2; to: V2 }[] }
 export interface SketchResult {
   sketch: Json;
   /** The kernel's number for each of Onshape's entities, as faces swept from them are named. */
@@ -21,6 +23,8 @@ export interface SketchResult {
   sides: Side[];
   /** The points that aren't only there for construction. A point is always that here. */
   spots: number[];
+  /** What's patterned in it: each copy's point, the one it's a copy of, and which copy it's in. */
+  patterns: Pattern[];
   notes: string[];
 }
 
@@ -225,19 +229,28 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     }
     links.set(k, `${id}`);
   });
-  const held = new Set<string>();
+  const held = new Set<string>(), patterns: Pattern[] = [];
 
   /** What's patterned round a point is held where it's drawn, as there's no such constraint here. */
-  const round = (c: Json): boolean => {
+  const patterned = (c: Json, middle: string | null): boolean => {
+    const first = new Map<string, string>(), copies: Pattern['copies'] = [];
     for (const p of c.parameters ?? []) {
-      const m = /^localInstance\d+,(\d+)$/.exec(p.parameterId), ref = m && Number(m[1]) ? refs.get(p.value) : null;
+      const m = /^localInstance(\d+),0$/.exec(p.parameterId), ref = m && refs.get(p.value);
+      if (m && ref) first.set(m[1], ref);
+    }
+    for (const p of c.parameters ?? []) {
+      const m = /^localInstance(\d+),(\d+)$/.exec(p.parameterId), ref = m && Number(m[2]) ? refs.get(p.value) : null;
       if (!ref || held.has(ref)) continue;
       const q = at.get(ref), e = byId.get(ref);
+      if (e?.type === 'circle' && byId.get(first.get(m![1])!)?.type === 'circle') held.add(ref), add('equal', { a: first.get(m![1]), b: ref });
       if (!q || e) continue;
       held.add(ref);
       add('fix', { what: ref, at: r(q) });
+      const of = first.get(m![1]), from = of && at.get(of);
+      if (of && from) copies.push({ point: ref, of, number: Number(m![2]), from, to: q });
     }
-    leave('circular pattern, now fixed where it is');
+    if (copies.length) patterns.push({ middle, copies });
+    leave(`${c.constraintType === 'CIRCULAR_PATTERN' ? 'circular' : 'linear'} pattern, now fixed where it is`);
     return true;
   };
   const constrain = (c: Json): boolean => {
@@ -251,7 +264,7 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     // What a midpoint is halfway between has names of its own.
     const [first, second] = given('Entity1') || given('Entity2') ? ['Entity1', 'Entity2'] : ['First', 'Second'];
     const [a, b] = [ref(first), ref(second)];
-    if (c.constraintType === 'CIRCULAR_PATTERN') return round(c);
+    if (/^(CIRCULAR|LINEAR)_PATTERN$/.test(c.constraintType)) return patterned(c, ref('Pivot') ?? ref('Center'));
     if ((given(first) && !a) || (given(second) && !b)) {
       // With nothing to hold to, a point stays where it's drawn.
       const own = a ?? b, p = own && at.get(own);
@@ -470,5 +483,5 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     const p = at.get(ref);
     return p ? entities.filter((e) => !e.construction && ['start', 'end'].some((k) => at.has(`${e.id}.${k}`) && len(sub(at.get(`${e.id}.${k}`)!, p)) < 1e-4)).map((e) => e.id as number) : [];
   };
-  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints, ...(texts.length ? { texts } : {}) }, sides, spots, ids, refs, turned, meeting, notes };
+  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints, ...(texts.length ? { texts } : {}) }, sides, spots, patterns, ids, refs, turned, meeting, notes };
 }
