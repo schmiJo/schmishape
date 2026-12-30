@@ -151,6 +151,40 @@ export class Model {
     return l > 0 && [q.start, q.end].every((c) => Math.abs(dx * (c[1] - p.start[1]) - dy * (c[0] - p.start[0])) / l < 1e-6);
   }
 
+  /** Where a sketch's curve has its two ends in space. */
+  private endsOf(curve: string): V3[] | null {
+    const [s, m] = curve.split('/'), f = this.features.find((x) => x.id === Number(s)), p = f?.plane;
+    const e = f?.sketch?.entities?.find((x: Json) => `${x.id}` === m), g = e?.type === 'projected' ? e.geometry : e;
+    if (!g?.start || !g.end || g.center || ![p?.origin, p?.x, p?.z].every((v) => Array.isArray(v))) return null;
+    const frame = { origin: p.origin, normal: p.z, x: p.x, y: crossed(p.z, p.x) } as Frame;
+    return [outOf(frame, g.start), outOf(frame, g.end)];
+  }
+  /** Whether a face goes back to this curve: by its name, or as the flat face the curve lies in, when what was made from it became part of that. */
+  holds(face: Face, curve: string): boolean {
+    if (face.from.has(curve)) return true;
+    const ends = this.endsOf(curve);
+    if (!ends) return false;
+    const was = inside(face.key).map((k) => this.past.get(k)).filter(Boolean) as Face[];
+    return [face, ...was].some((f) => f.surface === 'plane' && f.normal && ends.every((e) => Math.abs(dot(f.normal!, minus(e, f.center))) < 1e-5));
+  }
+  /** What a loft's wall is called after in the section it starts from, given with the curves beside it: that one alone. For an edge between two walls, both. */
+  lofted(wanted: Set<string>, edge = false): string[] | null {
+    for (const f of this.features) {
+      if (f.type !== 'loft' || f.suppressed) continue;
+      for (const part of f.sections ?? []) {
+        const id = part?.sketch ?? part, own = [...wanted].filter((w) => w.startsWith(`${id}/`));
+        if (own.length === wanted.size) continue;
+        if (edge && own.length === 2) return own;
+        if (edge || own.length !== 3) continue;
+        const ends = own.map((c) => this.endsOf(c));
+        const meet = (a: V3[] | null, b: V3[] | null) => !!a && !!b && a.some((x) => b.some((y) => size(minus(x, y)) < 1e-4));
+        const middle = own.filter((_, i) => ends.every((e, j) => j === i || meet(ends[i], e)));
+        if (middle.length === 1) return middle;
+      }
+    }
+    return null;
+  }
+
   /** Notes for a loft which curves of its other sections each wall ends on, as its walls are called after the first section only. */
   async follow(id: number, sections: { id: number; frame: Frame; solved: Json }[]) {
     const own = (f: Face) => madeBy(f.name) === id;

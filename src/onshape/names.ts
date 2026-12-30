@@ -158,7 +158,15 @@ export class Names {
         if (at >= 0) all = all.filter((f) => f.name.endsWith(`.${at}`));
         return { all, sure: all.length > 0 };
       }
-      return this.closest(all, wanted);
+      const wall = q.queryType === 'CAP_FACE' ? null : this.model.lofted(wanted);
+      if (wall) {
+        const held = all.filter((f) => !isCap(f.name) && this.model.holds(f, wall[0]));
+        if (held.length) return { all: held, sure: held.length === 1 || held.every((f) => sameSurface(f, held[0])) };
+      }
+      const found = this.closest(all, wanted);
+      // Two ends that are called alike can't be told apart.
+      const ends = q.queryType === 'OFFSET_FACE' && found.all.length === 1 && isCap(found.all[0].name) ? all.filter((f) => isCap(f.name) && [...wanted].every((w) => f.from.has(w))) : [];
+      return ends.length > 1 ? { all: ends, sure: false } : found;
     };
     /** Of the pieces that one curve's wall is in, the one between the walls of these others. */
     const piece = async (f: Found<Face>): Promise<Found<Face>> => {
@@ -209,6 +217,10 @@ export class Names {
         const number = Number(q.instanceName);
         const more = q.queryType === 'COPY' && by && ['mirror', 'pattern'].includes(by.type) && Number.isFinite(number) ? [...copies, { by: by.id, number }] : copies;
         const found = await Promise.all([q.derivedFrom ?? []].flat().map((d: Json) => this.edges(d, more)));
+        if (q.queryType === 'SPLIT' && by?.back && found[0]?.all.length > 1) {
+          const side = found[0].all.filter((e) => by.back!.has(e.body) === (q.isFromBackBody === true));
+          if (side.length) return { all: side, sure: side.length === 1 };
+        }
         return { all: [...new Set(found.flatMap((f) => f.all))], sure: found.some((f) => f.sure) };
       }
       case 'INTERSECT': {
@@ -228,6 +240,8 @@ export class Names {
         const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);
         const wanted = this.sources(q);
         const round = all.filter((e) => e.faces.some((f) => cap.all.includes(f)));
+        const wall = this.model.lofted(wanted), held = wall ? round.filter((e) => e.faces.some((f) => !cap.all.includes(f) && this.model.holds(f, wall[0]))) : [];
+        if (held.length) return { all: held, sure: held.length === 1 };
         const e = await this.beside(this.closest(round, wanted), wanted);
         return e;
       }
@@ -235,14 +249,24 @@ export class Names {
         if (!by) return NONE;
         const wanted = this.sources(q);
         const walls = all.filter((e) => e.faces.length === 2 && e.faces.every((f) => !isCap(f.name) && this.inCopy(f.key, copies)) && e.faces.some((f) => madeBy(f.name) === by.id));
-        return this.closest(walls, wanted);
+        const held = this.betweenLofted(all, wanted, copies);
+        return held.length ? { all: held, sure: held.length === 1 } : this.closest(walls, wanted);
       }
       case 'OFFSET_EDGE': {
         if (!by) return NONE;
-        return this.closest(all.filter((e) => e.faces.some((f) => madeBy(f.name) === by.id)), this.sources(q));
+        const wanted = this.sources(q), own = all.filter((e) => e.faces.some((f) => madeBy(f.name) === by.id));
+        const held = this.betweenLofted(own.filter((e) => e.faces.every((f) => madeBy(f.name) === by.id)), wanted, copies);
+        return held.length ? { all: held, sure: held.length === 1 } : this.closest(own, wanted);
       }
     }
     return NONE;
+  }
+  /** The edges between two walls of a loft that a name gives the curves of. */
+  private betweenLofted(edges: Edge[], wanted: Set<string>, copies: { by: number; number: number }[]): Edge[] {
+    const two = this.model.lofted(wanted, true);
+    if (!two) return [];
+    const has = (f: Face, c: string) => !isCap(f.name) && this.inCopy(f.key, copies) && this.model.holds(f, c);
+    return edges.filter((e) => e.faces.length === 2 && [[0, 1], [1, 0]].some(([i, j]) => has(e.faces[0], two[i]) && has(e.faces[1], two[j])));
   }
 
   /** The corners a name means. */
