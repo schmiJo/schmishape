@@ -382,6 +382,19 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       if (!made.has(f.featureId)) made.set(f.featureId, { id, type, ...more });
       return id;
     };
+    /**
+     * A fillet or a chamfer as Onshape makes it where it reaches past a neighbouring edge: it keeps its shape, and that edge
+     * gives way. Where the engine can't do that, it's made with the edge left alone, and that's said.
+     */
+    const blend = async (type: string, rest: Json) => {
+      const id = next, kept = model.refusals.length;
+      try { await push(type, { ...rest, overflow: 'move' }); return; } catch (e) { if (!(e instanceof Refused)) throw e; }
+      await model.drop(id);
+      model.refusals.length = kept;
+      next = id;
+      await push(type, rest);
+      note(KEEPS_EDGE);
+    };
     const areasOf = async (s: Drawn, imprint: boolean, others: number[] = []): Promise<Area[]> => {
       const r = await model.ask('sketch_arrangement', { sketch: s.solved, context: { plane: s.plane, position: s.position, ...(others.length ? { with: others } : {}) }, ...(imprint ? { imprint: true } : {}) });
       return r?.regions ?? [];
@@ -846,12 +859,13 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               second = { value: far, text: typeof first.text === 'number' && typeof angle.text === 'number' ? tidy(far) : `(${first.text}) * tan(${angle.text})` };
               note('has two distances here, and had a distance and an angle in Onshape. They’re the same where the faces meet at a right angle');
             }
-            size = { distance: first.text, distance2: second.text, ...(on('oppositeDirection') ? { flip: true } : {}) };
+            const same = Math.abs(first.value - second.value) <= 1e-9;
+            size = same ? { distance: first.text } : { distance: first.text, distance2: second.text, ...(on('oppositeDirection') ? { flip: true } : {}) };
             const turned = await matched('directionOverrides');
-            if (!entities.lost && turned.of && !turned.lost) size.flipped = together(turned.list);
+            if (same) { /* Turned round it's the same. */ } else if (!entities.lost && turned.of && !turned.lost) size.flipped = together(turned.list);
             else if (turned.of) note('has edges that go the other way round, which couldn’t be matched. Pick them again under “The other way round”');
             // Onshape's file says whether the sides are swapped, but nowhere which of them is the first to begin with.
-            if (Math.abs(first.value - second.value) > 1e-9) note(WHICH_SIDE);
+            if (!same) note(WHICH_SIDE);
           } else {
             size = { distance: value('width').text };
             if (kind && kind !== 'EQUAL_OFFSETS') note('is an equal chamfer here, and wasn’t in Onshape');
@@ -862,7 +876,8 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               note(`${entities.lost} of its ${entities.of} edges couldn’t be matched. Edit it and pick them again`);
               built = false;
             }
-            await push(f.featureType, { edges: together(entities.list), ...rest });
+            const it = { edges: together(entities.list), ...rest };
+            await (f.suppressed || dead || size.distance2 !== undefined ? push(f.featureType, it) : blend(f.featureType, it));
           } else {
             await push(f.featureType, { edges: 'all', ...rest, suppressed: true });
             note('its edges couldn’t be matched, so it’s suppressed. Edit it, pick them again and unsuppress it');
@@ -1161,17 +1176,18 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
     const madeAt = (id: string) => { const step = idParts(id)?.step, op = step === undefined ? undefined : (steps.get(step) ?? counted.get(stepOf(id) ?? -1)?.feature); return op === undefined ? -1 : given.features.findIndex((f: Json) => (f.message ?? f).featureId === op); };
     const first = (ids: string[]) => { const at = Math.min(...ids.map(madeAt).filter((i) => i >= 0)), f = Number.isFinite(at) ? given.features[at] : null; return f ? titleOf(f.message ?? f, variables) : null; };
     told.push(...saidOf(found, first).map((x) => ({ ...x, of: null })));
-    // A part that's the same says that its chamfers have the right side first.
+    // A part that's the same says that its chamfers have the right side first, and that no edge had to give way.
     const right = new Set(found.parts.flatMap((p) => (p.same && p.here ? [p.here] : [])));
-    for (const f of model.features.filter((x) => x.type === 'chamfer' && !x.suppressed)) {
+    for (const f of model.features.filter((x) => (x.type === 'chamfer' || x.type === 'fillet') && !x.suppressed)) {
       const on = (await model.faces()).filter((x) => madeBy(x.name) === f.id).map((x) => x.body);
-      const at = on.length && on.every((b) => right.has(b)) ? notes.findIndex((n) => n.feature === f.name && n.what === WHICH_SIDE) : -1;
+      const at = on.length && on.every((b) => right.has(b)) ? notes.findIndex((n) => n.feature === f.name && (n.what === WHICH_SIDE || n.what === KEEPS_EDGE)) : -1;
       if (at >= 0) notes.splice(at, 1);
     }
   }
   return { bodies, waiting: waiting.size, text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features }), notes: [...told, ...notes].map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
 }
 
+const KEEPS_EDGE = 'couldn’t be made with the edges beside it giving way, as Onshape does it where it’s tight. Here they stay where they are, so check its shape';
 const WHICH_SIDE = 'has two distances, and Onshape doesn’t say which side has the first. Check it, and swap the two sides if they’re the wrong way round';
 
 /** A place in a sketch as a hole takes it. */

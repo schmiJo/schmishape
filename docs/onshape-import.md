@@ -237,6 +237,8 @@ a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/c
   that says which of its corners it is. The import still says to check it.
 - With them the import says, part by part, which came out the same and which differ, those first (`saidOf` in `compare.ts`). The earliest feature it names is
   the first that a face that isn't matched is from. A later one may be what changed that face.
+- A fillet or an equal chamfer that reaches past a neighbouring edge keeps its shape, and that edge gives way (`"overflow": "move"`). Where the engine
+  refuses that, it's made with the edge left alone, and that's said, unless the part came out the same.
 - A part that came out the same settles which side of its chamfers has the first distance, so that isn't asked about any more.
 
 ## Told by the names alone

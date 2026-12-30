@@ -78,4 +78,23 @@ await page.keyboard.press('Escape');
 await settle(400);
 check('and leaving the dialog leaves it as it was', !('flipped' in last(await state())) && near(await top(), both));
 
+console.log('\nwhere it’s tight');
+{
+  // 6 off the edge of a plate 4 high.
+  await t.fresh();
+  await mutate('feature_add', { feature: box(40, 30, 4), name: 'Plate' });
+  await mutate('feature_add', { feature: { type: 'chamfer', edges: { between: ['f1:end', 'f1:side.0'] }, distance: 6 }, name: 'Chamfer 1' });
+  const id = last(await state()).id, plain = (await state()).volume;
+  const choose = async (value) => { await t.edit(id); await page.click(`[data-choice="overflow:${value}"]`); await settle(500); await t.accept(); return state(); };
+  let s = await choose('move');
+  check('Keep angle lets the face below grow', !s.failed && near(s.volume, 4800 - 40 * 16) && last(s).overflow === 'move', `${s.failed} ${s.volume}`);
+  await t.edit(id);
+  await t.accept();
+  check('and it’s kept when the chamfer is opened again', last(await state()).overflow === 'move', JSON.stringify(last(await state())));
+  s = await choose('keep');
+  check('Keep edges makes it flatter', !s.failed && near(s.volume, 4800 - 40 * 12) && last(s).overflow === 'keep', `${s.failed} ${s.volume}`);
+  s = await choose('');
+  check('Automatic is what it was', !s.failed && s.volume === plain && last(s).overflow === undefined, `${s.failed} ${JSON.stringify(last(s))}`);
+}
+
 await t.done();

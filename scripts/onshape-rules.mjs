@@ -46,7 +46,8 @@ const plate = [drawn('Fs', plane('Top'), box('r', 0, 0, 60, 30)), extrude('Fe', 
 
 const kernel = nativeKernel();
 await kernel.ready;
-const call = async (name, args) => { try { return { ok: true, text: await kernel.call(name, args) }; } catch (e) { return { ok: false, text: e.message }; } };
+let refuse = null;
+const call = async (name, args) => { if (refuse?.(name, args)) return { ok: false, text: 'refused for this check' }; try { return { ok: true, text: await kernel.call(name, args) }; } catch (e) { return { ok: false, text: e.message }; } };
 const list = async (what) => JSON.parse((await call(what, {})).text);
 let shapes = null, states;
 const bring = async (...features) => {
@@ -178,13 +179,36 @@ const finishedNow = async (id = () => null) => {
       edges: own.map(({ e, id: name }) => ({ id: name, curve: { type: e.curve.toUpperCase() }, geometry: { startPoint: at(e.start), endPoint: at(e.end), midPoint: at(e.midpoint), quarterPoint: at(e.midpoint), length: e.length / 1000 } })),
       faces: faces.filter((f) => (f.body ?? bodies[0].body) === b.body).map((f, i) => ({
         id: id('face', f) ?? `R${n}${i}G`, area: f.area / 1e6, orientation: true, box: { minCorner: outer[0], maxCorner: outer[1] },
-        surface: { type: f.surface.toUpperCase(), origin: at(f.axis?.point ?? f.center), ...(f.normal ? { normal: way(f.normal) } : {}), ...(f.axis ? { axis: way(f.axis.direction) } : {}), ...(f.radius ? { radius: f.radius / 1000 } : {}) },
+        surface: { type: f.surface.toUpperCase(), origin: at(f.axis?.point ?? f.center), ...(f.normal ? { normal: way(f.normal) } : {}), ...(f.axis ? { axis: way(f.axis.direction) } : {}), ...(f.radius ? { radius: f.radius / 1000 } : {}), ...(f.surface === 'torus' ? { majorRadius: f.major / 1000, minorRadius: f.minor / 1000 } : {}), ...(f.half_angle ? { halfAngle: (f.half_angle * Math.PI) / 180 } : {}) },
         loops: [{ coedges: own.filter(({ e }) => [f.key, f.name].some((k) => e.select.between?.includes(k))).map(({ id: name }) => ({ edgeId: name })) }],
       })),
     };
   }) });
 };
 const hereNow = async () => shapesHere(await list('bodies_list'), await list('faces_list'), await list('edges_list'));
+
+await test('compare rounds', async () => {
+  const boss = [drawn('Fb', plane('Top'), [circle('c', 20, 15, 8)]), extrude('Fx', region('Fb'), 'ADD', ...deep(20), flag('defaultScope', true))];
+  const rim = (isStart) => named({ queryType: 'CAP_EDGE', isStart, operationId: ['Fx.opExtrude'], disambiguationData: from(curve('Fb', 'c')) });
+  await bring(...plate, ...boss, feature('fillet', 'Fk', 'Round', amount('radius', '3 mm'), pick('entities', rim(false))));
+  const rings = (await list('faces_list')).filter((f) => f.surface === 'torus').length, ring = JSON.parse(await finishedNow());
+  let c = compareShapes(readShapes(ring), await hereNow());
+  check('A rounded ring is told by its two radii', rings > 0 && c.parts[0].same, `${rings} ${JSON.stringify(c)}`);
+  for (const f of ring.bodies[0].faces) if (f.surface.type === 'TORUS') f.surface.majorRadius += 0.0001;
+  c = compareShapes(readShapes(ring), await hereNow());
+  check('and isn’t the same with another', !c.parts[0].same, JSON.stringify(c));
+  // A flat side cuts the chamfer in a hyperbola. Half along it is somewhere else for each program: here it's put at z = 19.
+  await bring(...plate, ...boss, feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '3 mm'), pick('entities', rim(false))),
+    drawn('Fc', plane('Top'), box('b', 24, 0, 36, 30)), extrude('Fy', region('Fc'), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('defaultScope', true)));
+  const cut = JSON.parse(await finishedNow()), bent = cut.bodies[0].edges.filter((e) => !['LINE', 'CIRCLE'].includes(e.curve.type));
+  const move = (x) => { for (const e of bent) e.geometry.midPoint = { x: x / 1000, y: (15 + Math.sign(e.geometry.midPoint.y * 1000 - 15) * Math.sqrt(20)) / 1000, z: 0.019 }; };
+  move(24);
+  c = compareShapes(readShapes(cut), await hereNow());
+  check('A curve with no formula is the same wherever it’s said to be half along', bent.length > 0 && c.parts[0].same, `${bent.map((e) => e.curve.type)} ${JSON.stringify(c)}`);
+  move(24.1);
+  c = compareShapes(readShapes(cut), await hereNow());
+  check('but not if that isn’t on it', !c.parts[0].same, JSON.stringify(c));
+});
 
 await test('compare', async () => {
   await bring(...plate);
@@ -198,6 +222,25 @@ await test('compare', async () => {
   c = compareShapes(there, await hereNow());
   check('or has a hole it hasn’t there', !c.parts[0].same && c.parts[0].faces.extra.some((f) => /round/.test(f.what)), JSON.stringify(c).slice(0, 700));
   check('Without the finished shapes there’s nothing to compare', readShapes({ message: 'no' }) === null);
+});
+
+await test('where it’s tight', async () => {
+  // A plate 10 high, and 12 off its edge: the face below gives way, where the far edge would be kept without a word otherwise.
+  const under = (u) => (u * Math.sqrt(144 - u * u) + 144 * Math.asin(u / 12)) / 2;
+  const front = named({ queryType: 'CAP_EDGE', isStart: false, operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', 'r.bottom')) });
+  const round = feature('fillet', 'Fk', 'Round', amount('radius', '12 mm'), pick('entities', front));
+  const wide = feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '12 mm'), pick('entities', front));
+  const twice = feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'TWO_OFFSETS'), amount('width1', '12 mm'), amount('width2', '12 mm'), pick('entities', front));
+  shapes = null;
+  let r = await bring(...plate, round);
+  check('A fillet higher than its wall keeps its round', near(r.volume, 18000 - 60 * (120 - (under(12) - under(2)))) && r.features.at(-1).overflow === 'move', told(r));
+  r = await bring(...plate, wide);
+  check('A chamfer higher than its wall keeps its angle', near(r.volume, 18000 - 60 * 70) && r.features.at(-1).overflow === 'move', told(r));
+  r = await bring(...plate, twice);
+  check('Two distances that are the same are one', near(r.volume, 18000 - 60 * 70) && r.features.at(-1).distance2 === undefined && !/which side/.test(r.says), told(r));
+  refuse = (name, args) => name === 'feature_add' && args.feature.overflow === 'move';
+  try { r = await bring(...plate, wide); } finally { refuse = null; }
+  check('Where that can’t be made it’s made with the edge left alone, and says so', near(r.volume, 18000 - 60 * 60) && r.features.at(-1).overflow === undefined && r.features.length === 3 && /Bevel: couldn’t be made with the edges beside it giving way/.test(r.says) && !r.refusals.length, told(r));
 });
 
 const corner = (a, b) => ({ queryType: 'SWEPT_EDGE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', `r.${a}`), curve('Fs', `r.${b}`)) });

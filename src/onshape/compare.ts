@@ -73,7 +73,7 @@ export function readShapes(answer: Json): Shape[] | null {
         id: f.id, kind, area: f.area * 1e6, edges: [], outside: out,
         ...(s.origin ? { through: mm(s.origin) } : {}),
         ...(kind === 'plane' ? { way: times(unit(bare(s.normal)), out ? 1 : -1) } : s.axis ? { way: unit(bare(s.axis)) } : {}),
-        ...(kind === 'torus' ? { radius: s.majorRadius * 1000, other: s.minorRadius * 1000 } : kind === 'cone' ? { other: s.halfAngle } : s.radius ? { radius: s.radius * 1000 } : {}),
+        ...(kind === 'torus' ? { radius: s.majorRadius * 1000, other: s.minorRadius * 1000 } : kind === 'cone' ? { radius: (s.radius ?? 0) * 1000, other: s.halfAngle } : s.radius ? { radius: s.radius * 1000 } : {}),
       };
       for (const c of (f.loops ?? []).flatMap((l: Json) => l.coedges ?? [])) {
         const e = byId.get(c.edgeId);
@@ -90,7 +90,7 @@ export function readShapes(answer: Json): Shape[] | null {
 export function faceHere(f: Json): Area {
   const kind = (['plane', 'cylinder', 'cone', 'torus', 'sphere'].includes(f.surface) ? f.surface : 'other') as Area['kind'], a = f.axis, off = a && f.normal ? minus(f.center, a.point) : null;
   const away = off && (kind === 'torus' ? null : minus(off, times(a.direction, dot(off, a.direction))));
-  return { id: f.key, kind, area: f.area, edges: [], through: a?.point ?? f.center, way: kind === 'plane' ? f.normal : a?.direction, radius: f.major_radius ?? f.radius, other: kind === 'cone' ? (f.half_angle * Math.PI) / 180 : f.minor_radius, ...(away ? { outside: dot(away, f.normal) > 0 } : { outside: undefined }) };
+  return { id: f.key, kind, area: f.area, edges: [], through: a?.point ?? f.center, way: kind === 'plane' ? f.normal : a?.direction, radius: f.major ?? f.radius, other: kind === 'cone' ? (f.half_angle * Math.PI) / 180 : f.minor, ...(away ? { outside: dot(away, f.normal) > 0 } : { outside: undefined }) };
 }
 /** An edge as the engine lists it. A whole circle doesn't say which way it faces, and `facing` may. */
 export function lineHere(e: Json, facing: () => V3 | undefined = () => undefined): Line {
@@ -130,10 +130,20 @@ export function shapesHere(bodies: Json[], faceList: Json[], edgeList: Json[]): 
 
 /** Whether a place is on a face's surface, which for one with no formula isn't known. */
 function liesOn(a: Area, p: V3, d = TOLERANCE): boolean {
-  if (!a.through || !a.way) return false;
-  if (a.kind === 'plane') return Math.abs(dot(minus(p, a.through), a.way)) < d;
-  return a.kind === 'cylinder' && Math.abs(onOne(p, a.through, a.way) - a.radius!) < d;
+  if (!a.through) return false;
+  if (a.kind === 'sphere') return Math.abs(size(minus(p, a.through)) - a.radius!) < d;
+  if (!a.way) return false;
+  const up = dot(minus(p, a.through), a.way);
+  if (a.kind === 'plane') return Math.abs(up) < d;
+  if (a.kind === 'other') return false;
+  const out = onOne(p, a.through, a.way);
+  if (a.kind === 'cylinder') return Math.abs(out - a.radius!) < d;
+  if (a.kind === 'torus') return Math.abs(Math.hypot(out - a.radius!, up) - a.other!) < d;
+  // Which way along its axis a cone gets wider isn't told the same way by both.
+  return [1, -1].some((s) => Math.abs(out - Math.abs(a.radius! + s * up * Math.tan(a.other!))) * Math.cos(a.other!) < d);
 }
+/** Whether a place is on the curve where an edge's two faces meet. Where that's half along it each program says in its own way. */
+const between = (e: Line, p: V3, d: number) => e.faces.length > 1 && e.faces.every((f) => liesOn(f, p, d));
 
 /** Whether two faces lie on one surface and face the same way. One with no formula can be anything here that has its edges and its size. */
 export function sameSurface(a: Area, b: Area, d = TOLERANCE): boolean {
@@ -191,7 +201,7 @@ export function covered(e: Line, among: Line[], d = TOLERANCE): boolean {
   // A closed edge that's no circle is one here and two halves there, or the other way round.
   const halves = (whole: Line, all: Line[]) => (!whole.on && meets(whole.ends[0], whole.ends[1]) ? all.filter((x) => !x.on && Math.abs(2 * x.length - whole.length) < 2 * off && [whole.ends[0], whole.middle].every((p) => x.ends.some((q) => meets(p, q)))) : []);
   if (halves(e, among).length === 2 || (!e.on && among.some((x) => !x.on && halves(x, [e]).length))) return true;
-  return among.some((x) => (!e.on || !x.on) && Math.abs(x.length - e.length) < off && ((meets(x.ends[0], e.ends[0]) && meets(x.ends[1], e.ends[1])) || (meets(x.ends[0], e.ends[1]) && meets(x.ends[1], e.ends[0]))) && size(minus(x.middle, e.middle)) < Math.max(d, e.length * 0.02));
+  return among.some((x) => (!e.on || !x.on) && Math.abs(x.length - e.length) < off && ((meets(x.ends[0], e.ends[0]) && meets(x.ends[1], e.ends[1])) || (meets(x.ends[0], e.ends[1]) && meets(x.ends[1], e.ends[0]))) && (size(minus(x.middle, e.middle)) < Math.max(d, e.length * 0.02) || (between(e, x.middle, d) && between(x, e.middle, d))));
 }
 
 /** Faces that go on into each other, as one: the outline is what doesn't lie between two of them. */

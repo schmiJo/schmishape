@@ -1888,18 +1888,22 @@ export const DEFS: FeatureDef[] = ([
       { ...dim('distance2', 'Distance 2'), when: (v) => v.sizes === 'two' },
       { key: 'flipped', label: 'The other way round', kind: 'edges', waits: true, when: (v) => v.sizes === 'two', hint: 'Edges of this chamfer that have the two distances swapped. Edges that run on smoothly go along.' },
       TANGENT,
+      {
+        key: 'overflow', label: 'Where it’s tight', kind: 'segment', options: [{ value: '', label: 'Automatic' }, { value: 'keep', label: 'Keep edges' }, { value: 'move', label: 'Keep angle' }], when: (v) => v.sizes !== 'two',
+        hint: 'What gives way where a wall is lower than the chamfer. Keep edges leaves the wall’s far edge where it is and makes the chamfer flatter. Keep angle lets the face past the wall grow.',
+      },
     ],
-    defaults: () => ({ edges: [], sizes: 'one', distance: '2', distance1: '2', distance2: '4', flip: false, flipped: [], propagate: true }),
+    defaults: () => ({ edges: [], sizes: 'one', distance: '2', distance1: '2', distance2: '4', flip: false, flipped: [], overflow: '', propagate: true }),
     missing: (v) => (v.edges.length ? null : 'Click edges in the view'),
     make(v) {
       if (!v.edges.length) return null;
-      const sizes = v.sizes !== 'two' ? { distance: num(v.distance) }
+      const sizes = v.sizes !== 'two' ? { distance: num(v.distance), ...(v.overflow ? { overflow: v.overflow } : {}) }
         : { distance: num(v.distance1), distance2: num(v.distance2), ...(v.flip ? { flip: true } : {}), ...(v.flipped?.length ? { flipped: edgeField(v.flipped) } : {}) };
       return { type: 'chamfer', edges: edgeField(v.edges), ...sizes, ...propagation(v) };
     },
     read: (f) => ({
       edges: edgeList(f.edges), sizes: f.distance2 === undefined ? 'one' : 'two', distance: str(f.distance), distance1: str(f.distance), distance2: str(f.distance2 ?? f.distance),
-      flip: !!f.flip, flipped: edgeList(f.flipped), propagate: f.propagate !== false,
+      flip: !!f.flip, flipped: edgeList(f.flipped), overflow: f.overflow ?? '', propagate: f.propagate !== false,
     }),
   },
   {
