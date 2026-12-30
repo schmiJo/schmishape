@@ -48,7 +48,20 @@ function runsThrough(g: Json, [u, v]: [number, number]): boolean {
 }
 /** `f2:side.3@f5.1` is `f2:side.3`, in copy 1 of f5. */
 export const copiesIn = (key: string) => [...key.replace(/[[{].*[\]}]/g, '').matchAll(/@f(\d+)\.(\d+)/g)].map((m) => ({ by: Number(m[1]), number: Number(m[2]) }));
-const inside = (key: string) => /\[(.*)\]/.exec(key)?.[1].split('|') ?? [];
+/** A face's name without what tells it from the other pieces of the same one, which is given in braces: `f2:side.3[f1:end]{f4:side.1}`. */
+const whole = (key: string) => {
+  let out = '', deep = 0, square = 0;
+  for (const c of key) {
+    if (!deep) square += c === '[' ? 1 : c === ']' ? -1 : 0;
+    if (c === '{' && !square) deep++;
+    if (!deep) out += c;
+    if (c === '}' && deep) deep--;
+  }
+  return out;
+};
+const inside = (key: string) => /\[(.*)\]/.exec(whole(key))?.[1].split('|') ?? [];
+/** Whether a face was made from others of the model, as a shell's inside is. */
+export const isMadeFrom = (key: string) => inside(key).length > 0;
 export const madeBy = (name: string) => Number(/^f(\d+)/.exec(name)?.[1] ?? 0);
 export const isCap = (name: string) => /^f\d+:(start|end)$/.test(name);
 

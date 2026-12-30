@@ -919,6 +919,21 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
             ...(opposite ? { opposite } : {}), ...(await scope()),
           };
           if (word('threadStandard') && word('threadStandard') !== 'UNSET') note('its thread wasn’t carried over');
+          // Two sketches whose holes meet from both sides of the model: what the first drills through leaves nothing for the other to
+          // start in, so each leaves out the part the other starts on, which comes to the same.
+          const starts = new Map<Drawn, { body?: string; at: V3[] }>();
+          if (ends === 'THROUGH' && groups.size > 1 && Array.isArray((what as Json).bodies)) {
+            const live = await model.faces();
+            for (const [s, points] of groups) {
+              const on = model.features.find((x) => x.id === s.id)?.plane?.on_face;
+              starts.set(s, { body: live.find((x) => x.key === on)?.body, at: points.map((x) => model.pointOf(s.frame, s.solved, x)).filter(Boolean) as V3[] });
+            }
+          }
+          const facing = (s: Drawn): string[] => {
+            const a = starts.get(s);
+            return [...starts].filter(([o, b]) => a?.body && b.body && b.body !== a.body && dot(o.frame.normal, s.frame.normal) < -1 + 1e-9
+              && b.at.some((x) => a.at.some((y) => { const d = into(s.frame, x), e = into(s.frame, y); return Math.hypot(d[0] - e[0], d[1] - e[1]) < 1e-6; }))).map(([, b]) => b.body!);
+          };
           for (const [s, points] of groups) {
             let from: Json = { sketch: s.id, points };
             if (start === 'SKETCH') from.from_sketch = true;
@@ -944,7 +959,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
                 }
               }
             }
-            await push('hole', { ...what, ...from }, { places: points.map((x) => `${s.id}/${x}`) });
+            const beyond = facing(s), only = beyond.length ? { bodies: ((what as Json).bodies as string[]).filter((b) => !beyond.includes(b)) } : {};
+            await push('hole', { ...what, ...only, ...from }, { places: points.map((x) => `${s.id}/${x}`) });
           }
           break;
         }

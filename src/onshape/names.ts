@@ -1,4 +1,4 @@
-import { copiesIn, dot, isCap, madeBy, minus, size, type Corner, type Edge, type Face, type Model } from './model';
+import { copiesIn, dot, isCap, isMadeFrom, madeBy, minus, size, type Corner, type Edge, type Face, type Model } from './model';
 import type { Json, SketchResult } from './sketch';
 
 /** What an Onshape feature became here. */
@@ -249,7 +249,8 @@ export class Names {
         if (!by) return NONE;
         const wanted = this.sources(q);
         const walls = all.filter((e) => e.faces.length === 2 && e.faces.every((f) => !isCap(f.name) && this.inCopy(f.key, copies)) && e.faces.some((f) => madeBy(f.name) === by.id));
-        const held = this.betweenLofted(all, wanted, copies);
+        // What was made from its walls since, such as a shell's inside, isn't one of them.
+        const held = this.betweenLofted(all.filter((e) => e.faces.every((f) => !isMadeFrom(f.key))), wanted, copies);
         return held.length ? { all: held, sure: held.length === 1 } : this.closest(walls, wanted);
       }
       case 'OFFSET_EDGE': {
