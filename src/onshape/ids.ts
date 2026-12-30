@@ -63,3 +63,20 @@ export function countedParts(answer: string, text: string, wanted: string[], kno
   }
   return out;
 }
+/**
+ * The bodies here that a maker's parts are, where a cut left one part in pieces: those named after the cut, and the part
+ * itself, which keeps its name here and gets a new id there. The ids may have been told to be the cut's, or, if it isn't
+ * certain, those of what made the part. Null if there's no such cut of just that one part, or not as many pieces.
+ */
+export function cutPieces(text: string, m: Maker, bodies: string[]): string[] | null {
+  if (!m.here || (!m.split && m.sure)) return null;
+  const of = (id: string) => bodies.filter((b) => b.split('.')[0] === id), ways: string[][] = [];
+  for (const f of (JSON.parse(text).features ?? []) as Json[]) {
+    const [whole, ...others] = Array.isArray(f.bodies) ? f.bodies as string[] : [];
+    if (f.mode !== 'remove' || f.suppressed || !whole || others.length || !bodies.includes(whole)) continue;
+    if (m.split ? `f${f.id}` !== m.here : whole !== m.here || of(whole).length !== 1) continue;
+    const cut = of(`f${f.id}`);
+    if (cut.length) ways.push([whole, ...cut]);
+  }
+  return ways.length === 1 && ways[0].length === m.all.length ? ways[0] : null;
+}

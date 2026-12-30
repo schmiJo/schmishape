@@ -181,7 +181,7 @@ box = await again(JSON.stringify(other));
 check('And the other rectangle where that’s the one', near(box.now.volume, higher) && !/whole sketch/.test(box.says), `${box.now.volume} ${box.says.slice(-300)}`);
 
 // Parts told apart by the order of their ids: a sketch has the name of what's made of it, and one feature isn't built.
-const { countOf, countedParts } = await import('../src/onshape/ids.ts');
+const { countOf, countedParts, cutPieces } = await import('../src/onshape/ids.ts');
 const NEW = choice('operationType', 'NEW');
 const there = JSON.stringify({ features: [feature('newSketch', 'a', 'Case'), feature('extrude', 'b', 'Case', NEW), feature('extrude', 'c', 'Rib', choice('operationType', 'ADD')), feature('circularPattern', 'd', 'Teeth', NEW, choice('patternType', 'FEATURE')), feature('extrude', 'e', 'Lid', NEW), feature('extrude', 'f', 'Wires', NEW)] });
 const brought = JSON.stringify({ features: [{ id: 1, type: 'constrained_sketch', name: 'Case' }, { id: 2, type: 'extrude', name: 'Case' }, { id: 3, type: 'extrude', name: 'Lid', suppressed: true }, { id: 4, type: 'extrude', name: 'Wires' }] });
@@ -194,6 +194,11 @@ const cutToo = (after) => { const doc = JSON.parse(there); doc.features.splice(a
 check('With a cut between them it’s a guess', !countedParts(cutToo(6), brought, ['JHD', 'RCBD', 'RwBD'], {}, {}).get('RwBD')?.sure && countedParts(there, brought, ['JHD', 'RCBD', 'RwBD'], {}, {}).get('RwBD')?.sure === true);
 check('What a cut makes pieces of counts from the cut', countedParts(cutToo(6), brought, ['RxBD', 'RxBH'], {}, { RwBD: 'f' }).get('RxBD')?.name === 'Letters');
 check('Ids that go against the order tell nothing', tellings(['JHD', 'RwBD'], {}, { JHD: 'f', RwBD: 'b' }) === '-,-');
+const label = (bodies = ['f2']) => JSON.stringify({ features: [{ id: 2, type: 'extrude', mode: 'new_body' }, { id: 4, type: 'extrude', mode: 'remove', bodies }] });
+const inPieces = (m, there, text = label()) => cutPieces(text, { name: '', sure: false, all: ['a', 'b', 'c'], ...m }, there)?.join() ?? '-';
+check('What a cut leaves of a part is the part and the pieces named after the cut', inPieces({ here: 'f4', split: true }, ['f1', 'f2', 'f4', 'f4.2']) === 'f2,f4,f4.2');
+check('And so if the ids were taken for the part’s own', inPieces({ here: 'f2', split: false }, ['f1', 'f2', 'f4', 'f4.2']) === 'f2,f4,f4.2');
+check('Not with another number of pieces, a cut through several parts, or where it’s certain that they’re its own', [inPieces({ here: 'f4', split: true }, ['f2', 'f4']), inPieces({ here: 'f4', split: true }, ['f1', 'f2', 'f4', 'f4.2'], label(['f1', 'f2'])), inPieces({ here: 'f2', split: false, sure: true }, ['f2', 'f4', 'f4.2'])].join() === '-,-,-');
 
 // Each rule on a small Part Studio of its own, straight in the kernel.
 console.log('The rules, one by one');

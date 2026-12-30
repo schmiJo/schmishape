@@ -1,7 +1,7 @@
 import type { StudioParts, PartMesh } from '../assembly/parts';
 import type { V3 } from '../viewport/math';
 import { spotAt, type System } from './place';
-import { hereOf, type Maker } from './ids';
+import { cutPieces, hereOf, type Maker } from './ids';
 import { readQuery } from './query';
 import type { Json } from './sketch';
 
@@ -65,7 +65,7 @@ export async function bodiesPicked(answer: string, text: string): Promise<{ bodi
 }
 
 /** `whole` is whether all of the Part Studio's features came over. If not, the one part there may be another than the one that's meant. */
-export function matchParts(studio: StudioParts, wanted: Wanted[], known: Record<string, string> = {}, picked: Record<string, string> = {}, whole = false, counted: Map<string, Maker> = new Map()): Map<string, Found> {
+export function matchParts(studio: StudioParts, wanted: Wanted[], known: Record<string, string> = {}, picked: Record<string, string> = {}, whole = false, counted: Map<string, Maker> = new Map(), text = '{}'): Map<string, Found> {
   const out = new Map<string, Found>(), taken = new Set<PartMesh>();
   const take = (w: Wanted, p: PartMesh | undefined, guessed: boolean) => {
     if (!p || taken.has(p) || out.has(w.partId)) return;
@@ -76,7 +76,8 @@ export function matchParts(studio: StudioParts, wanted: Wanted[], known: Record<
   for (const w of wanted) take(w, called(known[w.partId]), false);
   for (const w of wanted) take(w, called(picked[w.partId]), false);
   for (const w of wanted) {
-    const m = counted.get(w.partId), bodies = m?.here && !m.split ? studio.parts.filter((p) => p.body.split('.')[0] === m.here) : [];
+    const m = counted.get(w.partId), pieces = m && cutPieces(text, m, studio.parts.map((p) => p.body));
+    const bodies = pieces ? pieces.map((b) => studio.parts.find((p) => p.body === b)!) : m?.here && !m.split ? studio.parts.filter((p) => p.body.split('.')[0] === m.here) : [];
     if (!m || bodies.length !== m.all.length) continue;
     // Which of several is which isn't told, and makes no difference if they're all put in the same places.
     const put = m.all.map((id) => [...wanted.find((x) => x.partId === id)!.put].sort().join());

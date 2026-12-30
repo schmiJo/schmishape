@@ -138,7 +138,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
       const studio = await loadStudio(tab, texts.get(e)!);
       if (studio.error) throw new Error(studio.error);
       const picked = await bodiesPicked(answers.get(e)!, texts.get(e)!), makers = countedParts(answers.get(e)!, texts.get(e)!, wanted.get(e)!.map((w) => w.partId), sure.get(e) ?? {}, picked.by);
-      const found = matchParts(studio, wanted.get(e)!, sure.get(e), picked.bodies, line.done === line.total, makers);
+      const found = matchParts(studio, wanted.get(e)!, sure.get(e), picked.bodies, line.done === line.total, makers, texts.get(e)!);
       // The assemblies have the parts' names, and a Part Studio's own answer doesn't.
       const doc = JSON.parse(texts.get(e)!), called: Record<string, Json> = { ...doc.app?.parts };
       for (const w of wanted.get(e)!) {
