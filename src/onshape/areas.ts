@@ -127,9 +127,6 @@ function endsMet(area: Area, areas: Area[], around: Around[]): number {
   let met = 0;
   for (const x of around) {
     for (const e of x.ends) {
-      const mine = corners(area).filter((c) => meets(c, e.with));
-      if (!mine.length) continue;
-      if (e.order === null) { met++; continue; }
       const places: { at: [number, number]; along: number }[] = [];
       for (const c of all) {
         if (!meets(c, e.with) || places.some((p) => Math.hypot(p.at[0] - c.at[0], p.at[1] - c.at[1]) < 1e-6)) continue;
@@ -138,8 +135,9 @@ function endsMet(area: Area, areas: Area[], around: Around[]): number {
         places.push({ at: c.at, along });
       }
       places.sort((a, b) => a.along - b.along);
-      const p = places[e.order];
-      if (p && mine.some((c) => Math.hypot(p.at[0] - c.at[0], p.at[1] - c.at[1]) < 1e-6)) met++;
+      // Where a curve ends on this area's outline from outside, it isn't round the area itself, but its end is a corner of it.
+      const mine = corners(area), wanted = e.order === null ? places : places.slice(e.order, e.order + 1);
+      if (wanted.some((p) => mine.some((c) => Math.hypot(p.at[0] - c.at[0], p.at[1] - c.at[1]) < 1e-6))) met++;
     }
   }
   return met;

@@ -148,6 +148,8 @@ export class Names {
       }
       if (q.queryType === 'SWEPT_FACE') return !isCap(f.name);
       if (q.queryType === 'OFFSET_FACE') return true;
+      // What a fillet or chamfer put in the place of an edge.
+      if (q.queryType === 'BLEND_FACE') return true;
       if (q.queryType === 'HOLE_FACE') return f.name.startsWith(`f${by.id}:${q.faceName === 'shaft' ? 'bore' : ''}`);
       return false;
     };
@@ -238,7 +240,10 @@ export class Names {
         return { all: [...new Set(found.flatMap((f) => f.all))], sure: found.some((f) => f.sure) };
       }
       case 'INTERSECT': {
-        const [a, b] = await Promise.all([q.derivedFrom ?? []].flat().slice(0, 2).map((d: Json) => this.faces(d, copies)));
+        const beside = await Promise.all([q.derivedFrom ?? []].flat().map((d: Json) => this.faces(d, copies)));
+        let [a, b] = beside;
+        // Where one of the two is made of several that are one face now, it's between any two of them.
+        if (beside.length > 2 && !between(a.all, b.all).length) for (const [i, x] of beside.entries()) for (const y of beside.slice(i + 1)) if (!between(a.all, b.all).length) [a, b] = [x, y];
         const e = a && b ? between(a.all, b.all) : [];
         // Where only one of the two is sure, it is as long as that meets the other in one edge.
         return { all: e, sure: e.length > 0 && ((a.sure && b.sure) || (e.length === 1 && (a.sure || b.sure))) };

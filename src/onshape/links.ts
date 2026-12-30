@@ -199,6 +199,9 @@ export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by
     const p = (uses[0].own[0] as { at: V2 }).at;
     const from = (c: Candidate) => { const l = c.shape as { start: V2; end: V2 }; return sub(p, [(l.start[0] + l.end[0]) / 2, (l.start[1] + l.end[1]) / 2]); }, far = (c: Candidate) => len(from(c));
     const own = every.filter((c) => its(c) && c.shape.type === 'line').sort((a, b) => far(a) - far(b));
+    // An end that two rounds have used up between them is halfway along the one they are here.
+    const met = own.length && far(own[0]) < EPS ? undefined : every.find((c) => c.seam && c.shape.type === 'point' && at(c.shape.at, p));
+    if (met) return { from: met.from, shape: met.shape, seam: met.seam };
     // Mostly one size has changed since, so what's straight along from it comes first. It has to be the nearest by far.
     for (const l of [own.filter((c) => from(c).some((x) => Math.abs(x) < EPS)), own]) {
       const [one] = l, d = one ? far(one) : 0;
@@ -294,7 +297,11 @@ function exactly(all: Candidate[], uses: Use[], kind: number | null, by: number 
   // With nothing said of what it is, a point that's just there is as good as the curves that go through it.
   if (kind === null && left.some((c) => c.shape.type === 'point')) left = left.filter((c) => c.shape.type === 'point');
   const first = left.find((c) => c.fixed) ?? left[0];
-  return left.every((c) => alike(c.shape, first.shape)) ? first : null;
+  if (left.every((c) => alike(c.shape, first.shape))) return first;
+  // Whichever of several lines that are level with each other, or circles round one middle, it is, it holds the same.
+  const only = (...types: string[]) => uses.every((u) => types.includes(u.type)), one = middle(first.shape);
+  if (only('PARALLEL', 'PERPENDICULAR') && left.every((c) => c.shape.type === 'line' && first.shape.type === 'line' && turn(c.shape, first.shape) < 1e-6)) return first;
+  return only('CONCENTRIC') && one && left.every((c) => { const p = middle(c.shape); return !!p && at(p, one); }) ? first : null;
 }
 
 /** The same, with the sketch's own things moved over by this much. */

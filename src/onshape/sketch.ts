@@ -318,6 +318,11 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
         } else {
           const p = mid ?? (pa ? a : b);
           const l = mid ? only : pa ? b : a;
+          if (p && l && at.has(p) && at.has(l) && !curve(l)) {
+            // Halfway along an end that two rounds have used up is where they meet.
+            add('coincident', { a: p, b: l });
+            return true;
+          }
           if (!p || !l || !at.has(p) || !curve(l)) return false;
           if (curve(l)!.type === 'point') {
             // Two edges here that are one there: halfway is where they meet.

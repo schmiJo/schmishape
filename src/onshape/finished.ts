@@ -1,7 +1,7 @@
 import type { Json } from './sketch';
 import { covered, faceHere, lineHere, readShapes, sameSurface, TOLERANCE, touching, type Area, type Line } from './compare';
 import { idParts } from './links';
-import { crossed, dot, minus, plus, size, times, type Corner, type Edge, type Face, type V3 } from './model';
+import { crossed, dot, minus, plus, size, times, type Corner, type Edge, type Face, type Frame, type V3 } from './model';
 
 /**
  * What a Part Studio's finished shapes tell while it's brought over, if they were fetched. A thing keeps its id in Onshape
@@ -61,6 +61,10 @@ export class Finished {
     if (new Set(on.map((f) => f.key)).size < 2) return on;
     const along = on.filter((f) => edges.some((e) => e.faces.some((g) => g.key === f.key) && area.edges.some((l) => touching(l, lineHere(e)))));
     return along;
+  }
+  /** How far from a sketch's plane the places are that its finished round walls, square to it, are kept by. */
+  sweptTo(from: Frame): number[] {
+    return [...this.areas.values()].filter((a) => a.kind === 'cylinder' && a.through && a.way && size(crossed(a.way, from.normal)) < 1e-6).map((a) => Math.abs(dot(minus(a.through!, from.origin), from.normal)));
   }
   /**
    * The straight edges here between two flat faces that a fillet or an equal chamfer of this size took off, by what it left:

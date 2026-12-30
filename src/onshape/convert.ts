@@ -293,7 +293,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       // Where a face runs on into itself there's no corner to take off, and Onshape passes over it too.
       return found.all.filter((e) => !Array.isArray(e.select?.between) || e.select.between[0] !== e.select.between[1]).map((e) => e.select);
     };
-    const point = async (p: Picked, what: string): Promise<{ ref: Json; vertex: Json; at: V3 }> => {
+    const point = async (p: Picked, what: string, from?: Frame | null): Promise<{ ref: Json; vertex: Json; at: V3 }> => {
       if (base(p) === 'origin') return { ref: 'origin', vertex: { point: [0, 0, 0] }, at: [0, 0, 0] };
       const half = halfwayOf(p.string);
       if (half) {
@@ -311,6 +311,15 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
         }
       }
       const found = await cornersOf(p);
+      if (from && found.all.length > 1) {
+        // Nothing can end in the plane it starts from, so of several it's the nearest that isn't in it.
+        const far = (c: { at: V3 }) => Math.abs(into(from, c.at)[2]), off = found.all.filter((c) => far(c) > 1e-6).sort((a, b) => far(a) - far(b));
+        const same = off.length > 0 && far(off[off.length - 1]) - far(off[0]) < 1e-6;
+        // A round wall is kept by where on its middle line it was swept to, which the finished shape still has.
+        const ends = finished.sweptTo(from), told = off.filter((c) => ends.some((d) => Math.abs(d - far(c)) < 0.01));
+        if (told.length && told.every((c) => Math.abs(far(c) - far(told[0])) < 1e-6)) off.splice(0, off.length, ...told);
+        if (off.length) [found.all, found.sure] = [off, found.sure || same];
+      }
       if (!found.all.length) unmatched(what, p);
       if (!found.sure) note(`its ${what} may not be the right one, so check it`);
       return { ref: found.all[0].vertex, vertex: found.all[0].vertex, at: found.all[0].at };
@@ -713,7 +722,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             } else if (end === 'UP_TO_VERTEX') {
               const [p] = picked('endBoundEntityVertex');
               if (!p) unmatched('end');
-              await make({ ...begin, end: { type: 'up_to_vertex', vertex: (await point(p, 'end')).vertex }, ...way });
+              await make({ ...begin, end: { type: 'up_to_vertex', vertex: (await point(p, 'end', frame)).vertex }, ...way });
             } else if (end === 'UP_TO_BODY') await make({ ...begin, end: { type: 'up_to_part', part: (await bodies('endBoundEntityBody', 'end'))[0] }, ...way });
             else cannot(`it ends ${end.toLowerCase().replaceAll('_', ' ')}`);
           }
