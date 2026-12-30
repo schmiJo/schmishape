@@ -1,6 +1,8 @@
 // A Part Studio brought over from Onshape: its sketches, dimensions, variables and features, and what's said about the rest.
 // The answer is written here in the form Onshape's API gives. Usage: node scripts/smoke-onshape.mjs <url> <screenshot folder>
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { open } from './harness.mjs';
 
 const t = await open('onshape');
@@ -192,6 +194,13 @@ const cutToo = (after) => { const doc = JSON.parse(there); doc.features.splice(a
 check('With a cut between them it’s a guess', !countedParts(cutToo(6), brought, ['JHD', 'RCBD', 'RwBD'], {}, {}).get('RwBD')?.sure && countedParts(there, brought, ['JHD', 'RCBD', 'RwBD'], {}, {}).get('RwBD')?.sure === true);
 check('What a cut makes pieces of counts from the cut', countedParts(cutToo(6), brought, ['RxBD', 'RxBH'], {}, { RwBD: 'f' }).get('RxBD')?.name === 'Letters');
 check('Ids that go against the order tell nothing', tellings(['JHD', 'RwBD'], {}, { JHD: 'f', RwBD: 'b' }) === '-,-');
+
+// Each rule on a small Part Studio of its own, straight in the kernel.
+console.log('The rules, one by one');
+const rules = spawnSync(process.execPath, ['--no-warnings', '--experimental-transform-types', fileURLToPath(new URL('./onshape-rules.mjs', import.meta.url))], { encoding: 'utf8', timeout: 120_000 });
+const outcomes = rules.stdout.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+for (const r of outcomes) check(r.name, r.ok, r.info);
+check('All the rules were tried', rules.status === 0 && outcomes.length >= 20, `${outcomes.length} ${rules.status} ${rules.stderr.slice(-600)}`);
 
 check('Nothing was sent to Onshape', went.length === 0, went.join());
 await t.done();

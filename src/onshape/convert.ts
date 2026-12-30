@@ -984,7 +984,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   // The ones assemblies ask for: those named in the features, and what's the first and only part of a step.
   const bodies: Record<string, string> = {}, live = await model.bodies();
   const letters = (n: number) => { let s = ''; do { s += DIGITS[n % 64]; n = Math.floor(n / 64); } while (n); return s; };
-  for (const step of new Set([...steps.keys(), ...[...counted.keys()].map(letters)])) {
+  for (const step of new Set([...steps.keys(), ...[...counted.keys()].filter((n) => n >= 0).map(letters)])) {
     const id = `${step.length === 1 ? 'J' : 'R'}${step}D`, only = await byStep(id);
     if (only?.sure) bodies[id] = only.body;
   }
