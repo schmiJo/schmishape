@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { openInTab } from '../store/tabs';
-import { convertStudio, type Note } from './convert';
+import { engine } from '../engine/client';
+import { convertStudio, type Areas, type Note } from './convert';
 
 export const [onshapeOpen, setOnshapeOpen] = createSignal(false);
 
@@ -14,12 +15,18 @@ export function linkIn(address: string) {
   return m && { host: m[1], did: m[2], wvm: m[3], wvmid: m[4], eid: m[5] as string | undefined };
 }
 
+const areasOf: Areas = async (sketch, parameters) => {
+  const solved = await engine.call('sketch_solve', { sketch, parameters });
+  const r = solved.ok ? await engine.call('sketch_arrangement', { sketch: JSON.parse(solved.text).sketch }) : null;
+  return r?.ok ? JSON.parse(r.text).regions : null;
+};
+
 /** Opens each answer from Onshape's API as a Part Studio of its own. */
 export async function openAnswers(answers: { name: string; text: string }[]) {
   setBrought([]);
   for (const { name, text } of answers) {
     try {
-      const c = await convertStudio(text);
+      const c = await convertStudio(text, areasOf);
       await openInTab(c.text, name);
       setBrought([...brought(), { name, done: c.done, total: c.total, notes: c.notes }]);
     } catch (e) {

@@ -1,5 +1,6 @@
 // A Part Studio brought over from Onshape: its sketches, dimensions, variables and features, and what's said about the rest.
 // The answer is written here in the form Onshape's API gives. Usage: node scripts/smoke-onshape.mjs <url> <screenshot folder>
+import { readFileSync } from 'node:fs';
 import { open } from './harness.mjs';
 
 const t = await open('onshape');
@@ -90,7 +91,7 @@ check('Changing the variable changes the part', near(s.volume, (90 * 45 - hole) 
 
 console.log('Chamfers with two distances');
 // An edge as Onshape names it: the one an extrude's end makes with the side swept from a line.
-const packed = (v) => (Array.isArray(v) ? `A${v.length.toString(16)}${v.map(packed).join('')}` : typeof v === 'object' ? `M${Object.keys(v).length.toString(16)}${Object.entries(v).map(([k, x]) => packed(k) + packed(x)).join('')}` : `S${v.length.toString(16)}$${v}`);
+const packed = (v) => (typeof v === 'number' ? `D${v}` : Array.isArray(v) ? `A${v.length.toString(16)}${v.map(packed).join('')}` : typeof v === 'object' ? `M${Object.keys(v).length.toString(16)}${Object.entries(v).map(([k, x]) => packed(k) + packed(x)).join('')}` : `S${v.length.toString(16)}$${v}`);
 const edge = (curve) => ({ btType: 'BTMIndividualQuery-138', queryString: `query=qCompressed(1.0,"%${packed({ queryType: 'CAP_EDGE', capType: 'END', operationId: ['Fe'], disambiguationData: [{ originals: [{ operationId: ['Fs'], sketchEntityId: curve }] }] })}",id);` });
 const chamfered = (...parameters) => JSON.stringify({ ...answer, features: [...answer.features.slice(0, 3), feature('chamfer', 'Fk', 'Bevel', flag('tangentPropagation', true), ...parameters)] });
 // What the chamfer takes off the top and off the two long sides, as areas.
@@ -144,6 +145,37 @@ const O = [[0, 0], [10, 8], [22, -3], [12, -14]], shut = (pts, id) => ({ btType:
 await paste(JSON.stringify({ ...answer, features: [drawn('Fo', 'Ring', 'Top', [shut(O, 'a'), shut([...O, O[0]].map(([x, y]) => [x + 40, y]), 'b')], [])] }));
 const rings = await page.evaluate(() => JSON.parse(window.schmishape.documentText()).features.find((f) => f.name === 'Ring')?.sketch.entities);
 check('It’s closed on them here, whether or not the first comes again at the end', rings?.length === 2 && rings.every((e) => e.type === 'spline' && e.closed === true && e.through_at.length === 4 && e.points.length === 7), JSON.stringify(rings));
+
+// As Onshape's API gave it: two rectangles in one sketch, of which the extrude took one, and a fillet on one of its edges.
+console.log('One of two rectangles');
+const again = async (text) => {
+  await t.fresh();
+  await page.click('[data-testid=onshape-panel] [aria-label^=Close]');
+  await page.click('[data-testid=file-menu]');
+  await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+  await t.settle(300);
+  return { says: await paste(text), now: await t.state() };
+};
+const real = readFileSync(new URL('./onshape-answers/one-of-two-rectangles.json', import.meta.url), 'utf8');
+const wide = 64.31183777749538, deep = 37.83923014998436, rounded = wide * (deep * 25 - (1 - Math.PI / 4) * 9);
+let box = await again(real);
+await t.fit();
+await t.shot('one-of-two');
+check('Everything is built, with nothing to say about it', /3 of 3 features/.test(box.says) && !/couldn’t|left out|not carried|check it/.test(box.says) && !box.now.steps.some((x) => x.state === 'failed' || x.error), box.says.slice(-400) + JSON.stringify(box.now.steps));
+check('The extrude takes only the rectangle picked in Onshape, and the fillet its edge', near(box.now.volume, rounded), `${box.now.volume} for ${rounded}`);
+const where = await page.evaluate(async () => JSON.parse((await window.schmishape.engine.call('edges_list')).text));
+check('It’s the edge at the top of the side that was rounded', where.filter((e) => e.midpoint && Math.abs(e.midpoint[2] - 25) < 1e-6 && Math.abs(e.midpoint[1] + 45.0532925576) < 1e-6).length === 1, JSON.stringify(where.map((e) => e.midpoint)));
+// The other one: Onshape names an area by the lines around it and the way each is walked.
+const other = JSON.parse(real);
+other.features[1].parameters.find((p) => p.parameterId === 'entities').queries[0].queryString = `query=qCompressed(1.0,"%${packed({ queryType: 'IMPRINT', operationId: [`${other.features[0].featureId}.imprint`], disambiguationData: [{ disambiguationType: 'TOPOLOGY', entities: ['bottom', 'right', 'top', 'left'].map((k) => [{ derivedFrom: { sketchEntityId: `H6kDCoLHWh2E.${k}` } }, k === 'bottom' || k === 'right' ? 1 : -1]) }] })}",id);`;
+other.features.pop();
+box = await again(JSON.stringify(other));
+check('A line on top of its side leaves it open which is meant, and it says so', /Extrude 1.*takes the whole sketch/.test(box.says), box.says.slice(-300));
+const stray = 'hlLnFyffLTro';
+other.features[0].entities = other.features[0].entities.filter((e) => e.entityId !== stray);
+other.features[0].constraints = other.features[0].constraints.filter((c) => !JSON.stringify(c).includes(stray));
+box = await again(JSON.stringify(other));
+check('And the other rectangle where that’s the one', near(box.now.volume, 59.34877321124075 * (46.33495211601257 - 13.728880323469642) * 25) && !/whole sketch/.test(box.says), `${box.now.volume} ${box.says.slice(-300)}`);
 
 check('Nothing was sent to Onshape', went.length === 0, went.join());
 await t.done();

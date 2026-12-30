@@ -11,7 +11,8 @@ export interface SketchResult {
   ids: Map<string, number>;
   /** What each reference is in the kernel's terms, such as `7.start`. */
   refs: Map<string, string>;
-  /** Straight lines, for a revolve to turn around. */
+  /** The curves that run the other way here than in Onshape. */
+  turned: Set<number>;
   /** The curves that end where this reference is. */
   meeting: (ref: string) => number[];
   notes: string[];
@@ -37,6 +38,7 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
   const constraints: Json[] = [];
   const ids = new Map<string, number>();
   const refs = new Map<string, string>();
+  const turned = new Set<number>();
   const at = new Map<string, V2>([['origin', [0, 0]]]);
   const left = new Map<string, number>();
   const notes: string[] = [];
@@ -69,6 +71,7 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
       const c: V2 = [(g.xCenter ?? 0) * MM, (g.yCenter ?? 0) * MM];
       const x: V2 = g.xDir || g.yDir ? [g.xDir ?? 0, g.yDir ?? 0] : [1, 0];
       const y: V2 = g.clockwise ? [x[1], -x[0]] : [-x[1], x[0]];
+      if (g.clockwise) turned.add(id);
       const major = (g.radius ?? g.majorRadius ?? 0) * MM;
       const round = kind.startsWith('BTCurveGeometryCircle');
       const minor = round ? major : (g.minorRadius ?? 0) * MM;
@@ -139,8 +142,10 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
       return q ? outside(q) : null;
     };
     const given = (name: string) => !!(param(c, `local${name}`)?.value || param(c, `external${name}`)?.queries?.length);
-    const [a, b] = [ref('First'), ref('Second')];
-    if ((given('First') && !a) || (given('Second') && !b)) return false;
+    // What a midpoint is halfway between has names of its own.
+    const [first, second] = given('Entity1') || given('Entity2') ? ['Entity1', 'Entity2'] : ['First', 'Second'];
+    const [a, b] = [ref(first), ref(second)];
+    if ((given(first) && !a) || (given(second) && !b)) return false;
     const amount = (): Amount | null => {
       const p = param(c, 'length') ?? param(c, 'angle');
       return p?.expression ? readExpression(p.expression, variables) : null;
@@ -188,8 +193,11 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
       }
       case 'MIDPOINT': {
         const mid = given('Midpoint') ? ref('Midpoint') : null;
-        if (mid && a && b && pa && pb) add('symmetric', { a, b, about: mid });
-        else {
+        if (given('Midpoint') && !mid) return false;
+        if (mid && a && b) {
+          if (!pa || !pb) return false;
+          add('symmetric', { a, b, about: mid });
+        } else {
           const p = mid ?? (pa ? a : b);
           const l = mid ? only : pa ? b : a;
           if (!p || !l || !at.has(p) || !byId.has(l)) return false;
@@ -283,5 +291,5 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
     const p = at.get(ref);
     return p ? entities.filter((e) => !e.construction && ['start', 'end'].some((k) => at.has(`${e.id}.${k}`) && len(sub(at.get(`${e.id}.${k}`)!, p)) < 1e-4)).map((e) => e.id as number) : [];
   };
-  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints }, ids, refs, meeting, notes };
+  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints }, ids, refs, turned, meeting, notes };
 }

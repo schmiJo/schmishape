@@ -38,8 +38,36 @@ function unwrap(v: Json): Json {
 
 interface Picked { string: string; ids: string[]; region?: string; says: Packed }
 
+/** An area of a sketch as the kernel gives it: its name, how many others it's within, and the curves around it. */
+export interface Area { id: string; depth: number; outer: Json[]; holes: Json[][] }
+/** The areas a sketch makes with these values for its variables, or null if it can't be solved. */
+export type Areas = (sketch: Json, values: Record<string, number>) => Promise<Area[] | null>;
+
+/** A curve that an area runs along, and whether it's walked the way it was drawn. */
+const along = (s: Json, turned: Set<number>) => {
+  const kept = s.type === 'line' ? null : s.type === 'spline' ? s.t1 > s.t0 : s.a1 > s.a0;
+  return { n: s.entity as number, way: kept === null ? null : kept !== turned.has(s.entity) };
+};
+
+/** The one area with these curves around it. Onshape gives each with 1 if it's walked as drawn, counter-clockwise round the area, or -1. */
+function areaAround(areas: Area[], sketch: SketchResult, around: { n: number; way: number }[]): Area | null {
+  const lines = new Map<number, Json>(sketch.sketch.entities.filter((e: Json) => e.type === 'line').map((e: Json) => [e.id, e]));
+  const words = (loops: Json[][], ways: boolean) => [...new Set(loops.flat().map((s) => {
+    let { n, way } = along(s, sketch.turned);
+    const l = lines.get(n);
+    if (way === null && l) way = (s.b[0] - s.a[0]) * (l.end[0] - l.start[0]) + (s.b[1] - s.a[1]) * (l.end[1] - l.start[1]) > 0;
+    return ways ? `${n}${way ? '+' : '-'}` : `${n}`;
+  }))].sort().join();
+  for (const ways of [true, false]) {
+    const wanted = [...new Set(around.map((x) => (ways ? `${x.n}${x.way > 0 ? '+' : '-'}` : `${x.n}`)))].sort().join();
+    const fits = areas.filter((a) => words([a.outer], ways) === wanted || words([a.outer, ...a.holes], ways) === wanted);
+    if (fits.length) return fits.length === 1 ? fits[0] : null;
+  }
+  return null;
+}
+
 /** Turns what Onshape's API gives for a Part Studio's features into a Part Studio here. */
-export async function convertStudio(answer: string): Promise<Converted> {
+export async function convertStudio(answer: string, areasOf: Areas): Promise<Converted> {
   let given: Json;
   try {
     given = unwrap(JSON.parse(answer));
@@ -94,6 +122,15 @@ export async function convertStudio(answer: string): Promise<Converted> {
         }
       }
       return out;
+    };
+    /** The curves around a picked area of a sketch, or null if it isn't told by them. */
+    const edgesAround = (says: Json, sketch: SketchResult): { n: number; way: number }[] | null => {
+      const list: Json[] = (says?.disambiguationData ?? []).filter((d: Json) => d.disambiguationType === 'TOPOLOGY').flatMap((d: Json) => d.entities ?? []);
+      const out = list.map((x) => {
+        const [edge, way] = Array.isArray(x) ? x : [x, 1];
+        return { n: sketch.ids.get((edge?.derivedFrom ?? edge)?.sketchEntityId) ?? 0, way: Number(way) };
+      });
+      return out.length && out.every((x) => x.n) ? out : null;
     };
     const planeOf = (p: Picked): Base | 'origin' | number | null => {
       const says = p.says as Json;
@@ -181,14 +218,29 @@ export async function convertStudio(answer: string): Promise<Converted> {
       const faces = list.map(faceOf);
       if (list.length && faces.every(Boolean)) return { faces };
       const from = new Set<number>();
+      const one = new Set<string>();
+      let whole = false, areas: Area[] | null = null;
       for (const p of list) {
         const s = p.region ? made.get(p.region) : maker(p.says);
         if (!s?.sketch) cannot('what it’s made from couldn’t be matched');
         from.add(s!.id);
-        if (!p.region) note('takes the whole sketch. In Onshape it may take only some of its regions, so check it');
+        if (p.region) {
+          whole = true;
+          continue;
+        }
+        areas ??= await areasOf(s!.sketch!.sketch, Object.fromEntries(variables));
+        const around = edgesAround(p.says, s!.sketch!);
+        const area = areas && around && areaAround(areas, s!.sketch!, around);
+        if (area) one.add(area.id);
+        else {
+          whole = true;
+          note('takes the whole sketch. In Onshape it may take only some of its regions, so check it');
+        }
       }
       if (from.size !== 1) cannot(from.size ? 'it takes regions from several sketches' : 'nothing is picked for it');
-      return { sketch: [...from][0] };
+      const sketch = [...from][0];
+      const usual = (areas ?? []).filter((a) => a.depth % 2 === 0);
+      return whole || (usual.length === one.size && usual.every((a) => one.has(a.id))) ? { sketch } : { sketch, regions: [...one] };
     };
 
     try {

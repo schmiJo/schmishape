@@ -6,8 +6,9 @@ export type Packed = string | number | boolean | null | Packed[] | { [key: strin
 /**
  * The packed form. Each value starts with a letter: `S` a string after its length (several lengths for an id's parts, run
  * together), `M` a map, `A` a list, `B` a named type and then its value, `C` a type named before, and `R` a value given
- * before. Numbers are lowercase hexadecimal. A part of an id that came up before is given as `-n`, the nth word so far,
- * counting types' names too.
+ * before. `T` and `F` are yes and no, and `D` is a number written out, such as `-1`. Other numbers are lowercase
+ * hexadecimal. A part of an id that came up before is given as `-n`, the nth word so far from 0, counting types' names
+ * too, and an id of several parts once more as a whole.
  */
 function unpack(s: string): Packed {
   let i = 0;
@@ -32,7 +33,7 @@ function unpack(s: string): Packed {
   const part = (): number | string => {
     if (s[i] !== '-') return hex();
     i++;
-    const w = words[hex() - 1];
+    const w = words[hex()];
     if (w === undefined) throw new Error('it repeats a word that isn’t there');
     return w;
   };
@@ -50,7 +51,9 @@ function unpack(s: string): Packed {
           parts.push(part());
         }
         i++; // $
-        return keep(parts.map((p) => (typeof p === 'string' ? p : word(p))).join('.'));
+        const whole = parts.map((p) => (typeof p === 'string' ? p : word(p))).join('.');
+        if (parts.length > 1) words.push(whole);
+        return keep(whole);
       }
       case 'B': {
         const n = hex();
@@ -65,6 +68,15 @@ function unpack(s: string): Packed {
         const at = hex();
         if (!(at in seen)) throw new Error(`nothing is number ${at}`);
         return seen[at];
+      }
+      case 'T':
+      case 'F':
+        return tag === 'T';
+      case 'D': {
+        const n = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(s.slice(i))?.[0];
+        if (!n) throw new Error(`no number at ${i} of ${s.length}`);
+        i += n.length;
+        return keep(Number(n));
       }
       case 'A': {
         const n = hex();
