@@ -29,11 +29,14 @@ function unpack(s: string): Packed {
     words.push(w);
     return w;
   };
-  /** A part's length, or the part itself if it's one from before. */
-  const part = (): number | string => {
-    if (s[i] !== '-') return hex();
+  /** A part's length, or which word it is if it's one from before. That may be one earlier in the same id, so it's looked up when its turn comes. */
+  const part = (): { length?: number; before?: number } => {
+    if (s[i] !== '-') return { length: hex() };
     i++;
-    const w = words[hex()];
+    return { before: hex() };
+  };
+  const earlier = (n: number) => {
+    const w = words[n];
     if (w === undefined) throw new Error('it repeats a word that isn’t there');
     return w;
   };
@@ -51,7 +54,7 @@ function unpack(s: string): Packed {
           parts.push(part());
         }
         i++; // $
-        const whole = parts.map((p) => (typeof p === 'string' ? p : word(p))).join('.');
+        const whole = parts.map((p) => (p.before !== undefined ? earlier(p.before) : word(p.length!))).join('.');
         if (parts.length > 1) words.push(whole);
         return keep(whole);
       }
