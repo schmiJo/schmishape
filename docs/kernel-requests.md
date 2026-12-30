@@ -282,3 +282,11 @@ in the corner 2 up the wall and 4 along the ledge: Onshape keeps the slope and l
 
 Wished for on 2026-12-30. The rim a chamfer leaves on an elliptical edge is a spline, and a fillet on it is refused as
 "straight and circular edges only".
+
+The two-distance chamfer: done in 08b61ba, in the app as "Run on past edges".
+
+## A round in the inner corner round a stepped rib
+
+Found on 2026-12-30. A rib whose outline has a step with slanted flanks stands on a plate, and a fillet of 8 goes round its foot
+on that side. The flanks are shorter than 8. The straight walls before and after the step build, and the slanted flank and the
+step's front are refused: "came out reaching past the part itself", alone and together. Onshape builds it.

@@ -26,6 +26,7 @@ export class Finished {
   }
   private readonly made = new Map<string, string[]>();
   has = (id: string) => this.corners.has(id) || this.lines.has(id) || this.areas.has(id);
+  get any() { return this.areas.size > 0; }
   isEdge = (id: string) => this.lines.has(id);
 
   /** Which of these features made what's numbered by a step: the one whose edges and corners here are where those of that step are. */
@@ -61,6 +62,11 @@ export class Finished {
     if (new Set(on.map((f) => f.key)).size < 2) return on;
     const along = on.filter((f) => edges.some((e) => e.faces.some((g) => g.key === f.key) && area.edges.some((l) => touching(l, lineHere(e)))));
     return along;
+  }
+  /** How many of these faces lie on a surface that the finished shapes have too. */
+  seen(here: Face[]): number {
+    const areas = [...this.areas.values()].filter((a) => a.kind !== 'other');
+    return here.filter((f) => { const a = faceHere(f); return a.kind !== 'other' && areas.some((x) => sameSurface(x, a)); }).length;
   }
   /** How far from a sketch's plane the places are that its finished round walls, square to it, are kept by. */
   sweptTo(from: Frame): number[] {

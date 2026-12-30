@@ -113,4 +113,29 @@ console.log('\nwhere it’s tight');
   check('and that helps', !s.failed && near(s.volume, bare - 40 * 7.5), `${s.failed} ${s.volume} ${bare}`);
 }
 
+console.log('\ntwo distances that run on past an edge');
+{
+  // A ledge 3 wide before a wall, and a chamfer in the corner 2 up the wall and 4 along the ledge.
+  await t.fresh();
+  await mutate('feature_add', { feature: box(20, 3, 17), name: 'Wall' });
+  await mutate('feature_add', { feature: box(20, 3, 10, [0, 3, 0], 'add'), name: 'Ledge' });
+  await t.command('chamfer');
+  await page.evaluate(() => window.schmishape.dialogSetValue('edges', [{ between: ['f1:side.2', 'f2:end'] }]));
+  await page.click('[data-choice="sizes:two"]');
+  await t.type('distance1', '2');
+  await t.type('distance2', '4');
+  await settle(700);
+  const why = await error();
+  check('one wider than its face says what to tick', /tick Run on past edges/.test(why ?? ''), String(why));
+  await page.click('[data-field=runOn]');
+  await settle(700);
+  await t.accept();
+  const s = await state();
+  check('and then the face past it grows', !s.failed && near(s.volume, 1695) && last(s).overflow === 'move', `${s.failed} ${s.volume} ${JSON.stringify(last(s))}`);
+  await t.edit(last(s).id);
+  check('it’s ticked when it’s opened again', await page.$eval('[data-field=runOn]', (e) => e.checked));
+  await t.accept();
+  check('and stays', near((await state()).volume, 1695), `${(await state()).volume}`);
+}
+
 await t.done();

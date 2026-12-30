@@ -386,9 +386,9 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
      * A fillet or a chamfer as Onshape makes it where it reaches past a neighbouring edge: it keeps its shape, and that edge
      * gives way. Where the engine can't do that, it's made with the edge left alone, and that's said.
      */
-    const blend = async (type: string, rest: Json) => {
+    const blend = async (type: string, rest: Json): Promise<number> => {
       // A chamfer goes on being flatter than asked for if there's no other way.
-      const ways: Json[] = [{ overflow: 'move' }, {}, ...(type === 'chamfer' ? [{ overflow: 'keep' }] : [])];
+      const ways: Json[] = [{ overflow: 'move' }, {}, ...(type === 'chamfer' && rest.distance2 === undefined ? [{ overflow: 'keep' }] : [])];
       const id = next, kept = model.refusals.length;
       for (const [i, way] of ways.entries()) {
         try { await push(type, { ...rest, ...way }); } catch (e) {
@@ -399,8 +399,37 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
           continue;
         }
         if (i) note(KEEPS_EDGE);
-        return;
+        return id;
       }
+      throw new Refused();
+    };
+    /**
+     * A chamfer with two distances. Onshape's file doesn't say which side has the first, but the finished shape does where
+     * the chamfer is on a surface it has with the one side first, and not with the other.
+     */
+    const twoWays = async (rest: Json) => {
+      if (!finished.any) { note(WHICH_SIDE); await blend('chamfer', rest); return; }
+      const { flip, ...plain } = rest, id = next, said = notes.length, kept = model.refusals.length;
+      /** How much of it is as in the finished shape, from 0 to 1, with the sides one way or the other. */
+      const attempt = async (swap: boolean): Promise<number> => {
+        await blend('chamfer', { ...plain, ...(!!flip !== swap ? { flip: true } : {}) });
+        const its = (await model.faces()).filter((x) => madeBy(x.name) === id);
+        return its.length ? finished.seen(its) / its.length : 0;
+      };
+      const fit = (swap: boolean) => attempt(swap).catch((e) => { if (e instanceof Refused) return -1; throw e; });
+      const undo = async () => { await model.drop(id); made.delete(f.featureId); next = id; notes.length = said; model.refusals.length = kept; };
+      const first = await fit(false);
+      if (first < 1) {
+        await undo();
+        const second = await fit(true);
+        if (second <= Math.max(first, 0)) {
+          await undo();
+          if (first <= 0) note(WHICH_SIDE);
+          await attempt(false);
+          if (first <= 0) return;
+        }
+      }
+      settledBy.set(name, (settledBy.get(name) ?? 0) + 1);
     };
     const areasOf = async (s: Drawn, imprint: boolean, others: number[] = []): Promise<Area[]> => {
       const r = await model.ask('sketch_arrangement', { sketch: s.solved, context: { plane: s.plane, position: s.position, ...(others.length ? { with: others } : {}) }, ...(imprint ? { imprint: true } : {}) });
@@ -871,8 +900,6 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             const turned = await matched('directionOverrides');
             if (same) { /* Turned round it's the same. */ } else if (!entities.lost && turned.of && !turned.lost) size.flipped = together(turned.list);
             else if (turned.of) note('has edges that go the other way round, which couldn’t be matched. Pick them again under “The other way round”');
-            // Onshape's file says whether the sides are swapped, but nowhere which of them is the first to begin with.
-            if (!same) note(WHICH_SIDE);
           } else {
             size = { distance: value('width').text };
             if (kind && kind !== 'EQUAL_OFFSETS') note('is an equal chamfer here, and wasn’t in Onshape');
@@ -884,7 +911,8 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               built = false;
             }
             const it = { edges: together(entities.list), ...rest };
-            await (f.suppressed || dead || size.distance2 !== undefined ? push(f.featureType, it) : blend(f.featureType, it));
+            if (size.distance2 !== undefined && (f.suppressed || dead)) note(WHICH_SIDE);
+            await (f.suppressed || dead ? push(f.featureType, it) : size.distance2 !== undefined ? twoWays(it) : blend(f.featureType, it));
           } else {
             await push(f.featureType, { edges: 'all', ...rest, suppressed: true });
             note('its edges couldn’t be matched, so it’s suppressed. Edit it, pick them again and unsuppress it');

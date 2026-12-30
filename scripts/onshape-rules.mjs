@@ -477,6 +477,17 @@ await test('which side of a chamfer', async () => {
   r = await bring(...two);
   shapes = null;
   check('Which side of a chamfer has the first distance is asked about, but not once the part is the same as Onshape’s', built && asked && !/which side has the first/.test(r.says) && /same as in Onshape/.test(r.says), asked + told(r));
+  // The same with its sides swapped, as the finished shape: then it's turned round to be like that.
+  const turned = [...plate, feature('chamfer', 'Fk', 'Bevel', ...two.at(-1).parameters, flag('oppositeDirection', true))];
+  await bring(...turned);
+  shapes = await finishedNow();
+  r = await bring(...two);
+  shapes = null;
+  check('It’s turned round where the finished shape has the sides the other way', r.features.at(-1).flip === true && r.features.length === 3 && !/which side has the first/.test(r.says) && /same as in Onshape/.test(r.says), told(r) + JSON.stringify(r.features.at(-1)));
+  // 12 along one side of a plate 10 high, which it can only be by running on past the plate's lower edge.
+  const wide = [...plate, feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'TWO_OFFSETS'), amount('width1', '12 mm'), amount('width2', '12.5 mm'), ...two.at(-1).parameters.filter((x) => x.parameterId === 'entities'))];
+  r = await bring(...wide);
+  check('One wider than the face beside it runs on past that', r.features.at(-1).overflow === 'move' && !r.features.at(-1).suppressed && !r.refusals.length, told(r) + JSON.stringify(r.features.at(-1)));
 });
 
 await test('edge of a chamfer', async () => {

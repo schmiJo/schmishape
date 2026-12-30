@@ -1893,18 +1893,19 @@ export const DEFS: FeatureDef[] = ([
         key: 'overflow', label: 'Where it’s tight', kind: 'segment', options: [{ value: '', label: 'Automatic' }, { value: 'keep', label: 'Keep edges' }, { value: 'move', label: 'Keep angle' }], when: (v) => v.sizes !== 'two',
         hint: 'What gives way where a wall is lower than the chamfer. Automatic keeps the angle there and lets the face past the wall grow. Keep angle does the same with any other edge in the way. Keep edges leaves the wall’s far edge where it is and makes the chamfer flatter.',
       },
+      { key: 'runOn', label: 'Run on past edges', kind: 'check', when: (v) => v.sizes === 'two', hint: 'Where a face is narrower than its distance, the chamfer keeps its angle and the face past that one grows to meet it.' },
     ],
-    defaults: () => ({ edges: [], sizes: 'one', distance: '2', distance1: '2', distance2: '4', flip: false, flipped: [], overflow: '', propagate: true }),
+    defaults: () => ({ edges: [], sizes: 'one', distance: '2', distance1: '2', distance2: '4', flip: false, flipped: [], overflow: '', runOn: false, propagate: true }),
     missing: (v) => (v.edges.length ? null : 'Click edges in the view'),
     make(v) {
       if (!v.edges.length) return null;
       const sizes = v.sizes !== 'two' ? { distance: num(v.distance), ...(v.overflow ? { overflow: v.overflow } : {}) }
-        : { distance: num(v.distance1), distance2: num(v.distance2), ...(v.flip ? { flip: true } : {}), ...(v.flipped?.length ? { flipped: edgeField(v.flipped) } : {}) };
+        : { distance: num(v.distance1), distance2: num(v.distance2), ...(v.flip ? { flip: true } : {}), ...(v.flipped?.length ? { flipped: edgeField(v.flipped) } : {}), ...(v.runOn ? { overflow: 'move' } : {}) };
       return { type: 'chamfer', edges: edgeField(v.edges), ...sizes, ...propagation(v) };
     },
     read: (f) => ({
       edges: edgeList(f.edges), sizes: f.distance2 === undefined ? 'one' : 'two', distance: str(f.distance), distance1: str(f.distance), distance2: str(f.distance2 ?? f.distance),
-      flip: !!f.flip, flipped: edgeList(f.flipped), overflow: f.overflow ?? '', propagate: f.propagate !== false,
+      flip: !!f.flip, flipped: edgeList(f.flipped), overflow: f.distance2 === undefined ? (f.overflow ?? '') : '', runOn: f.distance2 !== undefined && f.overflow === 'move', propagate: f.propagate !== false,
     }),
   },
   {
