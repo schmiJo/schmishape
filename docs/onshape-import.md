@@ -251,6 +251,8 @@ a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/c
 - Two circles of one size that lie over each other are given a distance on the side they're measured on, which is how far apart their middles are.
 - Onshape draws a sketch at the sizes it had last. Copies in a pattern are held where they belong from the solved first one: turned about the pattern's middle or
   shifted, as they were drawn to it. They don't follow the first when it's changed here later. A pattern whose own spacing or angle has changed since isn't noticed.
+- The solver stops within about 1e-11 mm and its answer is rounded to 12 digits. At a line that touches a circle that's enough for an edge 1e-5 mm long in the part, so a
+  line held only by touching a circle at each end is put on their common tangent exactly, and a point held to a linked one exactly there. Nothing moves by more than 1e-6 mm.
 - What Onshape's answer gives the state ERROR makes nothing there, so it's suppressed here and that's said. A sketch with an error is still drawn, and so are those with a
   warning.
 - What trimming leaves of a construction arc isn't counted when a sketch's points are numbered.

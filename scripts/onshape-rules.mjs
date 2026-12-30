@@ -11,6 +11,7 @@ const { Finished } = await import('../src/onshape/finished.ts');
 const { linkFor } = await import('../src/onshape/links.ts');
 const { areaAround } = await import('../src/onshape/areas.ts');
 const { nearlyLevel } = await import('../src/onshape/sides.ts');
+const { linkedExactly } = await import('../src/onshape/touching.ts');
 const { drawnNames } = await import('../src/onshape/drawn.ts');
 
 const check = (name, ok, info = '') => console.log(JSON.stringify({ name, ok: !!ok, info: String(info).slice(0, 900) }));
@@ -387,5 +388,22 @@ await test('fails there too', async () => {
   const f = r.features.find((x) => x.name === 'Fu');
   check('What has an error in Onshape makes nothing here either, and that’s said', near(both, 22000) && near(r.volume, 18000) && f?.suppressed && r.done === r.total && /Fu: has an error in Onshape and makes nothing there/.test(r.says), told(r) + JSON.stringify(f));
   check('but a sketch that has one is still drawn', r.features[0].sketch?.entities.length === 4 && !r.features[0].suppressed, told(r));
+});
+
+await test('touching', async () => {
+  // An arm: two circles, and the two lines that touch both. Each end is where its line touches, to the last digit.
+  const at = (id, x, y, X, Y) => line(id, x, y, (X - x) / Math.hypot(X - x, Y - y), (Y - y) / Math.hypot(X - x, Y - y), Math.hypot(X - x, Y - y));
+  const on = (what, a, b) => held(what, text('localFirst', a), text('localSecond', b)), sized = (a, size) => held('RADIUS', text('localFirst', a), amount('length', `${size} mm`));
+  const r = await bring(drawn('Fa', plane('Top'), [circle('p', 0, 0, 5), circle('q', 33.7, 11.3, 3), at('u', -1.2, 4.9, 33, 14.2), at('v', 2, -4.6, 35, 8.6)],
+    [held('FIX', text('localFirst', 'p.center')), held('FIX', text('localFirst', 'q.center')), sized('p', 4.75), sized('q', 3.5), ...['u', 'v'].flatMap((l) => [on('COINCIDENT', `${l}.start`, 'p'), on('COINCIDENT', `${l}.end`, 'q'), on('TANGENT', l, 'p'), on('TANGENT', l, 'q')])]));
+  const [p, q, ...lines] = r.features[0].sketch.entities;
+  const off = (c, l) => { const d = [l.end[0] - l.start[0], l.end[1] - l.start[1]]; return Math.abs(Math.abs((c.center[0] - l.start[0]) * d[1] - (c.center[1] - l.start[1]) * d[0]) / Math.hypot(...d) - c.radius); };
+  const worst = Math.max(...lines.flatMap((l) => [off(p, l), off(q, l)]));
+  check('A line that touches a circle at each end does so exactly', lines.length === 2 && near(p.radius, 4.75) && near(q.radius, 3.5) && worst < 2e-14, worst + told(r));
+});
+
+await test('linked', async () => {
+  const at = [7.463524590163934, 11.844652831234567], s = (x) => ({ entities: [{ id: 1, type: 'circle', center: [x, 11.8446528312], radius: 4 }, { id: 2, type: 'projected', geometry: { type: 'circle', center: at, radius: 4 } }], constraints: [{ id: 1, type: 'coincident', a: '1.center', b: '2.center' }] });
+  check('A point held to a linked one is exactly there, and one that’s really elsewhere is left', linkedExactly(s(7.46352459016)).entities[0].center.join() === at.join() && linkedExactly(s(7.4636)).entities[0].center[0] === 7.4636);
 });
 kernel.end();

@@ -7,6 +7,7 @@ import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plu
 import { acrossIt, wrongSides, nearlyLevel } from './sides';
 import { drawnNames } from './drawn';
 import { copiesMoved, holdAt } from './patterns';
+import { linkedExactly, touchingExactly } from './touching';
 import { compareShapes, readShapes, saidOf, shapesHere } from './compare';
 import { Finished } from './finished';
 import { countSteps, spanOf, type Known } from './steps';
@@ -670,6 +671,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
           }
           if (wrong.length) note(`${wrong.length === 1 ? 'one of its sizes is' : `${wrong.length} of its sizes are`} measured to the other side of its line than in Onshape. Check it`);
           if (solved.dropped.length) note(`${solved.dropped.length === 1 ? 'one constraint' : `${solved.dropped.length} constraints`} didn’t agree with the rest here and ${solved.dropped.length === 1 ? 'was' : 'were'} left out, so check its size`);
+          solved = { ...solved, sketch: touchingExactly(linkedExactly(solved.sketch)) };
           await push('constrained_sketch', { plane, sketch: solved.sketch }, { sketch: s, frame, solved: solved.sketch, plane, position, on: where.ref } as Partial<Drawn>);
           const d = made.get(f.featureId) as Drawn;
           sketches.push(Object.assign(d, { entities: solved.sketch.entities }));
