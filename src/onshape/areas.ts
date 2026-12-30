@@ -20,7 +20,11 @@ export async function edgesAround(says: Json, own: Curves, names: Names): Promis
     // Where sketches lie in one plane, the curves of one cut the areas of the other too.
     while (q?.queryType === 'IMPRINT') q = [q.derivedFrom].flat()[0];
     if (!q) return {};
-    if (q.queryType !== 'SKETCH_ENTITY') return { edge: (await names.edges(q)).all.map((e) => pair(e.select)) };
+    if (q.queryType !== 'SKETCH_ENTITY') {
+      const { all } = await names.edges(q);
+      // Of a fillet's edges, only the one in the sketch's plane is round anything there.
+      return { edge: (all.length || q.queryType !== 'BLEND_EDGE' ? all : await names.blended(q)).map((e) => pair(e.select)) };
+    }
     const s = names.maker(q) as (Curves & { sketch?: SketchResult }) | undefined, n = s?.sketch?.ids.get(q.sketchEntityId);
     return n ? { curve: n, ...(s!.id === own.id ? {} : { of: s as Curves }) } : {};
   };

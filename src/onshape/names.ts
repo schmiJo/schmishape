@@ -291,6 +291,11 @@ export class Names {
     }
     return null;
   }
+  /** All the edges a fillet or chamfer left, as Onshape doesn't say which where only one of them can be meant. */
+  async blended(q: Json): Promise<Edge[]> {
+    const by = this.maker(q);
+    return by ? (await this.model.edges()).filter((e) => e.faces.some((f) => madeBy(f.name) === by.id)) : [];
+  }
   /** The edges between two walls of a loft that a name gives the curves of. */
   private betweenLofted(edges: Edge[], wanted: Set<string>, copies: { by: number; number: number }[]): Edge[] {
     const two = this.model.lofted(wanted, true);
