@@ -126,6 +126,19 @@ export class Model {
     return { sketch: r.ok ? r.says.sketch : { ...sketch, constraints: [] }, dropped: sketch.constraints };
   }
 
+  /** Whether two curves of a sketch, each as `sketch/curve`, lie on one line or circle. */
+  along(a: string, b: string): boolean {
+    const [s, m] = a.split('/'), [t, n] = b.split('/');
+    if (s !== t) return false;
+    const all: Json[] = this.features.find((f) => f.id === Number(s))?.sketch?.entities ?? [];
+    const [p, q] = [m, n].map((x) => { const e = all.find((y) => `${y.id}` === x); return e?.type === 'projected' ? e.geometry : e; });
+    if (!p || !q) return false;
+    if (p.center && q.center) return Math.hypot(p.center[0] - q.center[0], p.center[1] - q.center[1]) < 1e-6 && Math.abs(p.radius - q.radius) < 1e-6;
+    if (!p.start || !q.start || p.center || q.center) return false;
+    const [dx, dy] = [p.end[0] - p.start[0], p.end[1] - p.start[1]], l = Math.hypot(dx, dy);
+    return l > 0 && [q.start, q.end].every((c) => Math.abs(dx * (c[1] - p.start[1]) - dy * (c[0] - p.start[0])) / l < 1e-6);
+  }
+
   private async remember() {
     for (const f of await this.faces()) this.past.set(f.key, f);
   }

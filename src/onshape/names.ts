@@ -12,6 +12,9 @@ const NONE = { all: [], sure: false };
 export class Names {
   /** Which body here each of Onshape's own short ids for one is. */
   readonly bodyIds = new Map<string, string>();
+  /** The ones of those that can't be any other body. */
+  readonly certain = new Set<string>();
+  private doubt = false;
 
   constructor(private readonly model: Model, private readonly made: Map<string, Made>) {}
 
@@ -56,7 +59,14 @@ export class Names {
     };
     const best = Math.max(...all.map(score));
     if (best <= 0) return NONE;
-    const top = all.filter((x) => score(x) > best - 1e-9);
+    let top = all.filter((x) => score(x) > best - 1e-9);
+    if (top.length > 1) {
+      // Curves that go on along one another make one face, which is called after only one of them here.
+      const covers = (x: T) => [...wanted].filter((w) => x.from.has(w) || [...x.from].some((v) => this.model.along(v, w))).length;
+      const most = Math.max(...top.map(covers));
+      top = top.filter((x) => covers(x) === most);
+      if (top.length === 1 && most === wanted.size) return { all: top, sure: true };
+    }
     return { all: top, sure: best > 0.999 || top.length === 1 };
   }
 
@@ -234,9 +244,14 @@ export class Names {
   async body(q: Json, id?: string): Promise<string | null> {
     const live = await this.model.bodies();
     const known = id ? this.bodyIds.get(id) : undefined;
+    this.doubt = false;
     const said = await this.named(q, live);
     const body = said && live.includes(said) ? (known && known !== said && live.includes(known) ? known : said) : known && live.includes(known) ? known : null;
-    if (body && id) this.bodyIds.set(id, body);
+    if (body && id) {
+      if (known !== body) this.certain.delete(id);
+      if (body === said && !this.doubt) this.certain.add(id);
+      this.bodyIds.set(id, body);
+    }
     return body;
   }
   private async named(q: Json, live: string[], copies: { by: number; number: number }[] = []): Promise<string | null> {
@@ -251,7 +266,9 @@ export class Names {
     if (q.queryType === 'SPLIT') {
       const whole = await this.named([q.derivedFrom].flat()[0], live, copies);
       if (!by.back || q.isFromBackBody !== true) return whole;
-      return [...by.back].find(([b, of]) => of === whole && live.includes(b))?.[0] ?? [...by.back.keys()].find((b) => live.includes(b)) ?? null;
+      const piece = [...by.back].filter(([b, of]) => of === whole && live.includes(b)).map(([b]) => b);
+      if (piece.length !== 1) this.doubt = true;
+      return piece[0] ?? [...by.back.keys()].find((b) => live.includes(b)) ?? null;
     }
     if (q.queryType === 'MERGE' || q.queryType === 'COPY') return this.named([q.derivedFrom].flat()[0], live, copies);
     const own = live.filter((b) => madeBy(b) === by.id);
@@ -261,6 +278,7 @@ export class Names {
   private fullest(bodies: string[], wanted: Set<string>, faces: Face[]): string | null {
     const score = (b: string) => faces.filter((f) => f.body === b && !isCap(f.name) && [...f.from].some((x) => wanted.has(x))).length;
     const best = [...bodies].sort((a, b) => score(b) - score(a));
+    if (best[1] && score(best[1])) this.doubt = true;
     return score(best[0]) > (best[1] ? score(best[1]) : 0) ? best[0] : null;
   }
 }

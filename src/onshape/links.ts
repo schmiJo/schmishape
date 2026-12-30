@@ -79,7 +79,7 @@ function across(p: V2, l: { start: V2; end: V2 }): V2 {
   return [l.start[0] + k * d[0] - v[0], l.start[1] + k * d[1] - v[1]];
 }
 /** The distance a dimension between two things says: to a line that goes on for ever, and to the rim of a circle. */
-function apart(a: Shape, b: Shape): number {
+export function apart(a: Shape, b: Shape): number {
   if (a.type === 'line' && b.type === 'line') return turn(a, b) < 1e-6 ? off(a.start, b) : NaN;
   if (a.type === 'line') return apart(b, a);
   const p = middle(a)!, r = 'radius' in a ? a.radius : 0;
@@ -97,9 +97,9 @@ export interface Placed { id: number; frame: Frame; entities: Json[] }
  */
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 export function idParts(id: string): { step: string; kind: number } | null {
-  const many = { J: [1, 1], K: [1, 2], R: [2, 1], S: [2, 2] }[id[0]];
+  const many = { I: [1, 0], J: [1, 1], K: [1, 2], L: [1, 3], Q: [2, 0], R: [2, 1], S: [2, 2], T: [2, 3] }[id[0]];
   if (!many || id.length !== 1 + many[0] + many[1]) return null;
-  return { step: id.slice(1, 1 + many[0]), kind: DIGITS.indexOf(id[1 + many[0]]) % 4 };
+  return { step: id.slice(1, 1 + many[0]), kind: many[1] ? DIGITS.indexOf(id[1 + many[0]]) % 4 : 0 };
 }
 /** The step before this one, as each sketch takes two: its curves, and then the areas between them. */
 export const stepBefore = (step: string) => {

@@ -17,6 +17,10 @@ export interface Converted {
   total: number;
   /** What the engine said of those it couldn't build, for looking into and never for showing. */
   refusals: { feature: string; why: string }[];
+  /** By Onshape's id for a part, the kernel's name for its body: only those that are certain. */
+  bodies: Record<string, string>;
+  /** How many were left out only because a variable has no value here, or are of something that was. */
+  waiting: number;
 }
 
 type Base = 'top' | 'front' | 'right';
@@ -94,6 +98,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   const sketches: (Drawn & Placed)[] = [];
   /** Features that didn't come over, by Onshape's id. */
   const missing = new Map<string, string>();
+  /** Those of them that only wait for a variable's value. */
+  const waiting = new Set<string>();
   let next = 1;
   let done = 0;
 
@@ -113,8 +119,23 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       if (!known.some((x) => JSON.stringify(x) === JSON.stringify(says))) alsoSays.set(id, [...known, says]);
     }
   }
+  /** A part that only its short id tells of: the one that the step in the id made, if that's a single one. */
+  const byStep = async (id: string): Promise<string | null> => {
+    const parts = idParts(id), op = parts?.kind === 3 ? steps.get(parts.step) : undefined, by = op ? made.get(op) : undefined;
+    if (!by) return null;
+    const own = (await model.bodies()).filter((b) => madeBy(b) === by.id);
+    return own.length === 1 ? own[0] : null;
+  };
   const wrong = (f: Json) => given.featureStates?.[f.featureId]?.featureStatus === 'ERROR';
 
+  const define = async (key: string, text: string | number, v: number): Promise<boolean> => {
+    if (!(await model.parameter(key, text))) return false;
+    variables.set(key, v);
+    const known = parameters.find((x) => x.name === key);
+    if (known) known.value = text;
+    else parameters.push({ name: key, value: text });
+    return true;
+  };
   for (const f of given.features) {
     const name = f.name || f.featureType || 'Feature';
     const note = (what: string) => {
@@ -126,6 +147,9 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       const p = param(f, id);
       const v = p?.expression ? readExpression(String(p.expression), variables) : null;
       if (v) return v;
+      const gone = p?.expression && [...String(p.expression).matchAll(/#([A-Za-z_]\w*)/g)].map((m) => m[1]).find((n) => !variables.has(n));
+      if (gone) waiting.add(f.featureId);
+      if (gone) cannot(`its ${id} needs “#${gone}”, whose value isn’t in what Onshape gave`);
       if (p?.expression) cannot(`“${p.expression}” can’t be worked out here`);
       return otherwise === undefined ? cannot(`it has no ${id}`) : { text: otherwise, value: otherwise };
     };
@@ -142,7 +166,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     const picked = (id: string) => (param(f, id)?.queries ?? []).map(read) as Picked[];
     /** Why something couldn't be matched: what it's on may not be here itself. */
     const unmatched = (what: string, p?: Picked): never => {
-      const gone = p && [...mentioned(p.says), ...(p.region ? [p.region] : [])].map((x) => missing.get(x)).find(Boolean);
+      const from = p ? [...mentioned(p.says), ...(p.region ? [p.region] : [])].filter((x) => missing.has(x)) : [], gone = from.length ? missing.get(from[0]) : undefined;
+      if (from.some((x) => waiting.has(x))) waiting.add(f.featureId);
       return cannot(gone ? `its ${what} is from “${gone}”, which isn’t there` : `its ${what} couldn’t be matched`);
     };
     const unsure = <T>(found: Found<T>, what: string): T[] => {
@@ -234,7 +259,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     const body = async (p: Picked): Promise<string | null> => {
       const others = (p.id ? (alsoSays.get(p.id) ?? []) : []).filter((q) => q.entityType === 'BODY' && names.maker(q));
       const best = [p.says, ...others].sort((a, b) => depth(b) - depth(a))[0];
-      return names.body(best, p.id);
+      return (await names.body(best, p.id)) ?? (p.id ? byStep(p.id) : null);
     };
     const bodies = async (id: string, what: string): Promise<string[]> => {
       const list = picked(id), out = new Set<string>();
@@ -269,37 +294,51 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     const profile = async (list = picked('entities')): Promise<{ take: Json; from: number[]; frame?: Frame }> => {
       if (!list.length) cannot('nothing is picked for it');
       const wholes = new Set<Drawn>(), takes: { s: Drawn; region: string; imprint: boolean; others: number[] }[] = [], solid: Face[] = [];
+      const seen = new Set<string>();
       for (const p of list) {
-        const s = (p.region ? made.get(p.region) : names.maker(p.says)) as Drawn | undefined;
-        if (!s) unmatched('profile', p);
-        if (!s!.sketch) {
+        // One thing may be listed under several names, from different times. Any of them that fits will do.
+        if (p.id && seen.has(p.id)) continue;
+        if (p.id) seen.add(p.id);
+        const same = p.id ? list.filter((x) => x.id === p.id) : [p];
+        const whole = same.find((x) => x.region);
+        if (whole) {
+          const s = made.get(whole.region!) as Drawn | undefined;
+          if (!s?.sketch) unmatched('profile', whole);
+          wholes.add(s!);
+          continue;
+        }
+        const ways = [...same.map((x) => x.says), ...(p.id ? (alsoSays.get(p.id) ?? []) : [])].filter((x, i, l) => l.indexOf(x) === i);
+        if (!ways.some((q) => names.maker(q))) unmatched('profile', p);
+        let best: { s: Drawn; area: Area; others: number[]; sure: boolean } | null = null, of: Drawn | null = null;
+        for (const says of ways) {
+          const s = names.maker(says) as Drawn | undefined;
+          if (!s?.sketch) continue;
+          of ??= s;
+          const around = await edgesAround(says, s, names);
+          const others = [...new Set(around.flatMap((x) => [x, ...x.ends.flatMap((e) => e.with)]).flatMap((x) => (x.of ? [x.of.id] : [])))].sort((a, b) => a - b);
+          if (around.length) {
+            for (const imprint of around.some((x) => x.edge) ? [true] : [false, true]) {
+              const found = areaAround(await areasOf(s, imprint, others), s, around);
+              if (found && (!best || (found.sure && !best.sure))) best = { s, others, ...found };
+              if (best?.sure) break;
+            }
+          } else {
+            // Nothing drawn in it: the area is all of the face it's on.
+            const all = (await areasOf(s, true)).filter((a) => a.face_only || !s.solved.entities.length);
+            if (all.length === 1) best = { s, others: [], area: all[0], sure: true };
+          }
+          if (best?.sure) break;
+        }
+        if (!of) {
           solid.push(...(await faces(p, 'face')));
           continue;
         }
-        if (p.region) {
-          wholes.add(s!);
-          continue;
-        }
-        let area: Area | null = null, imprint = false, sure = false;
-        const around = await edgesAround(p.says, s!, names);
-        const others = [...new Set(around.flatMap((x) => [x, ...x.ends.flatMap((e) => e.with)]).flatMap((x) => (x.of ? [x.of.id] : [])))].sort((a, b) => a - b);
-        if (around.length) {
-          for (imprint of around.some((x) => x.edge) ? [true] : [false, true]) {
-            const all = await areasOf(s!, imprint, others), found = areaAround(all, s!, around);
-            if (found && (!area || found.sure)) ({ area, sure } = found);
-            if (sure) break;
-          }
-        } else {
-          // Nothing drawn in it: the area is all of the face it's on.
-          imprint = true;
-          const all = (await areasOf(s!, true)).filter((a) => a.face_only || !s!.solved.entities.length);
-          if (all.length === 1) [area, sure] = [all[0], true];
-        }
-        if (area) {
-          if (!takes.some((t) => t.s === s && t.region === area!.id)) takes.push({ s: s!, region: area.id, imprint: !!area.imprint, others });
+        if (best) {
+          const { s, area, others, sure } = best;
+          if (!takes.some((t) => t.s === s && t.region === area.id)) takes.push({ s, region: area.id, imprint: !!area.imprint, others });
           if (!sure) note('takes the area that fits best. Onshape’s description of it isn’t clear here, so check it');
         } else {
-          wholes.add(s!);
+          wholes.add(of);
           note('takes the whole sketch. In Onshape it may take only some of its regions, so check it');
         }
       }
@@ -356,7 +395,14 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               if (flat) { out.push(axisOf(frame, flat)); continue; }
               const parts = q.id ? idParts(q.id) : null;
               const op = parts && (steps.get(parts.step) ?? steps.get(stepBefore(parts.step) ?? ''));
-              const link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
+              let link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
+              // Its name says more than what's nearest, where it's named anywhere.
+              if ((!link || link.near) && q.id && parts && parts.kind < 2) for (const x of alsoSays.get(q.id) ?? []) {
+                const found = parts.kind === 0 ? (await names.corners(x)) : (await names.edges(x));
+                if (found.all.length !== 1 || !found.sure) continue;
+                const one = found.all[0], of = all.find((c) => c.from && ('vertex' in one ? c.from.vertex === one.vertex : c.from.edge === one.select));
+                if (of) { link = of; break; }
+              }
               if (link?.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
               out.push(link?.fixed ?? link);
             }
@@ -378,11 +424,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           if (word('mode') === 'MEASURED') cannot('it’s measured from the model');
           const kind = word('variableType').toLowerCase();
           const v = value(param(f, `${kind}Value`)?.expression ? `${kind}Value` : 'value');
-          if (!(await model.parameter(key, v.text))) cannot('its name or value can’t be used here');
-          variables.set(key, v.value);
-          const known = parameters.find((x) => x.name === key);
-          if (known) known.value = v.text;
-          else parameters.push({ name: key, value: v.text });
+          if (!(await define(key, v.text, v.value))) cannot('its name or value can’t be used here');
           break;
         }
         case 'extrude': {
@@ -598,6 +640,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
             const ids: string[] = param(f, 'instanceFunction')?.featureIds ?? [];
             const of = ids.map((x) => made.get(x)?.id);
             const gone = ids.map((x) => missing.get(x)).find(Boolean);
+            if (ids.some((x) => waiting.has(x))) waiting.add(f.featureId);
             if (gone) cannot(`it copies “${gone}”, which isn’t there`);
             if (sort !== 'FEATURE' || !of.length || of.some((x) => !x)) cannot('copies of faces aren’t carried over yet');
             const kept = scopeOfCopies(of as number[], model.features);
@@ -740,7 +783,17 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       else throw e;
     }
   }
-  return { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features }), notes: notes.map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
+  // The ones assemblies ask for: those named in the features, and what's the first and only part of a step.
+  const bodies: Record<string, string> = {}, live = await model.bodies();
+  for (const [step] of steps) {
+    const id = `${step.length === 1 ? 'J' : 'R'}${step}D`, only = await byStep(id);
+    if (only) bodies[id] = only;
+  }
+  for (const [id, b] of names.bodyIds) if (names.certain.has(id) && live.includes(b)) bodies[id] = b; else delete bodies[id];
+  // Two ids for one part mean that something here isn't as it is there.
+  const all = Object.values(bodies);
+  for (const [id, b] of Object.entries(bodies)) if (all.filter((x) => x === b).length > 1) delete bodies[id];
+  return { bodies, waiting: waiting.size, text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features }), notes: notes.map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
 }
 
 /** A place in a sketch as a hole takes it. */
