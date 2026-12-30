@@ -91,11 +91,12 @@ export function areaAround(areas: Area[], own: Curves, around: Around[], loose =
   const known = around.filter((x) => x.curve || x.edge?.length);
   if (!known.length) return null;
   const score = scoring(own, around, known);
-  for (const ways of [true, false]) {
+  // The side of a curve an area is on tells more than how many of its curves are found, so that's let go of last.
+  for (const [ways, least] of [[true, 0.999], [true, 0.5], [false, 0.5]] as [boolean, number][]) {
     // Onshape gives no more curves than it takes to tell an area from the others, so it has all of these, and maybe more.
     const marks = areas.map((a) => score([a.outer, ...a.holes], ways)[0]);
     const best = Math.max(0, ...marks);
-    if (best < (loose ? 1e-9 : ways ? 0.999 : 0.5)) continue;
+    if (best < (loose ? 1e-9 : least)) continue;
     let fits = areas.filter((_, i) => marks[i] > best - 1e-9);
     const most = (of: (a: Area) => number) => {
       const m = fits.map(of), top = Math.max(...m);

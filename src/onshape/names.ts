@@ -164,6 +164,14 @@ export class Names {
         if (held.length) return { all: held, sure: held.length === 1 || held.every((f) => sameSurface(f, held[0])) };
       }
       const found = this.closest(all, wanted);
+      // An end that a shell went along is said with it.
+      if (q.queryType === 'OFFSET_FACE') {
+        const capped = (x: Json): Json => (x?.queryType === 'CAP_FACE' ? x : [x?.derivedFrom ?? []].flat().map(capped).find(Boolean));
+        const cap = (q.disambiguationData ?? []).filter((d: Json) => d.disambiguationType === 'TRUE_DEPENDENCY').flatMap((d: Json) => [d.derivedFrom ?? []].flat()).map(capped).find(Boolean), of = cap && this.maker(cap);
+        const end = of && `f${of.id}:${(cap.isStart === true || cap.capType === 'START') !== !!of.opposite ? 'start' : 'end'}`;
+        const along = end ? all.filter((f) => f.key.includes(`[${end}`)) : [];
+        if (along.length) return { all: along, sure: along.length === 1 };
+      }
       // Two ends that are called alike can't be told apart.
       const ends = q.queryType === 'OFFSET_FACE' && found.all.length === 1 && isCap(found.all[0].name) ? all.filter((f) => isCap(f.name) && [...wanted].every((w) => f.from.has(w))) : [];
       return ends.length > 1 ? { all: ends, sure: false } : found;
