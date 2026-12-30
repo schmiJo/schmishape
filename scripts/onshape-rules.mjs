@@ -457,4 +457,43 @@ await test('split corner', async () => {
   const own = r.volumes, gone = 18000 - r.volume;
   check('An edge that a split cut in two is only the piece on the side that’s meant', own.length === 2 && (near(gone, 2 * 25) || near(gone, 2 * 35)), told(r));
 });
+
+await test('older drawing', async () => {
+  // The line it's mirrored about was drawn 2 further left when the second line was. What's across from what still shows.
+  const at = (id, x, y, X, Y) => line(id, x, y, (X - x) / Math.hypot(X - x, Y - y), (Y - y) / Math.hypot(X - x, Y - y), Math.hypot(X - x, Y - y)), fixed = (x) => held('FIX', text('localFirst', x));
+  let r = await bring(drawn('Fr', plane('Top'), [line('m', 12, 0, 0, 1, 20), at('a', 0, 0, 5, 3), at('b', 15, 3, 20, 0)], [fixed('m.start'), held('VERTICAL', text('localFirst', 'm')), fixed('a.start'), fixed('a.end'), held('MIRROR', text('localFirst', 'a'), text('localSecond', 'b'), text('localMirror', 'm'))]));
+  let l = r.features[0].sketch.entities[2];
+  check('A line mirrored about one that has moved since is across from the first, end for end', near(l.start[0], 19) && near(l.start[1], 3) && near(l.end[0], 24) && near(l.end[1], 0), JSON.stringify(l) + told(r));
+  // Drawn when the plate was 58 wide.
+  const wall = { queryType: 'SWEPT_FACE', operationId: ['Fe.opExtrude'], entityType: 'FACE', disambiguationData: from(curve('Fs', 'r.right')) };
+  r = await bring(...plate, drawn('Fg', plane('Top'), [line('g', 58, 5, 0, 1, 10)], [held('COINCIDENT', text('localFirst', 'g'), pick('externalSecond', named(wall, 'JGC')))]));
+  l = r.features.at(-1).sketch.entities.find((e) => e.type === 'line');
+  check('A sketch’s line on a flat face of a part is where the face cuts its plane', near(l.start[0], 60) && near(l.end[0], 60), JSON.stringify(r.features.at(-1).sketch) + told(r));
+});
+
+await test('along a loft', async () => {
+  // Its walls lean, and each is told by one curve of either section.
+  for (const [k, x, y] of [['right', 1, 0], ['bottom', 0, -1]]) for (const [of, id] of [['Fs', 'r'], ['Fz', 'z']]) {
+    const all = ['bottom', 'right', 'top', 'left'], i = all.indexOf(k), beside = [all[(i + 3) % 4], k, all[(i + 1) % 4]];
+    const q = { queryType: 'SWEPT_FACE', operationId: ['Fl.opLoft'], entityType: 'FACE', disambiguationData: from(...(of === 'Fs' ? [curve('Fs', `r.${k}`), ...beside.map((b) => curve('Fz', `z.${b}`))] : [...beside.map((b) => curve('Fs', `r.${b}`)), curve('Fz', `z.${k}`)])) };
+    const r = await bring(plate[0], upper, drawn('Fz', flat('Fq'), box('z', 10, 5, 40, 20)), loft, drawn('Fp', named(q), [circle('c', 0, 0, 1)]));
+    const n = (await list('faces_list')).find((f) => [f.key, f.name].includes(r.features.at(-1).plane?.on_face))?.normal;
+    check(`A loft’s wall is the one along the curve that’s given (${k}, ${id})`, n && n[0] * x + n[1] * y > 0.8, JSON.stringify(n) + told(r));
+  }
+});
+
+await test('cut short', async () => {
+  // A slot takes the plate's right end off its front edge, which Onshape then numbers by the slot. It's still between the same two faces.
+  const slot = [drawn('Ft', named(end('Fe', false)), box('t', 45, 0, 15, 8)), extrude('Fx', region('Ft'), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('oppositeDirection', true), flag('defaultScope', true))];
+  const front = { queryType: 'CAP_EDGE', isStart: false, operationId: ['Fe.opExtrude'], entityType: 'EDGE', disambiguationData: from(curve('Fs', 'r.bottom')) };
+  let r = await bring(...plate, ...slot, drawn('Fg', named(end('Fe', false)), [point('p', 22.5, 0)], [held('MIDPOINT', text('localFirst', 'p'), pick('externalSecond', named(front, 'JGB')))]));
+  const of = r.features.at(-1).sketch.entities.find((e) => e.type === 'projected')?.geometry;
+  check('An edge that a later cut made shorter is linked to as it is now', of?.type === 'line' && near(Math.max(of.start[0], of.end[0]), 45) && near(Math.min(of.start[0], of.end[0]), 0), JSON.stringify(r.features.at(-1).sketch) + told(r));
+  // A hole of 3 in the plate is made one of 5 later, round the same middle.
+  const hole = (id, x, rad) => [drawn(`${id}s`, named(end('Fe', false)), [circle('c', x, 15, rad)]), extrude(id, region(`${id}s`), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('oppositeDirection', true), flag('defaultScope', true))];
+  const rim = named({ queryType: 'INTERSECT', operationId: ['Fh.opExtrude'], entityType: 'EDGE', derivedFrom: [end('Fe', false), { queryType: 'SWEPT_FACE', operationId: ['Fh.opExtrude'], entityType: 'FACE', disambiguationData: from(curve('Fhs', 'c')) }] }, 'JGB');
+  r = await bring(...plate, ...hole('Fh', 20, 3), ...hole('Fk', 20, 5), ...hole('Fm', 45, 3), drawn('Fg', named(end('Fe', false)), [circle('q', 20, 15, 7)], [held('CONCENTRIC', text('localFirst', 'q'), pick('externalSecond', rim))]));
+  const g = r.features.at(-1).sketch, ring = g.entities.find((e) => e.type !== 'projected');
+  check('A round edge that a wider hole took away still gives its middle, not another hole’s', near(ring.center[0], 20) && near(ring.center[1], 15), JSON.stringify(g) + told(r));
+});
 kernel.end();
