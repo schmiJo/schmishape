@@ -961,7 +961,9 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             const operation = ({ ADD: 'union', REMOVE: 'subtract', INTERSECT: 'intersect' } as Json)[word('operationType')];
             // What's copied is joined on as well, and isn't a part of its own any more.
             const joined = operation === 'union' && !on('defaultScope') ? parts.filter((b) => !to.includes(b)) : [];
-            if (own.length) await push('boolean', { name: `${name} (joined)`, operation, tools: [...own, ...joined], bodies: on('defaultScope') && operation === 'union' ? parts : to });
+            // The copy may have become one with what it's of. Then that's what is joined, and it can't be taken away on its own.
+            if (!own.length && operation !== 'union' && !f.suppressed && !dead) note('has copies that grew together with the part they’re of, so they weren’t taken from the others. Check it');
+            if (own.length || joined.length) await push('boolean', { name: `${name} (joined)`, operation, tools: [...own, ...joined], bodies: on('defaultScope') && operation === 'union' ? parts : to });
           }
           // A copy that touches what it's of becomes one with it here, and there's no telling the engine not to.
           const many = parts && (word('operationType') || 'NEW') === 'NEW' && !f.suppressed && !dead ? parts.length * (type === 'mirror' ? 1 : value('instanceCount').value - 1) : 0;
