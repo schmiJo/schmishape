@@ -178,6 +178,24 @@ It stops at the first refusal, and what was refused goes last the next time. Wit
 - **Doc**: `GET /documents/d/{did}/{wvm}/{wvmid}/contents` gives `folders` as groups in groups. **Guess**: what a tab in one is called there.
 - Uploaded files are downloaded by the person and opened here. Drawings can't come over, and bills of materials follow from the assemblies.
 
+## What the names and sizes in a features answer tell
+
+All **Seen**, in the twenty Part Studios of one project. Each has a check in `scripts/onshape-rules.mjs`, unless it says otherwise.
+
+- `startOffsetDistance` counts along the sketch's normal, whichever way the extrude goes. Only `startOffsetOppositeDirection` turns it round.
+- `halfSpace0` of a distance is the side of its first line that the second thing is on, and `halfSpace1` the other way about. It tells what's
+  meant when the line has moved since the sketch was drawn.
+- One pick with several ids is several areas next to each other, with the named outline round them all: something drawn later cut it up.
+- Each curve round a picked area has 1 or -1, the way it's walked with the area on its left. Where not all of them are found, that still
+  tells which side is meant.
+- A loft's wall is named by its own curve in the first section and the two beside it, with all curves of the second section. An edge between
+  two walls has just their two. So the wall is the one in the middle.
+- Inside a shell, `TRUE_DEPENDENCY` has the face it was offset from, which tells one end from the other.
+- "Edge points" are features in `subFeatures`, referred to by `qCreatedBy(id + "…", EntityType.VERTEX)`. They're always halfway.
+- `qUniqueVertices` of a sketch comes with as many ids as it has places, which tells whether it's its points, its middles or both.
+- A hole's `locationSignatures` have its places and directions, but from when it was last looked at: the directions hold, the places may be old. No check.
+- `BLEND_EDGE` names the fillet or chamfer that made an edge and nothing else. Which of its edges is meant isn't told. No check.
+
 ## Trying the guesses: one document, at most 20 calls
 
 The document is made for this, small and the person's own: a box from a sketch with a fillet on one edge, a hole, a shell and a loft, two

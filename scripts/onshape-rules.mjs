@@ -119,6 +119,15 @@ await test('loft', async () => {
   }
 });
 
+await test('shell', async () => {
+  const all = ['bottom', 'right', 'top', 'left'].map((k) => curve('Fs', `r.${k}`)), wall = { queryType: 'SWEPT_FACE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', 'r.right')) };
+  for (const [first, z] of [[true, 1], [false, 9]]) {
+    const inner = { queryType: 'OFFSET_FACE', operationId: ['Fk.opShell'], disambiguationData: [...from(...all), { disambiguationType: 'TRUE_DEPENDENCY', derivedFrom: [{ ...end('Fe', first), disambiguationData: from(...all) }] }] };
+    const r = await bring(...plate, feature('shell', 'Fk', 'Hollow', pick('entities', named(wall)), amount('thickness', '1 mm')), drawn('Fc', named(inner), [circle('c', 20, 15, 4)]));
+    check(`Inside a shell, the ${first ? 'first' : 'other'} end is told from its twin`, near(Math.abs(r.features.at(-1).plane?.origin?.[2]), z) && !/may not be/.test(r.says), told(r) + JSON.stringify(r.features.at(-1).plane));
+  }
+});
+
 await test('halfway', async () => {
   const half = { featureType: 'cPoint', featureId: 'FpA', name: 'Edge point', parameters: [amount('parameter', '0.5'), pick('entities', named({ queryType: 'SWEPT_EDGE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', 'r.bottom'), curve('Fs', 'r.right')) }))] };
   const r = await bring(...plate, { ...feature('cPlane', 'Fm', 'Middle', choice('cplaneType', 'PLANE_POINT'), pick('entities', plane('Top'), said('qCreatedBy(id + "FpA", EntityType.VERTEX)'))), subFeatures: [half] }, drawn('Fc', flat('Fm'), [circle('c', 20, 15, 4)]), extrude('Fx', region('Fc'), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('defaultScope', true)));
