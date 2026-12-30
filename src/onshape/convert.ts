@@ -935,7 +935,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             const kept = scopeOfCopies(of as number[], model.features);
             copies = { of, ...(kept ? { bodies: kept } : {}) };
           }
-          const type = f.featureType === 'mirror' ? 'mirror' : 'pattern';
+          const type = f.featureType === 'mirror' ? 'mirror' : 'pattern', before = (await model.bodies()).length;
           if (type === 'mirror') {
             const [p] = picked('mirrorPlane');
             if (!p) unmatched('plane');
@@ -963,6 +963,9 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             const joined = operation === 'union' && !on('defaultScope') ? parts.filter((b) => !to.includes(b)) : [];
             if (own.length) await push('boolean', { name: `${name} (joined)`, operation, tools: [...own, ...joined], bodies: on('defaultScope') && operation === 'union' ? parts : to });
           }
+          // A copy that touches what it's of becomes one with it here, and there's no telling the engine not to.
+          const many = parts && (word('operationType') || 'NEW') === 'NEW' && !f.suppressed && !dead ? parts.length * (type === 'mirror' ? 1 : value('instanceCount').value - 1) : 0;
+          if ((await model.bodies()).length < before + many) note('has copies that grew together with parts they touch. In Onshape they’re parts of their own, so check it');
           break;
         }
         case 'booleanBodies': {

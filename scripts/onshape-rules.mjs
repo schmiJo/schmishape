@@ -406,4 +406,52 @@ await test('linked', async () => {
   const at = [7.463524590163934, 11.844652831234567], s = (x) => ({ entities: [{ id: 1, type: 'circle', center: [x, 11.8446528312], radius: 4 }, { id: 2, type: 'projected', geometry: { type: 'circle', center: at, radius: 4 } }], constraints: [{ id: 1, type: 'coincident', a: '1.center', b: '2.center' }] });
   check('A point held to a linked one is exactly there, and one that’s really elsewhere is left', linkedExactly(s(7.46352459016)).entities[0].center.join() === at.join() && linkedExactly(s(7.4636)).entities[0].center[0] === 7.4636);
 });
+
+await test('hole past the end', async () => {
+  const r = await bring(...plate, drawn('Fp', named(end('Fe', false)), [point('p', 10, 10), point('q', 80, 10), point('o', 40, 10)]), drill('Ø #holeDiameter', ['Fp'], choice('endStyle', 'THROUGH'), flag('defaultScope', true)));
+  check('Of a hole’s places, one past the end of the part is left out and the others are drilled', near(r.volume, 18000 - 2 * 40 * Math.PI) && /past the end of the part/.test(r.says), told(r));
+});
+
+await test('merged by most', async () => {
+  // A step on the plate: two of the names a joined face has are of its top, and one is of the step's by mistake.
+  const step = [drawn('Ft', plane('Top'), box('t', 60, 0, 20, 30)), extrude('Fj', region('Ft'), 'ADD', ...deep(20), flag('defaultScope', true))];
+  const face = named({ queryType: 'MERGE', operationId: ['Fj.boolean'], entityType: 'FACE', derivedFrom: [end('Fj', false), end('Fe', false), { ...end('Fe', false), entityType: 'FACE' }] });
+  const r = await bring(...plate, ...step, drawn('Fp', face, [circle('c', 20, 15, 3)]));
+  check('A face made of several is the one most of its names come to', r.features.at(-1).plane?.on_face === 'f2:end', JSON.stringify(r.features.at(-1).plane) + told(r));
+});
+
+await test('level', async () => {
+  const r = await bring(plate[0], drawn('Fg', plane('Top'), [line('g', 0, 0, 0.6, 0.8, 50)]), feature('cPlane', 'Fm', 'Along', choice('cplaneType', 'LINE_ANGLE'), pick('entities', named(curve('Fg', 'g'))), amount('angle', '0 deg')), drawn('Fd', flat('Fm'), [circle('c', 0, 0, 3)]), extrude('Fe', region('Fd'), 'NEW', ...deep(4)));
+  const caps = (await list('faces_list')).filter((f) => f.surface === 'plane');
+  check('A plane along a line, at no angle, is level with the x axis', caps.length === 2 && caps.every((f) => near(Math.abs(f.normal[2]), 1)), JSON.stringify(caps.map((f) => f.normal)) + told(r));
+});
+
+await test('which side of a chamfer', async () => {
+  const two = [...plate, feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'TWO_OFFSETS'), amount('width1', '2 mm'), amount('width2', '4 mm'), pick('entities', named({ queryType: 'CAP_EDGE', isStart: false, operationId: ['Fe.opExtrude'], entityType: 'EDGE', disambiguationData: from(curve('Fs', 'r.right')) })))];
+  let r = await bring(...two);
+  const asked = /which side has the first/.test(r.says), built = near(r.volume, 18000 - 4 * 30);
+  shapes = await finishedNow();
+  r = await bring(...two);
+  shapes = null;
+  check('Which side of a chamfer has the first distance is asked about, but not once the part is the same as Onshape’s', built && asked && !/which side has the first/.test(r.says) && /same as in Onshape/.test(r.says), asked + told(r));
+});
+
+await test('mirrored part', async () => {
+  const whole = named({ queryType: 'SWEPT_BODY', operationId: ['Fe.opExtrude'], entityType: 'BODY' }), about = (p) => feature('mirror', 'Fm', 'Mirror', choice('patternType', 'PART'), choice('operationType', 'NEW'), pick('entities', whole), pick('mirrorPlane', p));
+  const aside = feature('cPlane', 'Fq', 'Aside', choice('cplaneType', 'OFFSET'), pick('entities', plane('Right')), amount('offset', '-10 mm'));
+  let r = await bring(...plate, aside, about(flat('Fq')), drawn('Fp', named({ queryType: 'COPY', operationId: ['Fm.opPattern'], instanceName: '1', entityType: 'FACE', derivedFrom: end('Fe', false) }), [circle('c', -50, 15, 3)]), extrude('Fx', region('Fp'), 'REMOVE', ...deep(4), flag('oppositeDirection', true), flag('defaultScope', true)));
+  const own = (await list('bodies_list')).map((b) => [b.box_min[0], b.volume]).sort((a, b) => a[0] - b[0]);
+  check('A face of a mirrored part is found on the copy, not on the first', own.length === 2 && near(own[0][0], -80) && near(own[0][1], 18000 - 36 * Math.PI) && near(own[1][1], 18000) && !/grew together/.test(r.says), JSON.stringify(own) + told(r));
+  r = await bring(...plate, about(plane('Right')));
+  check('A copy that becomes one with the part it touches is said, as Onshape keeps the two apart', r.volumes.length === 1 ? /grew together/.test(r.says) : r.volumes.length === 2 && !/grew together/.test(r.says), told(r));
+});
+
+await test('split corner', async () => {
+  // A plane cuts the plate at x = 25, and a corner that's only there since is where three faces meet.
+  const cutAt = feature('cPlane', 'Fq', 'Cut', choice('cplaneType', 'OFFSET'), pick('entities', plane('Right')), amount('offset', '25 mm'));
+  const r = await bring(...plate, cutAt, feature('splitPart', 'Fz', 'Split', choice('splitType', 'PART'), pick('targets', named({ queryType: 'SWEPT_BODY', operationId: ['Fe.opExtrude'], entityType: 'BODY' })), pick('tool', flat('Fq'))),
+    feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '2 mm'), pick('entities', named({ queryType: 'SPLIT', operationId: ['Fz.opSplitPart'], entityType: 'EDGE', isFromBackBody: true, derivedFrom: { queryType: 'CAP_EDGE', isStart: false, operationId: ['Fe.opExtrude'], entityType: 'EDGE', disambiguationData: from(curve('Fs', 'r.bottom')) } }))));
+  const own = r.volumes, gone = 18000 - r.volume;
+  check('An edge that a split cut in two is only the piece on the side that’s meant', own.length === 2 && (near(gone, 2 * 25) || near(gone, 2 * 35)), told(r));
+});
 kernel.end();
