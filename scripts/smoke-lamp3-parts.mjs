@@ -178,8 +178,18 @@ const polygon = (pts) => pts.map((p, i) => ({ id: i + 1, type: 'line', start: p,
 const stepOf = (name) => S((n) => { const s = window.schmishape.doc.steps.find((x) => x.name === n); return [s?.state, s?.error ?? '']; }, name);
 
 await part('What a fillet runs into', async () => {
+  // Square to each other, it rolls on from the wall over the rim's round: the corner's section goes round the rim's axis up to the top.
   await t.fresh();
   await add('Sketch 1', sketch(polygon([[0, 0], [40, 0], [40, 10], [10, 10], [10, 40], [0, 40]])));
+  await add('Extrude 1', { type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' });
+  await add('Rim', { type: 'fillet', edges: { between: ['f2:end', 'f2:side.3'] }, radius: 1.5, propagate: true });
+  const bare = (await t.state()).volume;
+  await add('Inside', { type: 'fillet', edges: { between: ['f2:side.3', 'f2:side.4'] }, radius: 3, propagate: true });
+  const n = 200000, over = Array.from({ length: n }, (_, i) => 1.5 + (3 * (i + 0.5)) / n).reduce((s, r) => s + (3 - Math.sqrt(9 - (r - 4.5) ** 2)) * r * Math.asin(Math.min(1, 1.5 / r)), 0) * (3 / n);
+  const more = (await t.state()).volume - bare, meant = (9 - (Math.PI * 9) / 4) * 18.5 + over;
+  check('a fillet up to a rounded rim runs on over it', (await stepOf('Inside'))[0] !== 'failed' && Math.abs(more - meant) < 1e-3, `${await stepOf('Inside')} ${more} for ${meant}`);
+  await t.fresh();
+  await add('Sketch 1', sketch(polygon([[0, 0], [40, 0], [40, 16], [10, 10], [10, 40], [0, 40]])));
   await add('Extrude 1', { type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' });
   await add('Rim', { type: 'fillet', edges: { between: ['f2:end', 'f2:side.3'] }, radius: 1.5, propagate: true });
   await t.settle(300);
@@ -194,11 +204,11 @@ await part('What a fillet runs into', async () => {
   if (!spot) await S(() => window.schmishape.dialogSetValue('edges', [{ between: ['f2:side.3', 'f2:side.4'] }])); else await t.clickAt(spot[0] + 1, spot[1]);
   await t.settle(700);
   const said = await text('dialog-error');
-  check('the error names the fillet the edge ends at, and what helps', /ends at the rounding of Rim/.test(said) && /before/.test(said) && !/circle|kink|tangent/i.test(said), said);
+  check('where the walls aren’t square it’s still refused, and the error says what helps', /earlier fillet/.test(said) && !/circle|kink|tangent|\(\d/i.test(said), said);
   await t.shot('fillet-error');
   await cancel();
   await t.fresh();
-  await add('Sketch 1', sketch(polygon([[0, 0], [40, 0], [40, 10], [10, 10], [10, 40], [0, 40]])));
+  await add('Sketch 1', sketch(polygon([[0, 0], [40, 0], [40, 16], [10, 10], [10, 40], [0, 40]])));
   await add('Extrude 1', { type: 'extrude', sketch: 1, start: 0, length: 20, mode: 'new_body' });
   await add('Inside', { type: 'fillet', edges: { between: ['f2:side.3', 'f2:side.4'] }, radius: 3, propagate: true });
   await add('Rim', { type: 'fillet', edges: { between: ['f2:end', 'f2:side.3'] }, radius: 1.5, propagate: true });
