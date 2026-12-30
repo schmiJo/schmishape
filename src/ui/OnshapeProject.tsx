@@ -1,5 +1,6 @@
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { desktop } from '../desktop';
+import { bringProject, nothingHere } from '../onshape/bring';
 import { EXTRA, piecesOf, restOf, type Piece, type Sort, type TabThere, type Where } from '../onshape/project';
 import { calls, said } from './onshape-words';
 
@@ -50,6 +51,12 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
     }
   });
 
+  const ready = () => all().some((p) => p.when && (p.sort === 'studios' || p.sort === 'assemblies'));
+  const bring = () => props.run(async () => {
+    // Whatever's saved is used, ticked or not.
+    try { await bringProject(props.tabs, all(), async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, setProgress); } finally { setProgress(''); }
+  });
+
   return (
     <div class="onshape-project" data-testid="onshape-project">
       <h3>The whole document</h3>
@@ -67,12 +74,18 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
         )}
       </For>
       <div class="onshape-do">
-        <Show when={missing().length} fallback={<Show when={pieces.latest}><p data-testid="onshape-whole">All of it is saved on this computer.</p></Show>}>
+        <Show when={missing().length} >
           <button class="btn primary" data-testid="onshape-fetch" data-tip="Each answer is saved as it arrives, and never fetched twice" disabled={!may(now().length)} onClick={() => void fetchThem(now(), 'fetch')}>
             {`Fetch ${now().length && now().length < missing().length ? `the first ${now().length} of ${missing().length}` : 'what’s missing'}, ${calls(now().length || missing().length)}`}
           </button>
         </Show>
+        <Show when={ready()}>
+          <button class="btn" classList={{ primary: !missing().length }} data-testid="onshape-import-all" disabled={props.busy || pieces.loading} onClick={() => void bring()}>{missing().length ? 'Import what’s saved, no calls' : 'Import the whole document, no calls'}</button>
+        </Show>
       </div>
+      <Show when={ready()}>
+        <p data-testid="onshape-whole">{missing().length ? 'What’s fetched' : 'All of it'} is saved on this computer, and can be imported again at any time with no calls, for instance after an update of the app. {nothingHere() ? '' : 'It goes into a folder of its own, beside what’s in this document.'}</p>
+      </Show>
       <Show when={progress()}><p data-testid="onshape-progress" role="status">{progress()}</p></Show>
       <For each={restOf(props.tabs, props.at)}>{(t) => <p class="onshape-rest">{t}</p>}</For>
       <Show when={props.at.wvm === 'w' && wanted().some((p) => p.when)}>

@@ -1,6 +1,6 @@
 import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { desktop, type OnshapeState, type OnshapeWhat } from '../desktop';
-import { brought, linkIn, openAnswers, setOnshapeOpen } from '../onshape/open';
+import { brought, type Brought, linkIn, openAnswers, setOnshapeOpen } from '../onshape/open';
 import { toast } from '../store/ui';
 import { Icon } from './icons';
 import { calls, said } from './onshape-words';
@@ -12,6 +12,11 @@ type Link = NonNullable<ReturnType<typeof linkIn>>;
 type Answers = { name: string; text: string }[];
 
 const day = (t: number) => new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+
+const outcome = (b: Brought) => (
+  <><b>{b.name}</b>: {b.kind === 'variables' ? `${b.done} of ${b.total} variables brought over.` : b.kind === 'assembly' ? `${b.done} of ${b.total} parts placed, ${b.mates} ${b.mates === 1 ? 'mate' : 'mates'}.` : `${b.done} of ${b.total} features brought over.`}</>
+);
+const Notes = (props: { of: Brought }) => <For each={props.of.notes}>{(n) => <p><b>{n.feature}</b>: {n.what}.</p>}</For>;
 
 /** Brings a Part Studio over from Onshape with its history: by itself in the desktop app, or from what Onshape's own API Explorer gives for it. */
 export function OnshapePanel() {
@@ -35,7 +40,7 @@ export function OnshapePanel() {
         <button class="mini" aria-label="Close Import from Onshape" data-tip="Close" onClick={() => setOnshapeOpen(false)}><Icon name="close" /></button>
       </header>
       <div class="mass-body">
-        <p>Brings over a Part Studio’s sketches, variables and features, still editable.</p>
+        <p>Brings over Part Studios with their sketches, variables and features, still editable, and assemblies with their mates.</p>
         <Show when={desktop?.onshape} fallback={<ByFile link={link()} field={field} busy={busy()} open={open} />}>
           <ByKeys link={link()} field={field} busy={busy()} setBusy={setBusy} />
           <details>
@@ -47,8 +52,9 @@ export function OnshapePanel() {
           {(b) => (
             <div class="claude-deeds" data-testid="onshape-result">
               <Show when={!b.error} fallback={<p class="refused">{b.name} couldn’t be read. {b.error}</p>}>
-                <p><b>{b.name}</b>: {b.done} of {b.total} features brought over.</p>
-                <For each={b.notes}>{(n) => <p><b>{n.feature}</b>: {n.what}.</p>}</For>
+                <Show when={brought().length > 3 && b.notes.length} fallback={<><p>{outcome(b)}</p><Notes of={b} /></>}>
+                  <details><summary>{outcome(b)} {b.notes.length} {b.notes.length === 1 ? 'note' : 'notes'}</summary><Notes of={b} /></details>
+                </Show>
               </Show>
             </div>
           )}

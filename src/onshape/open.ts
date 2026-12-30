@@ -5,7 +5,8 @@ import { convertStudio, type Areas, type Note } from './convert';
 
 export const [onshapeOpen, setOnshapeOpen] = createSignal(false);
 
-export interface Brought { name: string; done: number; total: number; notes: Note[]; error?: string }
+/** `done` and `total` are features, or for an assembly its parts and for a Variable Studio its variables. */
+export interface Brought { name: string; kind?: 'assembly' | 'variables'; mates?: number; done: number; total: number; notes: Note[]; error?: string }
 /** What came of the last import, a Part Studio each. */
 export const [brought, setBrought] = createSignal<Brought[]>([]);
 
@@ -15,7 +16,7 @@ export function linkIn(address: string) {
   return m && { host: m[1], did: m[2], wvm: m[3], wvmid: m[4], eid: m[5] as string | undefined };
 }
 
-const areasOf: Areas = async (sketch, parameters) => {
+export const areasOf: Areas = async (sketch, parameters) => {
   const solved = await engine.call('sketch_solve', { sketch, parameters });
   const r = solved.ok ? await engine.call('sketch_arrangement', { sketch: JSON.parse(solved.text).sketch }) : null;
   return r?.ok ? JSON.parse(r.text).regions : null;

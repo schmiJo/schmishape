@@ -1,5 +1,6 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
 // profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl | --lending | --onshape | --slow]
+import { project as makeProject, twoParts } from './onshape-project.mjs';
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
@@ -273,6 +274,16 @@ async function onshape() {
   const P = 'f'.repeat(24), T = ['4', '5', '6', '7', '8', '9', 'ab', 'cd', 'ef'].map((x) => x.repeat(24 / x.length));
   const WHOLE = JSON.stringify([['Base', 'PARTSTUDIO'], ['Arm', 'PARTSTUDIO'], ['Sizes', 'VARIABLESTUDIO'], ['Joint', 'ASSEMBLY'], ['Machine', 'ASSEMBLY'], ['Machine parts', 'BILLOFMATERIALS'], ['Motor.step', 'BLOB'], ['Sheet', 'APPLICATION', 'onshape-app/drawing'], ['Odd one', 'TABLE']].map(([name, elementType, dataType], i) => ({ id: T[i], name, elementType, dataType })));
 
+  const all0 = makeProject(P, T, D);
+  const project = (path) => {
+    const e = /\/e\/(\w+)/.exec(path)?.[1];
+    if (path.endsWith('/elements')) return WHOLE;
+    if (path.endsWith('/contents')) return JSON.stringify(all0.folders);
+    if (path.endsWith('/variables')) return JSON.stringify(all0.variables);
+    if (path.includes('/assemblies/')) return JSON.stringify(all0[e][path.endsWith('/features') ? 'mates' : 'assembly']);
+    return e === T[1] ? depth(3).replace('"3 mm"', '"#thick"') : twoParts(depth(5));
+  };
+
   // What was sent, and what the next request gets if it's not the usual.
   const sent = [], badly = [];
   let next = null;
@@ -283,7 +294,7 @@ async function onshape() {
     if (q.headers.authorization !== `On ${ACCESS}:HmacSHA256:${sign}` || !/^[a-z0-9]{16,}$/i.test(q.headers['on-nonce'])) badly.push(q.url);
     if (next) return next(a, q);
     a.writeHead(200, { 'content-type': 'application/json', 'x-rate-limit-remaining': '2987' });
-    a.end(path.endsWith('/elements') ? (path.includes(P) ? WHOLE : TABS) : path.endsWith('/features') ? depth(path.includes(E[1]) ? 3 : 5) : '{}');
+    a.end(path.includes(P) ? project(path) : path.endsWith('/elements') ? TABS : path.endsWith('/features') ? depth(path.includes(E[1]) ? 3 : 5) : '{}');
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   env.SCHMISHAPE_TEST_ONSHAPE = String(site.address().port);
@@ -461,7 +472,7 @@ async function onshape() {
   await page.click('[data-sort=mates] input'); await page.click('[data-sort=folders] input');
   for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`project-${value}`); }
   const from = sent.length, asked = () => sent.slice(from).map((s) => s.path.replace(/.*\/api\/v\d+\//, '').replace(/d\/f+\/w\/a+/, '').replace(/[0-9a-f]{24}/, (e) => T.indexOf(e)));
-  next = (r) => { next = status(503); r.writeHead(200); r.end('[]'); };
+  next = (r) => { next = status(503); r.writeHead(200); r.end(JSON.stringify(all0.variables)); };
   await press('fetch'); await idle();
   check('after a refusal no more is asked for, and what came is kept', sent.length === from + 2 && (await cost('fetch')) === 3 && /^Joint: .*fault of its own.*1 of 4 were fetched/.test(await text('wrong')), `${await text('wrong')} / ${await text('fetch')}`);
   next = null;
@@ -475,6 +486,57 @@ async function onshape() {
   check('each one asked for by its own address, the refused one last', asked().join() === 'variables//e/2/variables,assemblies//e/3,assemblies//e/4,partstudios//e/1/features,assemblies//e/3', asked().join());
   check('fetching all of it again says what that takes', (await cost('fetch-again')) === 5);
   check('a point in the history has no variables to ask for', /point in the history/.test((await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'fetch'), { kind: 'variables', host: 'cad.onshape.com', did: P, wvm: 'm', wvmid: W, eid: T[2] })).error) && sent.length === from + 5);
+
+
+  // Putting it together from what's saved.
+  await page.click('[data-sort=mates] input'); await page.click('[data-sort=folders] input');
+  await press('fetch'); await idle();
+  const whole = async (p) => {
+    await p.$eval(sel('import-all'), (e) => e.click());
+    await p.waitForFunction(() => !document.querySelector('[data-testid=onshape-progress]') && !document.querySelector('[data-testid=onshape-import-all]').disabled && document.querySelectorAll('[data-testid=onshape-result]').length > 4, { timeout: 60000 });
+    await wait(1500);
+    return p.evaluate(() => {
+      const s = window.schmishape, a = s.assembly.asm(), tabs = s.tabs.tabs(), t = (id) => tabs.find((x) => x.id === id);
+      return {
+        tabs: tabs.map((x) => `${x.parent ? `${t(x.parent).name}/` : ''}${x.name}`), open: s.tabs.activeTab().name, kind: s.tabs.activeTab().kind,
+        at: Object.fromEntries(a.instances.map((i) => [`${i.number} ${t(i.tab).name} ${i.id.includes('/') ? 'inner' : ''}`.trim(), [...i.pose.p, ...i.pose.q]])), fixed: a.instances.filter((i) => i.fixed).map((i) => i.id.includes('/')), names: a.instances.map((i) => s.assembly.instanceName(i)), bodies: a.instances.filter((i) => t(i.tab).name === 'Base').map((i) => i.body),
+        mates: a.mates.map((m) => ({ name: m.name, type: m.type, limits: m.limits, suppressed: m.suppressed, offset: m.offset })), groups: (a.groups ?? []).map((g) => [g.name, Object.keys(g.poses).length]), relations: a.relations ?? [], failures: [...s.assembly.mateFailures()],
+        shared: s.variables.shared().map((v) => [v.name, v.value, v.now]), said: [...document.querySelectorAll('[data-testid=onshape-result]')].map((e) => e.textContent),
+      };
+    });
+  };
+  const n0 = sent.length;
+  let got = await whole(page);
+  const told = got.said.join('\n');
+  if (process.env.SCHMISHAPE_TEST_SAY) console.log(JSON.stringify(got, null, 1));
+  check('all of it is imported without a call', sent.length === n0 && (await cost('import-all')) === 0 && got.said.length === 5, `${sent.length - n0} sent, ${told}`);
+  check('beside what’s there, in a folder, with Onshape’s own folders in it', ['From Onshape 2/Base', 'From Onshape 2/Moving', 'Moving/Arm', 'Moving/Joint', 'From Onshape 2/Machine', 'Base'].every((x) => got.tabs.includes(x)), got.tabs.join());
+  check('and the assembly nothing else uses is opened', got.open === 'Machine' && got.kind === 'assembly', got.open);
+  check('the variables are shared, as they’re written', JSON.stringify(got.shared) === JSON.stringify([['half', 1.5, 1.5], ['thick', 'half*2', 3]]) || (got.shared.length === 2 && got.shared.every(([n, , v]) => v === { half: 1.5, thick: 3 }[n])), JSON.stringify(got.shared));
+  const q = (turn) => [0, 0, Math.sin((turn * Math.PI) / 360), Math.cos((turn * Math.PI) / 360)];
+  const where = { '1 Base inner': [100, 0, 0, ...q(90)], '1 Arm inner': [100, 0, 5, ...q(140)], '2 Base': [150, 0, 0, ...q(0)], '3 Base': [200, 0, 0, ...q(0)], '3 Arm': [0, 50, 0, ...q(0)], '4 Arm': [0, 50, 14, Math.cos(Math.PI / 18), Math.sin(Math.PI / 18), 0, 0] };
+  const off0 = Object.entries(where).filter(([k, v]) => { const g = got.at[k]; if (!g) return true; const sign = Math.sign(v.slice(3).reduce((n, x, i) => n + x * g[3 + i], 0)); return v.some((x, i) => Math.abs(x - g[i] * (i > 2 ? sign : 1)) > 1e-4); }).map(([k]) => `${k} ${got.at[k]}`);
+  check('every part is where Onshape has it, in the subassembly too', !off0.length && Object.keys(got.at).length === 7, off0.join(' | '));
+  check('two parts of one Part Studio are told apart by where their mates are, and one that can’t be isn’t placed', got.names.includes('Peg <1>') && new Set(got.bodies).size === 2 && /Ghost <1>: wasn’t placed, as it can’t be told which/.test(told) && /Plate, Peg: were only told/.test(told) && !/Lever: was only/.test(told), told);
+  check('with its name', got.names.filter((x) => /Plate/.test(x)).length === 3 && got.names.filter((x) => /Lever/.test(x)).length === 3, got.names.join());
+  const m = (x) => got.mates.find((y) => y.name.endsWith(x)), span = (r) => r && r[1] - r[0];
+  check('the mates hold, and none had to be suppressed', got.mates.length === 3 && !got.failures.length && got.mates.every((x) => !x.suppressed), JSON.stringify([got.mates, got.failures]));
+  check('with their limits, counted from where the mate here is', m('Hinge')?.limits?.turn.map(Math.round).join() === '-65,70' && near(span(m('Hinge')?.limits?.turn), 135) && near(span(m('Slide and turn')?.limits?.travel), 50) && !m('Slide and turn').limits.turn, JSON.stringify(got.mates.map((x) => x.limits)));
+  check('fixed, patterned and coupled ones came over', got.fixed.filter((inner) => !inner).length === 1 && got.groups.some(([n, k]) => n === 'Row' && k === 2) && got.relations.length === 1 && got.relations[0].ratio === 2, JSON.stringify([got.fixed, got.groups, got.relations]));
+  check('what couldn’t is named', /Motor <1>: is a part of another document/.test(told) && /Spare <1>: is suppressed/.test(told) && /M3 screw <1>: is standard content/.test(told) && /Motor mount: was left out/.test(told) && /Check which way/.test(told), told);
+  for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`whole-${value}`); }
+
+  // In a document with nothing in it there's no folder, and the empty tabs go.
+  const fresh = await another(a, () => pass());
+  attend(fresh);
+  await fresh.click('[data-testid=file-menu]'); await fresh.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click()); await fresh.waitForSelector(sel('address'));
+  await fresh.$eval(sel('address'), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, `https://cad.onshape.com/documents/${P}/w/${W}`);
+  await fresh.waitForSelector(sel('import-all'));
+  got = await whole(fresh);
+  check('an empty document takes it as its own', got.tabs.join() === 'Base,Moving,Moving/Arm,Moving/Joint,Machine' && got.open === 'Machine' && sent.length === n0, got.tabs.join());
+  got = await whole(fresh);
+  check('and it can be done again', got.tabs.filter((x) => x.endsWith('/Machine') || x === 'Machine').length === 2 && got.shared.length === 2 && !got.failures.length, got.tabs.join());
+  await closeIt(fresh);
 
   // Without the network and without keys.
   await press('forget'); await idle();
