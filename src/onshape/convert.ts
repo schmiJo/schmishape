@@ -4,6 +4,7 @@ import { convertSketch, param, type Asked, type Json, type SketchResult } from '
 import { areaAround, edgesAround, type Area } from './areas';
 import { DIGITS, idParts, linkFor, moveUses, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
+import { acrossIt, wrongSides } from './sides';
 import { drawnNames } from './drawn';
 import { countSteps, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
@@ -84,6 +85,16 @@ function whole(v: Json, op?: Json): Json {
   if (Array.isArray(v.originals) && !v.disambiguationType) out.disambiguationType = 'ORIGINAL_DEPENDENCY';
   return out;
 }
+/** A feature's name. Onshape keeps some with its sizes left open, such as a hole's. */
+function titleOf(f: Json, variables: Map<string, number>): string {
+  const fill = (s: string) => s.replace(/#(\w+)/g, (all, id) => {
+    const p = param(f, id), v = p ? p.expression || p.value : all;
+    if (typeof v !== 'string' || !v) return all;
+    const size = readExpression(v, variables)?.value;
+    return size === undefined ? v : `${tidy(Number(size.toFixed(3)))}`;
+  });
+  return fill(fill(String(f.name || ''))).trim() || f.featureType || 'Feature';
+}
 /** How often a name says a body was split or copied: the more, the more it tells. */
 const depth = (q: Json): number => (q && typeof q === 'object' && !Array.isArray(q) ? (['SPLIT', 'COPY'].includes(q.queryType) ? 1 : 0) + depth([q.derivedFrom].flat()[0]) : 0);
 
@@ -157,7 +168,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     return true;
   };
   for (const f of given.features) {
-    const name = f.name || f.featureType || 'Feature';
+    const name = titleOf(f, variables);
     const note = (what: string) => {
       if (!notes.some((n) => n.of === f && n.what === what)) notes.push({ feature: name, what, of: f });
     };
@@ -519,7 +530,18 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const s = await convertSketch(f, variables, outside, place);
           s.notes.forEach(note);
           const context = { plane, position }, values = Object.fromEntries(variables);
-          const solved = await model.solve(s.sketch, context, values);
+          let solved = await model.solve(s.sketch, context, values), begun = s.sketch, wrong = wrongSides(solved.sketch.entities, s.sides);
+          for (let round = 0; wrong.length && round < 3; round++) {
+            let better = false;
+            for (const start of wrong.flatMap((w) => acrossIt(begun, w))) {
+              const now = await model.solve(start, context, values), still = wrongSides(now.sketch.entities, s.sides);
+              if (still.length >= wrong.length || now.dropped.length > solved.dropped.length) continue;
+              [solved, begun, wrong, better] = [now, start, still, true];
+              if (!wrong.length) break;
+            }
+            if (!better) break;
+          }
+          if (wrong.length) note(`${wrong.length === 1 ? 'one of its sizes is' : `${wrong.length} of its sizes are`} measured to the other side of its line than in Onshape. Check it`);
           if (solved.dropped.length) note(`${solved.dropped.length === 1 ? 'one constraint' : `${solved.dropped.length} constraints`} didn’t agree with the rest here and ${solved.dropped.length === 1 ? 'was' : 'were'} left out, so check its size`);
           await push('constrained_sketch', { plane, sketch: solved.sketch }, { sketch: s, frame, solved: solved.sketch, plane, position, on: where.ref } as Partial<Drawn>);
           const d = made.get(f.featureId) as Drawn;

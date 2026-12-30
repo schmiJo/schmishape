@@ -1,5 +1,6 @@
 import { readExpression, tidy, type Amount } from './expression';
 import type { Link, Shape, Use } from './links';
+import type { Side } from './sides';
 import { chordSpots, keptAs, settles, splineRound, splineThrough } from '../sketch/curves';
 
 type V2 = [number, number];
@@ -16,6 +17,8 @@ export interface SketchResult {
   turned: Set<number>;
   /** The curves that end where this reference is. */
   meeting: (ref: string) => number[];
+  /** On which side of its lines Onshape has what's at a distance from them. */
+  sides: Side[];
   notes: string[];
 }
 
@@ -44,6 +47,8 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
   const constraints: Json[] = [];
   const ids = new Map<string, number>();
   const refs = new Map<string, string>();
+  const sides: Side[] = [];
+  const texts: Json[] = [], written = new Map<string, string[]>();
   const turned = new Set<number>();
   const at = new Map<string, V2>([['origin', [0, 0]]]);
   const left = new Map<string, number>();
@@ -122,6 +127,15 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
       point(e.startPointId, `${id}.start`, pts[0]);
       point(e.endPointId, `${id}.end`, pts[pts.length - 1]);
       pts.forEach((p, k) => { if (!through || (k && k < pts.length - 1 && settles(s!, u))) point(`${e.entityId}.${k}.internal`, `${id}.${through ? 't' : 'p'}${k}`, p); });
+    } else if (kind.startsWith('BTMSketchText') && e.ascent > 0 && String(param(e, 'text')?.value ?? '').trim()) {
+      // It's placed by two points here: where its baseline starts, and a capital's height above that.
+      const start: V2 = [(e.baselineStartX ?? 0) * MM, (e.baselineStartY ?? 0) * MM], way: V2 = e.baselineDirectionX || e.baselineDirectionY ? [e.baselineDirectionX ?? 0, e.baselineDirectionY ?? 0] : [1, 0];
+      const spots = [place(start), place([start[0] - way[1] * e.ascent * MM, start[1] + way[0] * e.ascent * MM])];
+      spots.forEach((p, k) => { entities.push({ id: id + k, type: 'point', at: r(p), construction: true }); at.set(`${id + k}`, p); });
+      texts.push({ id: id + 2, at: id, up: id + 1, text: String(param(e, 'text').value), font: 'sans' });
+      written.set(e.entityId, [`${id}`, `${id + 1}`]);
+      next += 3;
+      continue;
     } else {
       notes.push(`${/Text/.test(kind) ? 'text' : `a curve of a kind that isn’t known (${kind || 'no kind given'})`} was left out`);
       continue;
@@ -130,6 +144,8 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     refs.set(e.entityId, `${id}`);
     next++;
   }
+
+  if (texts.length) notes.push('its text is in this app’s own font, so its letters are shaped a little differently, and bold or slanted ones are plain. Check its size');
 
   const byId = new Map(entities.map((e) => [`${e.id}`, e]));
   /** What it's linked to outside, as seen in it. */
@@ -318,6 +334,8 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
       }
       case 'FIX':
       case 'PROJECTED': {
+        const spots = written.get(param(c, 'localFirst')?.value);
+        if (spots) return spots.forEach((x) => add('fix', { what: x, at: r(at.get(x)!) })), true;
         // What came from a part is held where it is, as there's no telling yet which edge of the new one it was.
         const e = byId.get(only);
         const p = at.get(only);
@@ -364,6 +382,10 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
         // Onshape only gives two lines a distance where they're level with each other, and keeps them so.
         const [m, n] = [la, lb].map((l) => l && sub(l[1], l[0]));
         if (m && n && Math.abs(cross(m, n)) < 1e-6 * len(m) * len(n)) add('parallel', byId.has(a) ? { a, b } : { a: b, b: a });
+        for (const [on, from, half] of [[a, b, 'halfSpace0'], [b, a, 'halfSpace1']] as const) {
+          const side = param(c, half)?.value;
+          if (byId.get(on)?.type === 'line' && (side === 'LEFT' || side === 'RIGHT')) sides.push({ line: on, other: from, left: side === 'LEFT', gap: v.value });
+        }
         add('distance', { ...(la && lb && !byId.has(a) ? { a: b, b: a } : { a, b }), value: v.text });
         return true;
       }
@@ -400,5 +422,5 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     const p = at.get(ref);
     return p ? entities.filter((e) => !e.construction && ['start', 'end'].some((k) => at.has(`${e.id}.${k}`) && len(sub(at.get(`${e.id}.${k}`)!, p)) < 1e-4)).map((e) => e.id as number) : [];
   };
-  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints }, ids, refs, turned, meeting, notes };
+  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints, ...(texts.length ? { texts } : {}) }, sides, ids, refs, turned, meeting, notes };
 }
