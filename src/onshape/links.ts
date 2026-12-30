@@ -6,8 +6,8 @@ type V2 = [number, number];
 export type Shape = { type: 'point'; at: V2 } | { type: 'line'; start: V2; end: V2 } | { type: 'circle'; center: V2; radius: number } | { type: 'arc'; center: V2; radius: number; start: V2; end: V2 };
 /** What one of a sketch's constraints says of something outside it. */
 export interface Use { type: string; own: Shape[]; /** It's the line two things are mirrored about. */ about?: boolean; value?: number; direction?: string; /** It has a side on each of the two, so both are lines. */ lines?: boolean }
-export interface Link { from: Json; shape: Shape; /** It's the point halfway along this line that's meant. */ half?: boolean }
-interface Candidate extends Link { /** The feature that made it. */ by: number; /** All that had a hand in it. */ of?: number[]; /** And all that its faces' names go back to. */ back?: number[]; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link }
+export interface Link { from: Json; shape: Shape; /** It's the point halfway along this line that's meant. */ half?: boolean; /** Where a flat face cuts the sketch's plane, which nothing here can follow. */ cut?: boolean }
+interface Candidate extends Link { /** The feature that made it. */ by: number; /** All that had a hand in it. */ of?: number[]; /** And all that its faces' names go back to. */ back?: number[]; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link; /** It's a face, seen as the line it cuts the plane in. */ face?: boolean; key?: string }
 
 const EPS = 2e-5;
 const sub = (a: V2, b: V2): V2 => [a[0] - b[0], a[1] - b[1]];
@@ -147,7 +147,17 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
     else if (e.curve === 'circle' && e.center && e.radius && e.axis) round(e.center, e.axis, e.radius, e.start && e.end && len(sub(see(e.start), see(e.end))) > 1e-9 ? [e.start, e.end] : null, { edge: e.select }, by);
     for (const c of out.slice(n)) [c.of, c.back] = [every(keys), named(keys)];
   }
-  const lines = out.filter((c) => c.from?.edge && c.shape.type === 'line') as (Candidate & { shape: { start: V2; end: V2 } })[];
+  // A flat face is the line in which it cuts the sketch's plane. One that's square to that is where its edges are seen.
+  const straightEdges = (await model.edges()).filter((e) => e.curve === 'line' && e.start && e.end);
+  for (const f of await model.faces()) {
+    if (f.surface !== 'plane' || !f.normal || Math.abs(dot(f.normal, frame.normal)) > 1 - 1e-9) continue;
+    const o = into(frame, f.center), n = [dot(f.normal, frame.x), dot(f.normal, frame.y), dot(f.normal, frame.normal)], l = Math.hypot(n[0], n[1]);
+    const d: V2 = [-n[1] / l, n[0] / l], p: V2 = [o[0] + (n[0] * n[2] * o[2]) / l ** 2, o[1] + (n[1] * n[2] * o[2]) / l ** 2], own = Math.abs(n[2]) > 1e-9 ? undefined : straightEdges.find((e) => e.faces.some((g) => g.key === f.key) && len(sub(see(e.start!), see(e.end!))) > 1e-6);
+    const edges = straightEdges.filter((e) => e.faces.some((g) => g.key === f.key)).flatMap((e) => [see(e.start!), see(e.end!)]).map((q) => (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1]), ends = edges.length ? [Math.min(...edges), Math.max(...edges)] : [-10, 10];
+    const line: Shape = own ? { type: 'line', start: see(own.start!), end: see(own.end!) } : { type: 'line', start: [p[0] + ends[0] * d[0], p[1] + ends[0] * d[1]], end: [p[0] + ends[1] * d[0], p[1] + ends[1] * d[1]] };
+    if (len(sub(line.start, line.end)) > 1e-6) out.push({ from: own ? { edge: own.select } : null, ...(own ? {} : { cut: true }), by: steps([f.key]), of: every([f.key]), back: named([f.key]), face: true, key: f.key, shape: line });
+  }
+  const lines = out.filter((c) => !c.face && c.from?.edge && c.shape.type === 'line') as (Candidate & { shape: { start: V2; end: V2 } })[];
   for (const [i, a] of lines.entries()) for (const b of lines.slice(i + 1)) {
     if (a.by !== b.by || turn(a.shape, b.shape) > 1e-6 || Math.abs(len(sub(a.shape.start, a.shape.end)) - len(sub(b.shape.start, b.shape.end))) > EPS) continue;
     const [m, p, q] = at(a.shape.end, b.shape.start) ? [a.shape.end, a.shape.start, b.shape.end] : at(a.shape.start, b.shape.end) ? [a.shape.start, a.shape.end, b.shape.start] : at(a.shape.end, b.shape.end) ? [a.shape.end, a.shape.start, b.shape.start] : at(a.shape.start, b.shape.start) ? [a.shape.start, a.shape.end, b.shape.end] : [];
@@ -170,7 +180,13 @@ const OLDER = [0.05, 0.25, 0.6, 1.5];
  * `later`: something after `by` has changed it, and so may have had a hand in it here.
  */
 export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by: number | null, later = false): (Link & { fixed?: Candidate['fixed']; near?: boolean }) | null {
-  const all = every.filter((c) => !c.joint), its = (c: Candidate) => c.by === by || (later && !!c.back?.includes(by!));
+  const faces = kind === 2 ? every.filter((c) => c.face) : [];
+  if (faces.length && by === null) return exactly(faces.map((c) => ({ ...c, face: false })), uses, 1, null, EPS);
+  if (faces.length && by !== null) {
+    const own = faces.filter((c) => c.by === by || (later && c.back?.includes(by))).map((c) => ({ ...c, face: false })), one = exactly(own, uses, 1, by, EPS), near = one ? null : nearest(own, uses);
+    if (one || near) return one ?? { ...near!, near: true };
+  }
+  const all = every.filter((c) => !c.joint && !c.face), its = (c: Candidate) => c.by === by || (later && !!c.back?.includes(by!));
   if (kind === 1 && by !== null && uses.length && uses.every((u) => u.type === 'MIDPOINT' && u.own[0]?.type === 'point')) {
     const p = (uses[0].own[0] as { at: V2 }).at;
     const from = (c: Candidate) => { const l = c.shape as { start: V2; end: V2 }; return sub(p, [(l.start[0] + l.end[0]) / 2, (l.start[1] + l.end[1]) / 2]); }, far = (c: Candidate) => len(from(c));
@@ -245,7 +261,7 @@ function pick(far: { c: Candidate; d: number }[], level: 0 | 1 | null): Link | n
   const [one] = far;
   if (!one) return null;
   const as = (c: Shape) => alike(c, one.c.shape) || (level !== null && c.type === 'point' && one.c.shape.type === 'point' && same(c.at[level], one.c.shape.at[level]));
-  return far.every((x) => as(x.c.shape) || x.d > Math.max(1.5 * one.d, one.d + 0.05)) ? { from: one.c.from, shape: one.c.shape } : null;
+  return far.every((x) => as(x.c.shape) || x.d > Math.max(1.5 * one.d, one.d + 0.05)) ? { from: one.c.from, shape: one.c.shape, ...(one.c.cut ? { cut: true } : {}) } : null;
 }
 function exactly(all: Candidate[], uses: Use[], kind: number | null, by: number | null, e: number): (Link & { fixed?: Candidate['fixed'] }) | null {
   if (!uses.length) return null;

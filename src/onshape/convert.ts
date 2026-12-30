@@ -4,7 +4,7 @@ import { convertSketch, param, type Asked, type Json, type SketchResult } from '
 import { areaAround, areasTogether, edgesAround, type Area } from './areas';
 import { alike, cornerNear, DIGITS, idParts, linkFor, moveUses, offBy, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
-import { acrossIt, wrongSides } from './sides';
+import { acrossIt, wrongSides, nearlyLevel } from './sides';
 import { drawnNames } from './drawn';
 import { Finished } from './finished';
 import { countSteps, spanOf, type Known } from './steps';
@@ -561,6 +561,12 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
                 const named = steps.get(parts.step), near = [...new Set([...(about.length > 6 ? [] : about), ...(named ? [named] : [])])].flatMap((x) => { const id = made.get(x)?.id, l = id !== undefined ? linkFor(all, a.uses, parts.kind, id, !about.includes(x)) : null; return l ? [{ id, l, off: offBy(l.shape, a.uses) }] : []; }).sort((a, b) => a.off - b.off);
                 if (near.length && near.every((x) => x === near[0] || x.off > 1.5 * near[0].off || JSON.stringify(x.l.shape) === JSON.stringify(near[0].l.shape))) { link = near[0].l; maker = near[0].id; }
               }
+              // A name may go back to what made a thing at first. If something later has one right there, that's what is meant.
+              if (link?.near && maker !== undefined && parts && offBy(link.shape, a.uses) > 1) {
+                const off = offBy(link.shape, a.uses), first = maker;
+                const later = all.filter((c) => c.from && !c.joint && !('sketch' in c.from) && c.by > first && (parts.kind === 0) === (c.shape.type === 'point')).map((c) => ({ c, d: offBy(c.shape, a.uses) })).filter((x) => x.d < off / 5).sort((x, y) => x.d - y.d);
+                if (later.length && later.every((x) => alike(x.c.shape, later[0].c.shape) || x.d > 3 * later[0].d)) { link = { from: later[0].c.from, shape: later[0].c.shape, near: true }; maker = later[0].c.by; }
+              }
               // Its name says more than what's nearest, where it's named anywhere.
               if ((!link || link.near) && q.id && parts && parts.kind < 2) for (const x of alsoSays.get(q.id) ?? []) {
                 const found = parts.kind === 0 ? (await names.corners(x)) : (await names.edges(x));
@@ -618,6 +624,14 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               if (!wrong.length) break;
             }
             if (!better) break;
+          }
+          // Sizes alone may only just tell that a line is level, and a solver stops a little short of that. What's drawn level
+          // in Onshape and all but level here is said to be.
+          const level = nearlyLevel(s.sketch.entities, solved.sketch.entities);
+          if (level.length) {
+            const first = Math.max(0, ...begun.constraints.map((c: Json) => c.id)) + 1;
+            const now = await model.solve({ ...begun, constraints: [...begun.constraints, ...level.map((c, i) => ({ id: first + i, ...c }))] }, context, values);
+            if (now.dropped.length <= solved.dropped.length && !nearlyLevel(s.sketch.entities, now.sketch.entities).length && wrongSides(now.sketch.entities, s.sides).length <= wrong.length) solved = now;
           }
           if (wrong.length) note(`${wrong.length === 1 ? 'one of its sizes is' : `${wrong.length} of its sizes are`} measured to the other side of its line than in Onshape. Check it`);
           if (solved.dropped.length) note(`${solved.dropped.length === 1 ? 'one constraint' : `${solved.dropped.length} constraints`} didn’t agree with the rest here and ${solved.dropped.length === 1 ? 'was' : 'were'} left out, so check its size`);

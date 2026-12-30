@@ -209,17 +209,19 @@ const sameFace = (a: Whole, b: Whole, d: number) => {
   const round = a.outline.reduce((n, e) => n + e.length, 0), loose = a.first.kind === 'other' || b.first.kind === 'other' || a.outline.some((e) => !e.on) || b.outline.some((e) => !e.on);
   return Math.abs(a.area - b.area) <= d * round + 1e-4 + (loose ? LOOSE * a.area : 0) && a.outline.every((e) => covered(e, b.outline, d)) && b.outline.every((e) => covered(e, a.outline, d));
 };
+/** The same, where it can't be told which of several faces with one name its edges are of: all of its edges are there, and just its size. */
+const likeFace = (a: Whole, b: Whole, edges: Line[], d: number) => a.first.kind !== 'other' && sameSurface(a.first, b.first, d) && Math.abs(a.area - b.area) <= d * Math.min(1, a.outline.reduce((n, e) => n + e.length, 0) / 100) && a.outline.every((e) => covered(e, edges, d));
 const words = (f: Area) => (f.kind === 'other' ? 'a curved face' : f.kind === 'plane' ? 'a flat face' : f.kind === 'cylinder' ? `a round face, radius ${+f.radius!.toFixed(3)}` : f.kind === 'cone' ? 'a cone' : f.kind === 'torus' ? 'a rounded ring' : 'a ball');
 const middleOf = (w: Whole): V3 | null => { const b = boxOf(w.outline.flatMap((e) => [...e.ends, e.middle])); return b ? times(plus(b[0], b[1]), 0.5) : w.first.through ?? null; };
 
 function compareTwo(there: Shape, here: Shape | null, by: Compared['by'], d: number): Compared {
   // All that lies on one surface at once first, as it may be cut up in other ways. What isn't the same then goes face by face.
   const found = new Set<Area>(), used = new Set<Area>();
-  const match = (a: Whole[], b: Whole[]) => {
+  const match = (a: Whole[], b: Whole[], is: (w: Whole, x: Whole) => boolean = (w, x) => sameFace(w, x, d)) => {
     const left = new Set(b.filter((w) => !w.faces.some((f) => used.has(f))));
     for (const w of a) {
       if (w.faces.some((f) => found.has(f))) continue;
-      const same = [...left].find((x) => sameFace(w, x, d));
+      const same = [...left].find((x) => is(w, x));
       if (!same) continue;
       left.delete(same);
       w.faces.forEach((f) => found.add(f));
@@ -229,6 +231,7 @@ function compareTwo(there: Shape, here: Shape | null, by: Compared['by'], d: num
   const a = wholes(there, d), b = here ? wholes(here, d) : [];
   if (here) match(wholes(there, d, true), wholes(here, d, true));
   match(a, b);
+  if (here) match(a, b, (w, x) => likeFace(w, x, here.edges, d));
   const missing = a.filter((w) => !found.has(w.faces[0])), left = b.filter((w) => !used.has(w.faces[0]));
   const outer = (w: Whole[]) => [...new Set(w.flatMap((x) => x.outline))], [ea, eb] = [outer(a), outer(b)];
   const lost = ea.filter((e) => !covered(e, eb, d)), more = eb.filter((e) => !covered(e, ea, d));

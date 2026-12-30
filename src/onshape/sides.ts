@@ -56,3 +56,17 @@ export function acrossIt(sketch: Json, s: Side): Json[] {
   });
   return [moved((id) => hangs.has(id)), moved((id, k) => ends.has(k === 'at' ? id : `${id}.${k}`)), moved(() => true)];
 }
+
+/** The lines that are drawn exactly level or upright, and came out within a degree of it, but not at it. */
+export function nearlyLevel(drawn: Json[], solved: Json[]): Json[] {
+  const out: Json[] = [];
+  for (const e of drawn) {
+    const now = e.type === 'line' ? solved.find((x) => x.id === e.id) : null;
+    if (!now) continue;
+    const [a, b] = [e, now].map((l) => [Math.abs(l.end[0] - l.start[0]), Math.abs(l.end[1] - l.start[1])]);
+    for (const [along, across, type] of [[0, 1, 'horizontal'], [1, 0, 'vertical']] as [number, number, string][]) {
+      if (a[along] > 1e-6 && a[across] < 1e-9 * a[along] && b[across] > 1e-6 * b[along] && b[across] < 0.0175 * b[along]) out.push({ type, a: `${e.id}` });
+    }
+  }
+  return out;
+}
