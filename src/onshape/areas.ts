@@ -39,10 +39,8 @@ export async function edgesAround(says: Json, own: Curves, names: Names): Promis
   }));
 }
 
-/** The area with these curves around it. Onshape gives each with 1 if it's walked as drawn, counter-clockwise round the area, or -1. */
-export function areaAround(areas: Area[], own: Curves, around: Around[], loose = false): { area: Area; sure: boolean } | null {
-  const known = around.filter((x) => x.curve || x.edge?.length);
-  if (!known.length) return null;
+/** How many of the wanted curves some loops have, and how much of their outline those are. */
+function scoring(own: Curves, around: Around[], known: Around[]): (loops: Json[][], ways: boolean) => [number, number] {
   /** Whether it's walked as Onshape has it drawn, where that can be told. */
   const wayOf = (s: Json, of: Curves): boolean | null => {
     if (s.type !== 'line') return (s.type === 'spline' ? s.t1 > s.t0 : s.a1 > s.a0) !== of.sketch.turned.has(s.entity);
@@ -51,12 +49,48 @@ export function areaAround(areas: Area[], own: Curves, around: Around[], loose =
   };
   // An edge that's cut in pieces may come under several names, so each of the wanted is looked for among those round the area.
   const is = (s: Json, x: Around, ways: boolean) => like(s, x) && (!ways || !x.curve || (wayOf(s, x.of ?? own) ?? x.way > 0) === x.way > 0);
-  /** How many of the wanted it has, and how much of its outline they are. */
-  const score = (loops: Json[][], ways: boolean): [number, number] => {
+  return (loops: Json[][], ways: boolean): [number, number] => {
     const all = loops.flat();
     const met = known.filter((x) => all.some((s) => is(s, x, ways))).length, used = all.filter((s) => known.some((x) => is(s, x, ways))).length;
     return [met / around.length, used / (all.length || 1)];
   };
+}
+
+/** As many areas next to each other as Onshape says there are, that have these curves round them together. That's what's left
+ * of a picked area once something drawn later has cut it up. */
+export function areasTogether(areas: Area[], own: Curves, around: Around[], count: number): Area[] | null {
+  const known = around.filter((x) => x.curve || x.edge?.length);
+  if (count < 2 || count > 6 || !known.length || known.length < around.length) return null;
+  const score = scoring(own, around, known);
+  const middle = (s: Json) => {
+    const t = (s.a0 + s.a1) / 2, [p, q] = [s.a, s.b];
+    const at = s.type === 'line' ? [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] : s.center ? [s.center[0] + s.radius * Math.cos(t), s.center[1] + s.radius * Math.sin(t)] : [];
+    return at.length ? at.map((v) => Math.round(v * 1e4)).join() : JSON.stringify(s);
+  };
+  const edges = areas.map((a) => [a.outer, ...a.holes].flat().map((s) => ({ s, at: middle(s) })));
+  /** What's round them all, without what's between two of them. */
+  const outline = (set: number[]) => {
+    const all = set.flatMap((i) => edges[i]), times = new Map<string, number>();
+    for (const e of all) times.set(e.at, (times.get(e.at) ?? 0) + 1);
+    return all.filter((e) => times.get(e.at) === 1).map((e) => e.s);
+  };
+  const next = areas.map((_, i) => areas.flatMap((_, j) => (i !== j && edges[i].some((e) => edges[j].some((x) => x.at === e.at)) ? [j] : [])));
+  let sets = areas.map((_, i) => [i]);
+  for (let n = 1; n < count; n++) {
+    const more = new Map<string, number[]>();
+    for (const set of sets) for (const j of new Set(set.flatMap((i) => next[i]))) if (!set.includes(j)) { const one = [...set, j].sort((a, b) => a - b); more.set(one.join(), one); }
+    sets = [...more.values()];
+    if (sets.length > 5000) return null;
+  }
+  const full = sets.filter((set) => score([outline(set)], true).every((x) => x > 0.999));
+  return full.length === 1 ? full[0].map((i) => areas[i]) : null;
+}
+
+/** The area with these curves around it. Onshape gives each with 1 if it's walked as drawn, counter-clockwise round the area, or -1. */
+export function areaAround(areas: Area[], own: Curves, around: Around[], loose = false): { area: Area; sure: boolean } | null {
+  const known = around.filter((x) => x.curve || x.edge?.length);
+  if (!known.length) return null;
+  const score = scoring(own, around, known);
   for (const ways of [true, false]) {
     // Onshape gives no more curves than it takes to tell an area from the others, so it has all of these, and maybe more.
     const marks = areas.map((a) => score([a.outer, ...a.holes], ways)[0]);

@@ -1,7 +1,7 @@
 import { readExpression, tidy, type Amount } from './expression';
 import { readQuery } from './query';
 import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
-import { areaAround, edgesAround, type Area } from './areas';
+import { areaAround, areasTogether, edgesAround, type Area } from './areas';
 import { DIGITS, idParts, linkFor, moveUses, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { acrossIt, wrongSides } from './sides';
@@ -405,7 +405,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
         }
         const ways = [...same.map((x) => x.says), ...(p.id ? (alsoSays.get(p.id) ?? []) : [])].filter((x, i, l) => l.indexOf(x) === i);
         if (!ways.some((q) => names.maker(q))) unmatched('profile', p);
-        let best: { s: Drawn; area: Area; others: number[]; sure: boolean } | null = null, of: Drawn | null = null;
+        const count = (param(f, 'entities')?.queries ?? []).find((q: Json) => p.id && q.deterministicIds?.[0] === p.id)?.deterministicIds.length ?? 1;
+        let best: { s: Drawn; area: Area; others: number[]; sure: boolean; all?: Area[] } | null = null, of: Drawn | null = null;
         for (const says of ways) {
           const s = names.maker(says) as Drawn | undefined;
           if (!s?.sketch) continue;
@@ -414,7 +415,9 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const others = [...new Set(around.flatMap((x) => [x, ...x.ends.flatMap((e) => e.with)]).flatMap((x) => (x.of ? [x.of.id] : [])))].sort((a, b) => a - b);
           if (around.length) {
             for (const imprint of around.some((x) => x.edge) ? [true] : [false, true]) {
-              const found = areaAround(await areasOf(s, imprint, others), s, around);
+              const open = await areasOf(s, imprint, others), all = count > 1 ? areasTogether(open, s, around, count) : null;
+              if (all) { best = { s, others, area: all[0], all, sure: true }; break; }
+              const found = areaAround(open, s, around);
               if (found && (!best || (found.sure && !best.sure))) best = { s, others, ...found };
               if (best?.sure) break;
             }
@@ -439,8 +442,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           }
         }
         if (best) {
-          const { s, area, others, sure } = best;
-          if (!takes.some((t) => t.s === s && t.region === area.id)) takes.push({ s, region: area.id, imprint: !!area.imprint, others });
+          const { s, others, sure } = best;
+          for (const area of best.all ?? [best.area]) if (!takes.some((t) => t.s === s && t.region === area.id)) takes.push({ s, region: area.id, imprint: !!area.imprint, others });
           if (!sure) note('takes the area that fits best. Onshape’s description of it isn’t clear here, so check it');
         } else {
           wholes.add(of);
