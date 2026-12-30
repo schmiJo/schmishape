@@ -6,7 +6,7 @@ type V2 = [number, number];
 export type Shape = { type: 'point'; at: V2 } | { type: 'line'; start: V2; end: V2 } | { type: 'circle'; center: V2; radius: number } | { type: 'arc'; center: V2; radius: number; start: V2; end: V2 };
 /** What one of a sketch's constraints says of something outside it. */
 export interface Use { type: string; own: Shape[]; /** It's the line two things are mirrored about. */ about?: boolean; value?: number; direction?: string }
-export interface Link { from: Json; shape: Shape }
+export interface Link { from: Json; shape: Shape; /** It's the point halfway along this line that's meant. */ half?: boolean }
 interface Candidate extends Link { /** The feature that made it. */ by: number; /** All that had a hand in it. */ of?: number[]; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link }
 
 const EPS = 2e-5;

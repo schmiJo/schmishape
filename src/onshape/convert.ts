@@ -133,8 +133,11 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   /** What something outside a sketch turned out to be, by its id, as it's the same in every other sketch. */
   const settled = new Map<string, string>();
   const steps = new Map<string, string>(), known = new Map<number, Known>(), ids = new Set<string>();
+  /** The points halfway along an edge that a feature has made for itself, by their id. */
+  const halfway = new Map<string, Json>();
   for (const f of given.features) {
-    for (const q of queriesIn([f.parameters, f.constraints])) {
+    for (const s of f.subFeatures ?? []) if (s.featureType === 'cPoint' && Number(param(s, 'parameter')?.expression ?? NaN) === 0.5 && param(s, 'entities')?.queries?.length === 1) halfway.set(s.featureId, param(s, 'entities').queries[0]);
+    for (const q of queriesIn([f.parameters, f.constraints, (f.subFeatures ?? []).map((s: Json) => s.parameters)])) {
       // One of a kind that isn't known only means that its feature is left for picking again.
       const says = whole((await readQuery(String(q.queryString ?? '')).catch(() => null)) as Json);
       said.set(q, says);
@@ -194,6 +197,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       const region = q.featureId && String(q.btType).startsWith('BTMIndividualSketchRegionQuery') ? q.featureId : /qSketchRegion\(id \+ "([^"]+)"/.exec(string)?.[1];
       return { string, id: q.deterministicIds?.[0], region, says: said.get(q) ?? (q.deterministicIds?.[0] ? drawn(q.deterministicIds[0]) : null) };
     };
+    const halfwayOf = (string: string): Json | undefined => halfway.get(/qCreatedBy\(id \+ "([^"]+)", EntityType\.VERTEX\)/.exec(string)?.[1] ?? '');
     // One that stands for all the points of a sketch gives the number of each.
     const each = (q: Json): Picked[] => {
       const all = !said.get(q) && (q.deterministicIds?.length ?? 0) > 1 ? (q.deterministicIds as string[]).map((id) => ({ ...read(q), string: '', region: undefined, id, says: drawn(id) })) : [];
@@ -275,6 +279,13 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     };
     const point = async (p: Picked, what: string): Promise<{ ref: Json; vertex: Json; at: V3 }> => {
       if (base(p) === 'origin') return { ref: 'origin', vertex: { point: [0, 0, 0] }, at: [0, 0, 0] };
+      const half = halfwayOf(p.string);
+      if (half) {
+        const e = await edgesOf(read(half)), one = e.all.length === 1 && e.all[0].curve === 'line' ? e.all[0] : unmatched(what, read(half)), at = one.midpoint;
+        if (!e.sure) note(`its ${what} may not be the right one, so check it`);
+        note(`its ${what} is halfway along an edge as that is now, and doesn’t follow it here`);
+        return { ref: at, vertex: { point: at }, at };
+      }
       const by = names.maker(p.says);
       if (p.says?.queryType === 'SKETCH_ENTITY' && by?.sketch) {
         const ref = by.sketch.refs.get(p.says.sketchEntityId);
@@ -500,6 +511,13 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
             const moves: [number, number][] = [], again: { at: number; uses: Asked['uses']; kind: number; by: number }[] = [];
             const moved = (a: Asked, to: Link['shape']) => { const u = a.uses.find((x) => x.type === 'COINCIDENT' && x.own[0]?.type === 'point'); if (u && to.type === 'point') { const p = (u.own[0] as { at: [number, number] }).at; moves.push([to.at[0] - p[0], to.at[1] - p[1]]); } };
             for (const a of asked) {
+              const half = halfwayOf(String(a.query.queryString ?? ''));
+              if (half) {
+                const e = await edgesOf(read(half)), one = e.all.length === 1 && e.all[0].curve === 'line' ? JSON.stringify(e.all[0].select) : null;
+                const line = one && all.find((c) => c.shape.type === 'line' && c.from && 'edge' in c.from && JSON.stringify(c.from.edge) === one);
+                out.push(line ? { from: line.from, shape: line.shape, half: true } : null);
+                continue;
+              }
               const q = read(a.query), b = base(q), by = names.maker(q.says);
               if (b === 'origin' && Math.hypot(...into(frame, [0, 0, 0]).slice(0, 2)) < 1e-9) { out.push('origin'); continue; }
               if ((b as string) === 'origin') { out.push({ from: { vertex: { point: [0, 0, 0] } }, shape: { type: 'point', at: into(frame, [0, 0, 0]).slice(0, 2) as [number, number] } }); continue; }
@@ -769,7 +787,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
             const best = orders.reduce((a, b) => (along(b) > along(a) + 1e-9 ? b : a));
             await push('plane', { plane_type: 'three_point', points: (along(best) > 1 - 1e-9 ? best : points).map((p) => p.ref), ...(dot(facing(along(best) > 1 - 1e-9 ? best : points), n) < 0 ? { flip: true } : {}) });
           } else if (kind === 'PLANE_POINT') {
-            const isPoint = (p: Picked) => base(p) === 'origin' || p.says?.entityType === 'VERTEX' || /VERTEX$/.test(p.says?.queryType ?? '');
+            const isPoint = (p: Picked) => base(p) === 'origin' || !!halfwayOf(p.string) || p.says?.entityType === 'VERTEX' || /VERTEX$/.test(p.says?.queryType ?? '');
             const at = list.find(isPoint), flat = list.find((p) => p !== at);
             if (!at || !flat) unmatched('plane or point', list[0]);
             await push('plane', { plane_type: 'plane_point', plane: (await planeOf(flat!, 'plane')).ref, point: (await point(at!, 'point')).ref, ...flip });
@@ -868,8 +886,9 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               // Every place there is in a sketch: the points in it, or else the middles and ends of what's drawn.
               const s = made.get(all) as Drawn | undefined, given = param(f, 'locations').queries.find((q: Json) => q.queryString === p.string)?.deterministicIds?.length ?? 0;
               if (!s?.sketch) unmatched('place', { ...p, region: all });
-              const list = s!.solved.entities.filter((e: Json) => !e.construction && e.type !== 'projected'), alone = list.filter((e: Json) => e.type === 'point').map((e: Json) => `${e.id}`), round = list.filter((e: Json) => e.type === 'circle').map((e: Json) => `${e.id}.center`);
-              const at = alone.length ? alone : round;
+              const list = s!.solved.entities.filter((e: Json) => !e.construction && e.type !== 'projected'), alone = s!.sketch.spots.map(String), round = list.filter((e: Json) => e.type === 'circle').map((e: Json) => `${e.id}.center`);
+              // Onshape's answer has how many there are, which tells whether it's the points, the middles or both.
+              const sets = [alone, round, [...alone, ...round]], at = sets.find((l) => given && l.length === given) ?? (alone.length ? alone : round);
               if (!at.length) unmatched('place', p);
               if (given && given > at.length) note('may have places that aren’t here, so check them');
               groups.set(s!, [...new Set([...(groups.get(s!) ?? []), ...at])]);

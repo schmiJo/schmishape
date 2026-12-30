@@ -19,6 +19,8 @@ export interface SketchResult {
   meeting: (ref: string) => number[];
   /** On which side of its lines Onshape has what's at a distance from them. */
   sides: Side[];
+  /** The points that aren't only there for construction. A point is always that here. */
+  spots: number[];
   notes: string[];
 }
 
@@ -47,7 +49,7 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
   const constraints: Json[] = [];
   const ids = new Map<string, number>();
   const refs = new Map<string, string>();
-  const sides: Side[] = [];
+  const sides: Side[] = [], spots: number[] = [];
   const texts: Json[] = [], written = new Map<string, string[]>();
   const turned = new Set<number>();
   const at = new Map<string, V2>([['origin', [0, 0]]]);
@@ -73,6 +75,7 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
       const p = place([(e.x ?? 0) * MM, (e.y ?? 0) * MM]);
       entities.push({ id, type: 'point', at: r(p), construction: true });
       at.set(`${id}`, p);
+      if (!e.isConstruction) spots.push(id);
     } else if (kind.startsWith('BTCurveGeometryLine')) {
       const on = (t: number) => place([((g.pntX ?? 0) + t * (g.dirX ?? 0)) * MM, ((g.pntY ?? 0) + t * (g.dirY ?? 0)) * MM]);
       entities.push({ id, type: 'line', start: r(on(from)), end: r(on(to)), ...construction });
@@ -195,6 +198,15 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     outsiders.set(`${id}`, { id, ...geometry });
     if (g.type === 'point') at.set(`${id}`, g.at);
     else for (const n of ['start', 'end', 'center'] as const) if (n in g) at.set(`${id}.${n}`, (g as Json)[n]);
+    if (x.half && g.type === 'line') {
+      // Halfway along it, which is a point of the sketch's own that's held there.
+      const middle: V2 = [(g.start[0] + g.end[0]) / 2, (g.start[1] + g.end[1]) / 2], point = next++;
+      entities.push({ id: point, type: 'point', at: r(middle), construction: true });
+      at.set(`${point}`, middle);
+      constraints.push({ id: constraints.length + 1, type: 'midpoint', point: `${point}`, line: `${id}` });
+      links.set(k, `${point}`);
+      return;
+    }
     links.set(k, `${id}`);
   });
   const held = new Set<string>();
@@ -423,5 +435,5 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     const p = at.get(ref);
     return p ? entities.filter((e) => !e.construction && ['start', 'end'].some((k) => at.has(`${e.id}.${k}`) && len(sub(at.get(`${e.id}.${k}`)!, p)) < 1e-4)).map((e) => e.id as number) : [];
   };
-  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints, ...(texts.length ? { texts } : {}) }, sides, ids, refs, turned, meeting, notes };
+  return { sketch: { format: 'coreshape-sketch', version: 1, entities, constraints, ...(texts.length ? { texts } : {}) }, sides, spots, ids, refs, turned, meeting, notes };
 }
