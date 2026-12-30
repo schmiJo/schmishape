@@ -180,6 +180,31 @@ export class Model {
     const was = inside(face.key).map((k) => this.past.get(k)).filter(Boolean) as Face[];
     return [face, ...was].some((f) => f.surface === 'plane' && f.normal && ends.every((e) => Math.abs(dot(f.normal!, minus(e, f.center))) < 1e-5));
   }
+  /** The features behind a face: the one that made it, and those that made what it was made from. */
+  private lineage(key: string, seen = new Set<string>()): Set<number> {
+    const out = new Set([madeBy(key)]);
+    if (seen.has(key)) return out;
+    seen.add(key);
+    const was = this.past.get(key) ?? this.gone().find((f) => f.name === key.replace(/[@~#{[].*$/, ''));
+    for (const k of [...inside(key), ...(was && was.key !== key ? [was.key] : [])]) this.lineage(k, seen).forEach((n) => out.add(n));
+    return out;
+  }
+  /** Of these walls, the ones along a loft, if that's what the name gives: the curves round the face a loft ends on, all together. */
+  alongLoft(walls: Face[], wanted: Set<string>): Face[] {
+    for (const f of this.features) {
+      if (f.type !== 'loft' || f.suppressed) continue;
+      for (const part of f.sections ?? []) {
+        const on = this.features.find((x) => x.id === (part?.sketch ?? part));
+        if (!on?.plane?.on_face || on.sketch?.entities?.length) continue;
+        // By now it may have lost some of its own curves to what it was joined to.
+        const round = this.gone().find((x) => x.key === on.plane.on_face || x.name === on.plane.on_face);
+        if (!round || wanted.size < 3 || round.from.size < 2 || ![...round.from].every((w) => wanted.has(w))) continue;
+        const along = walls.filter((w) => inside(w.key).some((k) => !isCap(k.replace(/[@~#{[].*$/, '')) && this.lineage(k).has(f.id)));
+        if (along.length) return along;
+      }
+    }
+    return [];
+  }
   /** What a loft's wall is called after in the section it starts from, given with the curves beside it: that one alone. For an edge between two walls, both. */
   lofted(wanted: Set<string>, edge = false): string[] | null {
     for (const f of this.features) {

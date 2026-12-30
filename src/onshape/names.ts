@@ -163,6 +163,11 @@ export class Names {
         const held = all.filter((f) => !isCap(f.name) && this.model.holds(f, wall[0]));
         if (held.length) return { all: held, sure: held.length === 1 || held.every((f) => sameSurface(f, held[0])) };
       }
+      if (q.queryType === 'SWEPT_FACE' && !all.some((f) => f.from.size === wanted.size && [...wanted].every((w) => f.from.has(w)))) {
+        const along = this.model.alongLoft(all, wanted);
+        // It's worked out and not named, so it's to be checked.
+        if (along.length) return { all: along, sure: false };
+      }
       const found = this.closest(all, wanted);
       // An end that a shell went along is said with it.
       if (q.queryType === 'OFFSET_FACE') {
@@ -170,7 +175,8 @@ export class Names {
         const cap = (q.disambiguationData ?? []).filter((d: Json) => d.disambiguationType === 'TRUE_DEPENDENCY').flatMap((d: Json) => [d.derivedFrom ?? []].flat()).map(capped).find(Boolean), of = cap && this.maker(cap);
         const end = of && `f${of.id}:${(cap.isStart === true || cap.capType === 'START') !== !!of.opposite ? 'start' : 'end'}`;
         const along = end ? all.filter((f) => f.key.includes(`[${end}`)) : [];
-        if (along.length) return { all: along, sure: along.length === 1 };
+        // It's worked out and not named, so it's to be checked.
+        if (along.length) return { all: along, sure: false };
       }
       // Two ends that are called alike can't be told apart.
       const ends = q.queryType === 'OFFSET_FACE' && found.all.length === 1 && isCap(found.all[0].name) ? all.filter((f) => isCap(f.name) && [...wanted].every((w) => f.from.has(w))) : [];
