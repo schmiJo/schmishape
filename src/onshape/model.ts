@@ -51,6 +51,8 @@ export class Model {
   refusals: { feature: string; why: string }[] = [];
   /** The sketches each feature takes its areas from, in order. */
   readonly profiles = new Map<number, number[]>();
+  /** Curves that a wall is from as well, where a loft became an extrude: those of its second section. */
+  readonly also = new Map<string, string[]>();
   /** Every face there has been, as it was first and as it was last. */
   private readonly past = new Map<string, Face>();
   private faceList: Promise<Face[]> | null = null;
@@ -170,7 +172,7 @@ export class Model {
     return (this.faceList ??= this.ask('faces_list').then(async (list) => {
       const one = await this.only();
       const faces: Face[] = (list ?? []).map((f: Json) => ({ body: one, ...f, from: new Set<string>() }));
-      for (const f of faces) for (const x of this.behind(f.name, f.key, new Set())) f.from.add(x);
+      for (const f of faces) for (const x of [...this.behind(f.name, f.key, new Set()), ...(this.also.get(f.name) ?? [])]) f.from.add(x);
       const edges = faces.some((f) => isCap(f.name)) ? await this.edgesOf(faces) : [];
       for (const f of faces) {
         if (!isCap(f.name)) continue;

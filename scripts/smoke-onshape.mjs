@@ -81,7 +81,7 @@ let s = await t.state();
 const hole = Math.PI * 16;
 check('Every feature is built', s.steps.filter((x) => x.state === 'failed' || x.error).length === 0, s.steps.map((x) => `${x.name} ${x.state}${x.error ? ` ${x.error}` : ''}`).join(', '));
 check('The part is the size its dimensions say, not the size it was drawn', near(s.volume, (60 * 30 - hole) * 12.7), s.volume.toFixed(2));
-check('It says how much came over', /6 of 7 features/.test(said), said.slice(-420));
+check('It says how much came over, not counting what’s suppressed', /5 of 7 features/.test(said), said.slice(-420));
 check('It names the feature and the constraint that didn’t', /Horn.*left out/.test(said) && /offset/.test(said));
 check('A fillet whose edges can’t be matched is kept, suppressed', s.features.some((f) => f.name === 'Round' && f.suppressed && f.radius === 2) && /Round.*pick them again/.test(said));
 await t.mutate('parameter_set', { name: 'width', value: 90 });

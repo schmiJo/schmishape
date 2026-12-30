@@ -3,7 +3,7 @@ import { readQuery } from './query';
 import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
 import { areaAround, edgesAround, type Area } from './areas';
 import { DIGITS, idParts, linkFor, moveUses, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
-import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
+import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { drawnNames } from './drawn';
 import { countSteps, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
@@ -53,7 +53,7 @@ function unwrap(v: Json): Json {
 /** One thing picked: what its name says, Onshape's short id for it, and the sketch whose areas it takes, if it's that. */
 interface Picked { string: string; id?: string; region?: string; says: Json }
 /** A sketch as it was built. */
-interface Drawn extends Made { sketch: SketchResult; frame: Frame; solved: Json; plane: Json; position: number }
+interface Drawn extends Made { sketch: SketchResult; frame: Frame; solved: Json; plane: Json; position: number; on?: Json }
 
 /** Every query in a feature, wherever it is. */
 function queriesIn(v: Json, out: Json[] = []): Json[] {
@@ -71,6 +71,17 @@ function mentioned(v: Json, out = new Set<string>()): Set<string> {
     if (Array.isArray(v.operationId)) out.add(String(v.operationId[0]).split('.')[0]);
     Object.values(v).forEach((x) => mentioned(x, out));
   }
+  return out;
+}
+/** The same name with what goes without saying put in: an answer may leave out that a sketch's curve is one, or whose. */
+function whole(v: Json, op?: Json): Json {
+  if (Array.isArray(v)) return v.map((x) => whole(x, op));
+  if (!v || typeof v !== 'object') return v;
+  const own = v.sketchEntityId && !v.queryType, sketch = v.queryType === 'IMPRINT' ? v.operationId : op;
+  const out: Json = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'operationId' ? x : whole(x, sketch)]));
+  if (own) Object.assign(out, { queryType: 'SKETCH_ENTITY' }, v.operationId || !op ? {} : { operationId: [`${String(op[0]).split('.')[0]}.wireOp`] });
+  if (v.derivedFrom && !v.queryType && String(op?.[0]).endsWith('.imprint')) out.queryType = 'IMPRINT';
+  if (Array.isArray(v.originals) && !v.disambiguationType) out.disambiguationType = 'ORIGINAL_DEPENDENCY';
   return out;
 }
 /** How often a name says a body was split or copied: the more, the more it tells. */
@@ -108,11 +119,13 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   // The same thing is named in several ways, and one of them may say more than the one at hand.
   const said = new Map<Json, Json>();
   const alsoSays = new Map<string, Json[]>();
+  /** What something outside a sketch turned out to be, by its id, as it's the same in every other sketch. */
+  const settled = new Map<string, string>();
   const steps = new Map<string, string>(), known = new Map<number, Known>(), ids = new Set<string>();
   for (const f of given.features) {
     for (const q of queriesIn([f.parameters, f.constraints])) {
       // One of a kind that isn't known only means that its feature is left for picking again.
-      const says = (await readQuery(String(q.queryString ?? '')).catch(() => null)) as Json;
+      const says = whole((await readQuery(String(q.queryString ?? '')).catch(() => null)) as Json);
       said.set(q, says);
       const id = q.deterministicIds?.[0], op = String(says?.operationId?.[0] ?? '').split('.')[0], parts = id && idParts(id);
       if (id) ids.add(id);
@@ -313,6 +326,47 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       const r = await model.ask('sketch_arrangement', { sketch: s.solved, context: { plane: s.plane, position: s.position, ...(others.length ? { with: others } : {}) }, ...(imprint ? { imprint: true } : {}) });
       return r?.regions ?? [];
     };
+    /** The part an extrude first runs into, among all there are: Onshape looks at every one, and the engine only at those it's joined to. */
+    const nextPart = async (how: Json): Promise<string | null> => {
+      let best: { part: string; volume: number } | null = null;
+      for (const part of await model.bodies()) {
+        const id = next++, kept = model.refusals.length;
+        const why = await model.add({ id, name, type: 'extrude', ...how, mode: 'new_body', end: { type: 'up_to_part', part } });
+        const all = why ? null : await model.ask('bodies_list'), made = (all?.bodies ?? all ?? []).filter?.((b: Json) => madeBy(String(b.body ?? b.id ?? b.name)) === id);
+        const volume = (made ?? []).reduce((n: number, b: Json) => n + Number(b.volume ?? NaN), 0);
+        await model.drop(id);
+        model.refusals.length = kept;
+        next = id;
+        if (made?.length && volume > 0 && (!best || volume < best.volume)) best = { part, volume };
+      }
+      return best?.part ?? null;
+    };
+    /** How far to extrude for a loft whose second section has its corners right above those of the first: that has flat sides, where a loft's are free-form. */
+    const straightTo = async (sections: Json[], from: number[]): Promise<{ how: Json; walls: [number, string][] } | null> => {
+      const shapes: { at: V3; curve: number }[][] = [];
+      const of = from.map((id) => sketches.find((s) => s.id === id));
+      for (const [i, s] of of.entries()) {
+        if (!s) return null;
+        const r = sections[i], all = await areasOf(s, !!r?.imprint), area = typeof r === 'number' ? (all.length === 1 ? all[0] : null) : all.find((a) => a.id === r.region);
+        if (!area || area.holes.length || area.outer.some((x) => x.type !== 'line')) return null;
+        shapes.push(area.outer.map((x) => ({ at: outOf(s.frame, x.a), curve: x.entity })));
+      }
+      // Where a line is only cut in two there's no corner.
+      const corners = shapes.map((l) => l.filter(({ at: p }, i) => { const a = minusV(p, l[(i + l.length - 1) % l.length].at), b = minusV(l[(i + 1) % l.length].at, p), c = crossed(a, b); return Math.hypot(...c) > 1e-7 * Math.hypot(...a) * Math.hypot(...b); }));
+      const [a, b] = of as Drawn[], way = dot(a.frame.normal, b.frame.normal);
+      if (corners[0].length !== corners[1].length || Math.abs(way) < 1e-3) return null;
+      const up = corners[0].map(({ at: p }) => dot(minusV(b.frame.origin, p), b.frame.normal) / way);
+      const above = corners[0].map(({ at: p }, i) => corners[1].findIndex(({ at: q }) => Math.hypot(...minusV(q, plusV(p, times(a.frame.normal, up[i])))) < 1e-3));
+      if (above.includes(-1) || !(up.every((x) => x > 1e-6) || up.every((x) => x < -1e-6))) return null;
+      const plane = b.on ?? b.plane.on_plane ?? b.plane.on_face ?? null;
+      if (plane === null) return null;
+      // A wall is from a line of each.
+      const count = above.length, walls = corners[0].map(({ curve }, i): [number, string] => {
+        const [p, q] = [above[i], above[(i + 1) % count]];
+        return [curve, `${b.id}/${corners[1][(p + 1) % count] === corners[1][q] ? corners[1][p].curve : corners[1][q].curve}`];
+      });
+      return { walls, how: { end: { type: 'up_to_face', face: plane }, ...(up[0] < 0 ? { opposite: true } : {}) } };
+    };
     /** The sketch areas and faces a feature takes, and the sketches they're from, in order. */
     const profile = async (list = picked('entities')): Promise<{ take: Json; from: number[]; frame?: Frame }> => {
       if (!list.length) cannot('nothing is picked for it');
@@ -434,6 +488,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               // Something drawn in another sketch is just that, wherever it is by now.
               const other = q.says?.queryType === 'SKETCH_ENTITY' && by?.sketch ? by.sketch.refs.get(q.says.sketchEntityId) : null, named = other ? all.find((c) => c.from && 'sketch' in c.from && c.from.sketch === by!.id && `${c.from.entity}` === other) : null;
               if (named) { moved(a, named.shape); out.push({ from: named.from, shape: named.shape }); continue; }
+              const before = q.id ? settled.get(q.id) : undefined, same = before ? all.find((c) => c.from && JSON.stringify(c.from) === before) : null;
+              if (same) { moved(a, same.shape); out.push({ from: same.from, shape: same.shape }); continue; }
               let link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
               // Its name says more than what's nearest, where it's named anywhere.
               if ((!link || link.near) && q.id && parts && parts.kind < 2) for (const x of alsoSays.get(q.id) ?? []) {
@@ -457,6 +513,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               out[r.at] = link.fixed ?? link;
               if (along || link.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
             }
+            asked.forEach((a, i) => { const id = a.query.deterministicIds?.[0], x = out[i]; if (id && x && typeof x === 'object' && x.from && !('sketch' in x.from)) settled.set(id, JSON.stringify(x.from)); });
             return out;
           };
           const s = await convertSketch(f, variables, outside, place);
@@ -464,7 +521,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const context = { plane, position }, values = Object.fromEntries(variables);
           const solved = await model.solve(s.sketch, context, values);
           if (solved.dropped.length) note(`${solved.dropped.length === 1 ? 'one constraint' : `${solved.dropped.length} constraints`} didn’t agree with the rest here and ${solved.dropped.length === 1 ? 'was' : 'were'} left out, so check its size`);
-          await push('constrained_sketch', { plane, sketch: solved.sketch }, { sketch: s, frame, solved: solved.sketch, plane, position } as Partial<Drawn>);
+          await push('constrained_sketch', { plane, sketch: solved.sketch }, { sketch: s, frame, solved: solved.sketch, plane, position, on: where.ref } as Partial<Drawn>);
           const d = made.get(f.featureId) as Drawn;
           sketches.push(Object.assign(d, { entities: solved.sketch.entities }));
           break;
@@ -511,7 +568,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           } else {
             const way = opposite ? { opposite } : {}, begin = startAt === null ? {} : { start: startAt };
             if (end === 'THROUGH_ALL' || end === 'UP_TO_NEXT') {
-              await make({ ...begin, end: end.toLowerCase(), ...way });
+              const next = end === 'UP_TO_NEXT' && mode !== 'remove' && mode !== 'intersect' ? await nextPart({ ...take, ...begin, ...way }) : null;
+              await make({ ...begin, end: next ? { type: 'up_to_part', part: next } : end.toLowerCase(), ...way });
               if (both || (on('hasSecondDirection') && word('secondDirectionBound') === end)) await make({ name: `${name} (other way)`, end: end.toLowerCase(), ...(opposite ? {} : { opposite: true }) }, !opposite);
             } else if (end === 'UP_TO_SURFACE' || end === 'UP_TO_FACE') {
               const [p] = picked('endBoundEntityFace');
@@ -587,6 +645,14 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           if (sections.length < 2) cannot('it has fewer than two sections that could be matched');
           if ((param(f, 'guidesArray')?.items ?? []).length) note('its guides weren’t carried over');
           for (const k of ['startCondition', 'endCondition']) if (word(k) && word(k) !== 'DEFAULT') note('how it meets what’s at its ends wasn’t carried over');
+          const straight = sections.length === 2 && !(param(f, 'guidesArray')?.items ?? []).length ? await straightTo(sections, from) : null;
+          if (straight) {
+            const { sketch, region, imprint } = typeof sections[0] === 'number' ? { sketch: sections[0], region: null, imprint: false } : sections[0];
+            for (const [curve, second] of straight.walls) model.also.set(`f${next}:side.${curve}`, [second]);
+            await push('extrude', { sketch, ...(region ? { regions: [imprint ? { sketch, region, imprint } : region] } : {}), mode: MODES[word('operationType')] ?? 'new_body', ...straight.how, ...(await scope()) }, straight.how.opposite ? { opposite: true } : {}, [from[0]]);
+            note('is an extrude here, as its second section is right above its first, to a thousandth of a millimetre');
+            break;
+          }
           await push('loft', { sections, mode: MODES[word('operationType')] ?? 'new_body', ...(await scope()) }, {}, from);
           break;
         }
