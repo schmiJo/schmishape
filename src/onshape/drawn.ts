@@ -10,6 +10,8 @@ function numbered(f: Json): { edges: string[]; vertices: string[]; points: strin
     if (kind.startsWith('BTMSketchPoint')) { points.push(e.entityId); continue; }
     // How many curves a text or a spline's handles count for isn't known, so nothing after them is either.
     if (!/^BTCurveGeometry(Line|Circle|Ellipse)/.test(kind)) return { edges, vertices, points: [] };
+    // What trimming left of a construction arc has no number: going by the holes that were drawn from the points after two of them.
+    if (e.isConstruction && /\.trimOffspring$/.test(e.entityId) && !kind.startsWith('BTCurveGeometryLine')) continue;
     edges.push(e.entityId);
     // A whole circle has no ends.
     if (String(e.btType).startsWith('BTMSketchCurveSegment')) vertices.push(e.startPointId ?? '', e.endPointId ?? '');
