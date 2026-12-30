@@ -240,7 +240,8 @@ export class Names {
       case 'INTERSECT': {
         const [a, b] = await Promise.all([q.derivedFrom ?? []].flat().slice(0, 2).map((d: Json) => this.faces(d, copies)));
         const e = a && b ? between(a.all, b.all) : [];
-        return { all: e, sure: e.length > 0 && a.sure && b.sure };
+        // Where only one of the two is sure, it is as long as that meets the other in one edge.
+        return { all: e, sure: e.length > 0 && ((a.sure && b.sure) || (e.length === 1 && (a.sure || b.sure))) };
       }
       case 'SPLIT_SURFACE_INTERSECT': {
         if (!by) return NONE;
