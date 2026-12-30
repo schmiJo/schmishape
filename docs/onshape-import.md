@@ -233,3 +233,19 @@ a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/c
 - What a fillet or an equal chamfer took off is told by the face it left. It's taken only if there are just as many as are missing.
 - A plane along a line, at no angle and without a second pick, is level with the x axis. Seen once: a sketch on it and the finished part both say so.
 - A hole that starts at a part starts on the face its sketch is on, also where a narrower one is there already.
+- A round wall is kept by the point of its middle line that it was swept to. Where only the feature that made an extrude's end corner is told,
+  that says which of its corners it is. The import still says to check it.
+- With them the import says, part by part, which came out the same and which differ, those first (`saidOf` in `compare.ts`). The earliest feature it names is
+  the first that a face that isn't matched is from. A later one may be what changed that face.
+- A part that came out the same settles which side of its chamfers has the first distance, so that isn't asked about any more.
+
+## Told by the names alone
+
+- A corner whose wall has become part of another is where its curves meet in the sketch, or right above. Not solved: a block just as high as the one it's joined to, whose
+  end never had a face of its own here.
+- An edge between two faces may be given with three or more, where one of the two was made of several.
+- A fillet's own edges and corners have no more of a name than the fillet. Of its edges, the one in the sketch's plane is round a picked area. Of its corners, an extrude
+  never goes to one in the plane it starts in.
+- Where two rounds use up an end between them, Onshape has a corner or an end there and here it's halfway along one round face.
+- Two circles of one size that lie over each other are given a distance on the side they're measured on, which is how far apart their middles are.
+- What trimming leaves of a construction arc isn't counted when a sketch's points are numbered.

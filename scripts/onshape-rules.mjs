@@ -9,6 +9,7 @@ const { countSteps } = await import('../src/onshape/steps.ts');
 const { compareShapes, readShapes, shapesHere } = await import('../src/onshape/compare.ts');
 const { Finished } = await import('../src/onshape/finished.ts');
 const { linkFor } = await import('../src/onshape/links.ts');
+const { areaAround } = await import('../src/onshape/areas.ts');
 const { nearlyLevel } = await import('../src/onshape/sides.ts');
 const { drawnNames } = await import('../src/onshape/drawn.ts');
 
@@ -256,5 +257,94 @@ await test('fellows', async () => {
   const here = [[1, 'f7:start'], [2, 'f7:end'], [9, 'f5:end']].map(([x, k]) => ({ at: [x, 0, 0], vertex: { faces: ['f5:side.1', k] } }));
   const f = new Finished(answer);
   check('What was made in one step is by the feature that most of it is by here', f.makerOf('H', [5, 7], here, []) === 7 && f.makerOf('Z', [5, 7], here, []) === undefined, `${f.makerOf('H', [5, 7], here, [])}`);
+});
+
+await test('area told by what ends on it', async () => {
+  // A circle cut in two by a part's edge. A line ends on its left piece from outside, and only that tells the two apart.
+  const arc = (a0, a1) => ({ type: 'arc', entity: 1, center: [0, 0], radius: 5, a0, a1 }), edge = { type: 'line', edge: { between: ['p', 'q'] }, a: [3, 4], b: [3, -4] }, t = Math.atan2(4, 3), stub = { type: 'line', entity: 3, a: [-5, 0], b: [-9, 0] };
+  const left = { id: 'left', depth: 0, outer: [arc(t, Math.PI), arc(Math.PI, 2 * Math.PI - t), edge], holes: [] }, right = { id: 'right', depth: 0, outer: [arc(-t, t), edge], holes: [] };
+  const beside = { id: 'beside', depth: 0, outer: [arc(Math.PI, 2 * Math.PI - t), stub, { type: 'line', entity: 4, a: [-9, 0], b: [-9, -9] }], holes: [] };
+  const own = { id: 1, sketch: { turned: new Set() }, solved: { entities: [] } }, around = [{ curve: 1, way: 1, ends: [{ with: [{ curve: 1 }, { curve: 3 }], order: null }] }, { edge: ['p|q'], way: -1, ends: [] }];
+  const r = areaAround([right, left, beside], own, around);
+  check('An area is told from its twin by a curve that ends on its outline from outside', r?.area.id === 'left', JSON.stringify(r));
+});
+
+await test('area at an edge of the part', async () => {
+  const cut = (edge) => named({ queryType: 'IMPRINT', operationId: ['Fc.imprint'], disambiguationData: [{ disambiguationType: 'TOPOLOGY', entities: [[{ queryType: 'IMPRINT', operationId: ['Fc.imprint'], derivedFrom: curve('Fc', 'm') }, 1], [{ queryType: 'IMPRINT', operationId: ['Fc.imprint'], derivedFrom: edge }, 1]] }] });
+  const half = (edge, ...more) => bring(...plate, ...more, drawn('Fc', named(end('Fe', false)), [line('m', 20, 0, 0, 1, 30)]), extrude('Fx', cut(edge), 'REMOVE', ...deep(4), flag('oppositeDirection', true), flag('defaultScope', true)));
+  let r = await half({ queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], derivedFrom: [end('Fe', false), { queryType: 'SWEPT_FACE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', 'r.left')) }] });
+  check('A picked area may have an edge of the part round it', near(r.volume, 18000 - 20 * 30 * 4) && !/whole sketch/.test(r.says), told(r));
+  const rim = { queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], derivedFrom: [end('Fe', false), { queryType: 'SWEPT_FACE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', 'r.left')) }] };
+  const round = feature('fillet', 'Fk', 'Round', amount('radius', '3 mm'), pick('entities', named(rim)));
+  r = await half({ queryType: 'BLEND_EDGE', operationId: ['Fk.opFillet'] }, round);
+  check('also one that a fillet left, which has no more of a name', r.features.at(-1).regions?.length === 1 && !r.features.at(-1).suppressed && r.volume < 18000 - 17 * 30 * 4 + 1 && r.volume > 18000 - 20 * 30 * 4 - 100 && !/whole sketch/.test(r.says), told(r) + JSON.stringify(r.features.at(-1)));
+});
+
+const side = (k) => ({ queryType: 'SWEPT_FACE', operationId: ['Fe.opExtrude'], disambiguationData: from(curve('Fs', `r.${k}`)) });
+const bevel = feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '5 mm'), pick('entities', named({ queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], derivedFrom: [end('Fe', false), side('left')] })));
+await test('chamfer’s own', async () => {
+  const slot = [drawn('Fc', plane('Top'), box('c', -5, 10, 12, 10)), extrude('Fx', region('Fc'), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('defaultScope', true))];
+  const q = { queryType: 'INTERSECT', operationId: ['Fx.opExtrude'], derivedFrom: [{ queryType: 'BLEND_FACE', operationId: ['Fk.opChamfer'], disambiguationData: from(...['bottom', 'right', 'top', 'left'].map((k) => curve('Fs', `r.${k}`))) }, { queryType: 'SWEPT_FACE', operationId: ['Fx.opExtrude'], disambiguationData: from(curve('Fc', 'c.bottom')) }] };
+  const r = await bring(...plate, bevel, ...slot, feature('chamfer', 'Fm', 'Edge', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '0.5 mm'), pick('entities', named(q))));
+  const one = r.features.at(-1);
+  check('The edge between a chamfer and what cuts it later is found', /side/.test(JSON.stringify(one.edges)) && !/couldn’t be matched/.test(r.says), told(r) + JSON.stringify(one));
+});
+await test('end', async () => {
+  const r = await bring(...plate, bevel, drawn('Fc', named(end('Fe', false)), [circle('c', 30, 15, 4)]), extrude('Fx', region('Fc'), 'REMOVE', choice('endBound', 'UP_TO_VERTEX'), pick('endBoundEntityVertex', named({ queryType: 'BLEND_VERTEX', operationId: ['Fk.opChamfer'] })), flag('oppositeDirection', true), flag('defaultScope', true)));
+  check('An extrude never ends in the plane it starts in, where only the feature that made the corner is told', near(r.volume, 18000 - 12.5 * 30 - 5 * 16 * Math.PI), told(r));
+});
+
+await test('two circles', async () => {
+  const r = await bring(drawn('Fd', plane('Top'), [circle('a', 0, 0, 5), circle('b', 3, 0, 5)], [held('FIX', text('localFirst', 'a.center')), held('EQUAL', text('localFirst', 'a'), text('localSecond', 'b')), held('DISTANCE', text('localFirst', 'a'), text('localSecond', 'b'), choice('direction', 'MINIMUM'), amount('length', '2 mm'))]));
+  const [a, b] = r.features[0].sketch.entities;
+  check('Two circles of one size that lie over each other are as far apart as their middles', near(Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]), 2), JSON.stringify([a, b]) + told(r));
+});
+
+await test('links that come to the same', async () => {
+  const arc = (r) => ({ by: 2, from: { edge: r }, shape: { type: 'circle', center: [5, 5], radius: r } }), line = (x) => ({ by: 2, from: { edge: x }, shape: { type: 'line', start: [x, 0], end: [x, 30] } }), dot = { type: 'point', at: [5, 5] };
+  check('Of two circles round one middle, either is concentric', linkFor([arc(3), arc(5)], [{ type: 'CONCENTRIC', own: [dot] }], 1, 2)?.from && !linkFor([arc(3), arc(5)], [{ type: 'COINCIDENT', own: [{ type: 'point', at: [20, 5] }] }], 1, null));
+  check('Of two lines level with each other, either is square to a third', linkFor([line(0), line(9)], [{ type: 'PERPENDICULAR', own: [{ type: 'line', start: [2, 2], end: [7, 2] }] }], 1, 2)?.from);
+  const seam = { by: 7, from: { edge: 'tip' }, seam: { type: 'arc', center: [0, 0], radius: 5, start: [0, 5], end: [0, -5] }, shape: { type: 'point', at: [5, 0] } };
+  const r = linkFor([line(40), seam], [{ type: 'MIDPOINT', own: [{ type: 'point', at: [5, 0] }] }], 1, 2);
+  check('Halfway along an end that two rounds have used up is where they meet', r?.seam && r.from.edge === 'tip' && !r.near, JSON.stringify(r));
+  const corner = (x, y) => ({ by: 2, from: { vertex: `${x},${y}` }, shape: { type: 'point', at: [x, y] } });
+  const h = linkFor([corner(50, 0), corner(10, 0), corner(10, 9)], [{ type: 'DISTANCE', value: 8, direction: 'VERTICAL', own: [{ type: 'point', at: [12, 8] }] }], 0, null);
+  check('A height above a corner is from the nearest at that height, as a guess', h?.from.vertex === '10,0' && h.near, JSON.stringify(h));
+});
+
+await test('grown together', async () => {
+  // A taller block is joined on, so one wall of it is now part of the plate's. A corner is still told by what it was.
+  const at = (k, l) => ({ queryType: 'MERGE', operationId: ['Fj.boolean'], entityType: 'VERTEX', derivedFrom: [{ queryType: 'CAP_VERTEX', isStart: false, operationId: ['Fj.opExtrude'], entityType: 'VERTEX', disambiguationData: from(curve('Ft', `t.${k}`), curve('Ft', `t.${l}`)) }] });
+  const r = await bring(...plate, drawn('Ft', plane('Top'), box('t', 60, 0, 20, 30)), extrude('Fj', region('Ft'), 'ADD', ...deep(20), flag('defaultScope', true)),
+    feature('cPlane', 'Fm', 'Through', choice('cplaneType', 'PLANE_POINT'), pick('entities', plane('Right'), named(at('bottom', 'right')))));
+  const p = (await list('planes_list')).find((x) => (x.id ?? x.plane) === r.features.at(-1).id);
+  check('A corner whose wall has become part of another is still found', near(r.volume, 30000) && near(p?.origin?.[0], 80) && !/may not be/.test(r.says), JSON.stringify(p) + told(r));
+});
+
+await test('one edge of three faces', async () => {
+  const q = { queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], derivedFrom: [end('Fe', false), { queryType: 'SWEPT_FACE', operationId: ['Fgone.opExtrude'], disambiguationData: from(curve('Fgone', 'x')) }, side('left')] };
+  const r = await bring(...plate, feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '5 mm'), pick('entities', named(q))));
+  check('An edge between a face and one made of several is found by whichever of those is there', near(r.volume, 18000 - 12.5 * 30), told(r));
+});
+
+await test('said by part', async () => {
+  const two = (deepness) => [...plate, drawn('Fg', plane('Top'), box('g', 100, 0, 20, 20)), extrude('Fu', region('Fg'), 'NEW', ...deep(deepness))];
+  await bring(...two(10));
+  shapes = await finishedNow();
+  let r = await bring(...two(10));
+  check('With the finished shapes, the import says that all parts are the same', /^Compared with the finished shapes: all 2 parts are the same as in Onshape/.test(r.says), r.says);
+  r = await bring(...two(12));
+  const l = r.says.split('\n');
+  check('or which differ, and those come first', /one part of 2 is the same as in Onshape, and one part differs/.test(l[0]) && /^Part \d: differs: \d of its 6 faces.*2\.0 mm off/.test(l[1]) && /is the same as in Onshape$/.test(l[2]), r.says);
+  shapes = null;
+  r = await bring(...two(12));
+  check('and nothing of it without them', !/as in Onshape/.test(r.says), r.says);
+});
+
+await test('trimmed', async () => {
+  const cut = { ...circle('k.trimOffspring', 3, 3, 1), isConstruction: true }, at = new Map([[10, { feature: 'd', operation: 'wireOp' }]]);
+  const plain = drawnNames([drawn('d', plane('Top'), [line('l', 0, 0, 1, 0, 9), point('p', 4, 4)])], at, new Map()), more = drawnNames([drawn('d', plane('Top'), [line('l', 0, 0, 1, 0, 9), cut, point('p', 4, 4)])], at, new Map());
+  const ids = ['JKA', 'JKE', 'JKI', 'JKM'].map((id) => [plain(id)?.sketchEntityId, more(id)?.sketchEntityId]);
+  check('What trimming leaves as construction isn’t counted when points are numbered', ids.some(([a]) => a === 'p') && ids.every(([a, b]) => a !== 'p' || b === 'p'), JSON.stringify(ids));
 });
 kernel.end();
