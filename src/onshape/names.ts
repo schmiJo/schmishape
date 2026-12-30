@@ -81,6 +81,16 @@ export class Names {
         const more = by && ['mirror', 'pattern'].includes(by.type) && Number.isFinite(number) ? [...copies, { by: by.id, number }] : copies;
         return this.faces([q.derivedFrom].flat()[0], more);
       }
+      case 'SPLIT_SURFACE_INTERSECT': {
+        // The cut that a split left, on the piece that's meant.
+        if (!by) return NONE;
+        const cut = live.filter((x) => madeBy(x.name) === by.id), side = by.back ? cut.filter((x) => by.back!.has(x.body) === (q.isFromBackBody === true)) : cut;
+        const beside = await Promise.all([q.derivedFrom ?? []].flat().map((d: Json) => this.faces(d, copies)));
+        const edges = await this.model.edges();
+        const fit = side.filter((x) => beside.every((l) => !l.all.length || l.all.some((y) => edges.some((e) => e.faces.includes(x) && e.faces.includes(y)))));
+        const all = fit.length ? fit : side;
+        return { all, sure: all.length === 1 };
+      }
       case 'SPLIT': {
         let f = await this.faces([q.derivedFrom].flat()[0], copies);
         if (by?.back && f.all.length > 1) {
@@ -166,6 +176,13 @@ export class Names {
         const [a, b] = await Promise.all([q.derivedFrom ?? []].flat().slice(0, 2).map((d: Json) => this.faces(d, copies)));
         const e = a && b ? between(a.all, b.all) : [];
         return { all: e, sure: e.length > 0 && a.sure && b.sure };
+      }
+      case 'SPLIT_SURFACE_INTERSECT': {
+        if (!by) return NONE;
+        const beside = (await Promise.all([q.derivedFrom ?? []].flat().map((d: Json) => this.faces(d, copies)))).flatMap((f) => f.all);
+        const e = between(beside, (await this.model.faces()).filter((f) => madeBy(f.name) === by.id));
+        const side = by.back ? e.filter((x) => by.back!.has(x.body) === (q.isFromBackBody === true)) : e;
+        return { all: side, sure: side.length === 1 };
       }
       case 'CAP_EDGE': {
         if (!by) return NONE;

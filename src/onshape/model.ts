@@ -82,7 +82,7 @@ export class Model {
       if (why || suppressed) await this.kernel('feature_suppress', { id, suppressed: true });
     }
     // One that couldn't even be read isn't in the engine's history, and is written into the document all the same.
-    if (r.ok) this.features.push(feature);
+    if (r.ok) this.features.push(why ? { ...feature, suppressed: true } : feature);
     this.bodyList = this.faceList = this.edgeList = this.cornerList = this.frames = null;
     if (why) this.refusals.push({ feature: name, why });
     return why;

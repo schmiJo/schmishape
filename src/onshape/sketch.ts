@@ -37,8 +37,9 @@ const outsideKey = (q: Json) => String(q?.deterministicIds?.[0] ?? q?.queryStrin
 /**
  * A sketch, drawn where Onshape has it and held by the same constraints and dimensions. Onshape keeps a sketch as it was
  * last edited, so one whose variables have changed since is drawn at its old size, and its dimensions say the right one.
+ * `place` takes a point of Onshape's to where it is in the sketch here, which may start elsewhere or be turned half round.
  */
-export async function convertSketch(f: Json, variables: Map<string, number>, outside: Outside): Promise<SketchResult> {
+export async function convertSketch(f: Json, variables: Map<string, number>, outside: Outside, place: (p: V2) => V2 = (p) => p): Promise<SketchResult> {
   const entities: Json[] = [];
   const constraints: Json[] = [];
   const ids = new Map<string, number>();
@@ -64,23 +65,23 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
     const [from, to] = [e.startParam ?? 0, e.endParam ?? 0];
     const part = String(e.btType).startsWith('BTMSketchCurveSegment');
     if (kind.startsWith('BTMSketchPoint')) {
-      const p: V2 = [(e.x ?? 0) * MM, (e.y ?? 0) * MM];
+      const p = place([(e.x ?? 0) * MM, (e.y ?? 0) * MM]);
       entities.push({ id, type: 'point', at: r(p), construction: true });
       at.set(`${id}`, p);
     } else if (kind.startsWith('BTCurveGeometryLine')) {
-      const on = (t: number): V2 => [((g.pntX ?? 0) + t * (g.dirX ?? 0)) * MM, ((g.pntY ?? 0) + t * (g.dirY ?? 0)) * MM];
+      const on = (t: number) => place([((g.pntX ?? 0) + t * (g.dirX ?? 0)) * MM, ((g.pntY ?? 0) + t * (g.dirY ?? 0)) * MM]);
       entities.push({ id, type: 'line', start: r(on(from)), end: r(on(to)), ...construction });
       point(e.startPointId, `${id}.start`, on(from));
       point(e.endPointId, `${id}.end`, on(to));
     } else if (kind.startsWith('BTCurveGeometryCircle') || kind.startsWith('BTCurveGeometryEllipse')) {
-      const c: V2 = [(g.xCenter ?? 0) * MM, (g.yCenter ?? 0) * MM];
+      const middle: V2 = [(g.xCenter ?? 0) * MM, (g.yCenter ?? 0) * MM], c = place(middle);
       const x: V2 = g.xDir || g.yDir ? [g.xDir ?? 0, g.yDir ?? 0] : [1, 0];
       const y: V2 = g.clockwise ? [x[1], -x[0]] : [-x[1], x[0]];
       if (g.clockwise) turned.add(id);
       const major = (g.radius ?? g.majorRadius ?? 0) * MM;
       const round = kind.startsWith('BTCurveGeometryCircle');
       const minor = round ? major : (g.minorRadius ?? 0) * MM;
-      const on = (t: number): V2 => [0, 1].map((k) => c[k] + major * Math.cos(t) * x[k] + minor * Math.sin(t) * y[k]) as V2;
+      const on = (t: number) => place([0, 1].map((k) => middle[k] + major * Math.cos(t) * x[k] + minor * Math.sin(t) * y[k]) as V2);
       // The kernel's arcs run counter-clockwise, so one the other way round has its ends swapped.
       const ends = g.clockwise ? { start: r(on(to)), end: r(on(from)) } : { start: r(on(from)), end: r(on(to)) };
       const shape = round ? { radius: tidy(major) } : { major: r(on(0)), minor: tidy(minor) };
@@ -95,7 +96,7 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
       const flat: number[] = (through ? g.interpolationPoints : g.controlPoints) ?? [];
       const step = !through && g.isRational ? 3 : 2;
       const pts: V2[] = [];
-      for (let k = 0; k + 1 < flat.length; k += step) pts.push([flat[k] * MM, flat[k + 1] * MM]);
+      for (let k = 0; k + 1 < flat.length; k += step) pts.push(place([flat[k] * MM, flat[k + 1] * MM]));
       if (through && g.isPeriodic) {
         // A closed one's first point may come again at its end.
         const on = pts.map(r) as V2[], loop = splineRound(on.length > 1 && len(sub(on[0], on[on.length - 1])) < 1e-6 ? on.slice(0, -1) : on);

@@ -29,8 +29,9 @@ const turn = (a: { start: V2; end: V2 }, b: { start: V2; end: V2 }) => {
 };
 const middle = (s: Shape): V2 | null => (s.type === 'point' ? s.at : s.type === 'line' ? null : s.center);
 
-/** Whether something could be what a constraint means, going by where things are drawn. */
-function fits(c: Shape, u: Use): boolean {
+/** Whether something could be what a constraint means, going by where things are drawn, to within `e`. */
+function fits(c: Shape, u: Use, e: number): boolean {
+  const same = (p: number, q: number) => Math.abs(p - q) < e, at = (p: V2, q: V2) => len(sub(p, q)) < e;
   const [a, b] = u.own;
   if (!a) return false;
   if (u.about) {
@@ -40,8 +41,8 @@ function fits(c: Shape, u: Use): boolean {
   }
   switch (u.type) {
     case 'COINCIDENT':
-      if (a.type === 'point') return c.type === 'point' ? at(a.at, c.at) : c.type === 'line' ? off(a.at, c) < EPS : same(len(sub(a.at, c.center)), c.radius);
-      if (a.type === 'line') return c.type === 'point' ? off(c.at, a) < EPS : c.type === 'line' && off(c.start, a) < EPS && off(c.end, a) < EPS;
+      if (a.type === 'point') return c.type === 'point' ? at(a.at, c.at) : c.type === 'line' ? off(a.at, c) < e : same(len(sub(a.at, c.center)), c.radius);
+      if (a.type === 'line') return c.type === 'point' ? off(c.at, a) < e : c.type === 'line' && off(c.start, a) < e && off(c.end, a) < e;
       return c.type === 'point' && same(len(sub(c.at, a.center)), a.radius);
     case 'MIDPOINT':
       if (a.type === 'point') return c.type === 'line' ? at(a.at, [(c.start[0] + c.end[0]) / 2, (c.start[1] + c.end[1]) / 2]) : false;
@@ -145,9 +146,27 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
 
 const alike = (a: Shape, b: Shape) => a.type === b.type && (a.type === 'point' ? at(a.at, (b as typeof a).at) : a.type === 'line' ? off((b as typeof a).start, a) < EPS && off((b as typeof a).end, a) < EPS : at(a.center, (b as typeof a).center) && same(a.radius, (b as typeof a).radius));
 
-/** The one thing outside that these constraints can all be about, or null where it's none, or any of several. */
-export function linkFor(all: Candidate[], uses: Use[], kind: number | null, by: number | null): (Link & { fixed?: Candidate['fixed'] }) | null {
-  let left = all.filter((c) => uses.every((u) => fits(c.shape, u)));
+/** How far off things may be in a sketch that Onshape has kept at an older size. */
+const OLDER = [0.05, 0.25, 0.6, 1.5];
+
+/**
+ * The one thing outside that these constraints can all be about, or null where it's none, or any of several. Onshape draws
+ * a sketch as it was last edited, so where nothing's just there but it's known what made it, it's what is nearest.
+ */
+export function linkFor(all: Candidate[], uses: Use[], kind: number | null, by: number | null): (Link & { fixed?: Candidate['fixed']; near?: boolean }) | null {
+  const exact = exactly(all, uses, kind, by, EPS);
+  if (exact || kind === null || by === null) return exact;
+  const own = all.filter((c) => c.by === by);
+  for (const e of OLDER) {
+    if (!own.some((c) => uses.every((u) => fits(c.shape, u, e)))) continue;
+    const one = exactly(own, uses, kind, by, e);
+    return one && { ...one, near: true };
+  }
+  return null;
+}
+function exactly(all: Candidate[], uses: Use[], kind: number | null, by: number | null, e: number): (Link & { fixed?: Candidate['fixed'] }) | null {
+  if (!uses.length) return null;
+  let left = all.filter((c) => uses.every((u) => fits(c.shape, u, e)));
   // A corner is a point. An edge can be a point too, seen end on, and a face seen edge on is a line.
   if (kind === 0) left = left.filter((c) => c.shape.type === 'point');
   else if (kind !== null && left.some((c) => c.shape.type !== 'point')) left = left.filter((c) => c.shape.type !== 'point');
@@ -156,6 +175,8 @@ export function linkFor(all: Candidate[], uses: Use[], kind: number | null, by: 
   // A point is more likely on an edge than on where it would go on to.
   const on = left.filter((c) => c.shape.type !== 'line' || uses.every((u) => u.type !== 'COINCIDENT' || u.own[0].type !== 'point' || within(u.own[0].at, c.shape as { start: V2; end: V2 })));
   if (on.length) left = on;
+  // With nothing said of what it is, a point that's just there is as good as the curves that go through it.
+  if (kind === null && left.some((c) => c.shape.type === 'point')) left = left.filter((c) => c.shape.type === 'point');
   const first = left.find((c) => c.fixed) ?? left[0];
   return left.every((c) => alike(c.shape, first.shape)) ? first : null;
 }
