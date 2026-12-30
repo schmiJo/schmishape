@@ -1,6 +1,10 @@
 import { readExpression, tidy, type Amount } from './expression';
-import { readQuery, type Packed } from './query';
-import { convertSketch, param, type Json, type SketchResult } from './sketch';
+import { readQuery } from './query';
+import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
+import { areaAround, edgesAround, type Area } from './areas';
+import { idParts, linkFor, outsideOf, stepBefore, type Link, type Placed } from './links';
+import { dot, frameOn, into, madeBy, Model, type Face, type Frame, type Kernel, type V3 } from './model';
+import { Names, type Found, type Made } from './names';
 import { scopeOfCopies } from '../features/copies';
 
 export interface Note { feature: string; what: string }
@@ -11,21 +15,25 @@ export interface Converted {
   /** Features brought over, and how many there were. */
   done: number;
   total: number;
+  /** What the engine said of those it couldn't build, for looking into and never for showing. */
+  refusals: { feature: string; why: string }[];
 }
 
 type Base = 'top' | 'front' | 'right';
 const PLANES: Record<string, Base> = { 'Top.planeOp': 'top', 'Front.planeOp': 'front', 'Right.planeOp': 'right' };
 /** Onshape's own short names for the planes every Part Studio starts with, where a query gives nothing else. */
 const SHORT: Record<string, Base | 'origin'> = { JDC: 'top', JCC: 'front', JEC: 'right', IB: 'origin' };
-/** Where each of the three planes runs through a sketch on another. */
-const EDGE_ON: Record<Base, Partial<Record<Base, 'x_axis' | 'y_axis'>>> = {
-  top: { right: 'y_axis', front: 'x_axis' },
-  front: { right: 'y_axis', top: 'x_axis' },
-  right: { front: 'y_axis', top: 'x_axis' },
-};
 const MODES: Record<string, string> = { NEW: 'new_body', ADD: 'add', REMOVE: 'remove', INTERSECT: 'intersect' };
+/** The three planes every Part Studio starts with, as they are here and in Onshape. */
+const BASES: Record<Base, Frame> = {
+  top: { origin: [0, 0, 0], normal: [0, 0, 1], x: [1, 0, 0], y: [0, 1, 0] },
+  front: { origin: [0, 0, 0], normal: [0, -1, 0], x: [1, 0, 0], y: [0, 0, 1] },
+  right: { origin: [0, 0, 0], normal: [1, 0, 0], x: [0, 1, 0], y: [0, 0, 1] },
+};
 
 class Cannot extends Error {}
+/** The engine couldn't build it, and it's kept suppressed. */
+class Refused extends Error {}
 const cannot = (why: string): never => { throw new Cannot(why); };
 
 /** Older answers wrap everything in `{type, typeName, message}`. */
@@ -36,38 +44,37 @@ function unwrap(v: Json): Json {
   return Object.fromEntries(Object.entries(from).map(([k, x]) => [k, unwrap(x)]));
 }
 
-interface Picked { string: string; ids: string[]; region?: string; says: Packed }
+/** One thing picked: what its name says, Onshape's short id for it, and the sketch whose areas it takes, if it's that. */
+interface Picked { string: string; id?: string; region?: string; says: Json }
+/** A sketch as it was built. */
+interface Drawn extends Made { sketch: SketchResult; frame: Frame; solved: Json; plane: Json; position: number }
 
-/** An area of a sketch as the kernel gives it: its name, how many others it's within, and the curves around it. */
-export interface Area { id: string; depth: number; outer: Json[]; holes: Json[][] }
-/** The areas a sketch makes with these values for its variables, or null if it can't be solved. */
-export type Areas = (sketch: Json, values: Record<string, number>) => Promise<Area[] | null>;
-
-/** A curve that an area runs along, and whether it's walked the way it was drawn. */
-const along = (s: Json, turned: Set<number>) => {
-  const kept = s.type === 'line' ? null : s.type === 'spline' ? s.t1 > s.t0 : s.a1 > s.a0;
-  return { n: s.entity as number, way: kept === null ? null : kept !== turned.has(s.entity) };
-};
-
-/** The one area with these curves around it. Onshape gives each with 1 if it's walked as drawn, counter-clockwise round the area, or -1. */
-function areaAround(areas: Area[], sketch: SketchResult, around: { n: number; way: number }[]): Area | null {
-  const lines = new Map<number, Json>(sketch.sketch.entities.filter((e: Json) => e.type === 'line').map((e: Json) => [e.id, e]));
-  const words = (loops: Json[][], ways: boolean) => [...new Set(loops.flat().map((s) => {
-    let { n, way } = along(s, sketch.turned);
-    const l = lines.get(n);
-    if (way === null && l) way = (s.b[0] - s.a[0]) * (l.end[0] - l.start[0]) + (s.b[1] - s.a[1]) * (l.end[1] - l.start[1]) > 0;
-    return ways ? `${n}${way ? '+' : '-'}` : `${n}`;
-  }))].sort().join();
-  for (const ways of [true, false]) {
-    const wanted = [...new Set(around.map((x) => (ways ? `${x.n}${x.way > 0 ? '+' : '-'}` : `${x.n}`)))].sort().join();
-    const fits = areas.filter((a) => words([a.outer], ways) === wanted || words([a.outer, ...a.holes], ways) === wanted);
-    if (fits.length) return fits.length === 1 ? fits[0] : null;
+/** Every query in a feature, wherever it is. */
+function queriesIn(v: Json, out: Json[] = []): Json[] {
+  if (Array.isArray(v)) v.forEach((x) => queriesIn(x, out));
+  else if (v && typeof v === 'object') {
+    if (typeof v.queryString === 'string' || v.deterministicIds) out.push(v);
+    else Object.values(v).forEach((x) => queriesIn(x, out));
   }
-  return null;
+  return out;
 }
+/** The features a name mentions, by Onshape's ids. */
+function mentioned(v: Json, out = new Set<string>()): Set<string> {
+  if (Array.isArray(v)) v.forEach((x) => mentioned(x, out));
+  else if (v && typeof v === 'object') {
+    if (Array.isArray(v.operationId)) out.add(String(v.operationId[0]).split('.')[0]);
+    Object.values(v).forEach((x) => mentioned(x, out));
+  }
+  return out;
+}
+/** How often a name says a body was split or copied: the more, the more it tells. */
+const depth = (q: Json): number => (q && typeof q === 'object' && !Array.isArray(q) ? (['SPLIT', 'COPY'].includes(q.queryType) ? 1 : 0) + depth([q.derivedFrom].flat()[0]) : 0);
 
-/** Turns what Onshape's API gives for a Part Studio's features into a Part Studio here. */
-export async function convertStudio(answer: string, areasOf: Areas): Promise<Converted> {
+/**
+ * Turns what Onshape's API gives for a Part Studio's features into a Part Studio here. Each is built in `kernel` as it's
+ * read, since what a later one names is looked up in the model as it is by then.
+ */
+export async function convertStudio(answer: string, kernel: Kernel): Promise<Converted> {
   let given: Json;
   try {
     given = unwrap(JSON.parse(answer));
@@ -76,18 +83,43 @@ export async function convertStudio(answer: string, areasOf: Areas): Promise<Con
   }
   if (!Array.isArray(given?.features)) throw new Error('It has no feature list. It has to be the answer to “getPartStudioFeatures”.');
 
-  const notes: Note[] = [];
-  const features: Json[] = [];
+  const notes: (Note & { of: Json })[] = [];
   const parameters: Json[] = [];
   const variables = new Map<string, number>();
+  const model = new Model(kernel);
+  await model.start();
   /** By Onshape's id for a feature: the kernel's number for it, and what it was. */
-  const made = new Map<string, { id: number; type: string; sketch?: SketchResult; sketches?: string[]; opposite?: boolean; base?: Base }>();
+  const made = new Map<string, Made>();
+  const names = new Names(model, made);
+  const sketches: (Drawn & Placed)[] = [];
+  /** Features that didn't come over, by Onshape's id. */
+  const missing = new Map<string, string>();
   let next = 1;
   let done = 0;
 
+  // The same thing is named in several ways, and one of them may say more than the one at hand.
+  const said = new Map<Json, Json>();
+  const bodySays = new Map<string, Json[]>();
+  const steps = new Map<string, string>();
+  for (const f of given.features) {
+    for (const q of queriesIn([f.parameters, f.constraints])) {
+      // One of a kind that isn't known only means that its feature is left for picking again.
+      const says = (await readQuery(String(q.queryString ?? '')).catch(() => null)) as Json;
+      said.set(q, says);
+      const id = q.deterministicIds?.[0], op = String(says?.operationId?.[0] ?? '').split('.')[0], parts = id && idParts(id);
+      if (!id || !op) continue;
+      if (parts) steps.set(parts.step, op);
+      if (says.entityType === 'BODY') bodySays.set(id, [...(bodySays.get(id) ?? []), says]);
+    }
+  }
+  const wrong = (f: Json) => given.featureStates?.[f.featureId]?.featureStatus === 'ERROR';
+
   for (const f of given.features) {
     const name = f.name || f.featureType || 'Feature';
-    const note = (what: string) => notes.push({ feature: name, what });
+    const note = (what: string) => {
+      if (!notes.some((n) => n.of === f && n.what === what)) notes.push({ feature: name, what, of: f });
+    };
+    let built = true;
 
     const value = (id: string, otherwise?: number): Amount => {
       const p = param(f, id);
@@ -101,166 +133,218 @@ export async function convertStudio(answer: string, areasOf: Areas): Promise<Con
     const minus = (a: Amount): string | number => (typeof a.text === 'number' ? -a.text : `-(${a.text})`);
     const plus = (a: Amount, b: Amount): string | number => (typeof a.text === 'number' && typeof b.text === 'number' ? a.text + b.text : `${a.text} + ${b.text}`);
 
-    const read = async (q: Json): Promise<Picked> => {
+    const read = (q: Json): Picked => {
       const string = String(q.queryString ?? '');
       const region = q.featureId && String(q.btType).startsWith('BTMIndividualSketchRegionQuery') ? q.featureId : /qSketchRegion\(id \+ "([^"]+)"/.exec(string)?.[1];
-      // A query of a kind that isn't known only means that its feature is left for picking again.
-      const says = await readQuery(string).catch(() => null);
-      return { string, ids: q.deterministicIds ?? [], region, says };
+      return { string, id: q.deterministicIds?.[0], region, says: said.get(q) };
     };
-    const picked = async (id: string) => Promise.all((param(f, id)?.queries ?? []).map(read));
+    const picked = (id: string) => (param(f, id)?.queries ?? []).map(read) as Picked[];
+    /** Why something couldn't be matched: what it's on may not be here itself. */
+    const unmatched = (what: string, p?: Picked): never => {
+      const gone = p && [...mentioned(p.says), ...(p.region ? [p.region] : [])].map((x) => missing.get(x)).find(Boolean);
+      return cannot(gone ? `its ${what} is from “${gone}”, which isn’t there` : `its ${what} couldn’t be matched`);
+    };
+    const unsure = <T>(found: Found<T>, what: string): T[] => {
+      if (found.all.length && !found.sure) note(`its ${what} may not be the right one, so check it`);
+      return found.all;
+    };
 
-    /** The feature that made something, by the first part of the operation's name. */
-    const maker = (says: Json) => made.get(String(says?.operationId?.[0] ?? '').split('.')[0]);
-    /** The sketch curves or points something was swept from. */
-    const sources = (says: Json): { sketch: SketchResult; entity: string }[] => {
-      const out: { sketch: SketchResult; entity: string }[] = [];
-      for (const d of says?.disambiguationData ?? []) {
-        for (const o of [...(d.originals ?? []), ...(d.derivedFrom ?? [])]) {
-          const s = maker(o)?.sketch;
-          if (s && o.sketchEntityId) out.push({ sketch: s, entity: o.sketchEntityId });
-        }
-      }
-      return out;
-    };
-    /** The curves around a picked area of a sketch, or null if it isn't told by them. */
-    const edgesAround = (says: Json, sketch: SketchResult): { n: number; way: number }[] | null => {
-      const list: Json[] = (says?.disambiguationData ?? []).filter((d: Json) => d.disambiguationType === 'TOPOLOGY').flatMap((d: Json) => d.entities ?? []);
-      const out = list.map((x) => {
-        const [edge, way] = Array.isArray(x) ? x : [x, 1];
-        return { n: sketch.ids.get((edge?.derivedFrom ?? edge)?.sketchEntityId) ?? 0, way: Number(way) };
-      });
-      return out.length && out.every((x) => x.n) ? out : null;
-    };
-    const planeOf = (p: Picked): Base | 'origin' | number | null => {
-      const says = p.says as Json;
-      const op = String(says?.operationId?.[0] ?? '');
+    const base = (p: Picked): Base | 'origin' | null => {
+      const op = String(p.says?.operationId?.[0] ?? '');
       if (PLANES[op]) return PLANES[op];
       if (op.startsWith('Origin')) return 'origin';
-      const by = maker(says);
-      if (by?.type === 'plane') return by.id;
       const plain = /qCreatedBy\(makeId\("(Top|Front|Right|Origin)"\)/.exec(p.string)?.[1];
       if (plain) return plain.toLowerCase() as Base | 'origin';
-      return says ? null : (SHORT[p.ids[0]] ?? null);
+      return p.says ? null : (SHORT[p.id ?? ''] ?? null);
     };
-    const cap = (says: Json, by: { id: number; opposite?: boolean }) => {
-      const start = says.isStart === true || says.capType === 'START';
-      // The kernel names an extrude's ends by where they are, and Onshape by which came first.
-      return `f${by.id}:${start !== !!by.opposite ? 'start' : 'end'}`;
-    };
-    const faceOf = (p: Picked): string | null => {
-      const says = p.says as Json;
-      const by = maker(says);
-      if (!by) return null;
-      if (says.queryType === 'CAP_FACE') return cap(says, by);
-      const [from, more] = sources(says);
-      if (says.queryType !== 'SWEPT_FACE' || !from || more) return null;
-      const n = from.sketch.ids.get(from.entity);
-      return n ? `f${by.id}:side.${n}` : null;
-    };
-    const edgeOf = (p: Picked): Json | null => {
-      const says = p.says as Json;
-      const by = maker(says);
-      const from = sources(says);
-      if (!by || !from.length) return null;
-      const side = (n: number | undefined) => (n ? `f${by.id}:side.${n}` : null);
-      let pair: (string | null)[] = [];
-      if (says.queryType === 'CAP_EDGE' && from.length === 1) pair = [cap(says, by), side(from[0].sketch.ids.get(from[0].entity))];
-      else if (says.queryType === 'SWEPT_EDGE') {
-        const { sketch } = from[0];
-        // From a corner of the sketch, the edge is between the sides of the two curves that end there.
-        const ends = sketch.refs.get(from[0].entity);
-        const corner = ends?.includes('.') ? ends : null;
-        const meet = corner ? sketch.meeting(corner) : from.map((s) => s.sketch.ids.get(s.entity) ?? 0);
-        if (meet.length === 2) pair = meet.map(side);
+    /** What a flat thing that's picked is: a plane's name or number, or a face. */
+    const planeOf = async (p: Picked, what: string): Promise<{ ref: Json; frame: Frame; face?: Face }> => {
+      const b = base(p);
+      if (b === 'origin') cannot('it isn’t on a plane');
+      if (b) return { ref: b, frame: BASES[b as Base] };
+      const by = names.maker(p.says);
+      if (by?.type === 'plane') return { ref: by.id, frame: (await model.frame(by.id)) ?? unmatched(what, p) };
+      if (p.says?.queryType === 'IMPRINT' && by?.sketch) {
+        const s = by as Drawn;
+        if (s.plane.on_plane !== undefined) return { ref: s.plane.on_plane, frame: s.frame };
+        return { ref: s.plane.on_face, frame: s.frame };
       }
-      return pair.length === 2 && pair.every(Boolean) ? { between: pair } : null;
+      const found = await names.faces(p.says);
+      const flat = found.all.filter((x) => x.surface === 'plane' && x.normal);
+      if (!flat.length) unmatched(what, p);
+      const frame = (x: Face) => frameOn(x.center, x.normal!);
+      const first = frame(flat[0]);
+      // Several pieces of one plane are as good as one.
+      const one = flat.every((x) => dot(x.normal!, first.normal) > 1 - 1e-9 && Math.abs(into(first, x.center)[2]) < 1e-6);
+      if (!one) note(`its ${what} may not be the right one, so check it`);
+      return { ref: flat[0].key, frame: first, face: flat[0] };
     };
-    const lineOf = (p: Picked): Json | null => {
-      const says = p.says as Json;
-      const by = maker(says);
-      if (says?.queryType === 'SKETCH_ENTITY' && by?.sketch) {
-        const n = by.sketch.ids.get(says.sketchEntityId);
-        return n ? { sketch: by.id, line: n } : null;
+    const faces = async (p: Picked, what: string): Promise<Face[]> => {
+      const found = unsure(await names.faces(p.says), what);
+      return found.length ? found : unmatched(what, p);
+    };
+    const edges = async (p: Picked): Promise<Json[] | null> => {
+      if (p.says?.entityType === 'FACE' || /FACE$/.test(p.says?.queryType ?? '')) {
+        const found = await names.faces(p.says);
+        return found.all.length ? found.all.map((x) => ({ on_face: x.key })) : null;
       }
-      const edge = edgeOf(p);
-      if (edge) return { edge };
-      const face = faceOf(p);
-      return face && says.queryType === 'SWEPT_FACE' ? { axis_of: face } : null;
+      const found = await names.edges(p.says);
+      return found.all.length && found.sure ? found.all.map((e) => e.select) : null;
     };
-    const every = async <T>(id: string, what: string, how: (p: Picked) => T | null): Promise<T[]> => {
-      const list = (await picked(id)).map(how);
-      if (!list.length || list.some((x) => x === null)) cannot(`its ${what} couldn’t be matched`);
-      return list as T[];
+    const point = async (p: Picked, what: string): Promise<{ ref: Json; vertex: Json }> => {
+      if (base(p) === 'origin') return { ref: 'origin', vertex: { point: [0, 0, 0] } };
+      const by = names.maker(p.says);
+      if (p.says?.queryType === 'SKETCH_ENTITY' && by?.sketch) {
+        const ref = by.sketch.refs.get(p.says.sketchEntityId);
+        if (ref) {
+          const at = model.pointOf((by as Drawn).frame, (by as Drawn).solved, ref);
+          return { ref: { sketch: by.id, point: ref }, vertex: at ? { point: at } : unmatched(what, p) };
+        }
+      }
+      const found = await names.corners(p.says);
+      if (!found.all.length) unmatched(what, p);
+      if (!found.sure) note(`its ${what} may not be the right one, so check it`);
+      return { ref: found.all[0].vertex, vertex: found.all[0].vertex };
     };
-    const plane = (p: Picked): Json | null => {
-      const x = planeOf(p);
-      return x === 'origin' ? null : (x ?? faceOf(p));
+    const lineOf = async (p: Picked, what: string): Promise<Json> => {
+      const by = names.maker(p.says);
+      if (p.says?.queryType === 'SKETCH_ENTITY' && by?.sketch) {
+        const n = by.sketch.ids.get(p.says.sketchEntityId);
+        return n ? { sketch: by.id, line: n } : unmatched(what, p);
+      }
+      const e = await names.edges(p.says).catch(() => null);
+      if (e?.all.length) return e.all[0].curve === 'line' ? { edge: e.all[0].select } : { axis_of: e.all[0].select };
+      const round = (await names.faces(p.says)).all.find((x) => x.axis);
+      return round ? { axis_of: round.key } : unmatched(what, p);
     };
-    const parts = (p: Picked): string | null => {
-      const says = p.says as Json;
-      const by = maker(says);
-      return by && says.entityType === 'BODY' ? `f${by.id}` : null;
+    const body = async (p: Picked): Promise<string | null> => {
+      const others = (p.id ? (bodySays.get(p.id) ?? []) : []).filter((q) => names.maker(q));
+      const best = [p.says, ...others].sort((a, b) => depth(b) - depth(a))[0];
+      return names.body(best, p.id);
     };
+    const bodies = async (id: string, what: string): Promise<string[]> => {
+      const list = picked(id), out = new Set<string>();
+      if (!list.length) unmatched(what);
+      for (const p of list) out.add((await body(p)) ?? unmatched(what, p));
+      return [...out];
+    };
+    /** The parts it acts on. One that isn't here is left out of them as long as another is. */
     const scope = async (): Promise<Json> => {
-      if (word('operationType') === 'NEW' || !param(f, 'booleanScope')?.queries?.length || on('defaultScope')) return {};
-      return { bodies: await every('booleanScope', 'merge scope', parts) };
+      const list = picked('booleanScope').length ? picked('booleanScope') : picked('scope');
+      if (word('operationType') === 'NEW' || !list.length || on('defaultScope')) return {};
+      const all = await Promise.all(list.map(body)), found = [...new Set(all.filter(Boolean))] as string[];
+      if (!found.length) unmatched('part to act on', list[0]);
+      if (all.some((x) => !x)) note('acts on fewer parts than in Onshape, as some of them couldn’t be matched');
+      return { bodies: found };
     };
-    const push = (type: string, rest: Json, more: Partial<{ sketch: SketchResult; opposite: boolean; base: Base }> = {}) => {
+
+    /** Builds it, and fails if the engine can't. */
+    const push = async (type: string, rest: Json, more: Partial<Made> = {}, from: number[] = []): Promise<number> => {
       const id = next++;
-      features.push({ id, name, type, ...(f.suppressed ? { suppressed: true } : {}), ...rest });
+      model.profiles.set(id, from);
+      const why = await model.add({ id, name, type, ...(f.suppressed ? { suppressed: true } : {}), ...rest });
+      if (why) throw new Refused();
       if (!made.has(f.featureId)) made.set(f.featureId, { id, type, ...more });
       return id;
     };
-    /** The sketch whose regions a feature takes. */
-    const profile = async (): Promise<Json> => {
-      const list = await picked('entities');
-      const faces = list.map(faceOf);
-      if (list.length && faces.every(Boolean)) return { faces };
-      const from = new Set<number>();
-      const one = new Set<string>();
-      let whole = false, areas: Area[] | null = null;
+    const areasOf = async (s: Drawn, imprint: boolean, others: number[] = []): Promise<Area[]> => {
+      const r = await model.ask('sketch_arrangement', { sketch: s.solved, context: { plane: s.plane, position: s.position, ...(others.length ? { with: others } : {}) }, ...(imprint ? { imprint: true } : {}) });
+      return r?.regions ?? [];
+    };
+    /** The sketch areas and faces a feature takes, and the sketches they're from, in order. */
+    const profile = async (list = picked('entities')): Promise<{ take: Json; from: number[]; frame?: Frame }> => {
+      if (!list.length) cannot('nothing is picked for it');
+      const wholes = new Set<Drawn>(), takes: { s: Drawn; region: string; imprint: boolean; others: number[] }[] = [], solid: Face[] = [];
       for (const p of list) {
-        const s = p.region ? made.get(p.region) : maker(p.says);
-        if (!s?.sketch) cannot('what it’s made from couldn’t be matched');
-        from.add(s!.id);
-        if (p.region) {
-          whole = true;
+        const s = (p.region ? made.get(p.region) : names.maker(p.says)) as Drawn | undefined;
+        if (!s) unmatched('profile', p);
+        if (!s!.sketch) {
+          solid.push(...(await faces(p, 'face')));
           continue;
         }
-        areas ??= await areasOf(s!.sketch!.sketch, Object.fromEntries(variables));
-        const around = edgesAround(p.says, s!.sketch!);
-        const area = areas && around && areaAround(areas, s!.sketch!, around);
-        if (area) one.add(area.id);
-        else {
-          whole = true;
+        if (p.region) {
+          wholes.add(s!);
+          continue;
+        }
+        let area: Area | null = null, imprint = false, sure = false;
+        const around = await edgesAround(p.says, s!, names);
+        const others = [...new Set(around.flatMap((x) => [x, ...x.ends.flatMap((e) => e.with)]).flatMap((x) => (x.of ? [x.of.id] : [])))].sort((a, b) => a - b);
+        if (around.length) {
+          for (imprint of around.some((x) => x.edge) ? [true] : [false, true]) {
+            const all = await areasOf(s!, imprint, others), found = areaAround(all, s!, around);
+            if (found && (!area || found.sure)) ({ area, sure } = found);
+            if (sure) break;
+          }
+        } else {
+          // Nothing drawn in it: the area is all of the face it's on.
+          imprint = true;
+          const all = (await areasOf(s!, true)).filter((a) => a.face_only || !s!.solved.entities.length);
+          if (all.length === 1) [area, sure] = [all[0], true];
+        }
+        if (area) {
+          if (!takes.some((t) => t.s === s && t.region === area!.id)) takes.push({ s: s!, region: area.id, imprint: !!area.imprint, others });
+          if (!sure) note('takes the area that fits best. Onshape’s description of it isn’t clear here, so check it');
+        } else {
+          wholes.add(s!);
           note('takes the whole sketch. In Onshape it may take only some of its regions, so check it');
         }
       }
-      if (from.size !== 1) cannot(from.size ? 'it takes regions from several sketches' : 'nothing is picked for it');
-      const sketch = [...from][0];
-      const usual = (areas ?? []).filter((a) => a.depth % 2 === 0);
-      return whole || (usual.length === one.size && usual.every((a) => one.has(a.id))) ? { sketch } : { sketch, regions: [...one] };
+      const pickOf = (t: (typeof takes)[number]): Json => ({ sketch: t.s.id, region: t.region, ...(t.imprint ? { imprint: true } : {}), ...(t.others.length ? { with: t.others } : {}) });
+      const from = [...new Set([...wholes, ...takes.map((t) => t.s)])];
+      const more = solid.length ? { faces: [...new Set(solid.map((x) => x.key))] } : {};
+      if (!from.length) return { take: more, from: [] };
+      const ids = from.map((s) => s.id);
+      if (from.length === 1) {
+        const mine = takes.filter((t) => !wholes.has(t.s));
+        const usual = mine.some((t) => t.imprint || t.others.length) || wholes.size ? [] : (await areasOf(from[0], false)).filter((a) => a.depth % 2 === 0);
+        const every = wholes.size > 0 || (usual.length === mine.length && usual.every((a) => mine.some((t) => t.region === a.id)));
+        return { take: { sketch: ids[0], ...(every ? {} : { regions: mine.map((t) => (t.imprint || t.others.length ? pickOf(t) : t.region)) }), ...more }, from: ids, frame: from[0].frame };
+      }
+      const regions: Json[] = [];
+      for (const s of from) {
+        if (wholes.has(s)) for (const a of (await areasOf(s, false)).filter((x) => x.depth % 2 === 0)) regions.push({ sketch: s.id, region: a.id });
+        else for (const t of takes.filter((x) => x.s === s)) regions.push(pickOf(t));
+      }
+      return { take: { sketch: ids[0], regions, ...more }, from: ids, frame: from[0].frame };
+    };
+    /** A plane seen edge on, where it's one of the sketch's own axes. */
+    const axisOf = (sketch: Frame, plane: Frame): 'x_axis' | 'y_axis' | null => {
+      if (Math.abs(dot(sketch.normal, plane.normal)) > 1e-9 || Math.abs(into(plane, sketch.origin)[2]) > 1e-9) return null;
+      return Math.abs(dot(sketch.x, plane.normal)) < 1e-9 ? 'x_axis' : Math.abs(dot(sketch.y, plane.normal)) < 1e-9 ? 'y_axis' : null;
     };
 
     try {
       switch (f.featureType) {
         case 'newSketch': {
-          const [p] = await picked('sketchPlane');
-          const where = p && planeOf(p);
-          const face = p && where === null ? faceOf(p) : null;
-          if (!where && !face) cannot('the plane or face it’s on couldn’t be matched');
-          if (where === 'origin') cannot('it isn’t on a plane');
-          const base = typeof where === 'string' ? (where as Base) : [...made.values()].find((m) => m.id === where)?.base;
-          const queries = new Map<Json, Picked>();
-          for (const c of f.constraints ?? []) for (const q of (c.parameters ?? []).flatMap((x: Json) => x.queries ?? [])) queries.set(q, await read(q));
-          const s = convertSketch(f, variables, (q) => {
-            const x = planeOf(queries.get(q)!);
-            if (x === 'origin') return 'origin';
-            return base && typeof x === 'string' ? (EDGE_ON[base][x as Base] ?? null) : null;
-          });
-          push('constrained_sketch', { plane: face ? { on_face: face } : { on_plane: where }, sketch: s.sketch }, { sketch: s });
+          const [p] = picked('sketchPlane');
+          if (!p) cannot('the plane or face it’s on couldn’t be matched');
+          const where = await planeOf(p, 'plane or face');
+          const frame = where.frame;
+          const plane = typeof where.ref === 'number' || BASES[where.ref as Base] ? { on_plane: where.ref } : { origin: frame.origin, z: frame.normal, x: frame.x, on_face: where.ref };
+          const position = model.features.length;
+          const outside = async (asked: Asked[]) => {
+            const all = await outsideOf(model, frame, sketches);
+            const out: ('origin' | 'x_axis' | 'y_axis' | Link | null)[] = [];
+            for (const a of asked) {
+              const q = read(a.query), b = base(q), by = names.maker(q.says);
+              if (b === 'origin' && Math.hypot(...into(frame, [0, 0, 0]).slice(0, 2)) < 1e-9) { out.push('origin'); continue; }
+              const flat = b && b !== 'origin' ? BASES[b] : by?.type === 'plane' ? await model.frame(by.id) : null;
+              if (flat) { out.push(axisOf(frame, flat)); continue; }
+              const parts = q.id ? idParts(q.id) : null;
+              const op = parts && (steps.get(parts.step) ?? steps.get(stepBefore(parts.step) ?? ''));
+              const link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
+              out.push(link?.fixed ?? link);
+            }
+            return out;
+          };
+          const s = await convertSketch(f, variables, outside);
           s.notes.forEach(note);
+          const context = { plane, position }, values = Object.fromEntries(variables);
+          const solved = await model.solve(s.sketch, context, values);
+          if (solved.dropped.length) note(`${solved.dropped.length === 1 ? 'one constraint' : `${solved.dropped.length} constraints`} didn’t agree with the rest here and ${solved.dropped.length === 1 ? 'was' : 'were'} left out, so check its size`);
+          await push('constrained_sketch', { plane, sketch: solved.sketch }, { sketch: s, frame, solved: solved.sketch, plane, position } as Partial<Drawn>);
+          const d = made.get(f.featureId) as Drawn;
+          sketches.push(Object.assign(d, { entities: solved.sketch.entities }));
           break;
         }
         case 'assignVariable':
@@ -269,66 +353,123 @@ export async function convertStudio(answer: string, areasOf: Areas): Promise<Con
           if (word('mode') === 'MEASURED') cannot('it’s measured from the model');
           const kind = word('variableType').toLowerCase();
           const v = value(param(f, `${kind}Value`)?.expression ? `${kind}Value` : 'value');
+          if (!(await model.parameter(key, v.text))) cannot('its name or value can’t be used here');
           variables.set(key, v.value);
-          parameters.push({ name: key, value: v.text });
+          const known = parameters.find((x) => x.name === key);
+          if (known) known.value = v.text;
+          else parameters.push({ name: key, value: v.text });
           break;
         }
         case 'extrude': {
-          if (word('bodyType') && word('bodyType') !== 'SOLID') cannot('it’s a surface or a thin wall');
+          const thin = word('bodyType') === 'THIN';
+          if (word('bodyType') && !thin && word('bodyType') !== 'SOLID') cannot('it’s a surface');
           const mode = MODES[word('operationType')] ?? 'new_body';
-          const from = await profile();
+          const { take, from, frame } = await profile(thin && picked('wallShape').length ? picked('wallShape') : undefined);
           const opposite = on('oppositeDirection');
-          const rest = { ...from, mode, ...(await scope()) };
+          const rest: Json = { ...take, mode, ...(await scope()) };
+          if (thin) {
+            const [a, b] = on('midplane') ? [value('thickness'), null] : [value('thickness1', 0), value('thickness2', 0)];
+            rest.thin = b ? { thickness: plus(a, b) } : { thickness: a.text };
+            note('is a thin wall. Check which side of the line it’s on');
+          }
           const end = word('endBound') || 'BLIND';
           const both = on('symmetric') || end === 'SYMMETRIC';
+          const make = (more: Json, way = opposite) => push('extrude', { ...rest, ...more }, { opposite: way }, from);
           if (on('hasDraft')) note('its draft wasn’t carried over');
+          const shift = on('startOffset') ? (word('startOffsetBound') || 'BLIND') === 'BLIND' ? value('startOffsetDistance', 0) : cannot('it starts at something other than a distance') : null;
+          // An offset start goes the way of the extrude unless it's turned round.
+          const back = shift && on('startOffsetOppositeDirection') !== opposite;
+          const startAt = shift ? (back ? minus(shift) : shift.text) : null;
+          const less = (d: Amount) => (typeof startAt === 'number' && typeof d.text === 'number' ? startAt - d.text : `${startAt} - (${d.text})`);
           if (end === 'BLIND' || end === 'SYMMETRIC') {
             const d = value('depth');
-            if (both) push('extrude', { ...rest, start: typeof d.text === 'number' ? -d.text / 2 : `-(${d.text}) / 2`, length: d.text });
+            if (both) await make({ start: typeof d.text === 'number' ? -d.text / 2 : `-(${d.text}) / 2`, length: d.text });
             else if (on('hasSecondDirection') && (word('secondDirectionBound') || 'BLIND') === 'BLIND') {
-              const back = value('secondDirectionDepth');
-              const [ahead, behind] = opposite ? [back, d] : [d, back];
-              push('extrude', { ...rest, start: minus(behind), length: plus(ahead, behind) });
-            } else push('extrude', { ...rest, length: d.text, ...(opposite ? { opposite } : {}) }, { opposite });
-          } else if (end === 'THROUGH_ALL' || end === 'UP_TO_NEXT') {
-            const way = end.toLowerCase();
-            push('extrude', { ...rest, end: way, ...(opposite ? { opposite } : {}) }, { opposite });
-            if (both || (on('hasSecondDirection') && word('secondDirectionBound') === end)) push('extrude', { ...rest, name: `${name} (other way)`, end: way, ...(opposite ? {} : { opposite: true }) });
-          } else if (end === 'UP_TO_SURFACE' || end === 'UP_TO_FACE') {
-            const [face] = await every('endBoundEntityFace', 'end', plane);
-            push('extrude', { ...rest, end: { type: 'up_to_face', face }, ...(opposite ? { opposite } : {}) }, { opposite });
-          } else cannot(`it ends ${end.toLowerCase().replaceAll('_', ' ')}`);
+              const second = value('secondDirectionDepth');
+              const [ahead, behind] = opposite ? [second, d] : [d, second];
+              await make({ start: minus(behind), length: plus(ahead, behind) });
+            } else if (startAt !== null) await make({ start: opposite ? less(d) : startAt, length: d.text });
+            else await make({ length: d.text, ...(opposite ? { opposite } : {}) });
+          } else {
+            const way = opposite ? { opposite } : {}, begin = startAt === null ? {} : { start: startAt };
+            if (end === 'THROUGH_ALL' || end === 'UP_TO_NEXT') {
+              await make({ ...begin, end: end.toLowerCase(), ...way });
+              if (both || (on('hasSecondDirection') && word('secondDirectionBound') === end)) await make({ name: `${name} (other way)`, end: end.toLowerCase(), ...(opposite ? {} : { opposite: true }) }, !opposite);
+            } else if (end === 'UP_TO_SURFACE' || end === 'UP_TO_FACE') {
+              const [p] = picked('endBoundEntityFace');
+              if (!p) unmatched('end');
+              const flat = await planeOf(p, 'end').catch((e) => { if (e instanceof Cannot) return null; throw e; });
+              let face: Json = flat ? flat.ref : (await faces(p, 'end'))[0].key;
+              if (on('hasOffset') && value('offsetDistance', 0).value) {
+                if (!flat || !frame) cannot('it stops short of something that isn’t flat');
+                // Short of the face, or past it, on the side it comes from.
+                const d = value('offsetDistance'), side = into(flat!.frame, frame!.origin)[2] >= 0, near = side !== on('offsetOppositeDirection');
+                face = await push('plane', { name: `${name} (end)`, plane_type: 'offset', plane: flat!.ref, distance: near ? d.text : minus(d) });
+                made.delete(f.featureId);
+              }
+              await make({ ...begin, end: { type: 'up_to_face', face }, ...way });
+            } else if (end === 'UP_TO_VERTEX') {
+              const [p] = picked('endBoundEntityVertex');
+              if (!p) unmatched('end');
+              await make({ ...begin, end: { type: 'up_to_vertex', vertex: (await point(p, 'end')).vertex }, ...way });
+            } else if (end === 'UP_TO_BODY') await make({ ...begin, end: { type: 'up_to_part', part: (await bodies('endBoundEntityBody', 'end'))[0] }, ...way });
+            else cannot(`it ends ${end.toLowerCase().replaceAll('_', ' ')}`);
+          }
           break;
         }
         case 'thicken': {
-          const from = await profile();
+          const { take, from } = await profile();
           const [a, b] = [value('thickness1', 0), value('thickness2', 0)];
           const mode = MODES[word('operationType')] ?? 'new_body';
-          if (from.faces) push('thicken', { faces: from.faces, thickness: on('oppositeDirection') ? minus(a) : a.text, mode });
+          if (take.faces) await push('thicken', { faces: take.faces, thickness: on('oppositeDirection') ? minus(a) : a.text, mode });
           else {
             const [ahead, behind] = on('oppositeDirection') ? [b, a] : [a, b];
-            push('extrude', { ...from, start: behind.value ? minus(behind) : 0, length: plus(ahead, behind), mode, ...(await scope()) });
+            await push('extrude', { ...take, start: behind.value ? minus(behind) : 0, length: plus(ahead, behind), mode, ...(await scope()) }, {}, from);
           }
           break;
         }
         case 'revolve': {
           if (word('bodyType') && word('bodyType') !== 'SOLID') cannot('it’s a surface or a thin wall');
-          const [axis] = await every('axis', 'axis', lineOf);
+          const [p] = picked('axis');
+          if (!p) unmatched('axis');
+          const axis = await lineOf(p, 'axis');
           const kind = word('revolveType') || 'FULL';
           const full = kind === 'FULL' || on('fullRevolve');
           if (!full && kind !== 'ONE_DIRECTION') cannot('it turns both ways');
           const a = full ? { text: 360 } : value('angle');
-          push('revolve', { ...(await profile()), axis, degrees: on('oppositeDirection') && !full ? minus(a as Amount) : a.text, mode: MODES[word('operationType')] ?? 'new_body', ...(await scope()) });
+          const { take, from } = await profile();
+          await push('revolve', { ...take, axis, degrees: on('oppositeDirection') && !full ? minus(a as Amount) : a.text, mode: MODES[word('operationType')] ?? 'new_body', ...(await scope()) }, {}, from);
+          break;
+        }
+        case 'loft': {
+          if (word('bodyType') && word('bodyType') !== 'SOLID') cannot('it’s a surface or a thin wall');
+          const items: Json[] = param(f, 'sheetProfilesArray')?.items ?? [];
+          const sections: Json[] = [], from: number[] = [];
+          for (const item of items) {
+            const list = (param(item, 'sheetProfileEntities')?.queries ?? []).map(read) as Picked[];
+            const one = await profile(list);
+            if (!one.from.length || one.take.faces || (one.take.regions?.length ?? 1) !== 1) cannot('one of its sections isn’t a single area of a sketch');
+            const [r] = one.take.regions ?? [one.take.sketch];
+            sections.push(typeof r === 'string' ? { sketch: one.take.sketch, region: r } : r);
+            from.push(...one.from);
+          }
+          if (sections.length < 2) cannot('it has fewer than two sections that could be matched');
+          if ((param(f, 'guidesArray')?.items ?? []).length) note('its guides weren’t carried over');
+          for (const k of ['startCondition', 'endCondition']) if (word(k) && word(k) !== 'DEFAULT') note('how it meets what’s at its ends wasn’t carried over');
+          await push('loft', { sections, mode: MODES[word('operationType')] ?? 'new_body', ...(await scope()) }, {}, from);
           break;
         }
         case 'fillet':
         case 'chamfer': {
           const round = f.featureType === 'fillet';
           const kind = round ? '' : word('chamferType');
-          const edges = async (id: string) => (await picked(id)).map((p) => edgeOf(p) ?? (faceOf(p) ? { on_face: faceOf(p) } : null));
           const together = (l: Json[]) => (l.length > 1 ? { any: l } : l[0]);
-          const list = await edges('entities');
-          const matched = list.length > 0 && list.every(Boolean);
+          const matched = async (id: string) => {
+            const all = await Promise.all(picked(id).map(edges)), seen = new Map<string, Json>();
+            for (const e of all.flat()) if (e) seen.set(JSON.stringify(e), e);
+            return { list: [...seen.values()], lost: all.filter((x) => !x).length, of: all.length };
+          };
+          const entities = await matched('entities');
           let size: Json;
           if (round) size = { radius: value('radius').text };
           else if (kind === 'TWO_OFFSETS' || kind === 'OFFSET_ANGLE') {
@@ -343,9 +484,9 @@ export async function convertStudio(answer: string, areasOf: Areas): Promise<Con
               note('has two distances here, and had a distance and an angle in Onshape. They’re the same where the faces meet at a right angle');
             }
             size = { distance: first.text, distance2: second.text, ...(on('oppositeDirection') ? { flip: true } : {}) };
-            const turned = await edges('directionOverrides');
-            if (matched && turned.length && turned.every(Boolean)) size.flipped = together(turned as Json[]);
-            else if (turned.length) note('has edges that go the other way round, which couldn’t be matched. Pick them again under “The other way round”');
+            const turned = await matched('directionOverrides');
+            if (!entities.lost && turned.of && !turned.lost) size.flipped = together(turned.list);
+            else if (turned.of) note('has edges that go the other way round, which couldn’t be matched. Pick them again under “The other way round”');
             // Onshape's file says whether the sides are swapped, but nowhere which of them is the first to begin with.
             if (Math.abs(first.value - second.value) > 1e-9) note('has two distances, and Onshape doesn’t say which side has the first. Check it, and swap the two sides if they’re the wrong way round');
           } else {
@@ -353,59 +494,209 @@ export async function convertStudio(answer: string, areasOf: Areas): Promise<Con
             if (kind && kind !== 'EQUAL_OFFSETS') note('is an equal chamfer here, and wasn’t in Onshape');
           }
           const rest = { ...size, propagate: param(f, 'tangentPropagation')?.value !== false };
-          if (matched) push(f.featureType, { edges: together(list as Json[]), ...rest });
-          else {
-            push(f.featureType, { edges: 'all', ...rest, suppressed: true });
+          if (entities.list.length) {
+            if (entities.lost) {
+              note(`${entities.lost} of its ${entities.of} edges couldn’t be matched. Edit it and pick them again`);
+              built = false;
+            }
+            await push(f.featureType, { edges: together(entities.list), ...rest });
+          } else {
+            await push(f.featureType, { edges: 'all', ...rest, suppressed: true });
             note('its edges couldn’t be matched, so it’s suppressed. Edit it, pick them again and unsuppress it');
+            made.delete(f.featureId);
+            built = false;
           }
           break;
         }
-        case 'shell':
+        case 'shell': {
           if (on('isHollow') || on('oppositeDirection')) cannot('it’s hollow, or goes outward');
-          push('shell', { open: await every('entities', 'faces', faceOf), thickness: value('thickness').text });
+          const open = new Set<string>(), thickness = value('thickness').text;
+          for (const p of picked('entities')) for (const x of await faces(p, 'open face')) open.add(x.name);
+          const live = await model.faces(), of = new Set(live.filter((x) => open.has(x.name)).map((x) => x.body).filter(Boolean));
+          if (!open.size) cannot('it has no open faces');
+          await push('shell', { open: [...open], thickness, ...(of.size && live.some((x) => x.body && !of.has(x.body)) ? { bodies: [...of] } : {}) });
           break;
+        }
         case 'cPlane': {
-          if (word('cplaneType') !== 'OFFSET') cannot('only offset planes are carried over so far');
-          const [from] = await every('entities', 'plane', plane);
-          const d = value('offset', 0);
-          const base = typeof from === 'string' && !from.includes(':') ? (from as Base) : undefined;
-          push('plane', { plane_type: 'offset', plane: from, distance: on('oppositeDirection') ? minus(d) : d.text, ...(on('flipNormal') ? { flip: true } : {}) }, on('flipNormal') ? {} : { base });
+          const kind = word('cplaneType'), list = picked('entities');
+          const flip = on('flipNormal') ? { flip: true } : {};
+          if (!list.length) unmatched('plane');
+          if (kind === 'OFFSET') {
+            const from = await planeOf(list[0], 'plane');
+            const d = value('offset', 0);
+            await push('plane', { plane_type: 'offset', plane: from.ref, distance: on('oppositeDirection') ? minus(d) : d.text, ...flip });
+          } else if (kind === 'THREE_POINT') {
+            if (list.length !== 3) cannot('it isn’t through three points');
+            const points: Json[] = [];
+            for (const p of list) points.push((await point(p, 'point')).ref);
+            await push('plane', { plane_type: 'three_point', points, ...flip });
+          } else if (kind === 'PLANE_POINT') {
+            const isPoint = (p: Picked) => base(p) === 'origin' || p.says?.entityType === 'VERTEX' || /VERTEX$/.test(p.says?.queryType ?? '');
+            const at = list.find(isPoint), flat = list.find((p) => p !== at);
+            if (!at || !flat) unmatched('plane or point', list[0]);
+            await push('plane', { plane_type: 'plane_point', plane: (await planeOf(flat!, 'plane')).ref, point: (await point(at!, 'point')).ref, ...flip });
+          } else if (kind === 'LINE_ANGLE') {
+            const flat = list.length > 1 ? await planeOf(list[1], 'plane') : null;
+            await push('plane', { plane_type: 'line_angle', line: await lineOf(list[0], 'line'), degrees: value('angle', 0).text, ...(flat ? { reference: flat.ref } : {}), ...flip });
+            note('is a plane at an angle to a line. Check which way it’s turned');
+          } else cannot(`planes of the kind “${kind.toLowerCase().replaceAll('_', ' ')}” aren’t carried over yet`);
           break;
         }
         case 'mirror':
         case 'linearPattern':
         case 'circularPattern': {
-          const ids: string[] = param(f, 'instanceFunction')?.featureIds ?? [];
-          const of = ids.map((x) => made.get(x)?.id);
-          if (word('patternType') !== 'FEATURE' || !of.length || of.some((x) => !x)) cannot('only copies of features are carried over so far');
-          const kept = scopeOfCopies(of as number[], features), scope = kept ? { bodies: kept } : {};
-          if (f.featureType === 'mirror') push('mirror', { of, ...scope, plane: (await every('mirrorPlane', 'plane', plane))[0] });
-          else if (f.featureType === 'linearPattern') {
+          const sort = word('patternType');
+          let copies: Json;
+          const parts = sort === 'PART' ? await bodies('entities', 'parts') : null;
+          if (parts) copies = { bodies: parts };
+          else {
+            const ids: string[] = param(f, 'instanceFunction')?.featureIds ?? [];
+            const of = ids.map((x) => made.get(x)?.id);
+            const gone = ids.map((x) => missing.get(x)).find(Boolean);
+            if (gone) cannot(`it copies “${gone}”, which isn’t there`);
+            if (sort !== 'FEATURE' || !of.length || of.some((x) => !x)) cannot('copies of faces aren’t carried over yet');
+            const kept = scopeOfCopies(of as number[], model.features);
+            copies = { of, ...(kept ? { bodies: kept } : {}) };
+          }
+          const type = f.featureType === 'mirror' ? 'mirror' : 'pattern';
+          if (type === 'mirror') {
+            const [p] = picked('mirrorPlane');
+            if (!p) unmatched('plane');
+            await push('mirror', { ...copies, plane: (await planeOf(p, 'plane')).ref });
+          } else if (f.featureType === 'linearPattern') {
             if (on('hasSecondDir') || on('isCentered')) cannot('it goes in two directions, or from the middle');
-            const [direction] = await every('directionOne', 'direction', (p) => ({ top: [0, 0, 1], front: [0, -1, 0], right: [1, 0, 0] } as Json)[planeOf(p) as string] ?? lineOf(p));
+            const [p] = picked('directionOne');
+            if (!p) unmatched('direction');
+            const b = base(p);
+            const direction = b && b !== 'origin' ? BASES[b].normal : await lineOf(p, 'direction');
             const d = value('distance');
-            push('pattern', { of, ...scope, direction, count: value('instanceCount').text, spacing: on('oppositeDirection') ? minus(d) : d.text });
+            await push('pattern', { ...copies, direction, count: value('instanceCount').text, spacing: on('oppositeDirection') ? minus(d) : d.text });
           } else {
             const [count, angle] = [value('instanceCount'), value('angle', 360)];
             if (Math.abs((on('equalSpace') ? angle.value : angle.value * count.value) - 360) > 1e-6) cannot('it doesn’t go all the way round');
-            push('pattern', { of, ...scope, axis: (await every('axis', 'axis', lineOf))[0], count: count.text });
+            const [p] = picked('axis');
+            if (!p) unmatched('axis');
+            await push('pattern', { ...copies, axis: await lineOf(p, 'axis'), count: count.text });
+          }
+          if (parts && ['ADD', 'REMOVE', 'INTERSECT'].includes(word('operationType'))) {
+            const own = (await model.bodies()).filter((b) => madeBy(b) === made.get(f.featureId)!.id);
+            const to = (await scope()).bodies ?? (await model.bodies()).filter((b) => !own.includes(b));
+            const operation = ({ ADD: 'union', REMOVE: 'subtract', INTERSECT: 'intersect' } as Json)[word('operationType')];
+            if (own.length) await push('boolean', { name: `${name} (joined)`, operation, tools: own, bodies: on('defaultScope') && operation === 'union' ? parts : to });
           }
           break;
         }
         case 'booleanBodies': {
           const operation = ({ UNION: 'union', SUBTRACTION: 'subtract', INTERSECTION: 'intersect' } as Json)[word('operationType') || 'UNION'];
-          const tools = await every('tools', 'parts', parts);
-          push('boolean', { operation, tools, ...(operation === 'subtract' ? { bodies: await every('targets', 'parts', parts) } : { bodies: [tools[0]] }), ...(on('keepTools') ? { keep_tools: true } : {}) });
+          const tools = await bodies('tools', 'parts');
+          const targets = operation === 'subtract' ? await bodies('targets', 'parts') : tools.slice(0, 1);
+          if (operation !== 'subtract' && tools.length < 2) cannot('all its parts are one here already');
+          await push('boolean', { operation, tools: operation === 'subtract' ? tools : tools.slice(1), bodies: targets, ...(on('keepTools') ? { keep_tools: true } : {}) });
           break;
         }
+        case 'splitPart': {
+          if (word('splitType') && word('splitType') !== 'PART') cannot('it splits faces');
+          const targets = await bodies('targets', 'part');
+          const [p] = picked('tool');
+          if (!p) unmatched('cutting plane');
+          const tool = p.says?.entityType === 'BODY' && names.maker(p.says)?.type !== 'plane' ? { tool: (await body(p)) ?? unmatched('cutting part', p), keep_tool: on('keepTools') } : null;
+          const flat = tool ? null : await planeOf(p, 'cutting plane').catch((e) => { if (e instanceof Cannot) return null; throw e; });
+          const before = await model.bodies();
+          const back = new Map<string, string>();
+          const id = await push('split', { ...(tool ?? (flat ? { plane: flat.ref } : { face: (await faces(p, 'cutting face'))[0].key })), bodies: targets }, { back });
+          const pieces = (await model.bodies()).filter((b) => !before.includes(b) && madeBy(b) === id);
+          pieces.forEach((b, i) => back.set(b, targets[pieces.length === targets.length ? i : 0]));
+          if (param(f, 'keepBothSides')?.value === false) {
+            const drop = on('keepFront') ? pieces : targets;
+            await push('delete_bodies', { name: `${name} (one side)`, bodies: drop });
+          }
+          break;
+        }
+        case 'deleteBodies': {
+          const all = await Promise.all(picked('entities').map(body)), found = [...new Set(all.filter(Boolean))] as string[];
+          if (!found.length) unmatched('part', picked('entities')[0]);
+          if (all.some((x) => !x)) note('deletes fewer parts than in Onshape, as some of them couldn’t be matched');
+          await push('delete_bodies', { bodies: found });
+          break;
+        }
+        case 'hole': {
+          const style = ({ SIMPLE: 'simple', C_BORE: 'counterbore', C_SINK: 'countersink' } as Json)[word('styleV2') || word('style') || 'SIMPLE'] ?? cannot('it’s of a kind that isn’t known');
+          const some = (...ids: string[]) => value(ids.find((x) => param(f, x)?.expression) ?? ids[0]);
+          const groups = new Map<Drawn, string[]>();
+          for (const p of picked('locations')) {
+            const s = names.maker(p.says) as Drawn | undefined;
+            const ref = s?.sketch?.refs.get(p.says?.sketchEntityId);
+            if (!s || !ref) unmatched('place', p);
+            const at = by(s!, ref!);
+            groups.set(s!, [...(groups.get(s!) ?? []), ...(groups.get(s!)?.includes(at) ? [] : [at])]);
+          }
+          if (!groups.size) cannot('it has no places');
+          const start = word('startStyle'), opposite = on('oppositeDirection');
+          const ends = word('endStyleV2') || word('endStyle') || 'BLIND';
+          let end: Json = null;
+          if (ends === 'BLIND') end = { depth: some('holeDepthV3', 'holeDepth').text, tip_angle: word('tipAngleStyle') === 'FLAT' ? 180 : 118 };
+          else if (ends === 'THROUGH') end = { end: 'through_all' };
+          else if (ends === 'UP_TO_NEXT') end = { end: 'up_to_next' };
+          else if (ends === 'UP_TO_ENTITY') {
+            const [p] = picked('endBoundEntity');
+            if (!p) unmatched('end');
+            end = { end: { type: 'up_to_face', face: (await planeOf(p, 'end')).ref } };
+          } else cannot(`it ends ${ends.toLowerCase().replaceAll('_', ' ')}`);
+          const what = {
+            style, diameter: some('holeDiameterV3', 'holeDiameterV2', 'holeDiameter').text, ...end,
+            ...(style === 'counterbore' ? { cbore_diameter: some('cBoreDiameterV3', 'cBoreDiameter').text, cbore_depth: some('cBoreDepthV3', 'cBoreDepth').text } : {}),
+            ...(style === 'countersink' ? { csink_diameter: some('cSinkDiameterV3', 'cSinkDiameter').text, csink_angle: some('cSinkAngleV3', 'cSinkAngle').text } : {}),
+            ...(opposite ? { opposite } : {}), ...(await scope()),
+          };
+          if (word('threadStandard') && word('threadStandard') !== 'UNSET') note('its thread wasn’t carried over');
+          for (const [s, points] of groups) {
+            let from: Json = { sketch: s.id, points };
+            if (start === 'SKETCH') from.from_sketch = true;
+            else if (start === 'PLANE') {
+              const [p] = picked('startBoundEntity');
+              const flat = p ? await planeOf(p, 'start') : null;
+              from.from_sketch = true;
+              if (flat && Math.abs(into(flat.frame, s.frame.origin)[2]) > 1e-6) {
+                // It starts on another plane than its sketch's, below or above the same places.
+                const [f0, f1] = [s.frame, flat.frame], way = dot(f0.normal, f1.normal);
+                if (Math.abs(Math.abs(way) - 1) > 1e-9) cannot('it starts on a plane that isn’t level with its sketch');
+                const off = into(f0, f1.origin)[2];
+                if (Math.abs(off) > 1e-6) {
+                  const at: Json[] = [];
+                  for (const x of points) {
+                    const q = model.pointOf(f0, s.solved, x);
+                    if (!q) unmatched('place');
+                    const n = x.split('.')[0], e = s.solved.entities.find((y: Json) => `${y.id}` === n);
+                    at.push(x.endsWith('.center') && e?.radius ? { axis_of: { sketch: s.id, line: Number(n) } } : into(f1, q as V3).slice(0, 2));
+                    if (Array.isArray(at[at.length - 1])) note('one of its places doesn’t follow its sketch here');
+                  }
+                  from = { plane: flat.ref, points: at, from_sketch: true, ...((way < 0) !== opposite ? { opposite: true } : { opposite: false }) };
+                }
+              }
+            }
+            await push('hole', { ...what, ...from }, { places: points.map((x) => `${s.id}/${x}`) });
+          }
+          break;
+        }
+        case 'compositePart':
+          cannot('it only groups parts, and they’re here on their own');
+          break;
+        case 'importForeign':
+          cannot('it’s an imported file, and what’s in it isn’t part of Onshape’s feature list. Export it from Onshape as STEP and import that');
+          break;
         default:
           cannot(`${String(f.featureType ?? 'this kind')} features aren’t carried over yet`);
       }
-      done++;
+      if (built) done++;
     } catch (e) {
-      if (!(e instanceof Cannot)) throw e;
-      note(`was left out: ${e.message}`);
+      missing.set(f.featureId, name);
+      if (e instanceof Refused) note(`couldn’t be built here, so it’s suppressed${wrong(f) ? '. It has an error in Onshape too' : ''}`);
+      else if (e instanceof Cannot) note(`was left out: ${e.message}${wrong(f) ? '. It has an error in Onshape too' : ''}`);
+      else throw e;
     }
   }
-  return { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features }), notes, done, total: given.features.length };
+  return { text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features }), notes: notes.map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
 }
+
+/** A place in a sketch as a hole takes it. */
+const by = (s: Drawn, ref: string) => (/^\d+$/.test(ref) && s.solved.entities.find((e: Json) => `${e.id}` === ref)?.radius ? `${ref}.center` : ref);

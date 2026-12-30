@@ -1,4 +1,5 @@
 import { readExpression, tidy, type Amount } from './expression';
+import type { Link, Shape, Use } from './links';
 import { chordSpots, keptAs, settles, splineRound, splineThrough } from '../sketch/curves';
 
 type V2 = [number, number];
@@ -26,14 +27,18 @@ const cross = (a: V2, b: V2) => a[0] * b[1] - a[1] * b[0];
 
 export const param = (f: Json, id: string): Json => f.parameters?.find((p: Json) => p.parameterId === id);
 
-/** What a value in Onshape's sketch points at outside it: the origin, or a plane seen edge on. */
-export type Outside = (query: Json) => 'origin' | 'x_axis' | 'y_axis' | null;
+/** Something outside a sketch that it holds to, and all that's said of it. */
+export interface Asked { query: Json; uses: Use[] }
+/** What each of those is here: the origin, an axis, or a link to it, or null where it can't be told. */
+export type Outside = (asked: Asked[]) => Promise<(('origin' | 'x_axis' | 'y_axis') | Link | null)[]>;
+/** What a thing outside is told apart by. */
+const outsideKey = (q: Json) => String(q?.deterministicIds?.[0] ?? q?.queryString ?? '');
 
 /**
  * A sketch, drawn where Onshape has it and held by the same constraints and dimensions. Onshape keeps a sketch as it was
  * last edited, so one whose variables have changed since is drawn at its old size, and its dimensions say the right one.
  */
-export function convertSketch(f: Json, variables: Map<string, number>, outside: Outside): SketchResult {
+export async function convertSketch(f: Json, variables: Map<string, number>, outside: Outside): Promise<SketchResult> {
   const entities: Json[] = [];
   const constraints: Json[] = [];
   const ids = new Map<string, number>();
@@ -126,32 +131,99 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
   }
 
   const byId = new Map(entities.map((e) => [`${e.id}`, e]));
+  /** What it's linked to outside, as seen in it. */
+  const outsiders = new Map<string, Json>();
+  const curve = (ref: string): Json => byId.get(ref) ?? outsiders.get(ref);
   const line = (ref: string): [V2, V2] | null => {
     if (ref === 'x_axis') return [[0, 0], [1, 0]];
     if (ref === 'y_axis') return [[0, 0], [0, 1]];
-    const e = byId.get(ref);
+    const e = curve(ref);
     return e?.type === 'line' ? [at.get(`${ref}.start`)!, at.get(`${ref}.end`)!] : null;
   };
-  const add = (type: string, rest: Json) => constraints.push({ id: constraints.length + 1, type, ...rest });
+  let driven = false;
+  const add = (type: string, rest: Json) => constraints.push({ id: constraints.length + 1, type, ...rest, ...(driven ? { reference: true } : {}) });
 
+  // What's outside is told by all that holds to it together.
+  const shapeOf = (ref: string | undefined): Shape | null => {
+    if (!ref) return null;
+    const p = at.get(ref), e = byId.get(ref);
+    if (e?.type === 'line') return { type: 'line', start: at.get(`${ref}.start`)!, end: at.get(`${ref}.end`)! };
+    if (e?.type === 'circle') return { type: 'circle', center: at.get(`${ref}.center`)!, radius: e.radius };
+    if (e?.type === 'arc') return { type: 'arc', center: at.get(`${ref}.center`)!, radius: e.radius, start: at.get(`${ref}.start`)!, end: at.get(`${ref}.end`)! };
+    return p ? { type: 'point', at: p } : null;
+  };
+  const NAMES = ['First', 'Second', 'Entity1', 'Entity2', 'Midpoint', 'Mirror'];
+  const asked = new Map<string, Asked>();
+  for (const c of f.constraints ?? []) {
+    const own = NAMES.map((n) => shapeOf(refs.get(param(c, `local${n}`)?.value))).filter(Boolean) as Shape[];
+    for (const n of NAMES) {
+      const q = param(c, `external${n}`)?.queries?.[0];
+      if (!q) continue;
+      const k = outsideKey(q), one = asked.get(k) ?? { query: q, uses: [] };
+      asked.set(k, one);
+      const length = param(c, 'length')?.expression;
+      if (own.length) one.uses.push({ type: String(c.constraintType), own, ...(n === 'Mirror' ? { about: true } : {}), value: length ? readExpression(String(length), variables)?.value : undefined, direction: param(c, 'direction')?.value });
+    }
+  }
+  const links = new Map<string, string | null>();
+  const found = await outside([...asked.values()]);
+  [...asked.keys()].forEach((k, i) => {
+    const x = found[i];
+    if (!x || typeof x === 'string') return void links.set(k, x);
+    const id = next++, g = x.shape;
+    const { type, ...rest } = g;
+    const geometry = { type, ...Object.fromEntries(Object.entries(rest).map(([n, v]) => [n, Array.isArray(v) ? r(v as V2) : tidy(v as number)])) };
+    entities.push({ id, type: 'projected', from: x.from, geometry, construction: true });
+    outsiders.set(`${id}`, { id, ...geometry });
+    if (g.type === 'point') at.set(`${id}`, g.at);
+    else for (const n of ['start', 'end', 'center'] as const) if (n in g) at.set(`${id}.${n}`, (g as Json)[n]);
+    links.set(k, `${id}`);
+  });
+  const held = new Set<string>();
+
+  /** What's patterned round a point is held where it's drawn, as there's no such constraint here. */
+  const round = (c: Json): boolean => {
+    for (const p of c.parameters ?? []) {
+      const m = /^localInstance\d+,(\d+)$/.exec(p.parameterId), ref = m && Number(m[1]) ? refs.get(p.value) : null;
+      if (!ref || held.has(ref)) continue;
+      const q = at.get(ref), e = byId.get(ref);
+      if (!q || e) continue;
+      held.add(ref);
+      add('fix', { what: ref, at: r(q) });
+    }
+    leave('circular pattern, now fixed where it is');
+    return true;
+  };
   const constrain = (c: Json): boolean => {
     const ref = (name: string): string | null => {
       const local = param(c, `local${name}`)?.value;
       if (local) return refs.get(local) ?? null;
       const q = param(c, `external${name}`)?.queries?.[0];
-      return q ? outside(q) : null;
+      return q ? (links.get(outsideKey(q)) ?? null) : null;
     };
     const given = (name: string) => !!(param(c, `local${name}`)?.value || param(c, `external${name}`)?.queries?.length);
     // What a midpoint is halfway between has names of its own.
     const [first, second] = given('Entity1') || given('Entity2') ? ['Entity1', 'Entity2'] : ['First', 'Second'];
     const [a, b] = [ref(first), ref(second)];
-    if ((given(first) && !a) || (given(second) && !b)) return false;
-    const amount = (): Amount | null => {
-      const p = param(c, 'length') ?? param(c, 'angle');
-      return p?.expression ? readExpression(p.expression, variables) : null;
-    };
+    if (c.constraintType === 'CIRCULAR_PATTERN') return round(c);
+    if ((given(first) && !a) || (given(second) && !b)) {
+      // With nothing to hold to, a point stays where it's drawn.
+      const own = a ?? b, p = own && at.get(own);
+      if (own && p && ['COINCIDENT', 'MIDPOINT', 'CONCENTRIC', 'PIERCE'].includes(c.constraintType)) {
+        if (!held.has(own)) add('fix', { what: own, at: r(p) });
+        held.add(own);
+        leave('link to something outside it, held where it’s drawn');
+        return true;
+      }
+      return false;
+    }
+    driven = param(c, 'driven')?.value === true;
     const only = a ?? b;
     if (!only) return false;
+    const amount = (): Amount | null => {
+      const p = param(c, 'length') ?? param(c, 'angle');
+      return p?.expression ? readExpression(p.expression, variables) : driven ? { text: 1, value: 1 } : null;
+    };
     const [pa, pb] = [a ? at.get(a) : undefined, b ? at.get(b) : undefined];
 
     switch (c.constraintType) {
@@ -200,7 +272,7 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
         } else {
           const p = mid ?? (pa ? a : b);
           const l = mid ? only : pa ? b : a;
-          if (!p || !l || !at.has(p) || !byId.has(l)) return false;
+          if (!p || !l || !at.has(p) || !curve(l)) return false;
           add('midpoint', { point: p, line: l });
         }
         return true;
@@ -238,6 +310,10 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
         if (c.constraintType === 'PROJECTED') leave('link to a part’s edge, now fixed where it is');
         return true;
       }
+      case 'PIERCE':
+        if (!pa || !pb) return false;
+        add('coincident', { a, b });
+        return true;
       case 'LENGTH': {
         const v = amount();
         const l = line(only);
@@ -262,7 +338,7 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
       case 'RADIUS':
       case 'DIAMETER': {
         const v = amount();
-        const e = byId.get(only);
+        const e = curve(only);
         if (!v || !e?.radius) return false;
         add(c.constraintType.toLowerCase(), { of: only, value: v.text });
         return true;
@@ -273,6 +349,7 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
         if (!v || !la || !lb) return false;
         const [da, db] = [sub(la[1], la[0]), sub(lb[1], lb[0])];
         const now = (Math.atan2(cross(da, db), da[0] * db[0] + da[1] * db[1]) * 180) / Math.PI;
+        if (driven) return add('angle', { a, b, value: tidy(now) }), true;
         // Onshape's angle has no direction, and the kernel's goes from one line's to the other's.
         const e = typeof v.text === 'number' ? null : `(${v.text})`;
         const forms: [number, string][] = [[v.value, `${e}`], [-v.value, `-${e}`], [180 - v.value, `180 - ${e}`], [v.value - 180, `${e} - 180`]];
@@ -285,7 +362,7 @@ export function convertSketch(f: Json, variables: Map<string, number>, outside: 
         return false;
     }
   };
-  for (const c of f.constraints ?? []) if (!constrain(c)) leave(String(c.constraintType ?? 'unknown').toLowerCase().replaceAll('_', ' '));
+  for (const c of f.constraints ?? []) if ((driven = false), !constrain(c)) leave(String(c.constraintType ?? 'unknown').toLowerCase().replaceAll('_', ' '));
   if (left.size) notes.push(`not carried over: ${[...left].map(([what, n]) => (n > 1 ? `${n} × ${what}` : what)).join(', ')}`);
   const meeting = (ref: string) => {
     const p = at.get(ref);

@@ -1,0 +1,212 @@
+import type { Json } from './sketch';
+
+export type V3 = [number, number, number];
+/** The engine the features are tried out in, one after the other, so that what a later one names can be looked up. */
+export type Kernel = (name: string, args: Json) => Promise<{ ok: boolean; text: string }>;
+
+export interface Face {
+  name: string; key: string; body: string; surface: string; center: V3; normal?: V3; radius?: number; axis?: { point: V3; direction: V3 };
+  /** The sketch curves it was swept from, each as `sketch/curve`. */
+  from: Set<string>;
+}
+export interface Edge { select: Json; body: string; curve: string; start?: V3; end?: V3; midpoint: V3; center?: V3; radius?: number; axis?: V3; length: number; start_vertex?: Json; end_vertex?: Json; faces: Face[]; from: Set<string> }
+export interface Corner { vertex: Json; at: V3; body: string; from: Set<string> }
+export interface Frame { origin: V3; normal: V3; x: V3; y: V3 }
+
+export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const minus = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const size = (a: V3) => Math.hypot(...a);
+export const times = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
+export const plus = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+export const crossed = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a: V3) => times(a, 1 / size(a));
+const clean = (a: V3): V3 => a.map((v) => (Math.abs(v) < 1e-12 ? 0 : Math.abs(v - Math.round(v)) < 1e-12 ? Math.round(v) : v)) as V3;
+
+/**
+ * Where a sketch on a flat face has its origin and which way its x goes, in Onshape and here: the world's origin seen
+ * along the face, with x along the world's on a level face, and on any other level, to the right as you look at it.
+ */
+export function frameOn(point: V3, normal: V3): Frame {
+  const n = clean(unit(normal));
+  const x = clean(Math.abs(n[2]) > Math.SQRT1_2 ? unit(minus([1, 0, 0], times(n, n[0]))) : unit([-n[1], n[0], 0]));
+  return { origin: clean(times(n, dot(point, n))), normal: n, x, y: clean(crossed(n, x)) };
+}
+/** A place in space as a sketch in this frame has it, and how far off its plane it is. */
+export const into = (f: Frame, p: V3): [number, number, number] => {
+  const d = minus(p, f.origin);
+  return [dot(d, f.x), dot(d, f.y), dot(d, f.normal)];
+};
+export const outOf = (f: Frame, [u, v]: [number, number]): V3 => plus(f.origin, plus(times(f.x, u), times(f.y, v)));
+
+/** `f2:side.3@f5.1` is `f2:side.3`, in copy 1 of f5. */
+export const copiesIn = (key: string) => [...key.replace(/[[{].*[\]}]/g, '').matchAll(/@f(\d+)\.(\d+)/g)].map((m) => ({ by: Number(m[1]), number: Number(m[2]) }));
+const inside = (key: string) => /\[(.*)\]/.exec(key)?.[1].split('|') ?? [];
+export const madeBy = (name: string) => Number(/^f(\d+)/.exec(name)?.[1] ?? 0);
+export const isCap = (name: string) => /^f\d+:(start|end)$/.test(name);
+
+/** The model as it has been built so far. What it lists is asked for once for each step. */
+export class Model {
+  features: Json[] = [];
+  /** What the engine said of features that failed, which is never shown. */
+  refusals: { feature: string; why: string }[] = [];
+  /** The sketches each feature takes its areas from, in order. */
+  readonly profiles = new Map<number, number[]>();
+  /** Every face there has been, as it was first and as it was last. */
+  private readonly past = new Map<string, Face>();
+  private faceList: Promise<Face[]> | null = null;
+  private edgeList: Promise<Edge[]> | null = null;
+  private cornerList: Promise<Corner[]> | null = null;
+  private bodyList: Promise<string[]> | null = null;
+  private frames: Promise<Map<Json, Frame>> | null = null;
+
+  constructor(private readonly kernel: Kernel) {}
+
+  async ask(name: string, args: Json = {}): Promise<Json | null> {
+    const r = await this.kernel(name, args);
+    if (!r.ok) return null;
+    try { return JSON.parse(r.text); } catch { return null; }
+  }
+  start = () => this.kernel('document_new', {});
+  parameter = async (name: string, value: Json) => (await this.kernel('parameter_set', { name, value })).ok;
+
+  /** Adds a feature, or says why it can't be built, in which case it's kept suppressed. */
+  async add(feature: Json): Promise<string | null> {
+    const { id, name, suppressed, ...rest } = feature;
+    await this.remember();
+    const r = await this.kernel('feature_add', { id, name, feature: rest, mass: false });
+    let why: string | null = null;
+    if (!r.ok) why = r.text;
+    else {
+      const last = JSON.parse(r.text.slice(r.text.indexOf('{'))).features.find((f: Json) => f.id === id);
+      if (last?.error || last?.state === 'failed') why = String(last.error?.message ?? last.error ?? 'failed');
+      if (why || suppressed) await this.kernel('feature_suppress', { id, suppressed: true });
+    }
+    // One that couldn't even be read isn't in the engine's history, and is written into the document all the same.
+    if (r.ok) this.features.push(feature);
+    this.bodyList = this.faceList = this.edgeList = this.cornerList = this.frames = null;
+    if (why) this.refusals.push({ feature: name, why });
+    return why;
+  }
+  async drop(id: number) {
+    if ((await this.kernel('feature_delete', { id })).ok) this.features = this.features.filter((f) => f.id !== id);
+    this.bodyList = this.faceList = this.edgeList = this.cornerList = this.frames = null;
+  }
+
+  /** Where a sketch's point is in space, by the name constraints have for it. */
+  pointOf(frame: Frame, sketch: Json, ref: string): V3 | null {
+    const [id, which] = ref.split('.'), e = sketch.entities.find((x: Json) => `${x.id}` === id), g = e?.type === 'projected' ? e.geometry : e;
+    const p = g?.[which ?? 'at'];
+    return Array.isArray(p) ? outOf(frame, p as [number, number]) : null;
+  }
+
+  /** A sketch as its constraints put it. Those that can't all be met are left out, and if nothing helps, all of them. */
+  async solve(sketch: Json, context: Json, parameters: Json): Promise<{ sketch: Json; dropped: Json[] }> {
+    const dropped: Json[] = [];
+    let now = sketch;
+    const one = async (s: Json) => {
+      const r = await this.kernel('sketch_solve', { sketch: s, context, parameters });
+      try { return { ok: r.ok, says: JSON.parse(r.text) as Json }; } catch { return { ok: false, says: null as Json }; }
+    };
+    const without = (s: Json, ids: number[]) => ({ ...s, constraints: s.constraints.filter((c: Json) => !ids.includes(c.id)) });
+    for (let tries = 0; tries < 12; tries++) {
+      const r = await one(now);
+      if (r.ok) return { sketch: r.says.sketch, dropped };
+      const among: Json[] = now.constraints.filter((c: Json) => (r.says?.constraints ?? []).includes(c.id));
+      if (!among.length) break;
+      // A place that's only held goes first, then a constraint, and a dimension last, since it's what was asked for.
+      const rank = (c: Json) => (c.type === 'fix' ? 0 : c.value === undefined ? 1 : 2);
+      among.sort((a, b) => rank(a) - rank(b) || b.id - a.id);
+      let left: Json | null = null;
+      for (const c of among.slice(0, 12)) if ((await one(without(now, [c.id]))).ok) { left = c; break; }
+      left ??= among[0];
+      dropped.push(left);
+      now = without(now, [left!.id]);
+    }
+    const r = await one({ ...sketch, constraints: [] });
+    return { sketch: r.ok ? r.says.sketch : { ...sketch, constraints: [] }, dropped: sketch.constraints };
+  }
+
+  private async remember() {
+    for (const f of await this.faces()) this.past.set(f.key, f);
+  }
+  /** Faces there were once, each as it was last. */
+  gone = () => [...this.past.values()];
+
+  /** The curves behind a face's name. */
+  private behind(name: string, key: string, seen: Set<string>): string[] {
+    if (seen.has(name + key)) return [];
+    seen.add(name + key);
+    const by = madeBy(name), on = this.profiles.get(by) ?? [];
+    const side = /:(?:inner\.)?(?:region\.(\d+)\.)?(?:hole\.\d+\.)?side\.(\d+)$/.exec(name);
+    if (side && on.length) return [`${on[Number(side[1] ?? 0)] ?? on[0]}/${side[2]}`];
+    const other = /sketch_wall\.\d+\[f(\d+):side\.(\d+)/.exec(key);
+    if (other) return [`${other[1]}/${other[2]}`];
+    const known = inside(key).map((k) => {
+      const plain = k.replace(/[@~#{[].*$/, '');
+      const was = this.past.get(k) ?? [...this.past.values()].find((f) => f.key === k || f.name === plain);
+      return { cap: isCap(plain), from: was ? [...was.from] : this.behind(plain, k, seen) };
+    });
+    // Along an end of an extrude an edge is its side's, and between two sides it's of both.
+    const sides = known.filter((k) => !k.cap);
+    return (sides.length && known.length > 1 ? sides : known).flatMap((k) => k.from);
+  }
+
+  faces(): Promise<Face[]> {
+    return (this.faceList ??= this.ask('faces_list').then(async (list) => {
+      const one = await this.only();
+      const faces: Face[] = (list ?? []).map((f: Json) => ({ body: one, ...f, from: new Set<string>() }));
+      for (const f of faces) for (const x of this.behind(f.name, f.key, new Set())) f.from.add(x);
+      const edges = faces.some((f) => isCap(f.name)) ? await this.edgesOf(faces) : [];
+      for (const f of faces) {
+        if (!isCap(f.name)) continue;
+        const was = this.past.get(f.key.replace(/@f\d+\.\d+/g, ''));
+        if (was?.from.size) { was.from.forEach((x) => f.from.add(x)); continue; }
+        for (const e of edges) if (e.faces.includes(f)) for (const o of e.faces) if (o !== f && madeBy(o.name) === madeBy(f.name)) o.from.forEach((x) => f.from.add(x));
+      }
+      return faces;
+    }));
+  }
+
+  private raw: { faces: Face[]; edges: Edge[] } | null = null;
+  private async edgesOf(faces: Face[]): Promise<Edge[]> {
+    if (this.raw?.faces === faces) return this.raw.edges;
+    const one = await this.only(), list: Json[] = ((await this.ask('edges_list')) ?? []).map((e: Json) => ({ body: one, ...e }));
+    const named = (body: string, k: Json) => faces.filter((f) => f.body === body && (f.key === k || f.name === k));
+    const edges = list.map((e) => {
+      const near = (Array.isArray(e.select?.between) ? e.select.between : []).map((k: Json) => named(e.body, k)[0]).filter(Boolean) as Face[];
+      return { ...e, faces: near, from: new Set<string>() } as Edge;
+    });
+    this.raw = { faces, edges };
+    return edges;
+  }
+  edges(): Promise<Edge[]> {
+    return (this.edgeList ??= this.faces().then((f) => this.edgesOf(f)).then((edges) => {
+      for (const e of edges) {
+        const sides = e.faces.filter((f) => !isCap(f.name));
+        for (const f of sides.length ? sides : e.faces) f.from.forEach((x) => e.from.add(x));
+      }
+      return edges;
+    }));
+  }
+  corners(): Promise<Corner[]> {
+    return (this.cornerList ??= Promise.all([this.faces(), this.ask('vertices_list'), this.only()]).then(([faces, list, one]) => (list ?? []).map((given: Json) => {
+      const v = { body: one, ...given };
+      const from = new Set<string>();
+      for (const k of v.vertex?.faces ?? []) {
+        const f = faces.find((x) => x.body === v.body && (x.key === k || x.name === k));
+        if (f && !isCap(f.name)) f.from.forEach((x) => from.add(x));
+      }
+      return { ...v, from };
+    })));
+  }
+  bodies(): Promise<string[]> {
+    return (this.bodyList ??= this.ask('bodies_list').then((l) => (l ?? []).map((b: Json) => b.body)));
+  }
+  /** The only part, as the lists leave its name out. */
+  private only = async () => { const l = await this.bodies(); return l.length === 1 ? l[0] : ''; };
+  /** Where a plane or a sketch is, by the engine's number for it or by name for the first three. */
+  async frame(of: Json): Promise<Frame | null> {
+    this.frames ??= this.ask('planes_list').then((list) => new Map((list ?? []).filter((p: Json) => p.origin).map((p: Json) => [p.id ?? p.plane, { origin: p.origin, normal: p.normal, x: p.x, y: p.y }])));
+    return (await this.frames).get(of) ?? null;
+  }
+}

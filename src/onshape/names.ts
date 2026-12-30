@@ -1,0 +1,261 @@
+import { copiesIn, dot, isCap, madeBy, minus, size, type Corner, type Edge, type Face, type Model } from './model';
+import type { Json, SketchResult } from './sketch';
+
+/** What an Onshape feature became here. */
+export interface Made { id: number; type: string; sketch?: SketchResult; /** The way an extrude goes, as the ends are named by where they are. */ opposite?: boolean; /** The bodies of a split that lie behind what cut it, and what they were pieces of. */ back?: Map<string, string>; /** A hole's places, each `sketch/point`. */ places?: string[]; from?: Set<string> }
+
+/** What was found, and whether it's the only one that fits. */
+export interface Found<T> { all: T[]; sure: boolean }
+const NONE = { all: [], sure: false };
+
+/** Finds the faces, edges and bodies that Onshape's names mean, in the model as it is when they're used. */
+export class Names {
+  /** Which body here each of Onshape's own short ids for one is. */
+  readonly bodyIds = new Map<string, string>();
+
+  constructor(private readonly model: Model, private readonly made: Map<string, Made>) {}
+
+  maker = (q: Json): Made | undefined => this.made.get(String(q?.operationId?.[0] ?? '').split('.')[0]);
+
+  /** Every sketch curve a name goes back to, each as `sketch/curve`. */
+  sources(q: Json): Set<string> {
+    const out = new Set<string>();
+    const walk = (x: Json) => {
+      if (Array.isArray(x)) return x.forEach(walk);
+      if (!x || typeof x !== 'object') return;
+      if (x.queryType === 'SKETCH_ENTITY') {
+        const s = this.maker(x);
+        const n = s?.sketch?.ids.get(x.sketchEntityId);
+        if (s && n) return void out.add(`${s.id}/${n}`);
+        // A corner of a sketch is where these curves end.
+        const ends = s?.sketch?.refs.get(x.sketchEntityId);
+        if (s && ends?.includes('.')) for (const m of s.sketch!.meeting(ends)) out.add(`${s.id}/${m}`);
+        return;
+      }
+      if (x.derivedFrom) walk(x.derivedFrom);
+      for (const d of x.disambiguationData ?? []) {
+        if (d.disambiguationType === 'ORIGINAL_DEPENDENCY') walk(d.originals);
+        else if (x.queryType === 'IMPRINT' && d.disambiguationType === 'TOPOLOGY') walk(d.entities);
+      }
+    };
+    for (const d of q?.disambiguationData ?? []) {
+      if (d.disambiguationType === 'ORIGINAL_DEPENDENCY' || d.originals) walk(d.originals ?? []);
+      if (d.disambiguationType !== 'TOPOLOGY' && !Array.isArray(d.derivedFrom)) continue;
+      if (d.derivedFrom && !d.originals) walk(d.derivedFrom);
+    }
+    return out;
+  }
+
+  /** The ones whose curves are most nearly these. */
+  private closest<T extends { from: Set<string> }>(all: T[], wanted: Set<string>): Found<T> {
+    if (!all.length || !wanted.size) return { all, sure: all.length === 1 };
+    const score = (x: T) => {
+      let both = 0;
+      for (const v of x.from) if (wanted.has(v)) both++;
+      return both / (x.from.size + wanted.size - both || 1);
+    };
+    const best = Math.max(...all.map(score));
+    if (best <= 0) return NONE;
+    const top = all.filter((x) => score(x) > best - 1e-9);
+    return { all: top, sure: best > 0.999 || top.length === 1 };
+  }
+
+  private inCopy = (key: string, copies: { by: number; number: number }[]) => {
+    const has = copiesIn(key);
+    return copies.every((c) => has.some((h) => h.by === c.by && h.number === c.number)) && has.every((h) => h.number === 0 || copies.some((c) => c.by === h.by && c.number === h.number));
+  };
+
+  /** The faces of the model that a name means. Where they've been joined to others since, it's those they lie in. */
+  async faces(q: Json, copies: { by: number; number: number }[] = []): Promise<Found<Face>> {
+    if (!q || typeof q !== 'object') return NONE;
+    const live = await this.model.faces();
+    const by = this.maker(q);
+    switch (q.queryType) {
+      case 'MERGE': {
+        const found = await Promise.all([q.derivedFrom ?? []].flat().map((d: Json) => this.faces(d, copies)));
+        const all = [...new Set(found.filter((f) => f.all.length).flatMap((f) => f.all))];
+        return { all, sure: all.length > 0 && found.some((f) => f.sure) };
+      }
+      case 'COPY': {
+        const number = Number(q.instanceName);
+        const more = by && ['mirror', 'pattern'].includes(by.type) && Number.isFinite(number) ? [...copies, { by: by.id, number }] : copies;
+        return this.faces([q.derivedFrom].flat()[0], more);
+      }
+      case 'SPLIT': {
+        let f = await this.faces([q.derivedFrom].flat()[0], copies);
+        if (by?.back && f.all.length > 1) {
+          const side = f.all.filter((x) => by.back!.has(x.body) === (q.isFromBackBody === true));
+          if (side.length) f = { all: side, sure: f.sure };
+        }
+        const beside = (q.disambiguationData ?? []).filter((d: Json) => d.disambiguationType === 'TOPOLOGY').flatMap((d: Json) => d.entities ?? []);
+        if (f.all.length > 1 && beside.length) {
+          const near = (await Promise.all(beside.map((e: Json) => this.faces(Array.isArray(e) ? e[0] : e)))).map((x) => x.all);
+          const edges = await this.model.edges();
+          const score = (x: Face) => near.filter((l) => l.some((y: Face) => edges.some((e) => e.faces.includes(x) && e.faces.includes(y)))).length;
+          const best = Math.max(...f.all.map(score)), top = f.all.filter((x) => score(x) === best);
+          return { all: top, sure: top.length === 1 };
+        }
+        return f;
+      }
+    }
+    if (!by) return NONE;
+    const wanted = this.sources(q);
+    const fits = (f: Face) => {
+      if (madeBy(f.name) !== by.id) return false;
+      if (q.queryType === 'CAP_FACE') {
+        const start = q.isStart === true || q.capType === 'START';
+        // An extrude's ends are named here by where they are, and in Onshape by which came first.
+        return f.name === `f${by.id}:${start !== !!by.opposite ? 'start' : 'end'}`;
+      }
+      if (q.queryType === 'SWEPT_FACE') return !isCap(f.name);
+      if (q.queryType === 'OFFSET_FACE') return true;
+      if (q.queryType === 'HOLE_FACE') return f.name.startsWith(`f${by.id}:${q.faceName === 'shaft' ? 'bore' : ''}`);
+      return false;
+    };
+    const pick = (list: Face[]): Found<Face> => {
+      let all = list.filter((f) => fits(f) && this.inCopy(f.key, copies));
+      if (q.queryType === 'HOLE_FACE') {
+        const at = this.holeOf(q, by);
+        if (at >= 0) all = all.filter((f) => f.name.endsWith(`.${at}`));
+        return { all, sure: all.length > 0 };
+      }
+      return this.closest(all, wanted);
+    };
+    const now = pick(live);
+    if (now.all.length) return now;
+    // It isn't there by its own name any more: it was joined to another face, on the same surface.
+    const was = pick(this.model.gone());
+    const lies = was.all.length ? live.filter((f) => was.all.some((w) => sameSurface(f, w))) : [];
+    const within = lies.filter((f) => was.all.some((w) => w.body === f.body));
+    return { all: within.length ? within : lies, sure: was.sure && (within.length || lies.length) === 1 };
+  }
+
+  /** Which of a hole feature's holes a name is of. */
+  private holeOf(q: Json, by: Made): number {
+    let at = -1;
+    const walk = (x: Json): void => {
+      if (Array.isArray(x)) return x.forEach(walk);
+      if (!x || typeof x !== 'object') return;
+      if (x.queryType === 'SKETCH_ENTITY' && x.entityType === 'VERTEX') {
+        const s = this.maker(x), ref = s?.sketch?.refs.get(x.sketchEntityId);
+        if (s && ref) at = Math.max(at, by.places?.indexOf(`${s.id}/${ref}`) ?? -1);
+        return;
+      }
+      Object.values(x).forEach(walk);
+    };
+    walk(q.disambiguationData);
+    return at;
+  }
+
+  /** The edges a name means. */
+  async edges(q: Json, copies: { by: number; number: number }[] = []): Promise<Found<Edge>> {
+    if (!q || typeof q !== 'object') return NONE;
+    const all = await this.model.edges();
+    const by = this.maker(q);
+    const between = (a: Face[], b: Face[]) => all.filter((e) => e.faces.length === 2 && ((a.includes(e.faces[0]) && b.includes(e.faces[1])) || (a.includes(e.faces[1]) && b.includes(e.faces[0]))));
+    switch (q.queryType) {
+      case 'COPY':
+      case 'SPLIT':
+      case 'MERGE': {
+        const number = Number(q.instanceName);
+        const more = q.queryType === 'COPY' && by && ['mirror', 'pattern'].includes(by.type) && Number.isFinite(number) ? [...copies, { by: by.id, number }] : copies;
+        const found = await Promise.all([q.derivedFrom ?? []].flat().map((d: Json) => this.edges(d, more)));
+        return { all: [...new Set(found.flatMap((f) => f.all))], sure: found.some((f) => f.sure) };
+      }
+      case 'INTERSECT': {
+        const [a, b] = await Promise.all([q.derivedFrom ?? []].flat().slice(0, 2).map((d: Json) => this.faces(d, copies)));
+        const e = a && b ? between(a.all, b.all) : [];
+        return { all: e, sure: e.length > 0 && a.sure && b.sure };
+      }
+      case 'CAP_EDGE': {
+        if (!by) return NONE;
+        const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);
+        const wanted = this.sources(q);
+        const round = all.filter((e) => e.faces.some((f) => cap.all.includes(f)));
+        const e = this.closest(round, wanted);
+        return e;
+      }
+      case 'SWEPT_EDGE': {
+        if (!by) return NONE;
+        const wanted = this.sources(q);
+        const walls = all.filter((e) => e.faces.length === 2 && e.faces.every((f) => !isCap(f.name) && this.inCopy(f.key, copies)) && e.faces.some((f) => madeBy(f.name) === by.id));
+        return this.closest(walls, wanted);
+      }
+      case 'OFFSET_EDGE': {
+        if (!by) return NONE;
+        return this.closest(all.filter((e) => e.faces.some((f) => madeBy(f.name) === by.id)), this.sources(q));
+      }
+    }
+    return NONE;
+  }
+
+  /** The corners a name means. */
+  async corners(q: Json, copies: { by: number; number: number }[] = []): Promise<Found<Corner>> {
+    if (!q || typeof q !== 'object') return NONE;
+    const by = this.maker(q), all = await this.model.corners();
+    const on = (c: Corner, list: Face[]) => list.some((f) => c.body === f.body && c.vertex.faces?.some((k: string) => k === f.key || k === f.name));
+    if (['COPY', 'SPLIT', 'MERGE'].includes(q.queryType)) {
+      const number = Number(q.instanceName);
+      const more = q.queryType === 'COPY' && by && ['mirror', 'pattern'].includes(by.type) && Number.isFinite(number) ? [...copies, { by: by.id, number }] : copies;
+      return this.corners([q.derivedFrom].flat()[0], more);
+    }
+    if (q.queryType === 'INTERSECT') {
+      const faces = await Promise.all([q.derivedFrom ?? []].flat().map(async (d: Json) => (/EDGE$/.test(d.queryType) || d.entityType === 'EDGE' ? (await this.edges(d, copies)).all.flatMap((e) => e.faces) : (await this.faces(d, copies)).all)));
+      const c = all.filter((x) => faces.length > 1 && faces.every((l) => on(x, l)));
+      return { all: c, sure: c.length === 1 };
+    }
+    if (!by) return NONE;
+    const mine = all.filter((c) => (c.vertex.faces ?? []).every((k: string) => this.inCopy(k, copies)));
+    if (q.queryType === 'CAP_VERTEX') {
+      const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);
+      return this.closest(mine.filter((c) => on(c, cap.all)), this.sources(q));
+    }
+    return this.closest(mine.filter((c) => (c.vertex.faces ?? []).some((k: string) => madeBy(k) === by.id)), this.sources(q));
+  }
+
+  /** The body a name means, or that has the short id it was given by before. */
+  async body(q: Json, id?: string): Promise<string | null> {
+    const live = await this.model.bodies();
+    const known = id ? this.bodyIds.get(id) : undefined;
+    const said = await this.named(q, live);
+    const body = said && live.includes(said) ? (known && known !== said && live.includes(known) ? known : said) : known && live.includes(known) ? known : null;
+    if (body && id) this.bodyIds.set(id, body);
+    return body;
+  }
+  private async named(q: Json, live: string[], copies: { by: number; number: number }[] = []): Promise<string | null> {
+    const by = this.maker(q);
+    if (!by) return null;
+    if (q.queryType === 'COPY' && ['mirror', 'pattern'].includes(by.type)) {
+      const own = live.filter((b) => madeBy(b) === by.id);
+      if (own.length < 2) return own[0] ?? null;
+      const wanted = this.sources([q.derivedFrom].flat()[0]);
+      return this.fullest(own, wanted, (await this.model.faces()).filter((f) => copiesIn(f.key).some((c) => c.by === by.id && c.number === Number(q.instanceName))));
+    }
+    if (q.queryType === 'SPLIT') {
+      const whole = await this.named([q.derivedFrom].flat()[0], live, copies);
+      if (!by.back || q.isFromBackBody !== true) return whole;
+      return [...by.back].find(([b, of]) => of === whole && live.includes(b))?.[0] ?? [...by.back.keys()].find((b) => live.includes(b)) ?? null;
+    }
+    if (q.queryType === 'MERGE' || q.queryType === 'COPY') return this.named([q.derivedFrom].flat()[0], live, copies);
+    const own = live.filter((b) => madeBy(b) === by.id);
+    if (own.length < 2) return own[0] ?? null;
+    return this.fullest(own, this.sources(q), await this.model.faces());
+  }
+  private fullest(bodies: string[], wanted: Set<string>, faces: Face[]): string | null {
+    const score = (b: string) => faces.filter((f) => f.body === b && !isCap(f.name) && [...f.from].some((x) => wanted.has(x))).length;
+    const best = [...bodies].sort((a, b) => score(b) - score(a));
+    return score(best[0]) > (best[1] ? score(best[1]) : 0) ? best[0] : null;
+  }
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-5;
+/** Whether two faces lie on one surface. */
+export function sameSurface(a: Face, b: Face): boolean {
+  if (a.surface !== b.surface) return false;
+  if (a.surface === 'plane' && a.normal && b.normal) return dot(a.normal, b.normal) > 1 - 1e-9 && near(dot(a.normal, minus(a.center, b.center)), 0);
+  if (a.surface === 'cylinder' && a.axis && b.axis) {
+    const d = minus(a.axis.point, b.axis.point), along = dot(d, b.axis.direction);
+    return near(a.radius ?? 0, b.radius ?? 0) && Math.abs(dot(a.axis.direction, b.axis.direction)) > 1 - 1e-9 && near(size(d) ** 2 - along ** 2, 0);
+  }
+  return false;
+}
