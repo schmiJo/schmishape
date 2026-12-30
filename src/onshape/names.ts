@@ -255,6 +255,13 @@ export class Names {
         const side = by.back ? e.filter((x) => by.back!.has(x.body) === (q.isFromBackBody === true)) : e;
         return { all: side, sure: side.length === 1 };
       }
+      case 'BLEND_EDGE': {
+        // Where a fillet or chamfer ran out into one of the faces beside it.
+        if (!by) return NONE;
+        const into = await Promise.all([q.blendedInto ?? []].flat().map((d: Json) => this.faces(d, copies)));
+        const e = between(into.flatMap((f) => f.all), (await this.model.faces()).filter((f) => madeBy(f.name) === by.id));
+        return { all: e, sure: e.length === 1 && into.some((f) => f.sure) };
+      }
       case 'CAP_EDGE': {
         if (!by) return NONE;
         const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);

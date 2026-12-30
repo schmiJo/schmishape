@@ -479,6 +479,17 @@ await test('which side of a chamfer', async () => {
   check('Which side of a chamfer has the first distance is asked about, but not once the part is the same as Onshape’s', built && asked && !/which side has the first/.test(r.says) && /same as in Onshape/.test(r.says), asked + told(r));
 });
 
+await test('edge of a chamfer', async () => {
+  // The edge between what a chamfer left and the face it ran out into, once for each of the two faces.
+  const picked = named({ queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], derivedFrom: [end('Fe', false), side('left')] }), from = { queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], entityType: 'EDGE', derivedFrom: [end('Fe', false), side('left')] };
+  for (const [what, into] of [['top', end('Fe', false)], ['wall', side('left')]]) {
+    const r = await bring(...plate, feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '5 mm'), pick('entities', picked)),
+      feature('fillet', 'Fr', 'Round', amount('radius', '2 mm'), pick('entities', named({ queryType: 'BLEND_EDGE', operationId: ['Fk.opChamfer'], entityType: 'EDGE', blendedFrom: [from], blendedInto: [{ ...into, entityType: 'FACE' }] }))));
+    const off = 4 * (Math.tan(Math.PI / 8) - Math.PI / 8) * 30;
+    check(`The edge a chamfer left in the ${what} is found for a fillet`, near(r.volume, 17625 - off) && r.features.at(-1).type === 'fillet' && !r.features.at(-1).suppressed, told(r));
+  }
+});
+
 await test('mirrored part', async () => {
   const whole = named({ queryType: 'SWEPT_BODY', operationId: ['Fe.opExtrude'], entityType: 'BODY' }), about = (p, mode = 'NEW') => feature('mirror', 'Fm', 'Mirror', choice('patternType', 'PART'), choice('operationType', mode), pick('entities', whole), pick('mirrorPlane', p), ...(mode === 'ADD' ? [pick('booleanScope', said('qCreatedBy(id + "Fu", EntityType.BODY)'))] : []));
   const aside = feature('cPlane', 'Fq', 'Aside', choice('cplaneType', 'OFFSET'), pick('entities', plane('Right')), amount('offset', '-10 mm'));
