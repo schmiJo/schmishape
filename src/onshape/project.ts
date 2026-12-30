@@ -38,3 +38,10 @@ export function restOf(tabs: TabThere[], at: Where): string[] {
   if (other.length) out.push(`Can’t be brought over: ${names(other)}.`);
   return out;
 }
+
+/** What to ask for to get a Part Studio's finished shapes just as they were when its features were, or null if the answer doesn't say. */
+export function shapeOf(features: string, eid: string, at: Where): OnshapeWhat | null {
+  let then: unknown;
+  try { then = JSON.parse(features).sourceMicroversion; } catch { return null; }
+  return typeof then === 'string' && /^\w{1,64}$/.test(then) ? { kind: 'shapes', host: at.host, did: at.did, wvm: 'm', wvmid: then, eid } : null;
+}

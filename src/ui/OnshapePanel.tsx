@@ -3,15 +3,15 @@ import { desktop, type OnshapeState, type OnshapeWhat } from '../desktop';
 import { brought, type Brought, linkIn, openAnswers, setOnshapeOpen } from '../onshape/open';
 import { toast } from '../store/ui';
 import { Icon } from './icons';
-import { calls, said } from './onshape-words';
+import { calls, said, day } from './onshape-words';
 import { OnshapeProject } from './OnshapeProject';
+import { OnshapeShapes } from './OnshapeShapes';
 import type { TabThere } from '../onshape/project';
 
 const EXPLORER = 'https://cad.onshape.com/glassworks/explorer/#/PartStudio/getPartStudioFeatures';
 type Link = NonNullable<ReturnType<typeof linkIn>>;
 type Answers = { name: string; text: string }[];
 
-const day = (t: number) => new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
 
 const outcome = (b: Brought) => (
   <><b>{b.name}</b>: {b.kind === 'variables' ? `${b.done} of ${b.total} variables brought over.` : b.kind === 'assembly' ? `${b.done} of ${b.total} parts placed, ${b.mates} ${b.mates === 1 ? 'mate' : 'mates'}.` : `${b.done} of ${b.total} features brought over.`}</>
@@ -157,6 +157,7 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
                       </label>
                     )}
                   </For>
+                  <OnshapeShapes at={h().link} tabs={h().tabs} busy={props.busy} keys={!!state.latest?.stored} room={room()} stamp={h().studios.map((s) => s.when).join()} run={run} />
                   <Show when={h().other}><p>{h().other} isn’t a Part Studio, and can’t be imported by itself.</p></Show>
                 </>
               )}

@@ -44,7 +44,9 @@ Three sources, in the order to use them.
    - **Guess, and the one that decides most**: which state the ids in the feature list are for. An edge that was filleted
      isn't in the finished model, so its id can't be in `bodydetails` at the end of the list.
    - **Doc**: ids can change with every change of the model. All calls for one Part Studio have to be for the same state, so
-     the next step should ask for a version, or for the microversion that the first answer names.
+     the panel's *Finished shapes* asks for the microversion that the features' answer names (`sourceMicroversion`).
+   - **Doc** (OpenAPI, read 2026-12-30): `m` is allowed there; each edge has start, end, middle and quarter point and length, each
+     face area, box, surface and loops. The units aren't stated. Calls answered with 4xx or 5xx don't count.
 3. **`POST …/partstudios/…/e/{eid}/featurescript`, 1 call for the whole Part Studio.** One function that goes through all the
    feature ids and gives, for each, the faces it made: `transientQueriesToStrings(evaluateQuery(context, qCreatedBy(…)))`.
    With that a filleted edge can be worked out: the fillet's face lies between two faces that are still there, and the edge

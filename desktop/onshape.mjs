@@ -24,6 +24,7 @@ const ENDPOINTS = {
   tabs: (w) => `/api/v10/documents/${place(w)}/elements`,
   folders: (w) => `/api/v10/documents/${place(w)}/contents`,
   features: (w) => `/api/v9/partstudios/${place(w)}/e/${w.eid}/features?rollbackBarIndex=-1&includeGeometryIds=true&noSketchGeometry=false`,
+  shapes: (w) => `/api/v9/partstudios/${place(w)}/e/${w.eid}/bodydetails?rollbackBarIndex=-1&includeSurfaces=true&includeGeometricData=true`,
   variables: (w) => `/api/v9/variables/${place(w)}/e/${w.eid}/variables?includeValuesAndReferencedVariables=true`,
   assembly: (w) => `/api/v9/assemblies/${place(w)}/e/${w.eid}?includeMateFeatures=true&includeMateConnectors=true&includeNonSolids=true&excludeSuppressed=false`,
 };
@@ -35,6 +36,8 @@ function asked(w) {
   const host = String(w?.host).toLowerCase();
   if (!Object.hasOwn(ENDPOINTS, w?.kind) || !/^([a-z0-9-]+\.)+onshape\.com$/.test(host) || ![w.did, w.wvmid].every(isId) || !['w', 'v', 'm'].includes(w.wvm) || (!WHOLE.includes(w.kind) && !isId(w.eid))) throw new Plain('That isn’t the address of a tab in an Onshape document.');
   if (w.kind === 'variables' && w.wvm === 'm') throw new Plain('Onshape gives variables only for a workspace or a version, not for a point in the history. Nothing was sent.');
+  // At any other point its ids would be others than those the features name.
+  if (w.kind === 'shapes' && w.wvm === 'w') throw new Plain('The finished shapes are only asked for as they were when the features were fetched. Nothing was sent.');
   return { host, path: ENDPOINTS[w.kind](w), kind: w.kind };
 }
 
@@ -102,7 +105,7 @@ function keys() {
 let left = null;
 
 const minutes = (seconds) => (seconds > 90 ? `${Math.ceil(seconds / 60)} minutes` : 'a minute');
-const KINDS = { features: 'a Part Studio', variables: 'a Variable Studio', assembly: 'an assembly' };
+const KINDS = { features: 'a Part Studio', shapes: 'a Part Studio', variables: 'a Variable Studio', assembly: 'an assembly' };
 function refusal(status, headers, host, kind) {
   if (status >= 300 && status < 400) {
     let to = '';

@@ -262,7 +262,7 @@ async function onshape() {
   const tab = (e, wvm = 'w', id = W, host = 'cad.onshape.com') => `https://${host}/documents/${D}/${wvm}/${id}${e ? `/e/${e}` : ''}`;
 
   const given = (btType, parameterId, more) => ({ btType, parameterId, ...more });
-  const depth = (mm) => JSON.stringify({ btType: 'BTFeatureListResponse-2457', features: [
+  const depth = (mm) => JSON.stringify({ btType: 'BTFeatureListResponse-2457', sourceMicroversion: 'b'.repeat(24), features: [
     { btType: 'BTMSketch-151', featureType: 'newSketch', featureId: 'Fs', name: 'Round', constraints: [], entities: [{ btType: 'BTMSketchCurve-4', entityId: 'c', centerId: 'c.center', geometry: { btType: 'BTCurveGeometryCircle-115', radius: 0.01, xCenter: 0, yCenter: 0, xDir: 1 } }],
       parameters: [given('BTMParameterQueryList-148', 'sketchPlane', { queries: [{ btType: 'BTMIndividualQuery-138', deterministicIds: ['JDC'] }] })] },
     { btType: 'BTMFeature-134', featureType: 'extrude', featureId: 'Fe', name: 'Disc', parameters: [given('BTMParameterEnum-145', 'bodyType', { value: 'SOLID' }), given('BTMParameterEnum-145', 'operationType', { value: 'NEW' }), given('BTMParameterEnum-145', 'endBound', { value: 'BLIND' }), given('BTMParameterQuantity-147', 'depth', { expression: `${mm} mm` }),
@@ -281,6 +281,7 @@ async function onshape() {
     if (path.endsWith('/contents')) return JSON.stringify(all0.folders);
     if (path.endsWith('/variables')) return JSON.stringify(all0.variables);
     if (path.includes('/assemblies/')) return JSON.stringify(all0[e].assembly);
+    if (path.endsWith('/bodydetails')) return JSON.stringify({ bodies: [] });
     return e === T[1] ? depth(3).replace('"3 mm"', '"#thick"') : twoParts(depth(5));
   };
 
@@ -487,6 +488,19 @@ async function onshape() {
   check('fetching all of it again says what that takes', (await cost('fetch-again')) === 5);
   check('a point in the history has no variables to ask for', /point in the history/.test((await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'fetch'), { kind: 'variables', host: 'cad.onshape.com', did: P, wvm: 'm', wvmid: W, eid: T[2] })).error) && sent.length === from + 5);
 
+  // The finished shapes: only when they're ticked, and as they were when the features were fetched.
+  const was = sent.length;
+  await page.$eval(`${sel('shapes')} summary`, (e) => e.click());
+  await page.waitForSelector(`[data-shape="${T[1]}"]`);
+  check('finished shapes are only fetched if they’re ticked', (await off('fetch-shapes')) === true && sent.length === was, await text('fetch-shapes'));
+  await page.click(`[data-shape="${T[1]}"]`);
+  check('and say what it takes', (await cost('fetch-shapes')) === 1, await text('fetch-shapes'));
+  await shot('shapes');
+  await press('fetch-shapes'); await idle();
+  check('they’re asked for as it was when the features were fetched', sent.length === was + 1 && sent.at(-1).path.endsWith(`/partstudios/d/${P}/m/${'b'.repeat(24)}/e/${T[1]}/bodydetails`), sent.at(-1).path);
+  await page.waitForFunction((x) => document.querySelector(x)?.disabled, {}, `[data-shape="${T[1]}"]`);
+  check('and never twice', (await off('fetch-shapes')) === true && (await page.$eval(`[data-shape="${T[1]}"]`, (e) => e.checked)));
+  check('nor as it is now', /as they were/.test((await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'fetch'), { kind: 'shapes', host: 'cad.onshape.com', did: P, wvm: 'w', wvmid: W, eid: T[1] })).error) && sent.length === was + 1);
 
   // Putting it together from what's saved.
   await page.click('[data-sort=folders] input');
@@ -556,7 +570,7 @@ async function onshape() {
   await press('again'); await idle();
   check('a call without a network is said so', /can’t be reached/.test(await text('wrong')), await text('wrong'));
   const answers = all(join(profile, 'onshape/answers'));
-  check('the saved answers say what and when', answers.filter((f) => f.endsWith('.about.json')).every((f) => { const x = JSON.parse(readFileSync(f, 'utf8')); return x.when > 1.7e12 && /^https:\/\/cad\.onshape\.com\/api\//.test(x.from) && ['tabs', 'features', 'variables', 'assembly', 'folders'].includes(x.what); }) && answers.length >= 8, `${answers.length} files`);
+  check('the saved answers say what and when', answers.filter((f) => f.endsWith('.about.json')).every((f) => { const x = JSON.parse(readFileSync(f, 'utf8')); return x.when > 1.7e12 && /^https:\/\/cad\.onshape\.com\/api\//.test(x.from) && ['tabs', 'features', 'shapes', 'variables', 'assembly', 'folders'].includes(x.what); }) && answers.length >= 8, `${answers.length} files`);
   await wait(2500);
   found = await leaked();
   check('the secret is still nowhere', !found.length, found.join());
