@@ -166,12 +166,21 @@ export class Model {
     return l > 0 && [q.start, q.end].every((c) => Math.abs(dx * (c[1] - p.start[1]) - dy * (c[0] - p.start[0])) / l < 1e-6);
   }
 
+  /** Where each sketch is, as it was brought over: its own plane may only say which one it's on. */
+  readonly placedAt = new Map<number, Frame>();
+  private frameOf(sketch: number): Frame | null {
+    const p = this.features.find((x) => x.id === sketch)?.plane;
+    if ([p?.origin, p?.x, p?.z].every((v) => Array.isArray(v))) return { origin: p.origin, normal: p.z, x: p.x, y: crossed(p.z, p.x) };
+    return this.placedAt.get(sketch) ?? null;
+  }
+  normalOf = (sketch: string): V3 | null => this.frameOf(Number(sketch))?.normal ?? null;
   /** Where a sketch's curve has its two ends in space. */
-  private endsOf(curve: string): V3[] | null {
-    const [s, m] = curve.split('/'), f = this.features.find((x) => x.id === Number(s)), p = f?.plane;
+  endsOf(curve: string): V3[] | null {
+    const [s, m] = curve.split('/'), f = this.features.find((x) => x.id === Number(s));
     const e = f?.sketch?.entities?.find((x: Json) => `${x.id}` === m), g = e?.type === 'projected' ? e.geometry : e;
-    if (!g?.start || !g.end || g.center || ![p?.origin, p?.x, p?.z].every((v) => Array.isArray(v))) return null;
-    const frame = { origin: p.origin, normal: p.z, x: p.x, y: crossed(p.z, p.x) } as Frame;
+    if (!g?.start || !g.end || g.center) return null;
+    const frame = this.frameOf(Number(s));
+    if (!frame) return null;
     return [outOf(frame, g.start), outOf(frame, g.end)];
   }
   /** Whether a face goes back to this curve: by its name, or as the flat face the curve lies in, when what was made from it became part of that. */

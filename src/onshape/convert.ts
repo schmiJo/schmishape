@@ -649,6 +649,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
           await push('constrained_sketch', { plane, sketch: solved.sketch }, { sketch: s, frame, solved: solved.sketch, plane, position, on: where.ref } as Partial<Drawn>);
           const d = made.get(f.featureId) as Drawn;
           sketches.push(Object.assign(d, { entities: solved.sketch.entities }));
+          model.placedAt.set(d.id, d.frame);
           break;
         }
         case 'assignVariable':

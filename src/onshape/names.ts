@@ -1,4 +1,4 @@
-import { copiesIn, dot, isCap, isMadeFrom, madeBy, minus, size, type Corner, type Edge, type Face, type Model } from './model';
+import { copiesIn, dot, isCap, isMadeFrom, madeBy, minus, size, type Corner, type Edge, type Face, type Model, type V3 } from './model';
 import type { Json, SketchResult } from './sketch';
 
 /** What an Onshape feature became here. */
@@ -284,6 +284,22 @@ export class Names {
     return edges.filter((e) => e.faces.length === 2 && [[0, 1], [1, 0]].some(([i, j]) => has(e.faces[0], two[i]) && has(e.faces[1], two[j])));
   }
 
+  /** Whether a place is where all of these curves of one sketch meet, or `straight` above or below that. */
+  private whereMet(curves: Set<string>, at: V3, straight: boolean): boolean {
+    if (curves.size < 2) return false;
+    const ends = [...curves].map((c) => this.model.endsOf(c));
+    const met = ends[0]?.filter((p) => ends.every((e) => e?.some((q) => size(minus(p, q)) < 1e-6))) ?? [], n = this.model.normalOf([...curves][0].split('/')[0]);
+    return !!n && met.some((p) => { const d = minus(at, p), up = dot(d, n); return size(minus(d, straight ? [n[0] * up, n[1] * up, n[2] * up] : [0, 0, 0])) < 1e-5; });
+  }
+  /** Where corners of several features have become one, each of their names is its. What one can't tell, as its faces are part of others now, another may. */
+  private async sameCorner(names: Json[], copies: { by: number; number: number }[]): Promise<Found<Corner>> {
+    const found = await Promise.all(names.map((d) => this.corners(d, copies)));
+    const sure = found.filter((x) => x.sure && x.all.length === 1);
+    if (sure.length) return sure.every((x) => size(minus(x.all[0].at, sure[0].all[0].at)) < 1e-6) ? sure[0] : { all: sure.flatMap((x) => x.all), sure: false };
+    const some = found.filter((x) => x.all.length), both = (some[0]?.all ?? []).filter((c) => some.every((x) => x.all.some((d) => size(minus(c.at, d.at)) < 1e-6)));
+    return some.length > 1 && both.length === 1 ? { all: both, sure: true } : some[0] ?? NONE;
+  }
+
   /** The corners a name means. */
   async corners(q: Json, copies: { by: number; number: number }[] = []): Promise<Found<Corner>> {
     if (!q || typeof q !== 'object') return NONE;
@@ -292,7 +308,15 @@ export class Names {
     if (['COPY', 'SPLIT', 'MERGE'].includes(q.queryType)) {
       const number = Number(q.instanceName);
       const more = q.queryType === 'COPY' && by && ['mirror', 'pattern'].includes(by.type) && Number.isFinite(number) ? [...copies, { by: by.id, number }] : copies;
-      return this.corners([q.derivedFrom].flat()[0], more);
+      return this.sameCorner([q.derivedFrom ?? []].flat(), more);
+    }
+    // Where a plane splits a part in a corner that was there already, it's that corner.
+    if (q.queryType === 'SPLIT_SURFACE_INTERSECT' && [q.derivedFrom ?? []].flat().some((d: Json) => d.entityType === 'VERTEX')) return this.sameCorner([q.derivedFrom].flat().filter((d: Json) => d.entityType === 'VERTEX'), copies);
+    if (q.queryType === 'SPLIT_SURFACE_INTERSECT' && by && [q.derivedFrom ?? []].flat().length > 1) {
+      // Where the cut goes through the edge between two faces: a corner of both of them, on what the cut made.
+      const faces = await Promise.all([q.derivedFrom].flat().map(async (d: Json) => (await this.faces(d, copies)).all));
+      const both = all.filter((x) => faces.every((l) => on(x, l))), c = both.filter((x) => (x.vertex.faces ?? []).some((k: string) => madeBy(k) === by.id));
+      return { all: c.length ? c : both, sure: (c.length ? c : both).length === 1 };
     }
     if (q.queryType === 'INTERSECT') {
       const faces = await Promise.all([q.derivedFrom ?? []].flat().map(async (d: Json) => (/EDGE$/.test(d.queryType) || d.entityType === 'EDGE' ? (await this.edges(d, copies)).all.flatMap((e) => e.faces) : (await this.faces(d, copies)).all)));
@@ -303,7 +327,16 @@ export class Names {
     const mine = all.filter((c) => (c.vertex.faces ?? []).every((k: string) => this.inCopy(k, copies)));
     if (q.queryType === 'CAP_VERTEX') {
       const cap = await this.faces({ ...q, queryType: 'CAP_FACE', disambiguationData: [] }, copies);
-      return this.closest(mine.filter((c) => on(c, cap.all)), this.sources(q));
+      const wanted = this.sources(q), found = this.closest(mine.filter((c) => on(c, cap.all)), wanted);
+      if (found.sure || found.all.length < 2) return found;
+      // A wall that has become part of another isn't in the corner's name any more. It's still where its curves meet in the sketch,
+      // or right above that. Of a copy, what it's a copy of is.
+      const bare = (c: Corner) => (c.vertex.faces ?? []).map((k: string) => copies.reduce((n, { by: b, number }) => n.replace(new RegExp(`@f${b}\\.${number}(?!\\d)`), ''), k.replace(/@f(\d+)\.\d+/g, (m, f) => (copies.some((x) => x.by === Number(f)) ? `@f${f}.${copies.find((x) => x.by === Number(f))!.number}` : m)))).sort().join();
+      for (const straight of [false, true]) {
+        const there = (c: Corner) => all.some((x) => bare(x) === bare(c) && this.whereMet(wanted, x.at, straight)), those = found.all.filter(there);
+        if (those.length === 1) return { all: those, sure: true };
+      }
+      return found;
     }
     return this.closest(mine.filter((c) => (c.vertex.faces ?? []).some((k: string) => madeBy(k) === by.id)), this.sources(q));
   }
