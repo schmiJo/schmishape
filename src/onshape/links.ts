@@ -5,9 +5,9 @@ type V2 = [number, number];
 /** A curve or point as a sketch sees it. */
 export type Shape = { type: 'point'; at: V2 } | { type: 'line'; start: V2; end: V2 } | { type: 'circle'; center: V2; radius: number } | { type: 'arc'; center: V2; radius: number; start: V2; end: V2 };
 /** What one of a sketch's constraints says of something outside it. */
-export interface Use { type: string; own: Shape[]; /** It's the line two things are mirrored about. */ about?: boolean; value?: number; direction?: string }
+export interface Use { type: string; own: Shape[]; /** It's the line two things are mirrored about. */ about?: boolean; value?: number; direction?: string; /** It has a side on each of the two, so both are lines. */ lines?: boolean }
 export interface Link { from: Json; shape: Shape; /** It's the point halfway along this line that's meant. */ half?: boolean }
-interface Candidate extends Link { /** The feature that made it. */ by: number; /** All that had a hand in it. */ of?: number[]; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link }
+interface Candidate extends Link { /** The feature that made it. */ by: number; /** All that had a hand in it. */ of?: number[]; /** And all that its faces' names go back to. */ back?: number[]; fixed?: 'origin' | 'x_axis' | 'y_axis'; /** Two edges in one line that are one in Onshape, and what's where they meet. */ joint?: Link }
 
 const EPS = 2e-5;
 const sub = (a: V2, b: V2): V2 => [a[0] - b[0], a[1] - b[1]];
@@ -33,7 +33,7 @@ const middle = (s: Shape): V2 | null => (s.type === 'point' ? s.at : s.type === 
 function fits(c: Shape, u: Use, e: number): boolean {
   const same = (p: number, q: number) => Math.abs(p - q) < e, at = (p: V2, q: V2) => len(sub(p, q)) < e;
   const [a, b] = u.own;
-  if (!a) return false;
+  if (!a || (u.lines && c.type !== 'line')) return false;
   if (u.about) {
     if (c.type !== 'line' || !b) return false;
     const [p, q] = a.type === 'line' && b.type === 'line' ? [a.start, len(sub(across(a.start, c), b.start)) < len(sub(across(a.start, c), b.end)) ? b.start : b.end] : [middle(a), middle(b)];
@@ -140,11 +140,12 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
     }
   }
   const every = (keys: Json[]) => keys.flatMap((k) => [madeBy(String(k)), ...copiesIn(String(k)).filter((c) => c.number).map((c) => c.by)]), steps = (keys: Json[]) => Math.max(0, ...every(keys));
+  const named = (keys: Json[]) => keys.flatMap((k) => [...String(k).matchAll(/f(\d+)/g)].map((m) => Number(m[1])));
   for (const e of await model.edges()) {
     const keys = e.select?.between ?? [], by = steps(keys), n = out.length;
     if (e.curve === 'line' && e.start && e.end) straight(e.start, e.end, { edge: e.select }, by);
     else if (e.curve === 'circle' && e.center && e.radius && e.axis) round(e.center, e.axis, e.radius, e.start && e.end && len(sub(see(e.start), see(e.end))) > 1e-9 ? [e.start, e.end] : null, { edge: e.select }, by);
-    for (const c of out.slice(n)) c.of = every(keys);
+    for (const c of out.slice(n)) [c.of, c.back] = [every(keys), named(keys)];
   }
   const lines = out.filter((c) => c.from?.edge && c.shape.type === 'line') as (Candidate & { shape: { start: V2; end: V2 } })[];
   for (const [i, a] of lines.entries()) for (const b of lines.slice(i + 1)) {
@@ -153,11 +154,12 @@ export async function outsideOf(model: Model, frame: Frame, sketches: Placed[]):
     const c = m && len(sub(p!, q!)) > EPS ? (await model.corners()).find((x) => at(see(x.at), m)) : null;
     if (m && c) out.push({ from: a.from, by: a.by, shape: { type: 'line', start: p!, end: q! }, joint: { from: { vertex: c.vertex }, shape: { type: 'point', at: m } } });
   }
-  for (const c of await model.corners()) out.push({ from: { vertex: c.vertex }, by: steps(c.vertex?.faces ?? []), of: every(c.vertex?.faces ?? []), shape: { type: 'point', at: see(c.at) } });
+  for (const c of await model.corners()) out.push({ from: { vertex: c.vertex }, by: steps(c.vertex?.faces ?? []), of: every(c.vertex?.faces ?? []), back: named(c.vertex?.faces ?? []), shape: { type: 'point', at: see(c.at) } });
   return out;
 }
 
-const alike = (a: Shape, b: Shape) => a.type === b.type && (a.type === 'point' ? at(a.at, (b as typeof a).at) : a.type === 'line' ? off((b as typeof a).start, a) < EPS && off((b as typeof a).end, a) < EPS : at(a.center, (b as typeof a).center) && same(a.radius, (b as typeof a).radius));
+/** Part of a circle is as good as all of it. */
+export const alike = (a: Shape, b: Shape) => (a.type === b.type || ('radius' in a && 'radius' in b)) && (a.type === 'point' ? at(a.at, (b as typeof a).at) : a.type === 'line' ? off((b as typeof a).start, a) < EPS && off((b as typeof a).end, a) < EPS : at(a.center, (b as typeof a).center) && same(a.radius, (b as typeof a).radius));
 
 /** How far off things may be in a sketch that Onshape has kept at an older size. */
 const OLDER = [0.05, 0.25, 0.6, 1.5];
@@ -165,13 +167,14 @@ const OLDER = [0.05, 0.25, 0.6, 1.5];
 /**
  * The one thing outside that these constraints can all be about, or null where it's none, or any of several. Onshape draws
  * a sketch as it was last edited, so where nothing's just there but it's known what made it, it's what is nearest.
+ * `later`: something after `by` has changed it, and so may have had a hand in it here.
  */
-export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by: number | null): (Link & { fixed?: Candidate['fixed']; near?: boolean }) | null {
-  const all = every.filter((c) => !c.joint);
+export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by: number | null, later = false): (Link & { fixed?: Candidate['fixed']; near?: boolean }) | null {
+  const all = every.filter((c) => !c.joint), its = (c: Candidate) => c.by === by || (later && !!c.back?.includes(by!));
   if (kind === 1 && by !== null && uses.length && uses.every((u) => u.type === 'MIDPOINT' && u.own[0]?.type === 'point')) {
     const p = (uses[0].own[0] as { at: V2 }).at;
     const from = (c: Candidate) => { const l = c.shape as { start: V2; end: V2 }; return sub(p, [(l.start[0] + l.end[0]) / 2, (l.start[1] + l.end[1]) / 2]); }, far = (c: Candidate) => len(from(c));
-    const own = every.filter((c) => c.by === by && c.shape.type === 'line').sort((a, b) => far(a) - far(b));
+    const own = every.filter((c) => its(c) && c.shape.type === 'line').sort((a, b) => far(a) - far(b));
     // Mostly one size has changed since, so what's straight along from it comes first. It has to be the nearest by far.
     for (const l of [own.filter((c) => from(c).some((x) => Math.abs(x) < EPS)), own]) {
       const [one] = l, d = one ? far(one) : 0;
@@ -180,7 +183,7 @@ export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by
   }
   const exact = exactly(all, uses, kind, by, EPS);
   if (exact || kind === null || by === null) return exact;
-  const own = all.filter((c) => c.by === by);
+  const own = all.filter(its);
   for (const e of OLDER) {
     if (!own.some((c) => uses.every((u) => fits(c.shape, u, e)))) continue;
     const one = exactly(own, uses, kind, by, e);
@@ -192,10 +195,19 @@ export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by
   const one = nearest(own.filter(right), uses) ?? nearest(all.filter((c) => c.of?.includes(by) && right(c)), uses);
   return one && { ...one, near: true };
 }
+/**
+ * What's meant where Onshape itself no longer names it: the drawing is kept at an older size, and it's the corner that is
+ * nearest, if none other is about as near.
+ */
+export function cornerNear(every: Candidate[], uses: Use[]): (Link & { near: true }) | null {
+  if (!uses.length || !uses.every((u) => u.type === 'COINCIDENT' && u.own[0]?.type === 'point')) return null;
+  const one = nearest(every.filter((c) => c.from?.vertex), uses);
+  return one && { ...one, near: true };
+}
 /** How far something is from being what a constraint means. What goes the wrong way isn't it at any distance. */
 function farFrom(c: Shape, u: Use): number {
   const [a] = u.own, p = a && middle(a), q = middle(c);
-  if (!a) return Infinity;
+  if (!a || (u.lines && c.type !== 'line')) return Infinity;
   if (u.about) {
     if (c.type !== 'line' || !u.own[1]) return Infinity;
     const [m, n] = u.own.map((x) => (x.type === 'line' ? ([(x.start[0] + x.end[0]) / 2, (x.start[1] + x.end[1]) / 2] as V2) : middle(x)!));
@@ -208,17 +220,30 @@ function farFrom(c: Shape, u: Use): number {
     case 'CONCENTRIC': return p && q ? len(sub(p, q)) : Infinity;
     case 'HORIZONTAL': case 'VERTICAL': return p && c.type === 'point' ? Math.abs(p[u.type === 'HORIZONTAL' ? 1 : 0] - c.at[u.type === 'HORIZONTAL' ? 1 : 0]) : Infinity;
     case 'DISTANCE': {
-      const d = u.value === undefined ? NaN : Math.abs(apart(a, c) - Math.abs(u.value));
+      const way = p && q && a.type === 'point' && c.type === 'point' ? ({ HORIZONTAL: 0, VERTICAL: 1 } as Record<string, number>)[u.direction ?? ''] : undefined;
+      const d = u.value === undefined ? NaN : Math.abs((way === undefined ? apart(a, c) : Math.abs(p![way] - q![way])) - Math.abs(u.value));
       return Number.isFinite(d) ? d : Infinity;
     }
     default: return fits(c, u, 1e-3) ? 0 : Infinity;
   }
 }
+/** How far something is off all that's said of it. */
+export const offBy = (c: Shape, uses: Use[]) => uses.reduce((n, u) => n + farFrom(c, u), 0);
 /** What is nearest to all of these, if nothing else is about as near. */
 function nearest(all: Candidate[], uses: Use[]): Link | null {
-  const far = all.map((c) => ({ c, d: uses.reduce((n, u) => n + farFrom(c.shape, u), 0) })).filter((x) => x.d < Infinity).sort((a, b) => a.d - b.d), [one] = far;
+  const far = all.map((c) => ({ c, d: offBy(c.shape, uses) })).filter((x) => x.d < Infinity).sort((a, b) => a.d - b.d), [one] = far;
   if (!one) return null;
-  const level = uses.every((u) => u.type === 'HORIZONTAL') ? 1 : uses.every((u) => u.type === 'VERTICAL') ? 0 : null;
+  const says = (u: Use, way: string, size: string) => u.type === way || (u.type === 'DISTANCE' && u.direction === size && u.own[0]?.type === 'point');
+  const level = uses.every((u) => says(u, 'HORIZONTAL', 'VERTICAL')) ? 1 : uses.every((u) => says(u, 'VERTICAL', 'HORIZONTAL')) ? 0 : null;
+  const first = pick(far, level);
+  if (first) return first;
+  // Mostly one size has changed since, so of points that are about as near, the one straight along from it is meant.
+  const p = uses.length === 1 && ['COINCIDENT', 'CONCENTRIC'].includes(uses[0].type) ? middle(uses[0].own[0]) : null;
+  return p && one.c.shape.type === 'point' ? pick(far.filter(({ c }) => c.shape.type === 'point' && sub(c.shape.at, p).some((x) => Math.abs(x) < EPS)), null) : null;
+}
+function pick(far: { c: Candidate; d: number }[], level: 0 | 1 | null): Link | null {
+  const [one] = far;
+  if (!one) return null;
   const as = (c: Shape) => alike(c, one.c.shape) || (level !== null && c.type === 'point' && one.c.shape.type === 'point' && same(c.at[level], one.c.shape.at[level]));
   return far.every((x) => as(x.c.shape) || x.d > Math.max(1.5 * one.d, one.d + 0.05)) ? { from: one.c.from, shape: one.c.shape } : null;
 }

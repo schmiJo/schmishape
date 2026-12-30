@@ -291,9 +291,18 @@ export class Model {
     if (this.raw?.faces === faces) return this.raw.edges;
     const one = await this.only(), list: Json[] = ((await this.ask('edges_list')) ?? []).map((e: Json) => ({ body: one, ...e }));
     const named = (body: string, k: Json) => faces.filter((f) => f.body === body && (f.key === k || f.name === k));
+    // Several faces may have one name. The edge is of the one it lies in, and of those in one plane of the nearest.
+    const at = (l: Face[], p: V3) => {
+      if (l.length < 2 || !p) return l[0];
+      const on = l.filter((f) => f.surface !== 'plane' || !f.normal || Math.abs(dot(minus(p, f.center), f.normal)) < 1e-3), far = (f: Face) => size(minus(f.center, p));
+      return (on.length ? on : l).reduce((x, f) => (far(f) < far(x) ? f : x));
+    };
     const edges = list.map((e) => {
-      const near = (Array.isArray(e.select?.between) ? e.select.between : []).map((k: Json) => named(e.body, k)[0]).filter(Boolean) as Face[];
-      return { ...e, faces: near, from: new Set<string>() } as Edge;
+      const near = (Array.isArray(e.select?.between) ? e.select.between : []).map((k: Json) => at(named(e.body, k), e.midpoint)).filter(Boolean) as Face[];
+      // A round one comes without its axis, which half a circle has all the same, and a whole one has from the face it's round.
+      const arm = e.curve === 'circle' && !e.axis && e.center && e.start ? crossed(minus(e.start, e.center), minus(e.midpoint, e.center)) : null;
+      const axis = e.axis ?? (arm && size(arm) > 1e-9 ? unit(arm) : e.curve === 'circle' ? near.map((f) => f.axis?.direction ?? f.normal).find(Boolean) : undefined);
+      return { ...e, ...(axis ? { axis } : {}), faces: near, from: new Set<string>() } as Edge;
     });
     this.raw = { faces, edges };
     return edges;

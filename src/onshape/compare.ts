@@ -27,7 +27,7 @@ export interface Area {
   outside?: boolean;
   area: number; edges: Line[];
 }
-export interface Shape { id: string; name: string; faces: Area[]; edges: Line[]; box: [V3, V3] | null; area: number }
+export interface Shape { id: string; name: string; faces: Area[]; edges: Line[]; /** Onshape's only: what's here has no ids for them. */ corners: { id: string; at: V3 }[]; box: [V3, V3] | null; area: number }
 
 export interface Odd { id: string; what: string; /** Somewhere on it. */ at: V3 | null; area?: number }
 export interface Compared {
@@ -82,42 +82,49 @@ export function readShapes(answer: Json): Shape[] | null {
       return face;
     });
     const corners = (b.faces ?? []).flatMap((f: Json) => (f.box ? [mm(f.box.minCorner), mm(f.box.maxCorner)] : []));
-    return { id: b.id, name: b.properties?.name ?? '', faces, edges, box: boxOf(corners), area: faces.reduce((n: number, f: Area) => n + f.area, 0) };
+    return { id: b.id, name: b.properties?.name ?? '', faces, edges, corners: (b.vertices ?? []).map((v: Json) => ({ id: v.id, at: mm(v.point) })), box: boxOf(corners), area: faces.reduce((n: number, f: Area) => n + f.area, 0) };
   });
 }
 
+/** A face as the engine lists it. */
+export function faceHere(f: Json): Area {
+  const kind = (['plane', 'cylinder', 'cone', 'torus', 'sphere'].includes(f.surface) ? f.surface : 'other') as Area['kind'], a = f.axis, off = a && f.normal ? minus(f.center, a.point) : null;
+  const away = off && (kind === 'torus' ? null : minus(off, times(a.direction, dot(off, a.direction))));
+  return { id: f.key, kind, area: f.area, edges: [], through: a?.point ?? f.center, way: kind === 'plane' ? f.normal : a?.direction, radius: f.major_radius ?? f.radius, other: kind === 'cone' ? (f.half_angle * Math.PI) / 180 : f.minor_radius, ...(away ? { outside: dot(away, f.normal) > 0 } : { outside: undefined }) };
+}
+/** An edge as the engine lists it. A whole circle doesn't say which way it faces, and `facing` may. */
+export function lineHere(e: Json, facing: () => V3 | undefined = () => undefined): Line {
+  const middle = e.midpoint as V3, ends = [e.start ?? middle, e.end ?? middle] as V3[];
+  let on: Line['on'] = null;
+  if (e.curve === 'line') on = { kind: 'line', through: ends[0], along: unit(minus(ends[1], ends[0])) };
+  else if (e.curve === 'circle' && e.center) {
+    const n = crossed(minus(ends[0], e.center), minus(middle, e.center)), axis = e.axis ?? (size(n) > 1e-9 ? n : facing());
+    if (axis) on = { kind: 'circle', center: e.center, axis: unit(axis), radius: e.radius };
+  }
+  return { id: e.name, ends, middle, length: e.length, on, faces: [] };
+}
 /** The parts here, from the engine's `bodies_list`, `faces_list` and `edges_list`. */
 export function shapesHere(bodies: Json[], faceList: Json[], edgeList: Json[]): Shape[] {
   const only = bodies.length === 1 ? bodies[0].body : '';
   return bodies.map((b): Shape => {
-    const faces = faceList.filter((f) => (f.body ?? only) === b.body).map((f): Area => {
-      const kind = (['plane', 'cylinder', 'cone', 'torus', 'sphere'].includes(f.surface) ? f.surface : 'other') as Area['kind'], a = f.axis, off = a && f.normal ? minus(f.center, a.point) : null;
-      const away = off && (kind === 'torus' ? null : minus(off, times(a.direction, dot(off, a.direction))));
-      return { id: f.key, kind, area: f.area, edges: [], through: a?.point ?? f.center, way: kind === 'plane' ? f.normal : a?.direction, radius: f.major_radius ?? f.radius, other: kind === 'cone' ? (f.half_angle * Math.PI) / 180 : f.minor_radius, ...(away ? { outside: dot(away, f.normal) > 0 } : { outside: undefined }) };
-    });
+    const faces = faceList.filter((f) => (f.body ?? only) === b.body).map(faceHere);
     // A name that isn't of just one face is of the one the edge lies in.
     const names = new Map(faceList.filter((f) => (f.body ?? only) === b.body).map((f, i) => [f, faces[i]] as const));
-    const find = (k: string, at: V3) => {
-      const all = [...names], own = all.filter(([f]) => f.key === k), called = (own.length ? own : all.filter(([f]) => f.name === k)).map(([, a]) => a);
-      return called.length > 1 ? called.find((a) => liesOn(a, at)) ?? called[0] : called[0] ?? null;
+    const find = (k: string, at: V3, not: Area[] = []) => {
+      const all = [...names], own = all.filter(([f]) => f.key === k), called = (own.length ? own : all.filter(([f]) => f.name === k)).map(([, a]) => a).filter((a) => !not.includes(a));
+      if (called.length < 2) return called[0] ?? null;
+      const on = called.filter((a) => liesOn(a, at)), far = (a: Area) => size(minus(all.find(([, x]) => x === a)![0].center, at));
+      return (on.length ? on : called).reduce((x, a) => (far(a) < far(x) ? a : x));
     };
     const edges = edgeList.filter((e) => (e.body ?? only) === b.body).map((e): Line => {
-      const middle = e.midpoint as V3, ends = [e.start ?? middle, e.end ?? middle] as V3[];
-      let on: Line['on'] = null;
-      if (e.curve === 'line') on = { kind: 'line', through: ends[0], along: unit(minus(ends[1], ends[0])) };
-      else if (e.curve === 'circle' && e.center) {
-        const axis = e.axis ?? e.normal ?? (size(minus(ends[0], ends[1])) > 1e-9 ? crossed(minus(ends[0], e.center), minus(middle, e.center)) : null);
-        const near = axis && size(axis) > 1e-9 ? axis : (Array.isArray(e.select?.between) ? e.select.between : []).map((k: string) => find(k, middle)).find((f: Area | null) => f?.way)?.way;
-        if (near) on = { kind: 'circle', center: e.center, axis: unit(near), radius: e.radius };
-      }
-      const line: Line = { id: e.name, ends, middle, length: e.length, on, faces: [] };
+      const line = lineHere(e, () => (Array.isArray(e.select?.between) ? e.select.between : []).map((k: string) => find(k, e.midpoint)).find((f: Area | null) => f?.way)?.way);
       for (const k of Array.isArray(e.select?.between) ? e.select.between : []) {
-        const f = find(k, middle);
+        const f = find(k, line.middle, line.faces);
         if (f && !line.faces.includes(f)) { line.faces.push(f); f.edges.push(line); }
       }
       return line;
     });
-    return { id: b.body, name: '', faces, edges, box: b.box_min ? [b.box_min, b.box_max] : null, area: b.area ?? faces.reduce((n, f) => n + f.area, 0) };
+    return { id: b.body, name: '', faces, edges, corners: [], box: b.box_min ? [b.box_min, b.box_max] : null, area: b.area ?? faces.reduce((n, f) => n + f.area, 0) };
   });
 }
 
@@ -171,6 +178,8 @@ function uncovered(e: Line, by: Line[], d: number): number {
   }
   return left.reduce((n, [x, y]) => n + y - x, 0);
 }
+/** Whether two edges run along each other for some way. */
+export const touching = (a: Line, b: Line, d = TOLERANCE) => (a.on && b.on ? sameCurve(a, b, d) && uncovered(a, [b], d) < a.length - d * 10 : covered(a, [b], d));
 /** Whether an edge is there among others, whole or in pieces. */
 export function covered(e: Line, among: Line[], d = TOLERANCE): boolean {
   if (e.on) {

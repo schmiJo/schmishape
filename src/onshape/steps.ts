@@ -52,3 +52,20 @@ export function countSteps(features: Json[], known: Map<number, Known>, ids: Ite
   take(rest.length > 1 && rest.every((s) => BODIES.includes(type.get(last.get(s) ?? '') ?? '')));
   return out;
 }
+
+/**
+ * The features a step can be of, going by the named ones around it. A name may tell of what a thing was made by at first,
+ * though it has the number of what changed it later, so only those count that are in order.
+ */
+export function spanOf(features: Json[], known: Map<number, Known>): (step: number) => string[] {
+  const at = new Map<string, number>(features.map((f, i) => [f.featureId, i]));
+  const all = [...known].map(([step, k]) => ({ step, at: at.get(k.feature) ?? -1 })).filter((x) => x.at >= 0).sort((a, b) => a.step - b.step);
+  const best = all.map(() => 1), from = all.map(() => -1);
+  all.forEach((x, i) => { for (let j = 0; j < i; j++) if (all[j].at <= x.at && best[j] + 1 > best[i]) [best[i], from[i]] = [best[j] + 1, j]; });
+  const line: typeof all = [];
+  for (let i = best.indexOf(Math.max(0, ...best)); i >= 0; i = from[i]) line.unshift(all[i]);
+  return (step) => {
+    const a = line.filter((x) => x.step <= step).pop(), b = line.find((x) => x.step >= step);
+    return a && b ? features.slice(a.at, b.at + 1).filter((f) => !f.suppressed && taken(f)).map((f) => f.featureId) : [];
+  };
+}

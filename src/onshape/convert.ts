@@ -2,11 +2,12 @@ import { readExpression, tidy, type Amount } from './expression';
 import { readQuery } from './query';
 import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
 import { areaAround, areasTogether, edgesAround, type Area } from './areas';
-import { DIGITS, idParts, linkFor, moveUses, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
+import { alike, cornerNear, DIGITS, idParts, linkFor, moveUses, offBy, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
 import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { acrossIt, wrongSides } from './sides';
 import { drawnNames } from './drawn';
-import { countSteps, type Known } from './steps';
+import { Finished } from './finished';
+import { countSteps, spanOf, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
 import { scopeOfCopies } from '../features/copies';
 
@@ -100,9 +101,10 @@ const depth = (q: Json): number => (q && typeof q === 'object' && !Array.isArray
 
 /**
  * Turns what Onshape's API gives for a Part Studio's features into a Part Studio here. Each is built in `kernel` as it's
- * read, since what a later one names is looked up in the model as it is by then.
+ * read, since what a later one names is looked up in the model as it is by then. `shapes` is what Onshape gives for the
+ * finished parts, if that was fetched: it tells where a thing is that was picked and is still there.
  */
-export async function convertStudio(answer: string, kernel: Kernel): Promise<Converted> {
+export async function convertStudio(answer: string, kernel: Kernel, shapes?: string | null): Promise<Converted> {
   let given: Json;
   try {
     given = unwrap(JSON.parse(answer));
@@ -119,6 +121,10 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
   /** By Onshape's id for a feature: the kernel's number for it, and what it was. */
   const made = new Map<string, Made>();
   const names = new Names(model, made);
+  let finished = new Finished(null);
+  try { if (shapes) finished = new Finished(JSON.parse(shapes)); } catch { /* It does without. */ }
+  /** Picks that only the finished shapes could tell, by the feature. */
+  const settledBy = new Map<string, number>();
   const sketches: (Drawn & Placed)[] = [];
   /** Features that didn't come over, by Onshape's id. */
   const missing = new Map<string, string>();
@@ -153,7 +159,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     }
   }
   /** A part that only its short id tells of: the one that the step in the id made, if that's a single one. */
-  const counted = countSteps(given.features, known, ids), drawn = drawnNames(given.features, known, counted);
+  const counted = countSteps(given.features, known, ids), drawn = drawnNames(given.features, known, counted), span = spanOf(given.features, known);
   const byStep = async (id: string): Promise<{ body: string; sure: boolean } | null> => {
     const parts = idParts(id), count = counted.get(stepOf(id) ?? -1), op = parts?.kind === 3 ? (steps.get(parts.step) ?? count?.feature) : undefined, by = op ? made.get(op) : undefined;
     if (!by) return null;
@@ -227,7 +233,17 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
       }
       return best;
     };
-    const facesOf = (p: Picked) => anyName(p, (q) => names.faces(q)), edgesOf = (p: Picked) => anyName(p, (q) => names.edges(q));
+    /** What's in the place the finished shapes give comes before what the name was taken for, unless that's part of it. */
+    const placed = <T extends object>(p: Picked, there: T[], named: Found<T>): Found<T> => {
+      if (!there.length) return named;
+      if (named.all.length && named.all.every((x) => there.includes(x))) return { ...named, sure: true };
+      settledBy.set(name, (settledBy.get(name) ?? 0) + 1);
+      return { all: there, sure: true };
+    };
+    const has = (p: Picked) => !!p.id && finished.has(p.id);
+    const facesOf = async (p: Picked) => placed(p, has(p) ? finished.faces(p.id!, await model.faces(), await model.edges()) : [], await anyName(p, (q) => names.faces(q)));
+    const edgesOf = async (p: Picked) => placed(p, has(p) ? finished.edges(p.id!, await model.edges()) : [], await anyName(p, (q) => names.edges(q)));
+    const cornersOf = async (p: Picked) => placed(p, has(p) ? finished.corner(p.id!, await model.corners()) : [], await anyName(p, (q) => names.corners(q)));
 
     const base = (p: Picked): Base | 'origin' | null => {
       const op = String(p.says?.operationId?.[0] ?? '');
@@ -294,7 +310,7 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           return at ? { ref: { sketch: by.id, point: ref }, vertex: { point: at }, at } : unmatched(what, p);
         }
       }
-      const found = await anyName(p, (q) => names.corners(q));
+      const found = await cornersOf(p);
       if (!found.all.length) unmatched(what, p);
       if (!found.sure) note(`its ${what} may not be the right one, so check it`);
       return { ref: found.all[0].vertex, vertex: found.all[0].vertex, at: found.all[0].at };
@@ -524,13 +540,27 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
               const flat = b && b !== 'origin' ? BASES[b] : by?.type === 'plane' ? await model.frame(by.id) : null;
               if (flat) { out.push(axisOf(frame, flat)); continue; }
               const parts = q.id ? idParts(q.id) : null;
-              const op = parts && (steps.get(parts.step) ?? counted.get(stepOf(q.id!)!)?.feature ?? steps.get(stepBefore(parts.step) ?? ''));
+              const n = parts ? stepOf(q.id!)! : -1, previous = parts ? steps.get(stepBefore(parts.step) ?? '') : undefined, about = parts ? span(n) : [];
+              const op = parts && (about.length === 1 ? about[0] : (counted.get(n)?.feature ?? (given.features.some((f: Json) => f.featureId === previous && f.featureType === 'newSketch') ? previous : about.length ? undefined : steps.get(parts.step))));
               // Something drawn in another sketch is just that, wherever it is by now.
               const other = q.says?.queryType === 'SKETCH_ENTITY' && by?.sketch ? by.sketch.refs.get(q.says.sketchEntityId) : null, named = other ? all.find((c) => c.from && 'sketch' in c.from && c.from.sketch === by!.id && `${c.from.entity}` === other) : null;
               if (named) { moved(a, named.shape); out.push({ from: named.from, shape: named.shape }); continue; }
               const before = q.id ? settled.get(q.id) : undefined, same = before ? all.find((c) => c.from && JSON.stringify(c.from) === before) : null;
               if (same) { moved(a, same.shape); out.push({ from: same.from, shape: same.shape }); continue; }
+              // Where it is in the finished part, it was then.
+              if (has(q)) {
+                const [corner] = finished.corner(q.id!, await model.corners()), [edge] = corner ? [] : finished.edges(q.id!, await model.edges());
+                const it = corner ? all.find((c) => c.from && 'vertex' in c.from && c.from.vertex === corner.vertex) : edge ? all.find((c) => c.from && 'edge' in c.from && c.from.edge === edge.select) : undefined;
+                if (it) { settledBy.set(name, (settledBy.get(name) ?? 0) + 1); moved(a, it.shape); out.push({ from: it.from, shape: it.shape }); continue; }
+              }
               let link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
+              let maker = op ? made.get(op)?.id : undefined;
+              if (!link && !op && parts) {
+                // One of a few features made it: the one that has the nearest such thing.
+                // What only got a new number then is by what its name says, if there's one.
+                const named = steps.get(parts.step), near = [...new Set([...(about.length > 6 ? [] : about), ...(named ? [named] : [])])].flatMap((x) => { const id = made.get(x)?.id, l = id !== undefined ? linkFor(all, a.uses, parts.kind, id, !about.includes(x)) : null; return l ? [{ id, l, off: offBy(l.shape, a.uses) }] : []; }).sort((a, b) => a.off - b.off);
+                if (near.length && near.every((x) => x === near[0] || x.off > 1.5 * near[0].off || JSON.stringify(x.l.shape) === JSON.stringify(near[0].l.shape))) { link = near[0].l; maker = near[0].id; }
+              }
               // Its name says more than what's nearest, where it's named anywhere.
               if ((!link || link.near) && q.id && parts && parts.kind < 2) for (const x of alsoSays.get(q.id) ?? []) {
                 const found = parts.kind === 0 ? (await names.corners(x)) : (await names.edges(x));
@@ -538,7 +568,6 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
                 const one = found.all[0], of = all.find((c) => c.from && ('vertex' in one ? c.from.vertex === one.vertex : c.from.edge === one.select));
                 if (of) { link = of; moved(a, of.shape); break; }
               }
-              const maker = op ? made.get(op)?.id : undefined;
               if ((!link || link.near) && parts && maker !== undefined) again.push({ at: out.length, uses: a.uses, kind: parts.kind, by: maker });
               if (link?.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
               out.push(link?.fixed ?? link);
@@ -550,9 +579,29 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
             if (along || taken.size) for (const r of again) {
               const link = linkFor(all.filter((c) => !c.from || !taken.has(JSON.stringify(c.from))), along ? moveUses(r.uses, m) : r.uses, r.kind, r.by);
               if (!link) continue;
+              // Not all of a drawing need have moved: what was found without that may be nearer.
+              const was = out[r.at];
+              if (along && was && typeof was === 'object' && !taken.has(JSON.stringify(was.from)) && offBy(was.shape, r.uses) < offBy(link.shape, moveUses(r.uses, m))) continue;
               out[r.at] = link.fixed ?? link;
               if (along || link.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
             }
+            asked.forEach((a, i) => {
+              if (out[i] || a.query.deterministicIds?.[0] || a.query.queryString || !out.some((x) => x && typeof x === 'object' && 'near' in x)) return;
+              const gone = out.flatMap((x) => (x && typeof x === 'object' ? [x.shape] : []));
+              let left = all.filter((c) => c.shape.type === 'point' && !gone.some((x) => alike(x, c.shape)));
+              // What was drawn level with it still is.
+              const p = a.uses[0]?.own[0]?.type === 'point' ? a.uses[0].own[0].at : null;
+              if (p) asked.forEach((o, j) => {
+                const to = out[j], at = to && typeof to === 'object' && to.shape.type === 'point' ? to.shape.at : null;
+                if (at) for (const u of o.uses) for (const k of [0, 1]) {
+                  const q = u.own[0]?.type === 'point' ? u.own[0].at : null;
+                  if (!q || Math.abs(q[k] - p[k]) > 1e-6 || (u.type !== 'COINCIDENT' && u.type !== ['VERTICAL', 'HORIZONTAL'][k])) continue;
+                  const level = left.filter((c) => Math.abs((c.shape as { at: [number, number] }).at[k] - at[k]) < 1e-4);
+                  if (level.length) left = level;
+                }
+              });
+              out[i] = cornerNear(left, a.uses);
+            });
             asked.forEach((a, i) => { const id = a.query.deterministicIds?.[0], x = out[i]; if (id && x && typeof x === 'object' && x.from && !('sketch' in x.from)) settled.set(id, JSON.stringify(x.from)); });
             return out;
           };
@@ -714,7 +763,10 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const kind = round ? '' : word('chamferType');
           const together = (l: Json[]) => (l.length > 1 ? { any: l } : l[0]);
           const matched = async (id: string) => {
-            const all = await Promise.all(picked(id).map(edges)), seen = new Map<string, Json>();
+            // An edge that's rounded off is gone. One that's there to the end wasn't, though it's in the list.
+            const list = picked(id).filter((p) => !(p.id && finished.isEdge(p.id)));
+            if (list.length < picked(id).length) note('leaves out edges that are picked for it in Onshape and are still there in the finished part');
+            const all = await Promise.all(list.map(edges)), seen = new Map<string, Json>();
             for (const e of all.flat()) if (e) seen.set(JSON.stringify(e), e);
             return { list: [...seen.values()], lost: all.filter((x) => !x).length, of: all.length };
           };

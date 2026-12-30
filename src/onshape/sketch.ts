@@ -183,7 +183,7 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
       const k = outsideKey(q), one = asked.get(k) ?? { query: q, uses: [] };
       asked.set(k, one);
       const length = param(c, 'length')?.expression;
-      if (own.length) one.uses.push({ type: String(c.constraintType), own, ...(n === 'Mirror' ? { about: true } : {}), value: length ? readExpression(String(length), variables)?.value : undefined, direction: param(c, 'direction')?.value });
+      if (own.length) one.uses.push({ type: String(c.constraintType), own, ...(n === 'Mirror' ? { about: true } : {}), value: length ? readExpression(String(length), variables)?.value : undefined, direction: param(c, 'direction')?.value, ...(param(c, 'halfSpace0')?.value && param(c, 'halfSpace1')?.value ? { lines: true } : {}) });
     }
   }
   const links = new Map<string, string | null>();
@@ -339,9 +339,17 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
           return [axis[0][0] + k * d[0] - v[0], axis[0][1] + k * d[1] - v[1]];
         };
         const own = (x: string) => ['start', 'end', 'center'].map((k) => `${x}.${k}`).filter((k) => at.has(k));
-        const pairs = own(a).map((p) => [p, own(b).find((q) => len(sub(across(at.get(p)!), at.get(q)!)) < 1e-3)] as const);
-        if (!pairs.length || pairs.some(([, q]) => !q)) return false;
-        for (const [p, q] of pairs) add('symmetric', { a: p, b: q, about });
+        const [from, to] = [own(a), own(b)];
+        if (!from.length || from.length !== to.length) return false;
+        // The line may be somewhere else since this was drawn. Then all of it is off by the same, and what's across from
+        // what still shows.
+        const swap = (x: string) => x.replace(/start$|end$/, (k) => (k === 'end' ? 'start' : 'end'));
+        const uneven = (to: string[]) => {
+          const by = from.map((p, i) => sub(at.get(to[i])!, across(at.get(p)!)));
+          return Math.max(...by.map((v) => len(sub(v, by[0]))));
+        };
+        const crossed = to.map(swap), best = uneven(crossed) < uneven(to) - 1e-9 ? crossed : to;
+        for (const [p, q] of from.map((p, i) => [p, best[i]])) add('symmetric', { a: p, b: q, about });
         if (byId.get(a)?.type === 'circle') add('equal', { a, b });
         return true;
       }
