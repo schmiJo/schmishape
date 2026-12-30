@@ -317,6 +317,14 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
     /** The parts it acts on. One that isn't here is left out of them as long as another is. */
     const scope = async (): Promise<Json> => {
       const list = picked('booleanScope').length ? picked('booleanScope') : picked('scope');
+      if (word('operationType') !== 'NEW' && !on('defaultScope')) {
+        // All that a feature made, whichever parts those are by now.
+        const by = [...(param(f, 'booleanScope')?.queries ?? []), ...(param(f, 'scope')?.queries ?? [])].map((q: Json) => /^query\s*=\s*(?:qBodyType\()?qCreatedBy\(id \+ "([^"]+)", EntityType\.BODY\)/.exec(String(q.queryString ?? ''))?.[1]);
+        if (by.length && by.every(Boolean)) {
+          const makers = by.map((x) => made.get(x!)?.id), all = (await model.bodies()).filter((b) => makers.includes(madeBy(b)));
+          if (all.length) return { bodies: all };
+        }
+      }
       if (word('operationType') === 'NEW' || !list.length || on('defaultScope')) return {};
       const all = await Promise.all(list.map(body)), found = [...new Set(all.filter(Boolean))] as string[];
       if (!found.length) unmatched('part to act on', list[0]);
@@ -574,8 +582,8 @@ export async function convertStudio(answer: string, kernel: Kernel): Promise<Con
           const make = (more: Json, way = opposite) => push('extrude', { ...rest, ...more }, { opposite: way }, from);
           if (on('hasDraft')) note('its draft wasn’t carried over');
           const shift = on('startOffset') ? (word('startOffsetBound') || 'BLIND') === 'BLIND' ? value('startOffsetDistance', 0) : cannot('it starts at something other than a distance') : null;
-          // An offset start goes the way of the extrude unless it's turned round.
-          const back = shift && on('startOffsetOppositeDirection') !== opposite;
+          // An offset start is measured along the sketch’s normal, whichever way the extrude goes from there.
+          const back = shift && on('startOffsetOppositeDirection');
           const startAt = shift ? (back ? minus(shift) : shift.text) : null;
           const less = (d: Amount) => (typeof startAt === 'number' && typeof d.text === 'number' ? startAt - d.text : `${startAt} - (${d.text})`);
           if (end === 'BLIND' || end === 'SYMMETRIC') {

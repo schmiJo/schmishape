@@ -134,6 +134,7 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
       spots.forEach((p, k) => { entities.push({ id: id + k, type: 'point', at: r(p), construction: true }); at.set(`${id + k}`, p); });
       texts.push({ id: id + 2, at: id, up: id + 1, text: String(param(e, 'text').value), font: 'sans' });
       written.set(e.entityId, [`${id}`, `${id + 1}`]);
+      refs.set(e.entityId, `${id}`);
       next += 3;
       continue;
     } else {
