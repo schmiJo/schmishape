@@ -179,7 +179,7 @@ const OLDER = [0.05, 0.25, 0.6, 1.5];
  * a sketch as it was last edited, so where nothing's just there but it's known what made it, it's what is nearest.
  * `later`: something after `by` has changed it, and so may have had a hand in it here.
  */
-export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by: number | null, later = false): (Link & { fixed?: Candidate['fixed']; near?: boolean }) | null {
+export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by: number | null, later = false): (Link & { fixed?: Candidate['fixed']; near?: boolean; /** Settled by more than its nearness. */ held?: boolean }) | null {
   const faces = kind === 2 ? every.filter((c) => c.face) : [];
   if (faces.length && by === null) return exactly(faces.map((c) => ({ ...c, face: false })), uses, 1, null, EPS);
   if (faces.length && by !== null) {

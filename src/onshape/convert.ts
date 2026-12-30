@@ -555,11 +555,22 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               }
               let link = linkFor(all, a.uses, parts?.kind ?? null, op ? (made.get(op)?.id ?? null) : null);
               let maker = op ? made.get(op)?.id : undefined;
-              if (!link && !op && parts) {
+              if (!op && parts && about.length > 1) {
+                // What else that step made may still be in the finished part, and tells which of them it was.
+                const ids = about.flatMap((x) => made.get(x)?.id ?? []), sure = finished.makerOf(parts.step, ids, await model.corners(), await model.edges());
+                if (sure !== undefined) { const l = linkFor(all, a.uses, parts.kind, sure); if (l) [link, maker] = [l, sure]; }
+              }
+              if (!link && !op && parts && maker === undefined) {
                 // One of a few features made it: the one that has the nearest such thing.
                 // What only got a new number then is by what its name says, if there's one.
                 const named = steps.get(parts.step), near = [...new Set([...(about.length > 6 ? [] : about), ...(named ? [named] : [])])].flatMap((x) => { const id = made.get(x)?.id, l = id !== undefined ? linkFor(all, a.uses, parts.kind, id, !about.includes(x)) : null; return l ? [{ id, l, off: offBy(l.shape, a.uses) }] : []; }).sort((a, b) => a.off - b.off);
                 if (near.length && near.every((x) => x === near[0] || x.off > 1.5 * near[0].off || JSON.stringify(x.l.shape) === JSON.stringify(near[0].l.shape))) { link = near[0].l; maker = near[0].id; }
+              }
+              // An edge that a feature cut short is numbered by that feature, but keeps its own faces. It ends at one of the feature's.
+              if (link?.near && maker !== undefined && parts?.kind === 1 && offBy(link.shape, a.uses) > 0.2) {
+                const off = offBy(link.shape, a.uses), ends = all.flatMap((c) => (c.from?.vertex && c.back?.includes(maker!) && c.shape.type === 'point' ? [c.shape.at] : []));
+                const cut = all.filter((c) => { const l = c.shape; return c.from?.edge && !c.joint && !c.face && l.type === 'line' && ends.some((p) => [l.start, l.end].some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6)); }).map((c) => ({ c, d: offBy(c.shape, a.uses) })).filter((x) => x.d < off / 5).sort((x, y) => x.d - y.d);
+                if (cut.length && cut.every((x) => alike(x.c.shape, cut[0].c.shape) || x.d > 3 * cut[0].d)) link = { from: cut[0].c.from, shape: cut[0].c.shape, near: true, held: true };
               }
               // A name may go back to what made a thing at first. If something later has a round edge right there, that's what is meant.
               if (link?.near && maker !== undefined && parts && a.uses.every((u) => u.type === 'CONCENTRIC') && offBy(link.shape, a.uses) > 1) {
@@ -574,7 +585,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
                 const one = found.all[0], of = all.find((c) => c.from && ('vertex' in one ? c.from.vertex === one.vertex : c.from.edge === one.select));
                 if (of) { link = of; moved(a, of.shape); break; }
               }
-              if ((!link || link.near) && parts && maker !== undefined) again.push({ at: out.length, uses: a.uses, kind: parts.kind, by: maker });
+              if ((!link || (link.near && !link.held)) && parts && maker !== undefined) again.push({ at: out.length, uses: a.uses, kind: parts.kind, by: maker });
               if (link?.near) note('is drawn at an older size in Onshape, so what it’s linked to was found by what’s nearest. Check it');
               out.push(link?.fixed ?? link);
             }
@@ -1003,6 +1014,11 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
           for (const [s, points] of groups) {
             let from: Json = { sketch: s.id, points };
             if (start === 'SKETCH') from.from_sketch = true;
+            else if (start === 'PART' && !opposite) {
+              // It starts where it first meets a part. Drawn on a face of one, that's there, even round a narrower hole.
+              const on = model.features.find((x) => x.id === s.id)?.plane?.on_face, of = on && (await model.faces()).find((x) => x.key === on)?.body;
+              if (of && (what as Json).bodies?.includes(of)) from.from_sketch = true;
+            }
             else if (start === 'PLANE') {
               const [p] = picked('startBoundEntity');
               const flat = p ? await planeOf(p, 'start') : null;
@@ -1026,7 +1042,19 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               }
             }
             const beyond = facing(s), only = beyond.length ? { bodies: ((what as Json).bodies as string[]).filter((b) => !beyond.includes(b)) } : {};
-            await push('hole', { ...what, ...only, ...from }, { places: points.map((x) => `${s.id}/${x}`) });
+            // One of its places may be past the end of a part that isn't as it is in Onshape. The others still are holes.
+            for (let left = points; ; ) {
+              const id = next, kept = model.refusals.length;
+              try { await push('hole', { ...what, ...only, ...from }, { places: left.map((x) => `${s.id}/${x}`) }); break; } catch (e) {
+                const n = e instanceof Refused ? /\bhole (\d+) at \([^)]*\) doesn['’]t reach the part/.exec(model.refusals.at(-1)?.why ?? '')?.[1] : undefined;
+                if (n === undefined || left.length < 2 || !left[Number(n)]) throw e;
+                await model.drop(id);
+                [next, model.refusals.length] = [id, kept];
+                left = left.filter((_, i) => i !== Number(n));
+                from = { ...from, points: from.points.filter((_: Json, i: number) => i !== Number(n)) };
+                note('one of its places is past the end of the part here, and was left out');
+              }
+            }
           }
           break;
         }

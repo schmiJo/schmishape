@@ -1,5 +1,6 @@
 import type { Json } from './sketch';
 import { covered, faceHere, lineHere, readShapes, sameSurface, TOLERANCE, touching, type Area, type Line } from './compare';
+import { idParts } from './links';
 import { minus, size, type Corner, type Edge, type Face, type V3 } from './model';
 
 /**
@@ -18,9 +19,28 @@ export class Finished {
       for (const e of s.edges) this.lines.set(e.id, e);
       for (const f of s.faces) this.areas.set(f.id, f);
     }
+    for (const id of [...this.corners.keys(), ...this.lines.keys()]) {
+      const step = idParts(id)?.step;
+      if (step) this.made.set(step, [...(this.made.get(step) ?? []), id]);
+    }
   }
+  private readonly made = new Map<string, string[]>();
   has = (id: string) => this.corners.has(id) || this.lines.has(id) || this.areas.has(id);
   isEdge = (id: string) => this.lines.has(id);
+
+  /** Which of these features made what's numbered by a step: the one whose edges and corners here are where those of that step are. */
+  makerOf(step: string, among: number[], corners: Corner[], edges: Edge[]): number | undefined {
+    const n = new Map<number, number>(among.map((f) => [f, 0]));
+    for (const id of (this.made.get(step) ?? []).slice(0, 40)) {
+      const it = this.corners.has(id) ? this.corner(id, corners).map((c) => c.vertex?.faces ?? []) : this.edges(id, edges).map((e) => e.select?.between ?? []);
+      if (!it.length) continue;
+      // Where two of them meet it was made by the later one.
+      const by = it.flat().flatMap((k: string) => [...String(k).matchAll(/f(\d+)/g)].map((m) => Number(m[1]))).filter((f) => n.has(f));
+      if (by.length) n.set(Math.max(...by), n.get(Math.max(...by))! + 1);
+    }
+    const [a, b] = [...n].sort((x, y) => y[1] - x[1]);
+    return a && a[1] > (b?.[1] ?? 0) ? a[0] : undefined;
+  }
 
   corner(id: string, here: Corner[]): Corner[] {
     const at = this.corners.get(id);

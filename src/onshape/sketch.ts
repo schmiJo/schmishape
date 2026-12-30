@@ -191,10 +191,11 @@ export async function convertSketch(f: Json, variables: Map<string, number>, out
   [...asked.keys()].forEach((k, i) => {
     const x = found[i];
     if (!x || typeof x === 'string') return void links.set(k, x);
+    if (!x.from && x.shape.type !== 'line') return void links.set(k, null);
     const id = next++, g = x.shape;
     const { type, ...rest } = g;
     const geometry = { type, ...Object.fromEntries(Object.entries(rest).map(([n, v]) => [n, Array.isArray(v) ? r(v as V2) : tidy(v as number)])) };
-    if (x.cut && g.type === 'line') {
+    if ((x.cut || !x.from) && g.type === 'line') {
       // Nothing here follows where a face cuts a plane, so it's a line that's held there.
       entities.push({ id, ...geometry, construction: true });
       constraints.push({ id: constraints.length + 1, type: 'fix', what: `${id}`, at: [...r(g.start), ...r(g.end)] });

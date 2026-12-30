@@ -188,6 +188,9 @@ export function covered(e: Line, among: Line[], d = TOLERANCE): boolean {
     if (e.on.kind === 'line' || !along.length) { if (among.every((x) => x.on)) return false; }
   }
   const off = Math.max(d, e.length * LOOSE), meets = (p: V3, q: V3) => size(minus(p, q)) < Math.max(d, 0.002);
+  // A closed edge that's no circle is one here and two halves there, or the other way round.
+  const halves = (whole: Line, all: Line[]) => (!whole.on && meets(whole.ends[0], whole.ends[1]) ? all.filter((x) => !x.on && Math.abs(2 * x.length - whole.length) < 2 * off && [whole.ends[0], whole.middle].every((p) => x.ends.some((q) => meets(p, q)))) : []);
+  if (halves(e, among).length === 2 || (!e.on && among.some((x) => !x.on && halves(x, [e]).length))) return true;
   return among.some((x) => (!e.on || !x.on) && Math.abs(x.length - e.length) < off && ((meets(x.ends[0], e.ends[0]) && meets(x.ends[1], e.ends[1])) || (meets(x.ends[0], e.ends[1]) && meets(x.ends[1], e.ends[0]))) && size(minus(x.middle, e.middle)) < Math.max(d, e.length * 0.02));
 }
 
