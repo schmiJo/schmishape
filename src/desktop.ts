@@ -46,8 +46,11 @@ interface Desktop {
   /** Says that one from the list is being opened, and so may be saved into from now on. */
   opened?: (id: string) => Promise<void>;
 }
-/** What can be asked of Onshape: a document's tabs, or a Part Studio's features. */
-export interface OnshapeWhat { kind: 'tabs' | 'features'; host: string; did: string; wvm: string; wvmid: string; eid?: string }
+/**
+ * What can be asked of Onshape: a document's tabs or the folders they're in, a Part Studio's features, a Variable Studio's
+ * variables, or an assembly's parts and mates, and what its mates are set to.
+ */
+export interface OnshapeWhat { kind: 'tabs' | 'folders' | 'features' | 'variables' | 'assembly' | 'mates'; host: string; did: string; wvm: string; wvmid: string; eid?: string }
 export interface OnshapeState {
   /** Where the keys are: kept encrypted, only here while the app is open, or nowhere. */
   stored: 'kept' | 'open' | null;

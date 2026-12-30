@@ -1,21 +1,22 @@
 import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { desktop, type OnshapeState, type OnshapeWhat } from '../desktop';
-import { brought, linkIn, openAnswers, setOnshapeOpen } from '../onshape/open';
+import { brought, type Brought, linkIn, openAnswers, setOnshapeOpen } from '../onshape/open';
 import { toast } from '../store/ui';
 import { Icon } from './icons';
+import { calls, said } from './onshape-words';
+import { OnshapeProject } from './OnshapeProject';
+import type { TabThere } from '../onshape/project';
 
 const EXPLORER = 'https://cad.onshape.com/glassworks/explorer/#/PartStudio/getPartStudioFeatures';
 type Link = NonNullable<ReturnType<typeof linkIn>>;
 type Answers = { name: string; text: string }[];
 
-const calls = (n: number) => `${n || 'no'} ${n === 1 ? 'call' : 'calls'}`;
 const day = (t: number) => new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
-/** What the app says went wrong comes back beside the answer, and is thrown here. */
-async function said<T>(asked: Promise<{ is: T; error?: undefined } | { error: string }>): Promise<T> {
-  const r = await asked;
-  if (r.error !== undefined) throw new Error(r.error);
-  return r.is;
-}
+
+const outcome = (b: Brought) => (
+  <><b>{b.name}</b>: {b.kind === 'variables' ? `${b.done} of ${b.total} variables brought over.` : b.kind === 'assembly' ? `${b.done} of ${b.total} parts placed, ${b.mates} ${b.mates === 1 ? 'mate' : 'mates'}.` : `${b.done} of ${b.total} features brought over.`}</>
+);
+const Notes = (props: { of: Brought }) => <For each={props.of.notes}>{(n) => <p><b>{n.feature}</b>: {n.what}.</p>}</For>;
 
 /** Brings a Part Studio over from Onshape with its history: by itself in the desktop app, or from what Onshape's own API Explorer gives for it. */
 export function OnshapePanel() {
@@ -39,7 +40,7 @@ export function OnshapePanel() {
         <button class="mini" aria-label="Close Import from Onshape" data-tip="Close" onClick={() => setOnshapeOpen(false)}><Icon name="close" /></button>
       </header>
       <div class="mass-body">
-        <p>Brings over a Part Studio’s sketches, variables and features, still editable.</p>
+        <p>Brings over Part Studios with their sketches, variables and features, still editable, and assemblies with their mates.</p>
         <Show when={desktop?.onshape} fallback={<ByFile link={link()} field={field} busy={busy()} open={open} />}>
           <ByKeys link={link()} field={field} busy={busy()} setBusy={setBusy} />
           <details>
@@ -51,8 +52,9 @@ export function OnshapePanel() {
           {(b) => (
             <div class="claude-deeds" data-testid="onshape-result">
               <Show when={!b.error} fallback={<p class="refused">{b.name} couldn’t be read. {b.error}</p>}>
-                <p><b>{b.name}</b>: {b.done} of {b.total} features brought over.</p>
-                <For each={b.notes}>{(n) => <p><b>{n.feature}</b>: {n.what}.</p>}</For>
+                <Show when={brought().length > 3 && b.notes.length} fallback={<><p>{outcome(b)}</p><Notes of={b} /></>}>
+                  <details><summary>{outcome(b)} {b.notes.length} {b.notes.length === 1 ? 'note' : 'notes'}</summary><Notes of={b} /></details>
+                </Show>
               </Show>
             </div>
           )}
@@ -77,13 +79,13 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
   const [known, { refetch: look }] = createResource(() => props.link && JSON.stringify(props.link), async (key) => {
     const l = JSON.parse(key) as Link;
     const list = await said(onshape.get(what(l, 'tabs'), 'saved'));
-    const tabs = list && (JSON.parse(list.text) as { id: string; name: string; elementType: string }[]);
+    const tabs = list && (JSON.parse(list.text) as TabThere[]);
     const studios = tabs ? tabs.filter((t) => t.elementType === 'PARTSTUDIO').map((t) => ({ eid: t.id, name: t.name })) : l.eid ? [{ eid: l.eid, name: '' }] : [];
     const times = await said(onshape.when(studios.map((s) => what(l, 'features', s.eid))));
     const other = tabs?.find((t) => t.id === l.eid && t.elementType !== 'PARTSTUDIO')?.name;
     // A tab that isn't listed yet is taken by itself. In the list it's ticked from the start.
     setTicked((before) => { const still = before.filter((e) => studios.some((s) => s.eid === e)); return still.length ? still : studios.filter((s) => s.eid === l.eid).map((s) => s.eid); });
-    return { key, link: l, listed: list?.when, studios: studios.map((s, i) => ({ ...s, when: times[i] })), other };
+    return { key, link: l, listed: list?.when, tabs: tabs || [], studios: studios.map((s, i) => ({ ...s, when: times[i] })), other };
   });
   /** Only what belongs to the address there now, so that a button never means another one. */
   const here = () => (!known.error && props.link && known.latest?.key === JSON.stringify(props.link) ? known.latest : undefined);
@@ -145,6 +147,8 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
                     <span>{h().studios.length ? `Listed ${day(t())}` : 'There’s no Part Studio in that document.'}</span>
                     <Show when={!fixed()}><button class="link" data-testid="onshape-relist" disabled={!may(1)} onClick={() => void list('again')}>List again, 1 call</button></Show>
                   </div>
+                  <OnshapeProject at={h().link} tabs={h().tabs} busy={props.busy} keys={!!state.latest?.stored} room={room()} stamp={h().studios.map((s) => s.when).join()} run={run} />
+                  <Show when={h().studios.length}><h3>Single Part Studios</h3></Show>
                   <For each={h().studios}>
                     {(s) => (
                       <label class="check">
@@ -153,7 +157,7 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
                       </label>
                     )}
                   </For>
-                  <Show when={h().other}><p>{h().other} isn’t a Part Studio, and can’t be brought over yet.</p></Show>
+                  <Show when={h().other}><p>{h().other} isn’t a Part Studio, and can’t be imported by itself.</p></Show>
                 </>
               )}
             </Show>

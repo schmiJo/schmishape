@@ -4,12 +4,12 @@ The rule for all of it: an Onshape account has few API calls (2,500 a year per u
 one call for a whole Part Studio can give is never fetched step by step.
 
 **Doc** marks what Onshape's public documentation says (<https://onshape-public.github.io/docs/>, read on 2026-12-30).
-**Guess** marks what it doesn't say, or what's only known from elsewhere. No real call has been made yet, so nothing here
-has been tried, and that goes for the first step too.
+**Guess** marks what it doesn't say, or what's only known from elsewhere. Feature lists and a list of tabs have come from real calls since 2026-12-30;
+nothing else here has been tried.
 
 ## What's there
 
-`desktop/onshape.mjs` makes every request, in the main process. It knows two:
+`desktop/onshape.mjs` makes every request, in the main process. It knows these, and those of a whole document below:
 
 | For | Request | Calls |
 |---|---|---|
@@ -92,19 +92,38 @@ announced as a call. A webhook would save the looking, but needs a server.
 
 ## (d) Assemblies with their mates
 
-`GET /assemblies/d/{did}/{wvm}/{wvmid}/e/{eid}?includeMateFeatures=true&includeMateConnectors=true&includeNonSolids=false&excludeSuppressed=false`,
+There now: `src/onshape/bring.ts` puts a whole document together from what's saved, with no call, as often as wanted. `assembly.ts` converts
+an assembly, `place.ts` a mate, `parts.ts` finds the parts and `variables.ts` reads Variable Studios. No real assembly has been seen yet: it's
+all tested with made-up answers (`scripts/onshape-project.mjs`), and the first real one decides the guesses.
+
+`GET /assemblies/d/{did}/{wvm}/{wvmid}/e/{eid}?includeMateFeatures=true&includeMateConnectors=true&includeNonSolids=true&excludeSuppressed=false`,
 1 call for an assembly.
 
-- **Doc**: the instances with the document, tab, part id, configuration and microversion of each, and every occurrence with its place as a 4 × 4
-  matrix, in meters, always from the top assembly and never from the one it's in.
-- **Doc**: the types of mates: fastened, slider, cylindrical, revolute, pin slot, planar, ball, parallel.
-- **Guess**: that subassemblies come in the same answer with their own mates, and that each mate has a coordinate system on both parts.
-- **Guess**: limits, offsets, gear and other relations and groups aren't in it. `GET …/assemblies/…/features` (**Doc** names it) is 1 more and
-  should have them.
+- **Doc**: `rootAssembly` with `instances`, `occurrences`, `features` and `patterns`, `subAssemblies` with the same but no occurrences, and `parts`
+  with their mate connectors. An occurrence has the way down to it and its place as a 4 × 4 matrix, a row after another, in meters, always from
+  the top assembly. Ids have `/` and `+` in them.
+- **Doc**: the types of mates: fastened, slider, cylindrical, revolute, pin slot, planar, ball, parallel. Others are named and left out.
+- **Guess**, from what others who read it have published: a mate's `matedEntities` have `matedOccurrence` and `matedCS`, a coordinate system in that
+  part's own coordinates. An empty occurrence is the assembly's origin. Groups are `mateGroup`, relations `mateRelation` with `relationType`,
+  `relationRatio` and `relationLength`; which way round the ratio goes isn't known, so it's said as something to check.
+- **Guess**: limits are only in `GET …/assemblies/…/e/{eid}/features`, 1 call more: `limitsEnabled`, `limitZMin` and `limitZMax` for travel,
+  `limitAxialZMin` and `limitAxialZMax` for turns, with `isNull` where there's none. Which of its two parts a joint is counted from isn't written
+  anywhere. If only one way has the joint within its limits now, that's the one; if both do, it's said as something to check.
+- **Guess**: whether a part inside a subassembly is fixed is only told by that assembly's own answer.
+- **Doc**: a part of another document has another `documentId`, and one of Onshape's own `isStandardContent`. Both are named and left out.
+- **Guess**: a derived part is a feature `importDerived`. None has been seen. It's the Part Studio's converter that has to do it.
 
-Then 1 call for the features of each Part Studio that has a part in it and isn't saved yet. Parts from other documents
-need that document to be readable with the same keys. The number is only known after the first call, so there are two buttons: read the assembly, and
-then import so many Part Studios for so many calls. The matrices place the parts even where a mate can't be brought over.
+A mate here is on a face or an edge, and Onshape's has only its coordinate system. So a place is looked for that says the same, and the offsets,
+the flip and the limits are worked out from where the parts are: nothing moves. Each is tried with the solver, alone and then together, and one
+that can't hold is left out or suppressed, and named. A fastened mate without such a place becomes a group.
+
+### Which part is meant
+
+Onshape names a part by an id such as `JHD`, and here it goes by the feature that made it. **Wanted from the Part Studio's converter**:
+`bodies?: Record<string, string>` in what `convertStudio` gives, by Onshape's part id the kernel's name for the body, only for those that are
+certain. `bring.ts` uses it as soon as it's there. Until then `parts.ts` goes by picks of whole parts in the feature list, by a single part in a
+Part Studio that came over whole, and by where the mates are. What none of these tells isn't placed, and is named.
+`GET /partstudios/…/bodydetails` would settle it, at 1 call for each Part Studio.
 
 ## Calls for a Part Studio, all in all
 
@@ -116,7 +135,33 @@ then import so many Part Studios for so many calls. The matrices place the parts
 | and exact shapes, only if something can't be rebuilt | 3 more |
 | **Most** | **7** |
 
-An assembly takes 1 or 2, and these for each Part Studio in it.
+An assembly takes 1 or 2, and the first of these for each Part Studio in it.
+
+## A whole document
+
+The panel lists what there is to fetch with a call each, and one click fetches what isn't saved. **Seen** marks what a real answer has shown.
+
+| | Calls |
+|---|---|
+| The list of tabs | 1 |
+| Each Part Studio, `…/features` | n |
+| Each Variable Studio, `…/variables` | v |
+| Each assembly, its definition | m |
+| Each assembly's feature list, for its mates' limits, if ticked | m |
+| The tabs' folders, `…/contents`, if ticked | 1 |
+
+So 1 + n + v + m, and with both extras 2 + n + v + 2m, less what's saved. Variables and assemblies are asked for before the Part Studios.
+It stops at the first refusal, and what was refused goes last the next time. With fewer calls left for the day it offers as many as fit.
+
+- **Seen**: the list has `elementType` PARTSTUDIO, ASSEMBLY, VARIABLESTUDIO, BILLOFMATERIALS, BLOB (uploaded files, with `filename`) and APPLICATION
+  (a drawing has `dataType` `onshape-app/drawing`). It has no folders. **Guess**: that it's in the order of the tab bar.
+- **Seen**: a Part Studio can use variables that none of its features assigns, in a feature Onshape has no fault with, and nothing in its answer says
+  where they're from: `imports` only has the standard library. In a project with Variable Studios about half the Part Studios did. So those are
+  needed, and which one a variable is from is told by its name.
+- **Doc**: `GET /variables/d/{did}/{wv}/{wvid}/e/{eid}/variables` gives a list of `{variableStudioReference, variables: [{name, type, value, expression,
+  description}]}`, for a workspace or a version but not for a point in the history. **Guess**: that `value` can be missing.
+- **Doc**: `GET /documents/d/{did}/{wvm}/{wvmid}/contents` gives `folders` as groups in groups. **Guess**: what a tab in one is called there.
+- Uploaded files are downloaded by the person and opened here. Drawings can't come over, and bills of materials follow from the assemblies.
 
 ## Trying the guesses: one document, at most 20 calls
 

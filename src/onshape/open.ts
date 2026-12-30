@@ -5,7 +5,8 @@ import { convertStudio, type Note } from './convert';
 
 export const [onshapeOpen, setOnshapeOpen] = createSignal(false);
 
-export interface Brought { name: string; done: number; total: number; notes: Note[]; error?: string }
+/** `done` and `total` are features, or for an assembly its parts and for a Variable Studio its variables. */
+export interface Brought { name: string; kind?: 'assembly' | 'variables'; mates?: number; done: number; total: number; notes: Note[]; error?: string }
 /** What came of the last import, a Part Studio each. */
 export const [brought, setBrought] = createSignal<Brought[]>([]);
 
@@ -29,4 +30,5 @@ export async function openAnswers(answers: { name: string; text: string }[]) {
       setBrought([...brought(), { name, done: 0, total: 0, notes: [], error: (e as Error).message }]);
     }
   }
+  engine.dispose();
 }
