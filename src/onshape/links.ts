@@ -206,7 +206,16 @@ export function linkFor(every: Candidate[], uses: Use[], kind: number | null, by
     }
   }
   const exact = exactly(all, uses, kind, by, EPS);
-  if (exact || kind === null || by === null) return exact;
+  if (exact || kind === null) return exact;
+  // How far something is above or beside a corner is all the same for every corner at that height, so it's the one nearest to it.
+  const level = (u: Use) => u.type === 'DISTANCE' && u.value !== undefined && (u.own[0]?.type === 'line' || (u.own[0]?.type === 'point' && ['VERTICAL', 'HORIZONTAL'].includes(u.direction ?? '')));
+  if (kind === 0 && uses.length && uses.every(level)) {
+    const o = uses[0].own[0] as Json, m: V2 = o.at ?? [(o.start[0] + o.end[0]) / 2, (o.start[1] + o.end[1]) / 2];
+    const at = all.filter((c) => c.shape.type === 'point' && c.from?.vertex && uses.every((u) => fits(c.shape, u, EPS))), own_ = by === null ? [] : at.filter(its);
+    const [one] = (own_.length ? own_ : at).sort((a, b) => len(sub((a.shape as { at: V2 }).at, m)) - len(sub((b.shape as { at: V2 }).at, m)));
+    if (one) return { from: one.from, shape: one.shape, near: true, held: true };
+  }
+  if (by === null) return exact;
   const own = all.filter(its);
   for (const e of OLDER) {
     if (!own.some((c) => uses.every((u) => fits(c.shape, u, e)))) continue;
