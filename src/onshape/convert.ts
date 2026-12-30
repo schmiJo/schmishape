@@ -184,6 +184,8 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       if (!notes.some((n) => n.of === f && n.what === what)) notes.push({ feature: name, what, of: f });
     };
     let built = true;
+    // Onshape says itself what fails there. A sketch that does is still drawn.
+    const dead = wrong(f) && !f.suppressed && f.featureType !== 'newSketch', saidBefore = notes.length;
 
     const value = (id: string, otherwise?: number): Amount => {
       const p = param(f, id);
@@ -374,7 +376,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
     const push = async (type: string, rest: Json, more: Partial<Made> = {}, from: number[] = []): Promise<number> => {
       const id = next++;
       model.profiles.set(id, from);
-      const why = await model.add({ id, name, type, ...(f.suppressed ? { suppressed: true } : {}), ...rest });
+      const why = await model.add({ id, name, type, ...(f.suppressed || dead ? { suppressed: true } : {}), ...rest });
       if (why) throw new Refused();
       if (!made.has(f.featureId)) made.set(f.featureId, { id, type, ...more });
       return id;
@@ -1116,7 +1118,13 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
         default:
           cannot(`${String(f.featureType ?? 'this kind')} features aren’t carried over yet`);
       }
-      if (built) done++;
+      // What was said on the way is about a shape it doesn't make in Onshape either.
+      if (dead) {
+        notes.length = saidBefore;
+        settledBy.delete(name);
+        note('has an error in Onshape and makes nothing there, so it’s suppressed here');
+      }
+      if (built || dead) done++;
     } catch (e) {
       missing.set(f.featureId, name);
       if (e instanceof Refused) note(`couldn’t be built here, so it’s suppressed${wrong(f) ? '. It has an error in Onshape too' : ''}`);

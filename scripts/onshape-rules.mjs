@@ -47,10 +47,10 @@ const kernel = nativeKernel();
 await kernel.ready;
 const call = async (name, args) => { try { return { ok: true, text: await kernel.call(name, args) }; } catch (e) { return { ok: false, text: e.message }; } };
 const list = async (what) => JSON.parse((await call(what, {})).text);
-let shapes = null;
+let shapes = null, states;
 const bring = async (...features) => {
   await call('document_new', {});
-  const made = await convertStudio(JSON.stringify({ btType: 'BTFeatureListResponse-2457', features }), call, shapes);
+  const made = await convertStudio(JSON.stringify({ btType: 'BTFeatureListResponse-2457', features, featureStates: states }), call, shapes);
   await call('document_open', { text: made.text });
   const bodies = await list('bodies_list').catch(() => []);
   return { ...made, says: made.notes.map((n) => `${n.feature}: ${n.what}`).join('\n'), features: JSON.parse(made.text).features, volumes: bodies.map((b) => b.volume).sort((a, b) => a - b), volume: bodies.reduce((n, b) => n + b.volume, 0) };
@@ -359,5 +359,17 @@ await test('patterns', async () => {
   check('Copies round a point go along with the first when its sizes have changed since it was drawn', ends(r) === '18,0 0,18 -18,0 | 18,0,1.5 0,18,1.5 -18,0,1.5', ends(r) + told(r));
   r = await bring(drawn('Fr', plane('Top'), [...bar('b', 10, 0, 1, 0), ...bar('b1', 10, 7, 1, 0), ...bar('b2', 10, 14, 1, 0)], [...first, copy('LINEAR_PATTERN', 3, [])]));
   check('and so do copies in a row', ends(r) === '18,0 18,7 18,14 | 18,0,1.5 18,7,1.5 18,14,1.5', ends(r) + told(r));
+});
+
+await test('fails there too', async () => {
+  const more = [...plate, drawn('Fg', plane('Top'), box('g', 100, 0, 20, 20)), extrude('Fu', region('Fg'), 'NEW', ...deep(10))];
+  let r = await bring(...more);
+  const both = r.volume;
+  states = { Fs: { featureStatus: 'ERROR' }, Fg: { featureStatus: 'WARNING' }, Fu: { featureStatus: 'ERROR' } };
+  r = await bring(...more);
+  states = undefined;
+  const f = r.features.find((x) => x.name === 'Fu');
+  check('What has an error in Onshape makes nothing here either, and that’s said', near(both, 22000) && near(r.volume, 18000) && f?.suppressed && r.done === r.total && /Fu: has an error in Onshape and makes nothing there/.test(r.says), told(r) + JSON.stringify(f));
+  check('but a sketch that has one is still drawn', r.features[0].sketch?.entities.length === 4 && !r.features[0].suppressed, told(r));
 });
 kernel.end();
