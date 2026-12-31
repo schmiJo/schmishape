@@ -197,6 +197,8 @@ await part('Sizes from variables', async () => {
     const now = await joints();
     check(`the joints stand as they did with arms ${v} mm long`, Object.keys(was).every((k) => Math.abs(now[k] - was[k]) < 1e-6), say([was, now]));
     if (v === '170') {
+      // On a busy computer the longer arm can take more than that wait to be built.
+      await page.waitForFunction(() => { const p = window.schmishape.assembly.instanceById('i3').pose.p; return Math.abs(Math.hypot(p[0], p[2]) - 170) < 1e-6; }, { timeout: 60000 }).catch(() => {});
       const top = await page.evaluate(() => window.schmishape.assembly.instanceById('i3').pose.p);
       check('and the second arm sits on the longer one’s end', near(Math.hypot(top[0], top[2]), 170, 1e-6), say(top));
     }
