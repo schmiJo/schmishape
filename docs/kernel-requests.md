@@ -298,3 +298,8 @@ and `5d-steeper-chamfer-refused.json`, where the 1 mm chamfer before it is refus
 
 Decided on 2026-12-31: only the kink in the chamfer is evened out, which makes the small radii build on the real part. The full one
 is for later: it needs curved neighbours moved aside too, which nobody has tried.
+
+## Shells that come out wrong without a word
+
+Asked for on 2026-12-31, after the kink in the chamfer. The kernel's KNOWN_LIMITS.md names them: walls too thick beside rounded edges,
+parts with free-form faces or tori that aren't checked for it, and corners that only just cross. Wanted: right, or refused with a reason.
