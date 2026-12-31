@@ -347,3 +347,7 @@ questions about its sketches, one after another. `sketch_arrangement` takes 0.5 
 at the end (busy PC, middle values), the second time as well. Each goes through all the steps' keys again, once more for `edges_at`, and works out the picks of
 every edge of the part for the few round one face. Wanted: what's held at a place in the history kept while nothing changes, and picks only for the edges asked
 for. The answers stay the same to the letter, as documents keep the ids in them.
+
+Done in 5f7ee5f (2026-12-31): the steps' keys are kept while features and variables stay as they are, and picks are worked out only for the edges asked for. A
+question takes 1 to 8 ms, and first openings went from 16.1, 13.7 and 6.7 s to 3.8, 5.8 and 2.1 (123, 159 and 73 features). The first question after a change still
+works all the keys out once, 50 to 110 ms in the largest. The import, the 121 saved Part Studios and the made-up cases are as before.
