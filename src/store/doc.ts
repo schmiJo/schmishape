@@ -4,7 +4,7 @@ import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { sketchesCut } from '../sketch/cuts';
 import { leftOver, madeFromSketch, opened, openedWords, outside, roundThem } from '../sketch/opened';
-import { changesSince, followPicks, loadRegions, putSolved, regionCopySource, type Cutting, type PickedAreas, type RegionPick, type SketchRegion } from '../sketch/regions';
+import { areaWork, seekSaved, changesSince, followPicks, loadRegions, putSolved, regionCopySource, type Cutting, type PickedAreas, type RegionPick, type SketchRegion } from '../sketch/regions';
 import { BrokenOff, engine, EngineCrash, engineTab, heavyText, heldEngine, listenToEngine, replaceEngine, useEngine, type Engine, type MeshData, type Progress, type ToolResult } from '../engine/client';
 import { carried, without } from './beside';
 import { BIG_TEXT, blobHashes, learnBlobs, pruneBlobs } from '../engine/blobs';
@@ -732,6 +732,28 @@ function dropLast() {
 /** What a document's shape is kept from, as it's on show. */
 export const shownNow = (): Shown => ({ ...JSON.parse(JSON.stringify({ steps: doc.steps, failed: doc.failed, notes: doc.notes, solid: doc.solid, env: doc.env, planes: doc.planes })), regions: sketchRegions(), holes: holes(), sheets: sheetParts(), mesh: mesh() });
 
+/**
+ * What a document would show that an engine beside the one in use has open. The areas of its sketches are most of the work,
+ * and the kernel's answers about them are kept on the way. `text` is the document as it was opened.
+ */
+export async function shownBy(e: Engine, text: string): Promise<{ shown: Shown; solved: ReturnType<typeof areaWork>['solved'] } | null> {
+  // As the kernel writes it, which is what's gone by once it's open: answers are found again by exactly what was asked.
+  const written = await e.call('document_show', { omit_texts_over: BIG_TEXT });
+  const parsed = JSON.parse(written.ok ? written.text : text), features = parsed.features ?? [], summary = readSummary((await e.call('rebuild')).text);
+  if (!summary) return null;
+  plainRegionErrors(parsed, summary);
+  noteIdle(features, summary);
+  const env = await e.env(), listed = await e.call('planes_list'), holeMap = new Map<number, HoleInfo[]>();
+  if (features.some((f: any) => f.type === 'hole' && !f.suppressed)) {
+    const h = await e.call('holes_list');
+    if (h.ok) for (const x of JSON.parse(h.text) as HoleInfo[]) holeMap.set(x.feature, [...(holeMap.get(x.feature) ?? []), x]);
+  }
+  const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [], m = soften(await e.mesh(null), fromStl(features)), work = areaWork(e, true);
+  const regions = await loadRegions(features, env, features.length, { shown: [], picked: [], planes: planesById(planes) }, work);
+  await followPicks(features, Infinity, new Map(), work);
+  return { solved: work.solved, shown: { steps: summary.features ?? [], failed: failedWords(summary.failed), notes: summary.notes ?? [], solid: summary.solid ?? null, env, planes, regions, holes: holeMap, sheets: [], mesh: m } };
+}
+
 const synced: ((ms: number) => void)[] = [];
 /** Called when the page has caught up with the kernel, with how long it took. */
 export const onSynced = (f: (ms: number) => void) => { synced.push(f); };
@@ -791,6 +813,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   }
   const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [];
   if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
+  seekSaved(opens());
   const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
   if (round < ROUNDS && (await followAreasNow(parsed.features ?? [], rollback ?? Infinity))) return syncFrom(null, t0, undefined, whole, round + 1);
   noteOpened(parsed.features ?? [], summary, regions, rollback);
@@ -2156,9 +2179,10 @@ let cutters: number[] = [], cuttersFrom = '';
 let dialogRegions: () => RegionPick[] = () => [];
 export const onDialogRegions = (f: () => RegionPick[]) => { dialogRegions = f; };
 const cutKey = () => (sketchesCut() ? cutters.join() : 'off');
+const planesById = (planes: PlaneInfo[]) => new Map(planes.flatMap((p) => (p.id !== undefined && p.origin && p.normal && p.x && p.y ? [[p.id, { origin: p.origin, x: p.x, y: p.y, z: p.normal }] as const] : [])));
 function cuttingNow(planes: PlaneInfo[]): Cutting {
   cuttersFrom = cutKey();
-  return { shown: cutters, picked: dialogRegions(), planes: new Map(planes.flatMap((p) => (p.id !== undefined && p.origin && p.normal && p.x && p.y ? [[p.id, { origin: p.origin, x: p.x, y: p.y, z: p.normal }] as const] : []))) };
+  return { shown: cutters, picked: dialogRegions(), planes: planesById(planes) };
 }
 /** Tells which sketches are on show, so that those in one plane cut each other's areas. */
 export function setCutters(ids: number[]) {

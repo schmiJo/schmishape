@@ -270,6 +270,25 @@ if it's stopped or the page goes away, and nothing that's drawn meanwhile is ove
 the tabs, and wait for an open sketch or dialog. No tab is opened by itself: the card offers it. Empty tabs give way only if they're
 still empty by then, and the one on show only once the import is opened.
 
+## Folders, before it's brought in
+
+`src/onshape/places.ts` and `src/ui/OnshapeFolders.tsx`: the panel shows the tabs in their folders, as in Onshape where that answer is saved. They can be
+dragged, put into a new folder together, renamed (F2) and taken out again. It's kept per Onshape document in localStorage
+(`schmishape.onshape-folders`), so importing it again puts everything in the same places. It changes nothing in Onshape and takes no calls.
+
+## On several cores
+
+`src/engine/lanes.ts`: Part Studios are built side by side, those that take longest first, each lane with a kernel of its own: as many as the setting for
+cores says, or half the cores and at most 6. One Part Studio is still built step by step, so the longest one sets how long the whole import takes. Results
+are put together in the document's order, so they're the same however many cores there are.
+
+## Quick to open afterwards
+
+`src/documents/ready.ts`: once it's in, each tab is built once in the background and what opening it takes is kept: its shape (`store/last.ts`), its slow
+steps (`engine/steps.ts`), its parts for assemblies (`assembly/kept.ts`), its picture, and what the kernel said of its sketches (`sketch/answers.ts`). The
+last made the largest difference: a Part Studio with dozens of sketches asked for its areas one after another as it opened. Answers are found by exactly what
+was asked and all that follows from, and only by the same build of the app; they're looked for only while a document opens.
+
 ## Single Part Studios, and what stays marked
 
 One Part Studio imported by itself goes through the same code as the whole document, with the saved answers of the Variable Studios and folders.

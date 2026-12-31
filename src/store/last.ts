@@ -42,6 +42,12 @@ const bytes = (s: Omit<LastShape, 'hidden'>) => {
   return m.positions.byteLength + m.normals.byteLength + m.faceIds.byteLength + m.indices.byteLength + m.segments.byteLength + m.segmentIds.byteLength + 500 * ((s.faces?.length ?? 0) + (s.edges?.length ?? 0)) + 100 * points + 2 * s.text.length + 1000;
 };
 
+/** Keeps the shape of one that hasn't been open yet, so that it's there at once the first time too. */
+export function keepShape(text: string, shown: Shown, solved: ReturnType<typeof solvedNow>) {
+  const what = { ...shown, text, solved, faces: null, edges: null };
+  return shown.mesh?.indices.length ? keep(kindOf(null), text, what, bytes(what), { room: ROOM, note: [] }) : Promise.resolve();
+}
+
 /** About how long each Part Studio takes to open, in ms, and how many features it had then. */
 const taken = new Map<string, { ms: number; features: number }>();
 let timer = 0, noting = 0, last = '';

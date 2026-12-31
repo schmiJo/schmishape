@@ -9,6 +9,7 @@ import { OnshapeShapes } from './OnshapeShapes';
 import { Ticks } from './Ticks';
 import { job, runJob, running, type Run } from '../onshape/job';
 import { piecesOf, type Piece, type TabThere } from '../onshape/project';
+import { placesKept } from '../onshape/places';
 import { bringProject } from '../onshape/bring';
 import { borrowed } from '../onshape/variables';
 import { openFolder } from '../store/tabs';
@@ -157,7 +158,7 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
     // With what's saved of the rest of the document: its variables, its folders and the finished shapes.
     const bringSome = async (tabs: TabThere[], eids: Set<string>) => {
       const pieces = piecesOf(tabs, link).filter((p) => p.sort === 'variables' || p.sort === 'folders' || (p.sort === 'studios' && eids.has(p.what.eid!))), times = await said(onshape.when(pieces.map((p) => p.what)));
-      return bringProject(tabs, pieces.map((p, i) => ({ ...p, when: times[i] })), async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, run, { into: openFolder(), from: fetched });
+      return bringProject(tabs, pieces.map((p, i) => ({ ...p, when: times[i] })), async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, run, placesKept(link.did), { into: openFolder(), from: fetched });
     };
     const result = tabs ? await bringSome(tabs, came) : await openAnswers(got, run, fetched);
     if (!stopped) return result;

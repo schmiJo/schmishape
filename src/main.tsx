@@ -1,3 +1,4 @@
+import { makeReady, readying } from './documents/ready';
 import * as checks from './checks/store';
 import { equations } from './assembly/dynamics';
 import { runTool } from './ai/tools';
@@ -48,7 +49,7 @@ import { changesBetween } from './versions/changes';
 import * as placing from './assembly/placing';
 
 // The same tool API the UI uses, for scripts and the console.
-(window as any).schmishape = { work, faceList, openDialog, acceptDialog, cancelDialog, dialogError, branches, createVersion, versions, changesBetween, shortcuts, steps, tabView, unsaved, askToClose, finish, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, volumeNow, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, setParameters, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, placing, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
+(window as any).schmishape = { makeReady, readying, work, faceList, openDialog, acceptDialog, cancelDialog, dialogError, branches, createVersion, versions, changesBetween, shortcuts, steps, tabView, unsaved, askToClose, finish, documentFile, openDocumentFile, versionTexts, saveWholeDocument, runTool, dialogSetValue, get engine() { return engine; }, EngineCrash, stopEngine, busy, opens, lastTime, wholeText, built, doc, documentText, mesh, mutate, volumeNow, pushUndo, setRollback, sketchRegions, sheetParts, variables: { ...variables, ...folders, changeShared, commit, undo, redo, setParameters, useSharedFor }, uses, lit, litDimensions, dimension, robot: { mechanism, wayTo, equations, linksAt, urdfFiles, zip, simulation }, startFeature, tabs, assembly, placing, checks, drawing, preview, variants, documents, thickness, view, session, finishSketch, dialogValues, selection, setSelection, selectedRegions };
 
 // Nothing should fail silently. Whatever nobody caught says so on screen.
 const report = (message: string) => {

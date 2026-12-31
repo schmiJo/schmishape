@@ -1,5 +1,6 @@
 import earcut from 'earcut';
-import { engine } from '../engine/client';
+import { engine, type Engine } from '../engine/client';
+import { savedAnswer, saveAnswer } from './answers';
 import { fromTo, inOnePlane, sketchesCut } from './cuts';
 import { followAreas } from './follow';
 import { segPoints, type Plane, type V2 } from './geometry';
@@ -93,7 +94,30 @@ export interface SketchLine { id: number; start: V2; end: V2; construction: bool
 export interface RegionPick { sketch: number; id: string }
 
 interface Solved { sketch: any; regions: SketchRegion[]; lines: SketchLine[]; texts: V2[][] }
-let known = new Map<string, Solved>();
+/** A document whose areas are worked out, and the engine that has it open. */
+export interface AreaWork {
+  /** The one it's asked of, or the one in use. */
+  by: Engine | null;
+  /** Whether answers kept from an earlier visit are looked for: as it opens. After that a change hardly ever has any. */
+  seek: boolean;
+  known: Map<string, Solved>;
+  fromPart: Map<string, unknown>;
+  /** What the areas were worked out from last, to work out those a feature picks from in the same way. */
+  lately: { drawn: Map<number, Drawn>; before: (at: number) => string; env: Record<string, number> } | null;
+  solved: { lines: Map<number, SketchLine[]>; texts: Map<number, V2[][]>; entities: Map<number, any[]> } | null;
+}
+export const areaWork = (by: Engine | null, seek: boolean): AreaWork => ({ by, seek, known: new Map(), fromPart: new Map(), lately: null, solved: null });
+const open = areaWork(null, false);
+/** Says whether the document on show is being opened, so that its areas may be there from an earlier visit. */
+export const seekSaved = (on: boolean) => { open.seek = on; };
+/** Asks the kernel, or takes its answer from an earlier visit. `follows` is all the answer comes from beside what's asked. */
+async function ask(w: AreaWork, tool: string, args: object, follows: string): Promise<{ ok: boolean; text: string }> {
+  const key = short(`${tool} ${JSON.stringify(args)} ${follows}`), there = w.seek ? await savedAnswer(key) : undefined;
+  if (there !== undefined) return { ok: true, text: there };
+  const r = await (w.by ?? engine).call(tool, args);
+  if (r.ok) saveAnswer(key, r.text);
+  return r;
+}
 let linesBySketch = new Map<number, SketchLine[]>();
 let textsBySketch = new Map<number, V2[][]>();
 let entitiesBySketch = new Map<number, any[]>();
@@ -127,8 +151,8 @@ const readLines = (sketch: any): SketchLine[] =>
     .map((e: any) => ({ id: e.id, start: e.start, end: e.end, construction: !!e.construction }));
 
 /** The areas that need the edges of the face a sketch is on, but for the face itself, which is picked as a face. */
-async function imprinted(sketch: any, context: unknown, mark = IMPRINT): Promise<SketchRegion[] | null> {
-  const r = await engine.call('sketch_arrangement', { sketch, context, imprint: true });
+async function imprinted(w: AreaWork, follows: string, sketch: any, context: unknown, mark = IMPRINT): Promise<SketchRegion[] | null> {
+  const r = await ask(w, 'sketch_arrangement', { sketch, context, imprint: true }, follows);
   if (!r.ok) return null;
   const byEdges = (x: any) => x.outer.every((s: any) => s.entity === undefined);
   // A hole of the face as it is isn't something the sketch made.
@@ -144,7 +168,6 @@ const sameArea = (a: SketchRegion, b: SketchRegion) =>
  * What a sketch gets from the part, by all that it follows from: the steps before it and the values of the variables. The
  * kernel can take seconds over it, and most changes, such as a name, a color or a check, leave all of that as it was.
  */
-const fromPart = new Map<string, unknown>();
 const FROM_PART = 200;
 /** A long text in 28 letters, so that a large document isn't kept once for each of its sketches. */
 function short(text: string): string {
@@ -161,7 +184,7 @@ function short(text: string): string {
   };
   return half(0) + half(0x9e3779b9);
 }
-async function onceFor<T>(long: string, find: () => Promise<T>, good: (got: T) => boolean): Promise<T> {
+async function onceFor<T>({ fromPart }: AreaWork, long: string, find: () => Promise<T>, good: (got: T) => boolean): Promise<T> {
   const key = short(long);
   const got = fromPart.has(key) ? (fromPart.get(key) as T) : await find();
   // What didn't work out is asked again: it may have been stopped.
@@ -184,10 +207,10 @@ function stepsBefore(features: any[], env: Record<string, number>) {
  * there when the sketch was made is picked as it was then, so nothing between the two can take it away. The others need
  * the edges added since, and those that have gone stay on record for the features that already use them.
  */
-async function onItsFace(sketch: any, plane: unknown, position: number, at: number, changed: boolean, before: (at: number) => string): Promise<SketchRegion[]> {
+async function onItsFace(w: AreaWork, sketch: any, plane: unknown, position: number, at: number, changed: boolean, before: (at: number) => string): Promise<SketchRegion[]> {
   const key = (upto: number) => JSON.stringify([sketch, plane, position]) + before(upto);
-  const then = (await onceFor(key(position), () => imprinted(sketch, { plane, position }), (x) => !!x)) ?? [];
-  const now = changed ? await onceFor(`${key(at)}${HERE}${at}`, () => imprinted(sketch, { plane, position, edges_at: at }, HERE), (x) => !!x) : null;
+  const then = (await onceFor(w, key(position), () => imprinted(w, before(position), sketch, { plane, position }), (x) => !!x)) ?? [];
+  const now = changed ? await onceFor(w, `${key(at)}${HERE}${at}`, () => imprinted(w, before(at), sketch, { plane, position, edges_at: at }, HERE), (x) => !!x) : null;
   // The face may have gone by then, and then what it was is all there is to pick from.
   if (!now) return then;
   const bare = (r: SketchRegion) => r.id.slice(0, -1);
@@ -221,7 +244,7 @@ function namedCuts(features: any[], picked: RegionPick[]) {
  * it's there already, and one is named together with only those sketches that have a line round it, so that what's made of
  * it doesn't follow the others.
  */
-async function cutAreas(features: any[], drawn: Drawn[], at: number, cutting: Cutting, env: Record<string, number>, before: (at: number) => string) {
+async function cutAreas(w: AreaWork, features: any[], drawn: Drawn[], at: number, cutting: Cutting, env: Record<string, number>, before: (at: number) => string) {
   const out = new Map<number, SketchRegion[]>(), byId = new Map(drawn.map((d) => [d.f.id as number, d]));
   const all = (d: Drawn, mark: string, others: number[]) => {
     const list = others.map((id) => byId.get(id));
@@ -229,8 +252,8 @@ async function cutAreas(features: any[], drawn: Drawn[], at: number, cutting: Cu
     const { plane } = d.f, context = { plane, position: d.position, ...(mark === HERE ? { edges_at: at } : {}), with: others };
     const part = mark || d.ofPart || list.some((o) => o!.ofPart) ? before(mark === HERE ? at : Math.max(d.position, ...list.map((o) => o!.position))) : '';
     const key = JSON.stringify([mark, d.sketch, plane, d.position, others, list.map((o) => [o!.f.plane, o!.f.sketch]), env, mark === HERE ? at : 0]) + part;
-    return onceFor(key, async () => {
-      const r = await engine.call('sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) });
+    return onceFor(w, key, async () => {
+      const r = await ask(w, 'sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) }, key);
       if (!r.ok) return null;
       return (JSON.parse(r.text).regions as any[]).flatMap((x): SketchRegion[] => {
         const round = [...new Set([x.outer, ...x.holes].flat().map((s: any) => s.sketch).filter((n: unknown) => typeof n === 'number'))] as number[];
@@ -292,7 +315,7 @@ async function cutAreas(features: any[], drawn: Drawn[], at: number, cutting: Cu
  * Every drawn sketch's regions, at its solved position, to be picked by a feature at `at`. Only a sketch that changed goes
  * back to the kernel.
  */
-export async function loadRegions(features: any[], env: Record<string, number>, at: number, cutting: Cutting) {
+export async function loadRegions(features: any[], env: Record<string, number>, at: number, cutting: Cutting, w: AreaWork = open) {
   const next = new Map<string, Solved>();
   const out = new Map<number, SketchRegion[]>();
   const lines = new Map<number, SketchLine[]>();
@@ -308,14 +331,14 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
     // So do the areas a sketch on a face makes together with that face's edges.
     const onFace = !!f.plane?.on_face;
     const key = JSON.stringify([f.sketch, env]);
-    let got = linked || onFace ? undefined : known.get(key);
+    let got = linked || onFace ? undefined : w.known.get(key);
     if (!got) {
-      const solve = () => engine.call('sketch_solve', { sketch: f.sketch, parameters: env, ...where });
-      const solved = linked ? await onceFor(`${key}${JSON.stringify(f.plane)}${before(position)}`, solve, (x) => x.ok) : await solve();
+      const follows = linked ? before(position) : '', solve = () => ask(w, 'sketch_solve', { sketch: f.sketch, parameters: env, ...where }, follows);
+      const solved = linked ? await onceFor(w, `${key}${JSON.stringify(f.plane)}${before(position)}`, solve, (x) => x.ok) : await solve();
       const sketch = solved.ok ? JSON.parse(solved.text).sketch : f.sketch;
-      const r = await engine.call('sketch_arrangement', { sketch, ...where });
+      const r = await ask(w, 'sketch_arrangement', { sketch, ...where }, follows);
       const raw: any[] = r.ok ? JSON.parse(r.text).regions : [];
-      const cells: any[] = onFace ? await onItsFace(sketch, f.plane, position, at, changesSince(features, position, at), before) : [];
+      const cells: any[] = onFace ? await onItsFace(w, sketch, f.plane, position, at, changesSince(features, position, at), before) : [];
       got = { sketch, regions: [...raw.map(readRegion), ...cells], lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
     }
     next.set(key, got);
@@ -325,33 +348,29 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
     entities.set(f.id, got.sketch?.entities ?? []);
     drawn.push({ f, position, sketch: got.sketch, ofPart: linked || onFace, own: got.regions });
   }
-  for (const [id, more] of await cutAreas(features, drawn, at, cutting, env, before)) out.set(id, [...out.get(id)!, ...more]);
-  linesBySketch = lines;
-  textsBySketch = texts;
-  entitiesBySketch = entities;
-  known = next;
-  lately = { drawn: new Map(drawn.map((d) => [d.f.id as number, d])), before, env };
+  for (const [id, more] of await cutAreas(w, features, drawn, at, cutting, env, before)) out.set(id, [...out.get(id)!, ...more]);
+  w.solved = { lines, texts, entities };
+  if (w === open) putSolved(w.solved);
+  w.known = next;
+  w.lately = { drawn: new Map(drawn.map((d) => [d.f.id as number, d])), before, env };
   return out;
 }
-
-/** What the areas were worked out from last, to work out those a feature picks from in the same way. */
-let lately: { drawn: Map<number, Drawn>; before: (at: number) => string; env: Record<string, number> } | null = null;
 
 /**
  * All the areas a pick is one of, by the kernel's own ids: a sketch's own, those with the edges of its face as they were at
  * the sketch or are at the feature, and those with other sketches' lines. Null if there are none, as what they're on is gone.
  */
-async function areasAround(pick: RegionPick, at: number): Promise<SketchRegion[] | null> {
-  const d = lately!.drawn.get(pick.sketch), { mark, with: others } = readId(pick.id);
+async function areasAround(w: AreaWork, pick: RegionPick, at: number): Promise<SketchRegion[] | null> {
+  const d = w.lately!.drawn.get(pick.sketch), { mark, with: others } = readId(pick.id);
   if (!d) return null;
   if (!mark && !others.length) return d.own.filter((r) => !r.imprint && !r.with);
-  const list = others.map((id) => lately!.drawn.get(id));
+  const list = others.map((id) => w.lately!.drawn.get(id));
   if (list.some((o) => !o)) return null;
   const { plane } = d.f, upto = mark === HERE ? at : Math.max(d.position, ...list.map((o) => o!.position));
   const context = { plane, position: d.position, ...(mark === HERE ? { edges_at: at } : {}), ...(others.length ? { with: others } : {}) };
-  const key = JSON.stringify(['around', mark, d.sketch, plane, d.position, list.map((o) => [o!.f.id, o!.f.plane, o!.f.sketch]), lately!.env, mark === HERE ? at : 0]) + lately!.before(upto);
-  return onceFor(key, async () => {
-    const r = await engine.call('sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) });
+  const key = JSON.stringify(['around', mark, d.sketch, plane, d.position, list.map((o) => [o!.f.id, o!.f.plane, o!.f.sketch]), w.lately!.env, mark === HERE ? at : 0]) + w.lately!.before(upto);
+  return onceFor(w, key, async () => {
+    const r = await ask(w, 'sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) }, key);
     return r.ok ? (JSON.parse(r.text).regions as any[]).map(readRegion) : null;
   }, (x) => !!x);
 }
@@ -364,7 +383,7 @@ export type PickedAreas = Map<string, { ids: string; areas: SketchRegion[] }>;
  * be written anew to stay on the same areas, with what they'd pick, and the names of those where that can't be told. What's
  * known of the others is brought up to date.
  */
-export async function followPicks(features: any[], upto: number, known: PickedAreas): Promise<{ edits: { id: number; change: Record<string, unknown[]> }[]; unsure: string[] }> {
+export async function followPicks(features: any[], upto: number, known: PickedAreas, w: AreaWork = open): Promise<{ edits: { id: number; change: Record<string, unknown[]> }[]; unsure: string[] }> {
   const edits: { id: number; change: Record<string, unknown[]> }[] = [], unsure: string[] = [], seen = new Set<string>();
   for (const [at, f] of features.entries()) {
     if (at > upto) break;
@@ -384,7 +403,7 @@ export async function followPicks(features: any[], upto: number, known: PickedAr
       const now = new Map<string, string[]>();
       for (const [key, { mark, picks }] of groups) {
         seen.add(key);
-        const areas = await areasAround({ sketch: picks[0].sketch, id: picks[0].id + mark }, at);
+        const areas = await areasAround(w, { sketch: picks[0].sketch, id: picks[0].id + mark }, at);
         // What it's on isn't there now, but may be again.
         if (!areas) continue;
         const ids = picks.map((p) => p.id), was = known.get(key), there = ids.every((id) => areas.some((r) => r.id === id));

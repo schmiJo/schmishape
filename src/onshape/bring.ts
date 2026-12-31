@@ -1,3 +1,7 @@
+import type { Engine } from '../engine/client';
+import { enginesAtMost } from '../engine/cores';
+import { buildersAtMost, inLanes } from '../engine/lanes';
+import { makeReady } from '../documents/ready';
 import { loadStudio, stillStudio, type StudioParts } from '../assembly/parts';
 import { changeShared } from '../store/doc';
 import { session } from '../sketch/controller';
@@ -9,6 +13,7 @@ import { convertAssembly, usedBy, wantedBy, type AssemblyHere, type PartHere } f
 import { convertStudio } from './convert';
 import type { Fault } from './faults';
 import type { Run } from './job';
+import type { Places } from './places';
 import { errorsIn, isEmpty, opener, setBrought, summary, type Brought } from './open';
 import { countedParts, type Maker } from './ids';
 import { bodiesPicked, matchParts, type Found, type Wanted } from './parts';
@@ -55,8 +60,11 @@ const BUILT = 0.72, READ = 0.94;
 /** Only some of its Part Studios: into which folder here they go, and how far the job is already. */
 export interface Only { into: string | null; from: number }
 
-/** Everything is made out of sight and added at the end, all at once, as the person may be at work in any tab by then. */
-export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p: Piece) => Promise<string | null>, whole: Run, only?: Only) {
+/**
+ * Everything is made out of sight and added at the end, all at once, as the person may be at work in any tab by then.
+ * `places` has the folders the person chose. Without them they're as in Onshape.
+ */
+export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p: Piece) => Promise<string | null>, whole: Run, places: Places | undefined, only?: Only) {
   const from = only?.from ?? 0, run: Run = { ...whole, say: (step, name, part) => whole.say(step, name, from + (1 - from) * part) };
   setBrought([]);
   const results: Brought[] = [];
@@ -103,17 +111,19 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
 
   // ----- Part Studios -----
   const uses = new Map<string, string[]>(), texts = new Map<string, string>(), answers = new Map<string, string>(), sure = new Map<string, Record<string, string>>(), lines = new Map<string, Brought>();
-  // An engine of its own to build them in, so that what's open stays as it is.
-  const studios = of('studios'), engine = run.engine(), given0 = await Promise.all(studios.map(text));
+  // They're built in engines of their own, so that what's open stays as it is.
+  // Several at once, as none needs another: each lane has an engine to itself.
+  const studios = of('studios'), given0 = await Promise.all(studios.map(text));
   // A longer answer takes longer, about by as much.
   const long = given0.map((t) => t?.length ?? 0), all = long.reduce((a, b) => a + b, 0) || 1;
-  let through = 0;
-  for (const [i, p] of studios.entries()) {
-    const step = `Part Studio ${i + 1} of ${studios.length}`, since = through, at = (x: number) => run.say(step, p.name, (BUILT * (since + x * long[i])) / all);
-    at(0);
-    through += long[i];
+  const lineAt: Brought[] = [], built = studios.map(() => 0), busy = new Set<number>();
+  let ready = 0;
+  const far = () => run.say(`Part Studios, ${ready} of ${studios.length} built`, [...busy].map((i) => studios[i].name).join(', '), (BUILT * built.reduce((sum, x, i) => sum + x * long[i], 0)) / all);
+  const build = async (i: number, engine: Engine) => {
+    const p = studios[i], at = (x: number) => { built[i] = Math.max(built[i], x); far(); };
+    const failed = (why: string) => { lineAt[i] = { name: p.name, done: 0, total: 0, notes: [], error: why }; };
     const answer = given0[i];
-    if (!answer) { error(p.name, 'It hasn’t been fetched yet.'); continue; }
+    if (!answer) { failed('It hasn’t been fetched yet.'); return; }
     try {
       const parsed = JSON.parse(answer), names = Array.isArray(parsed?.features) ? borrowed(parsed) : [], have = names.filter((n) => known.has(n));
       // Its finished shapes, if they were fetched, tell which things its features mean. It does without them too.
@@ -126,12 +136,23 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
       sure.set(eid(p), c.bodies);
       const line: Brought = { name: p.name, missing: errorsIn(c.faults), done: c.done - have.length, total: c.total - have.length, notes: [...(gone.length ? [{ feature: gone.map((n) => `#${n}`).join(', '), what: `${gone.length === 1 ? 'is' : 'are'} used and not assigned in it, and ${of('variables').some((v) => !v.when) ? 'may be in a Variable Studio that hasn’t been fetched' : 'no Variable Studio here has a value'}` }] : []), ...c.notes] };
       lines.set(eid(p), line);
-      results.push(line);
+      lineAt[i] = line;
     } catch (e) {
       run.go();
-      error(p.name, (e as Error).message);
+      failed((e as Error).message);
     }
-  }
+  };
+  // The longest first, so that none of them is left to be waited for alone at the end.
+  const order = studios.map((_, i) => i).sort((a, b) => long[b] - long[a]);
+  await inLanes(order, buildersAtMost(), () => run.engine(), async (i, engine) => {
+    busy.add(i);
+    far();
+    try { await build(i, engine); } finally { busy.delete(i); }
+    ready++;
+    built[i] = 1;
+    far();
+  }, (engine) => engine.dispose());
+  results.push(...lineAt);
 
   // ----- Tabs, in Onshape's order and folders -----
   const definitions = new Map<string, Json>();
@@ -140,17 +161,18 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     if (d?.rootAssembly) definitions.set(eid(p), d);
     else error(p.name, p.when ? 'What Onshape gave for it isn’t an assembly the app understands.' : 'It hasn’t been fetched yet.');
   }
-  const [folders] = of('folders'), inFolders = foldersOf(await json(folders), list.map((t) => t.id)), made = new Map<string, string>(), data = new Map<string, string>();
-  if (folders?.when && !inFolders.size) error('The folders', 'What Onshape gave for them isn’t understood here, so the tabs are in one row.');
+  const [folders] = of('folders'), theirs = foldersOf(await json(folders), list.map((t) => t.id)), inFolders = places ? new Map(Object.entries(places.of)) : theirs, made = new Map<string, string>(), data = new Map<string, string>();
+  if (folders?.when && !places && !theirs.size) error('The folders', 'What Onshape gave for them isn’t understood here, so the tabs are in one row.');
   for (const t of list) if (texts.has(t.id) || definitions.has(t.id)) made.set(t.id, nextTabId());
 
   // ----- The parts, where assemblies need them -----
   const wanted = new Map<string, Wanted[]>(), parts = new Map<string, { studio: StudioParts; found: Map<string, Found>; makers: Map<string, Maker> } | { why: string }>();
   for (const d of definitions.values()) wantedBy(d, wanted);
   const needed = [...wanted.keys()].filter((e) => texts.has(e));
-  for (const [i, e] of needed.entries()) {
+  let readSoFar = 0;
+  await inLanes([...needed].sort((a, b) => texts.get(b)!.length - texts.get(a)!.length), enginesAtMost(), () => null, async (e) => {
     const line = lines.get(e)!, tab = made.get(e)!;
-    run.say(`Reading the parts, ${i + 1} of ${needed.length}`, line.name, BUILT + ((READ - BUILT) * i) / needed.length);
+    run.say(`Reading the parts, ${readSoFar} of ${needed.length}`, line.name, BUILT + ((READ - BUILT) * readSoFar) / needed.length);
     try {
       const studio = await loadStudio(tab, texts.get(e)!);
       if (studio.error) throw new Error(studio.error);
@@ -176,7 +198,8 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
       parts.set(e, { why: `wasn’t placed, as ${line.name} can’t be built here` });
       line.notes = [...line.notes, { feature: line.name, what: `can’t be built: ${(x as Error).message.replace(/\.$/, '')}` }];
     }
-  }
+    readSoFar++;
+  });
   const nameOf = (e: string) => list.find((t) => t.id === e)?.name;
   const part = (e: string, id: string): PartHere | { why: string } => {
     const there = parts.get(e);
@@ -269,6 +292,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
   addMade(tabsMade);
   if (own) await deleteTabs(before.filter((id) => id !== activeTabId() && id !== going() && tabById(id) && isEmpty(tabById(id)!)), true);
   setBrought(results);
+  void makeReady(tabsMade.flatMap((t) => (t.kind === 'folder' ? [] : [t.id])));
 
   // ----- What to look at, once it's asked for -----
   const inner = new Set([...definitions].flatMap(([e, d]) => usedBy(d).filter((x) => x !== e)));

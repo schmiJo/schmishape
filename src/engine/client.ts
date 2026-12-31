@@ -459,9 +459,14 @@ export class Engine {
     this.stepsSoon();
   }
 
+  /** Keeps what slow steps built now, whatever the person does meanwhile: for an engine that's only there to do that. */
+  async stepsNow() {
+    if (!stepsFailed && !this.gone) await this.keepSteps(true).catch((e) => { if (e instanceof EngineCrash && e.message !== 'Stopped') stepsFailed = true; });
+  }
+
   /** One step at a time, the slowest first. It ends as soon as anything else is wanted, and goes on when it's quiet again. */
-  private async keepSteps() {
-    const { turn } = this, over = () => this.turn !== turn || this.gone || personBusy(), build = buildName(this.native);
+  private async keepSteps(atOnce = false) {
+    const { turn } = this, over = () => this.turn !== turn || this.gone || (!atOnce && personBusy()), build = buildName(this.native);
     const all = JSON.parse(await this.send<string>('step-sources', {}, [], true)) as { feature: number; key?: string; ms?: number; bytes?: number; from: string }[];
     const slow = all.flatMap((s) => (s.from !== 'no' && s.key && (s.ms ?? 0) >= stepSettings.least ? [{ ...s, key: s.key, ms: s.ms! }] : [])).sort((a, b) => b.ms - a.ms);
     if (!slow.length) return;

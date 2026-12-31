@@ -124,6 +124,9 @@ async function take(id: string, whole = false): Promise<boolean> {
   return true;
 }
 
+/** Makes a tab's picture from parts that were read already, so that it's there when the tabs are looked at. */
+export const pictureOfTab = (id: string) => take(id).catch(() => false);
+
 let timer = 0, lastInput = 0;
 function arm(ms = QUIET) {
   clearTimeout(timer);

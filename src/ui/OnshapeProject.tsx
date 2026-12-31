@@ -1,8 +1,10 @@
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { desktop } from '../desktop';
-import { bringProject, nothingHere } from '../onshape/bring';
+import { bringProject, foldersOf, nothingHere } from '../onshape/bring';
 import { piecesOf, restOf, type Piece, type Sort, type TabThere, type Where } from '../onshape/project';
 import { calls, said } from './onshape-words';
+import { placesKept } from '../onshape/places';
+import { OnshapeFolders } from './OnshapeFolders';
 import { runJob } from '../onshape/job';
 import type { Import } from './OnshapePanel';
 
@@ -49,11 +51,17 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
     }
   }).catch((e) => props.wrong(e.message)); };
 
+  const arranged = () => props.tabs.filter((t) => t.elementType === 'PARTSTUDIO' || t.elementType === 'ASSEMBLY');
+  /** The folders as Onshape has them, once they're saved. */
+  const [theirs] = createResource(() => { const p = of('folders')[0]; return p?.when ? { p } : null; }, async ({ p }) => {
+    try { return foldersOf(JSON.parse((await said(onshape.get(p.what, 'saved')))!.text), props.tabs.map((t) => t.id)); } catch { return new Map<string, string[]>(); }
+  });
+
   const ready = () => all().some((p) => p.when && (p.sort === 'studios' || p.sort === 'assemblies'));
   const bring = () => {
     // The panel is gone by the time it's asked for.
-    const tabs = props.tabs, pieces = all();
-    return props.bring((run) => bringProject(tabs, pieces, async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, run));
+    const tabs = props.tabs, pieces = all(), places = placesKept(props.at.did);
+    return props.bring((run) => bringProject(tabs, pieces, async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, run, places));
   };
 
   return (
@@ -69,6 +77,7 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
           </Show>
         )}
       </For>
+      <Show when={arranged().length}><OnshapeFolders did={props.at.did} tabs={arranged()} there={theirs() ?? new Map()} disabled={props.busy} /></Show>
       <div class="onshape-do">
         <Show when={missing().length} >
           <button class="btn primary" data-testid="onshape-fetch" data-tip="Each answer is saved as it arrives, and never fetched twice" disabled={!may(now().length)} onClick={() => void fetchThem(now(), 'fetch')}>
@@ -79,7 +88,7 @@ export function OnshapeProject(props: { at: Where; tabs: TabThere[]; busy: boole
           <button class="btn" classList={{ primary: !missing().length }} data-testid="onshape-import-all" disabled={props.busy || pieces.loading} onClick={() => void bring()}>{missing().length ? 'Import what’s saved, no calls' : 'Import the whole document, no calls'}</button>
         </Show>
       </div>
-      <Show when={ready() && of('folders').some((p) => !p.when)}><p data-testid="onshape-no-folders">Its folders aren’t fetched yet. Without them all tabs come in one row.</p></Show>
+      <Show when={ready() && of('folders').some((p) => !p.when) && !placesKept(props.at.did)}><p data-testid="onshape-no-folders">Onshape’s own folders aren’t fetched yet. Fetch them, or put the tabs into folders above yourself.</p></Show>
       <Show when={ready()}>
         <p data-testid="onshape-whole">{missing().length ? 'What’s fetched' : 'All of it'} is saved on this computer, and can be imported again at any time with no calls, for instance after an update of the app. {nothingHere() ? '' : 'It goes into a folder of its own, beside what’s in this document.'}</p>
       </Show>

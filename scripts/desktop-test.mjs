@@ -323,7 +323,7 @@ async function onshape() {
   const fill = async (id, value) => { await page.$eval(sel(id), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, value); await idle(); };
   const panel = async () => {
     await page.click('[data-testid=file-menu]');
-    await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+    await page.waitForSelector('.app-menu [data-command="import.onshape"]'); await page.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
     await page.waitForSelector(sel('calls'));
   };
   const begin = async () => { a = await start(); page = a.page; outputs.push(a.said); attend(page); await panel(); };
@@ -557,7 +557,7 @@ async function onshape() {
     if (p === page) await shot('job-done');
     await p.$eval(sel('job-open'), (e) => e.click());
     await wait(1500);
-    await p.click('[data-testid=file-menu]'); await p.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
+    await p.click('[data-testid=file-menu]'); await p.waitForSelector('.app-menu [data-command="import.onshape"]'); await p.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click());
     await p.waitForFunction(() => document.querySelectorAll('[data-testid=onshape-result]').length > 4);
     await wait(1500);
     return p.evaluate(() => {
@@ -581,7 +581,30 @@ async function onshape() {
   const is0 = await nowIn(page);
   check('one that’s stopped leaves nothing behind', is0.tabs === was0.tabs && is0.at === was0.at && is0.shared === was0.shared, JSON.stringify([was0, is0]));
   await idle();
+  await page.evaluate(() => { window.schmishape.steps.stepSettings.least = 0; });
   let got = await whole(page, () => shot('job'));
+  // What it takes to open them quickly is made in the background once they're in.
+  await page.waitForFunction(() => !window.schmishape.readying(), { timeout: 60000 });
+  const made0 = await page.evaluate(async () => {
+    const open = (n) => new Promise((r, no) => { const q = indexedDB.open(n); q.onsuccess = () => r(q.result); q.onerror = no; });
+    const all = async (n, s, how) => { const d = await open(n), x = await new Promise((r) => { const q = d.transaction(s).objectStore(s)[how](); q.onsuccess = () => r(q.result); }); d.close(); return x; };
+    return { shapes: (await all('schmishape-parts', 'about', 'getAllKeys')).filter((k) => k.includes('shape:')).length, steps: (await all('schmishape-steps', 'lists', 'getAll')).filter((l) => l.keys.length).length, pictures: (await all('schmishape-pictures', 'about', 'getAllKeys')).length };
+  });
+  check('each has its shape, its steps and its picture kept, before any of them was opened', made0.shapes >= 2 && made0.steps >= 2 && made0.pictures >= 4, JSON.stringify(made0));
+  // The areas of its sketches are found again too: a tab with many of them asked the kernel for each as it opened.
+  const quick = await page.evaluate(async () => {
+    const s = window.schmishape, P = Object.getPrototypeOf(s.engine), send = P.send, asked = [], from = s.tabs.activeTab().id, out = [];
+    P.send = function (op, x, ...r) { if (op === 'call' && /^sketch_/.test(JSON.parse(x.message).name)) asked.push(JSON.parse(x.message).name); return send.call(this, op, x, ...r); };
+    try {
+      for (const t of s.tabs.tabs().filter((t) => t.kind === 'part-studio' && /"constrained_sketch"/.test(s.tabs.tabDocumentText(t.id) ?? '')).slice(-2)) {
+        asked.length = 0;
+        await s.tabs.activateTab(t.id);
+        out.push([t.name, asked.length, s.doc.features.filter((f) => f.type === 'constrained_sketch').length, [...s.sketchRegions().values()].flat().length]);
+      }
+    } finally { P.send = send; await s.tabs.activateTab(from); }
+    return out;
+  });
+  check('opening one doesn’t work its sketches’ areas out again', quick.length > 0 && quick.every(([, asked, sketches, areas]) => !asked && sketches && areas), JSON.stringify(quick));
   const told = got.said.join('\n');
   if (process.env.SCHMISHAPE_TEST_SAY) console.log(JSON.stringify(got, null, 1));
   check('all of it is imported without a call', sent.length === n0 && (await cost('import-all')) === 0 && got.said.length === 5, `${sent.length - n0} sent, ${told}`);
@@ -638,13 +661,53 @@ async function onshape() {
   // Something made in the empty document while it's coming in is kept.
   const drawn = await another(a, () => pass());
   attend(drawn);
-  await drawn.click('[data-testid=file-menu]'); await drawn.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click()); await drawn.waitForSelector(sel('address'));
+  await drawn.click('[data-testid=file-menu]'); await drawn.waitForSelector('.app-menu [data-command="import.onshape"]'); await drawn.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click()); await drawn.waitForSelector(sel('address'));
   await drawn.$eval(sel('address'), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, `https://cad.onshape.com/documents/${P}/w/${W}`);
   await drawn.waitForSelector(sel('import-all'));
   got = await whole(drawn, () => drawn.evaluate(() => window.schmishape.mutate('feature_add', { feature: { type: 'solid', shape: 'box', dx: 10, dy: 10, dz: 10, mode: 'new_body' }, name: 'Mine' })));
   const mine = await drawn.evaluate(() => { const s = window.schmishape.tabs, t = s.tabs().find((x) => x.name === 'Part Studio 1'); return t && s.tabDocumentText(t.id); });
   check('what’s made meanwhile stays, and the import goes beside it', /"Mine"/.test(mine ?? '') && got.tabs.includes('From Onshape/Machine') && got.open === 'Machine', `${got.tabs.join()} ${String(mine).slice(0, 80)}`);
   await closeIt(drawn);
+
+  // The folders can be put otherwise before it's imported, with the mouse and with a new one.
+  const sorted = await another(a, () => pass());
+  attend(sorted);
+  // As small as it is to start with, what's clicked can be scrolled under the panel's head.
+  await sorted.setViewport({ width: 1280, height: 900 });
+  await sorted.click('[data-testid=file-menu]'); await sorted.waitForSelector('.app-menu [data-command="import.onshape"]'); await sorted.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click()); await sorted.waitForSelector(sel('address'));
+  await sorted.$eval(sel('address'), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, `https://cad.onshape.com/documents/${P}/w/${W}`);
+  await sorted.waitForSelector(sel('import-all'));
+  const tree = () => sorted.$$eval('.onshape-row', (l) => l.map((e) => `${'-'.repeat((parseFloat(e.style.paddingLeft) - 6) / 14)}${e.dataset.name}`).join());
+  const rowAt = async (name) => { const e = await sorted.waitForSelector(`.onshape-row[data-name="${name}"]`); await e.evaluate((x) => x.scrollIntoView({ block: 'center' })); await wait(100); const b = await e.boundingBox(); return [b.x + 70, b.y + b.height / 2]; };
+  const name = async (text) => { await sorted.waitForSelector('.onshape-row input'); await wait(100); await sorted.keyboard.type(text); await sorted.keyboard.press('Enter'); await wait(200); };
+  await sorted.waitForFunction(() => document.querySelectorAll('.onshape-row').length === 5);
+  check('the tree starts out with Onshape’s own folders', (await tree()) === 'Moving,-Arm,-Joint,Base,Machine', await tree());
+  await sorted.mouse.click(...(await rowAt('Base')));
+  await sorted.keyboard.down('Shift'); await sorted.mouse.click(...(await rowAt('Machine'))); await sorted.keyboard.up('Shift');
+  await sorted.click(sel('folder-new'));
+  await name('Rack');
+  check('a new folder takes what’s selected, and its name can be typed right away', (await tree()) === 'Moving,-Arm,-Joint,Rack,-Base,-Machine', await tree());
+  await sorted.mouse.move(...(await rowAt('Arm'))); await sorted.mouse.down();
+  const [tx, ty] = await rowAt('Rack'); await sorted.mouse.move(tx, ty - 8, { steps: 4 }); await sorted.mouse.move(tx, ty, { steps: 3 });
+  const lit = await sorted.$$eval('.onshape-row.into', (l) => l.map((e) => e.dataset.name).join());
+  if (process.env.SCHMISHAPE_TEST_SHOTS) await sorted.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, 'onshape-folders-drag.png') });
+  await sorted.mouse.up(); await wait(200);
+  check('a tab is dragged into another folder, which lights up with what’s in it', lit === 'Rack,Base,Machine' && (await tree()) === 'Moving,-Joint,Rack,-Base,-Arm,-Machine', `${lit} ${await tree()}`);
+  // Both at once: scrolling to the second would put it where the first was, and then nothing has moved.
+  const [mx, my] = await rowAt('Moving'), [rx, ry] = await sorted.$eval('.onshape-row[data-name="Rack"]', (e) => { const b = e.getBoundingClientRect(); return [b.x + 70, b.y + b.height / 2]; });
+  await sorted.mouse.move(mx, my); await sorted.mouse.down(); await sorted.mouse.move(rx, ry, { steps: 6 }); await sorted.mouse.up(); await wait(200);
+  check('and so is a folder with all that’s in it', (await tree()) === 'Rack,-Moving,--Joint,-Base,-Arm,-Machine', await tree());
+  await sorted.mouse.click(...(await rowAt('Moving'))); await sorted.keyboard.press('F2'); await name('Joints');
+  await sorted.mouse.click(...(await rowAt('Base')), { button: 'right' }); await wait(200);
+  const offers = await sorted.$$eval('[role=menuitem]', (l) => l.map((e) => e.textContent.trim()));
+  await sorted.$$eval('[role=menuitem]', (l) => l.find((e) => /Move to Rack \/ Joints/.test(e.textContent))?.click()); await wait(200);
+  check('it’s renamed with F2, and the menu moves things too', (await tree()) === 'Rack,-Joints,--Base,--Joint,-Arm,-Machine', `${await tree()} | ${offers.join(', ')}`);
+  for (const value of ['dark', 'light']) { await sorted.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); if (process.env.SCHMISHAPE_TEST_SHOTS) await sorted.screenshot({ path: join(process.env.SCHMISHAPE_TEST_SHOTS, `onshape-folders-${value}.png`) }); }
+  got = await whole(sorted);
+  check('and it’s imported into just those folders', got.tabs.join() === 'Rack,Joints,Joints/Base'.replace('Joints,', 'Rack/Joints,') + ',Rack/Arm,Joints/Joint,Rack/Machine' && sent.length === n0, got.tabs.join());
+  await sorted.$eval(sel('folders-reset'), (e) => e.click()); await wait(300);
+  check('and it can be as in Onshape again', (await tree()) === 'Moving,-Arm,-Joint,Base,Machine' && !(await sorted.$(sel('folders-reset'))), await tree());
+  await closeIt(sorted);
 
   // Without the network and without keys.
   await press('forget'); await idle();

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import { job, running, setJob, stopJob, type Job } from '../onshape/job';
 import { brought, missingIn, onshapeOpen, setOnshapeOpen } from '../onshape/open';
+import { readying } from '../documents/ready';
 import { Icon } from './icons';
 
 const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -53,6 +54,7 @@ export function OnshapeJob() {
               <p class="job-name" title={j().name}>{j().name || j().step}</p>
               <p class="job-step">{j().name ? j().step : 'You can go on working'}</p>
             </Show>
+            <Show when={!running() && readying()}>{(r) => <p class="job-step" data-testid="onshape-job-ready">{`Making them quick to open, ${r().done} of ${r().of}`}</p>}</Show>
             <div class="job-do">
               <Show when={running()} fallback={<>
                 <Show when={brought().some((b) => b.notes.length || b.error) || j().state === 'failed'}><button class="btn" data-testid="onshape-job-details" onClick={details}>{j().state === 'failed' ? 'Back to the import' : 'What to check'}</button></Show>

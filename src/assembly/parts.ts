@@ -233,6 +233,15 @@ export function loadStudio(tab: string, text: string | null, aside = false): Pro
   return run;
 }
 
+/** Reads a tab's parts from an engine beside the others that has its document open, unless they're known. */
+export async function loadBy(from: Engine, tab: string, text: string): Promise<void> {
+  if (cache.get(tab)?.text === text || (await readAlready(tab, text))) return;
+  const found = await readStudio(from, text);
+  if (cache.get(tab)?.text === text || tails.has(tab)) return;
+  cache.set(tab, found);
+  void keepParts(text, found);
+}
+
 /** A Part Studio's parts if they've been read already, now or on an earlier visit. Nothing is built for it. */
 export async function readAlready(tab: string, text: string | null): Promise<StudioParts | null> {
   const known = cache.get(tab);
