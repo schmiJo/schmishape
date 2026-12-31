@@ -71,6 +71,8 @@ const mass = await run('check_set', { kind: 'mass', most: 100 });
 check('a mass with no material can’t be told, which isn’t holding', mass.json?.state === 'can’t tell' && /no material/.test(mass.json.why), mass.text);
 await does('part_look', { body: 'f1', material: 'Steel' });
 await looked();
+// Worked out in the background, so on a busy computer it can come after the check has its own.
+await page.waitForFunction(() => typeof window.schmishape.doc.solid?.volume === 'number', { timeout: 60000 }).catch(() => {});
 const v = await page.evaluate(() => window.schmishape.doc.solid.volume);
 c = await one('Mass');
 check('and with one it’s known', c.state === (v * 7.85e-3 <= 100 ? 'holds' : 'broken') && near(parseFloat(c.now), v * 7.85e-3, 1e-2), JSON.stringify([c, v]));

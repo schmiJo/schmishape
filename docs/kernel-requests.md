@@ -308,3 +308,16 @@ parts with free-form faces or tori that aren't checked for it, and corners that 
 
 Done in bc21f06 (2026-12-31), except near free-form faces, where a wall can't be proven wrong this way. The import and the 121 saved Part Studios are as
 before. A few shells beside round and leaning faces still have slivers up to 6 % too thick; both are in KNOWN_LIMITS.md.
+
+## Fillets that roll past what's in their way
+
+Asked for on 2026-12-31. Blends are a swept tool and a Boolean, so every obstacle beside an edge needs a rule of its own. Wanted, only where all of those
+refuse: follow the ball along the edge, on over smooth neighbours and along the edge in its way where there's none, then trim and check as always. The idea
+is OpenCASCADE's, told to the kernel's session in our own words; its code is LGPL and mustn't be copied.
+
+## Faster fillets on free-form faces, asked for on 2026-12-31
+
+After the ball fallback. The ball's two contacts are followed from station to station by Newton on their four chart
+coordinates, with one full nearest-point search at the end as proof, in place of full searches at every step. A loft with
+both rims rounded takes about 216 ms against about 17 in OpenCASCADE, which is as quick at our own 1.5e-7. The fit, the
+checks and the names stay; the last decimals of fitted fillets may change, and nothing that builds today may be refused.
