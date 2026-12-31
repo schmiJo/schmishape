@@ -318,6 +318,9 @@ is OpenCASCADE's, told to the kernel's session in our own words; its code is LGP
 Done on the way, in 7081715 (2026-12-31): a chain that comes back to a face in another place, such as all edges on the inner side of a fork's arm, and the edges
 round a rib's side rounded together, the slanted one too. The import, the 121 saved Part Studios and the made-up cases are as before.
 
+In with 958e48d (2026-12-31): 32 of 101 refused chains build, 17 of them by no other way before. Constant radius, no corners of several picked chains. The import, the
+121 saved Part Studios and the made-up cases are as before, and the 4 mm round on the real connector is still refused from 2.5 mm up.
+
 ## Faster fillets on free-form faces, asked for on 2026-12-31
 
 After the ball fallback. The ball's two contacts are followed from station to station by Newton on their four chart
@@ -328,3 +331,19 @@ checks and the names stay; the last decimals of fitted fillets may change, and n
 Measured on 2026-12-31 (busy PC, so rough): a nearest point on a 20 x 20 cubic patch takes about 10 us by the full search and 0.8 us by `foot_from`, which
 starts at the last place; Truck takes about 5, SISL 11 and GoTools 22 that way. The rolling ball only uses the full search. About 1e-11 beside a knot
 line the full search runs out of its budget: 80 to 130 us, and its distance is a lower bound, up to 1.4e-4 too small there. Told to the kernel's session.
+
+The plan (2026-12-31), after a profile: searches from the last place with one full search as proof, solved stations kept when a fit doubles, and the whole patch built
+and checked only once its two sides fit. Expected 1.5 to 2 times faster, cold: the loft with both rims 215 to about 140 ms. The four chart unknowns are left out, as the
+first step gets most of their gain.
+
+The 4 mm round on the connectors' slot edge (5c, "Fillet 6") is for later, decided by the user on 2026-12-31: the edge stays sharp for now, and speed comes first. Tried
+and not enough: evening out the chamfer's kink (up to 2 mm), the ball fallback (refused from 2.5 mm). Left to try: moving the neighbours aside, curved ones too; the
+trial is on the kernel's local branch work/wide-round-trial.
+
+## Areas of sketches in a long history, asked for on 2026-12-31
+
+Before the faster fillets. A first opening of a Part Studio with 123 features takes about 16 s, of which building it is 1 s: nearly all the rest is some 180
+questions about its sketches, one after another. `sketch_arrangement` takes 0.5 ms without a context, about 40 with one, 57 with `imprint` and 180 with `edges_at`
+at the end (busy PC, middle values), the second time as well. Each goes through all the steps' keys again, once more for `edges_at`, and works out the picks of
+every edge of the part for the few round one face. Wanted: what's held at a place in the history kept while nothing changes, and picks only for the edges asked
+for. The answers stay the same to the letter, as documents keep the ids in them.
