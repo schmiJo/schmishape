@@ -361,3 +361,7 @@ import, the 121 saved Part Studios and the made-up cases are as before.
 
 92b1fa7 (2026-12-31): face keys, edge chains and names are kept for the last four states of the part, so an area question with `edges_at` takes about 2 ms in the largest
 Part Studios where it took 5 to 8. The import, the 121 saved Part Studios and the made-up cases are as before.
+
+Refused fillets and chamfers, one kind at a time (2026-12-31): 8cdadb4 (an end that settles smoothly onto the face across), 704ff2e (the edge round a tangential
+inlet), 394e968 (all edges round a tooth's tip with seams beside it). Wrong shapes corrected: 98193d1 (a blend stopped at the seam of a wall in pieces and took off too
+little), a1a2aed (a wide blend on one tooth cut into the next; deeper than the gap it's refused now). The import and the 121 saved Part Studios are as before.
