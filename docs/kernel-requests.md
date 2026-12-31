@@ -354,3 +354,7 @@ works all the keys out once, 50 to 110 ms in the largest. The import, the 121 sa
 
 7c65d8c (2026-12-31): a face whose boundary crosses itself is told from the boundary, no longer by meshing it eight times, finer each time. One fillet in the
 159-feature Part Studio took 1.6 s for that and takes 0.19 now. The import, the 121 saved Part Studios and the made-up cases are as before.
+
+Faster fillets on free-form faces: done in 41760c4, 3ffd0da and a6031f6 (2026-12-31). About 15 to 20 % less time on average, a grip about half, loft rims about a third;
+refusals beside free-form faces take about a quarter longer, as they're tried again the old way. Volumes move by 2.1e-11 of the part's size cubed at most. The
+import, the 121 saved Part Studios and the made-up cases are as before.
