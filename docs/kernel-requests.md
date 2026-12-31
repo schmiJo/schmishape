@@ -287,9 +287,14 @@ The two-distance chamfer: done in 08b61ba, in the app as "Run on past edges".
 
 ## A round in the inner corner round a stepped rib
 
+Done in 6ad310c: it builds, on the made-up cases and on the real part.
+
 Found on 2026-12-30. A rib whose outline has a step with slanted flanks stands on a plate, and a fillet of 8 goes round its foot
 on that side. The flanks are shorter than 8. The straight walls before and after the step build, and the slanted flank and the
 step's front are refused: "came out reaching past the part itself", alone and together. Onshape builds it.
 
 The user said yes to the fillet along a chamfered rim on 2026-12-30, after the stepped rib. Made-up cases: `5c-round-wider-than-its-faces.json`,
 and `5d-steeper-chamfer-refused.json`, where the 1 mm chamfer before it is refused on a steeper face.
+
+On hold since 2026-12-31, until the user decides. Trials only, nothing committed in the kernel: evening out the kink in the chamfer
+makes the small radii build on the real part; the full one needs curved neighbours moved aside too, which nobody has tried.
