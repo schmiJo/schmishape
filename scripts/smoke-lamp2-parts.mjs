@@ -213,13 +213,19 @@ await part('The dot of a snap', async () => {
   await t.shot('snap-left');
   // Fitted with F, the view goes and the pointer stays.
   await page.mouse.move(x - 60, y + 60, { steps: 2 });
+  const at = async () => { const [a, b] = await spot(); return [a + box0.x, b + box0.y]; }, away = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const first = await at();
   await page.mouse.wheel({ deltaY: -500 });
-  const at = async () => { const [a, b] = await spot(); return [a + box0.x, b + box0.y]; };
-  // Until the view is where the wheel takes it, which on a busy computer is later.
-  let near = await at();
-  for (let i = 0, still = 0; i < 40 && still < 3; i++) { await t.wait(100); const now = await at(); still = Math.hypot(now[0] - near[0], now[1] - near[1]) < 0.01 ? still + 1 : 0; near = now; }
-  await page.mouse.move(near[0] - 20, near[1] + 20, { steps: 3 }); await page.mouse.move(near[0] + 1, near[1] + 1, { steps: 4 });
-  const shown = await dot(...near);
+  // Until the view is where the wheel takes it, which on a busy computer is later, and starts later too.
+  let near = first;
+  for (let i = 0, still = 0; i < 80 && still < 3; i++) { await t.wait(100); const now = await at(); still = away(now, first) > 1 && away(now, near) < 0.01 ? still + 1 : 0; near = now; }
+  // Aimed at again if the view had gone on after all.
+  let shown = 0;
+  for (let i = 0; i < 4 && shown <= 3; i++) {
+    near = await at();
+    await page.mouse.move(near[0] - 20, near[1] + 20, { steps: 3 }); await page.mouse.move(near[0] + 1, near[1] + 1, { steps: 4 });
+    shown = await dot(...near);
+  }
   await page.keyboard.press('f');
   await t.wait(700);
   const far = await at(), left = await amber(...far, 9);
