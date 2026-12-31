@@ -321,3 +321,7 @@ After the ball fallback. The ball's two contacts are followed from station to st
 coordinates, with one full nearest-point search at the end as proof, in place of full searches at every step. A loft with
 both rims rounded takes about 216 ms against about 17 in OpenCASCADE, which is as quick at our own 1.5e-7. The fit, the
 checks and the names stay; the last decimals of fitted fillets may change, and nothing that builds today may be refused.
+
+Measured on 2026-12-31 (busy PC, so rough): a nearest point on a 20 x 20 cubic patch takes about 10 us by the full search and 0.8 us by `foot_from`, which
+starts at the last place; Truck takes about 5, SISL 11 and GoTools 22 that way. The rolling ball only uses the full search. About 1e-11 beside a knot
+line the full search runs out of its budget: 80 to 130 us, and its distance is a lower bound, up to 1.4e-4 too small there. Told to the kernel's session.
