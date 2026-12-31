@@ -758,6 +758,10 @@ const synced: ((ms: number) => void)[] = [];
 /** Called when the page has caught up with the kernel, with how long it took. */
 export const onSynced = (f: (ms: number) => void) => { synced.push(f); };
 
+/** How long the areas of the sketches took last, in ms, and from when on the shape doesn't wait for them. */
+let areasTook = 0;
+const AREAS_WAIT = 120;
+
 /** `whole` isn't broken off, whatever comes next. */
 async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, whole = false, round = 0): Promise<void> {
   // An imported file's text stays in the kernel and in the blob store: the page keeps a document without it, so an
@@ -814,10 +818,21 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   const planes: PlaneInfo[] = listed.ok ? JSON.parse(listed.text) : [];
   if (listed.ok && !basePlanes) basePlanes = planes.filter((p) => p.plane);
   seekSaved(opens());
+  const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
+  // With many sketches their areas take longer than the shape, so that's shown before them, with the areas there were. Not
+  // where something failed: it may only be an area with another name, which is put right in a moment.
+  if (areasTook > AREAS_WAIT && !opens() && !summary?.failed && !m.error && !sheetParts().length) {
+    facesCache = edgesCache = null;
+    looking++;
+    // A copy, as more may be noted on the steps before all of it is shown.
+    const { features: steps = [], notes = [] } = JSON.parse(JSON.stringify(summary ?? {}));
+    batch(() => show(parsed, { steps, failed: null, notes, solid: solid ?? null, env, planes, regions: sketchRegions(), holes: holeMap, sheets: [], mesh: m }));
+  }
+  const asked = performance.now();
   const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
   if (round < ROUNDS && (await followAreasNow(parsed.features ?? [], rollback ?? Infinity))) return syncFrom(null, t0, undefined, whole, round + 1);
   noteOpened(parsed.features ?? [], summary, regions, rollback);
-  const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
+  areasTook = performance.now() - asked;
   await blameFillet(parsed.features ?? [], summary, m);
   const sheets = await loadSheetParts(parsed.features ?? [], m.parts ?? [], rollback);
   facesCache = null;

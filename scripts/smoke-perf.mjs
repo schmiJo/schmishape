@@ -296,5 +296,33 @@ await count();
   }
 }
 
+console.log('the shape before the areas');
+{
+  await page.evaluate(() => window.schmishape.mutate('document_new', {}));
+  await commit('feature_add', { feature: box(60, 20, 10), name: 'Plate' });
+  // Across the top face, so that its edges close the areas, which follow the plate's width.
+  const line = { format: 'coreshape-sketch', version: 1, entities: [{ id: 1, type: 'line', start: [-5, 8], end: [90, 8] }], constraints: [] };
+  await commit('feature_add', { feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 10], on_face: 'f1:end' }, sketch: line }, name: 'Across' });
+  const widen = (x) => page.evaluate(async (feature) => {
+    const s = window.schmishape, proto = Object.getPrototypeOf(s.engine), call = proto.call, was = s.mesh(), order = [];
+    const look = () => { if (s.mesh() !== was && !order.includes('shape')) order.push('shape'); };
+    proto.call = async function (name, args) {
+      if (name === 'sketch_arrangement') { await new Promise((r) => setTimeout(r, 150)); look(); }
+      const r = await call.call(this, name, args);
+      if (name === 'sketch_arrangement') order.push('areas');
+      return r;
+    };
+    try { await s.mutate('feature_edit', { id: 1, feature }); } finally { proto.call = call; }
+    look();
+    return { order, areas: [...s.sketchRegions().values()].flat().filter((r) => r.imprint).map((r) => Math.round(r.area)).sort((a, b) => a - b).join() };
+  }, box(x, 20, 10));
+  const slow = await widen(70), then = await widen(80);
+  check('once areas are slow, the shape is shown before them', slow.order.includes('areas') && then.order[0] === 'shape' && then.order.includes('areas'), `${slow.order} / ${then.order}`);
+  check('and the areas are those of the new shape after it', then.areas === '640,960', then.areas);
+  await settle(300);
+  const s = await read();
+  check('with nothing else about it different', s.count === 2 && t.near(s.volume, 16000), `${s.count} ${s.volume}`);
+}
+
 console.log(`  (the measuring kernel opened ${await page.evaluate(() => window.__measured ?? 0)})`);
 await t.done();
