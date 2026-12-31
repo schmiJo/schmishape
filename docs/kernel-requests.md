@@ -365,3 +365,6 @@ Part Studios where it took 5 to 8. The import, the 121 saved Part Studios and th
 Refused fillets and chamfers, one kind at a time (2026-12-31): 8cdadb4 (an end that settles smoothly onto the face across), 704ff2e (the edge round a tangential
 inlet), 394e968 (all edges round a tooth's tip with seams beside it). Wrong shapes corrected: 98193d1 (a blend stopped at the seam of a wall in pieces and took off too
 little), a1a2aed (a wide blend on one tooth cut into the next; deeper than the gap it's refused now). The import and the 121 saved Part Studios are as before.
+
+1db8e4e (2027-01-01): all the edges round a rib's side can be filleted, also where its slope meets the floor or wall at a slant or it's flush with its plate at one end,
+and pockets with leaning walls with only some of the mouth's edges picked. The import and the 121 saved Part Studios are as before.
