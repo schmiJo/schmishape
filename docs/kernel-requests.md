@@ -358,3 +358,6 @@ works all the keys out once, 50 to 110 ms in the largest. The import, the 121 sa
 Faster fillets on free-form faces: done in 41760c4, 3ffd0da and a6031f6 (2026-12-31). About 15 to 20 % less time on average, a grip about half, loft rims about a third;
 refusals beside free-form faces take about a quarter longer, as they're tried again the old way. Volumes move by 2.1e-11 of the part's size cubed at most. The
 import, the 121 saved Part Studios and the made-up cases are as before.
+
+92b1fa7 (2026-12-31): face keys, edge chains and names are kept for the last four states of the part, so an area question with `edges_at` takes about 2 ms in the largest
+Part Studios where it took 5 to 8. The import, the 121 saved Part Studios and the made-up cases are as before.
