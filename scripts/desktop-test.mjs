@@ -268,6 +268,8 @@ async function onshape() {
     { btType: 'BTMFeature-134', featureType: 'extrude', featureId: 'Fe', name: 'Disc', parameters: [given('BTMParameterEnum-145', 'bodyType', { value: 'SOLID' }), given('BTMParameterEnum-145', 'operationType', { value: 'NEW' }), given('BTMParameterEnum-145', 'endBound', { value: 'BLIND' }), given('BTMParameterQuantity-147', 'depth', { expression: `${mm} mm` }),
       given('BTMParameterQueryList-148', 'entities', { queries: [{ btType: 'BTMIndividualSketchRegionQuery-140', featureId: 'Fs', queryString: 'query = qSketchRegion(id + "Fs", true);' }] })] },
   ] });
+  /** With a feature between the two that there's nothing for here. */
+  const spring = (text) => { const d = JSON.parse(text); d.features.splice(1, 0, { btType: 'BTMFeature-134', featureType: 'helix', featureId: 'Fh', name: 'Spring', parameters: [] }); return JSON.stringify(d); };
   const TABS = JSON.stringify([{ id: E[0], name: 'Disc v1.2', type: 'Part Studio', elementType: 'PARTSTUDIO' }, { id: E[1], name: 'Response plate', type: 'Part Studio', elementType: 'PARTSTUDIO' }, { id: E[2], name: 'All of it', type: 'Assembly', elementType: 'ASSEMBLY' }]);
 
   // A whole project: one of each kind of tab there is.
@@ -295,7 +297,7 @@ async function onshape() {
     if (q.headers.authorization !== `On ${ACCESS}:HmacSHA256:${sign}` || !/^[a-z0-9]{16,}$/i.test(q.headers['on-nonce'])) badly.push(q.url);
     if (next) return next(a, q);
     a.writeHead(200, { 'content-type': 'application/json', 'x-rate-limit-remaining': '2987' });
-    a.end(path.includes(P) ? project(path) : path.endsWith('/elements') ? TABS : path.endsWith('/features') ? depth(path.includes(E[1]) ? 3 : 5) : '{}');
+    a.end(path.includes(P) ? project(path) : path.endsWith('/elements') ? TABS : path.endsWith('/features') ? (path.includes(E[1]) ? spring(depth(3)) : depth(5)) : '{}');
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   env.SCHMISHAPE_TEST_ONSHAPE = String(site.address().port);
@@ -410,6 +412,26 @@ async function onshape() {
   check('and that’s what’s sent', sent.length === 4 && sent[3].path.includes(E[1]));
   check('each opens under its tab’s name, whole', (await state(page)).tabs.filter((t) => t === 'Disc v1.2' || t === 'Response plate').length === 2, (await state(page)).tabs.join());
 
+  // What didn't come over stays marked in the document: in its place in the list, above it and on the tab.
+  const marks = () => page.evaluate(() => { const t = (e) => e.textContent.trim().replace(/\s+/g, ' '); return { line: [...document.querySelectorAll('[data-testid=fault-line]')].map(t), rows: [...document.querySelectorAll('[data-testid=fault-row]')].map((e) => `${t(e)}: ${e.dataset.tip}`), list: [...document.querySelectorAll('[data-testid=history] :is(.feature-row, .fault-row)')].map(t), tabs: [...document.querySelectorAll('.tabbar .tab')].filter((e) => e.querySelector('[data-testid=tab-fault]')).map(t) }; });
+  const toTab = (name) => page.evaluate((n) => { const s = window.schmishape.tabs; return s.activateTab(s.tabs().find((t) => t.name === n).id); }, name);
+  await page.evaluate(() => document.querySelector('[aria-label="Close Import from Onshape"]')?.click());
+  await toTab('Response plate'); await up(page); await wait(600);
+  let gone = await marks();
+  check('a feature that’s missing has its place in the list, with why', gone.line.join() === '1 feature didn’t come over' && gone.rows.join() === 'Spring: Was left out: helix features aren’t carried over yet.' && gone.list.slice(-3).join() === 'Round,Spring,Disc' && gone.tabs.join() === 'Response plate', JSON.stringify(gone));
+  for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`marked-${value}`); }
+  await toTab('Disc v1.2'); await up(page); await wait(800);
+  gone = await marks();
+  check('and its tab says so while another is open', !gone.line.length && gone.tabs.join() === 'Response plate', JSON.stringify(gone));
+  await toTab('Response plate'); await up(page); await wait(400);
+  await page.click('[data-testid=fault-row]', { button: 'right' });
+  await page.waitForSelector('[data-testid=context-menu]');
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid=context-menu] button')].find((e) => /Take off the list/.test(e.textContent)).click());
+  await wait(800);
+  gone = await marks();
+  check('until it’s taken off', !gone.line.length && !gone.rows.length && !gone.tabs.length, JSON.stringify(gone));
+  await panel(); await idle();
+
   // Two windows, and one that's asked twice at once.
   const other = await another(a, () => pass());
   attend(other);
@@ -482,18 +504,17 @@ async function onshape() {
   await fill('address', `https://cad.onshape.com/documents/${P}/w/${W}`);
   await press('list'); await idle();
   const inside = (x) => page.$eval(sel('project'), (e, q) => e.querySelector(q)?.textContent ?? '', x);
-  check('a whole document says what it takes', (await cost('fetch')) === 5 && /2 Part Studios2 calls/.test(await text('project')) && /1 Variable Studio1 call/.test(await text('project')), await text('project'));
+  check('a whole document says what it takes', (await cost('fetch')) === 6 && /2 Part Studios2 calls/.test(await text('project')) && /Folders of the tabs1 call/.test(await text('project')) && /1 Variable Studio1 call/.test(await text('project')), await text('project'));
   check('and what has nothing to fetch, by name', /Motor\.step/.test(await text('project')) && /drawing.*Sheet/.test(await text('project')) && /materials follow/.test(await text('project')) && /Odd one/.test(await text('project')));
-  await page.click(`[data-tab="${T[0]}"]`); await press('bring'); await idle(); await up(page);
+  await page.click(`[data-tab="${T[0]}"]`); await idle();
+  check('one by itself takes the Variable Studio along, as its sizes may be from there', (await cost('bring')) === 2, await text('bring'));
+  await press('bring'); await idle(); await up(page);
   check('a Part Studio that was fetched by itself isn’t asked for again', (await cost('fetch')) === 4 && /1 saved, 1 call/.test(await inside('[data-sort=studios]')), await inside('[data-sort=studios]'));
-  await page.click('[data-sort=folders] input');
-  check('the extras count when they’re ticked', (await cost('fetch')) === 5, await text('fetch'));
-  await page.click('[data-sort=folders] input');
   for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`project-${value}`); }
   const from = sent.length, asked = () => sent.slice(from).map((s) => s.path.replace(/.*\/api\/v\d+\//, '').replace(/d\/f+\/w\/a+/, '').replace(/[0-9a-f]{24}/, (e) => T.indexOf(e)));
-  next = (r) => { next = status(503); r.writeHead(200); r.end(JSON.stringify(all0.variables)); };
+  next = (r) => { next = status(503); r.writeHead(200); r.end(JSON.stringify(all0[T[3]].assembly)); };
   await press('fetch'); await idle();
-  check('after a refusal no more is asked for, and what came is kept', sent.length === from + 2 && (await cost('fetch')) === 3 && /^Joint: .*fault of its own.*1 of 4 were fetched/.test(await text('wrong')), `${await text('wrong')} / ${await text('fetch')}`);
+  check('after a refusal no more is asked for, and what came is kept', sent.length === from + 2 && (await cost('fetch')) === 3 && /^Machine: .*fault of its own.*1 of 4 were fetched/.test(await text('wrong')), `${await text('wrong')} / ${await text('fetch')}`);
   next = null;
   await fill('limit', String((await today()) + 2));
   check('with less left for today it offers what fits', (await cost('fetch')) === 2 && /first 2 of 3/.test(await text('fetch')), await text('fetch'));
@@ -502,8 +523,8 @@ async function onshape() {
   await fill('limit', '500');
   await press('fetch'); await idle();
   check('and goes on later from there', sent.length === from + 5 && /saved on this computer/.test(await text('whole')), asked().join());
-  check('each one asked for by its own address, the refused one last', asked().join() === 'variables//e/2/variables,assemblies//e/3,assemblies//e/4,partstudios//e/1/features,assemblies//e/3', asked().join());
-  check('fetching all of it again says what that takes', (await cost('fetch-again')) === 5);
+  check('each one asked for by its own address, the refused one last', asked().join() === 'assemblies//e/3,assemblies//e/4,partstudios//e/1/features,documents//contents,assemblies//e/4', asked().join());
+  check('fetching all of it again says what that takes', (await cost('fetch-again')) === 6);
   check('a point in the history has no variables to ask for', /point in the history/.test((await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'fetch'), { kind: 'variables', host: 'cad.onshape.com', did: P, wvm: 'm', wvmid: W, eid: T[2] })).error) && sent.length === from + 5);
 
   // The finished shapes: only when they're ticked, and as they were when the features were fetched.
@@ -521,8 +542,6 @@ async function onshape() {
   check('nor as it is now', /as they were/.test((await page.evaluate((w) => window.schmishapeDesktop.onshape.get(w, 'fetch'), { kind: 'shapes', host: 'cad.onshape.com', did: P, wvm: 'w', wvmid: W, eid: T[1] })).error) && sent.length === was + 1);
 
   // Putting it together from what's saved.
-  await page.click('[data-sort=folders] input');
-  await press('fetch'); await idle();
   const jobIs = (p, ...states) => p.waitForFunction((l) => l.includes(document.querySelector('[data-testid=onshape-job]')?.dataset.state ?? 'none'), { timeout: 60000 }, states);
   const nowIn = (p) => p.evaluate(() => { const s = window.schmishape; return { at: s.tabs.activeTabId(), tabs: s.tabs.tabs().length, shared: s.variables.shared().length, panel: !!document.querySelector('[data-testid=onshape-panel]') }; });
   const whole = async (p, during) => {
@@ -582,6 +601,28 @@ async function onshape() {
   check('a group of one subassembly makes it one piece', got.locked.join() === 'false,true', got.locked.join());
   check('what couldn’t is named', /Motor <1>: is a part of another document/.test(told) && /Spare <1>: is suppressed/.test(told) && /M3 screw <1>: is standard content/.test(told) && /Motor mount: was left out/.test(told) && /tab that was deleted/.test(told), told);
   for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`whole-${value}`); }
+
+  // What didn't come over stays marked in the assembly too.
+  await page.evaluate(() => document.querySelector('[aria-label="Close Import from Onshape"]')?.click());
+  await wait(800);
+  let red = await marks();
+  check('an assembly says which parts and mates are missing', red.line.join() === '3 parts didn’t come over,1 mate didn’t come over' && red.rows.some((x) => /^Motor <1>: Is a part of another document/.test(x)) && red.rows.some((x) => /^Motor mount: Was left out/.test(x)) && !red.rows.some((x) => /^Spare/.test(x)) && red.tabs.includes('Machine'), JSON.stringify(red));
+  for (const value of ['dark', 'light']) { await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]); await wait(300); await shot(`marked-assembly-${value}`); }
+  await panel(); await idle();
+
+  // One that takes its sizes from a Variable Studio, by itself: they come along, and so does its folder.
+  const single = await another(a, () => pass());
+  attend(single);
+  await single.click('[data-testid=file-menu]'); await single.$eval('.app-menu [data-command="import.onshape"]', (e) => e.click()); await single.waitForSelector(sel('address'));
+  await single.$eval(sel('address'), (e, v) => { e.value = v; e.dispatchEvent(new InputEvent('input', { bubbles: true })); }, `https://cad.onshape.com/documents/${P}/w/${W}`);
+  await single.waitForSelector(`[data-tab="${T[1]}"]`);
+  await single.evaluate((t) => { for (const e of document.querySelectorAll('.onshape-tabs [data-tab]')) if (e.checked !== (e.dataset.tab === t)) e.click(); }, T[1]);
+  await wait(600);
+  await single.$eval(sel('bring'), (e) => e.click());
+  await jobIs(single, 'done', 'failed');
+  const lone = await single.evaluate(() => { const s = window.schmishape, l = s.tabs.tabs(), t = l.find((x) => x.name === 'Arm'); return { says: document.querySelector('[data-testid=onshape-job-says]')?.textContent, folder: l.find((x) => x.id === t?.parent)?.name, shared: s.variables.shared().map((v) => v.name).sort().join(), features: t && JSON.parse(s.tabs.tabDocumentText(t.id)).features.length }; });
+  check('a single Part Studio has the document’s variables and its folder', /1 Part Studio with 2 of 2 features/.test(lone.says) && lone.folder === 'Moving' && lone.shared === 'half,thick' && lone.features === 2 && sent.length === n0, JSON.stringify(lone));
+  await closeIt(single);
 
   // In a document with nothing in it there's no folder, and the empty tabs go.
   const fresh = await another(a, () => pass());

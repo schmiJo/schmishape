@@ -13,6 +13,7 @@ import { Finished } from './finished';
 import { countSteps, spanOf, type Known } from './steps';
 import { Names, type Found, type Made } from './names';
 import { scopeOfCopies } from '../features/copies';
+import type { Fault } from './faults';
 
 export interface Note { feature: string; what: string }
 export interface Converted {
@@ -28,6 +29,8 @@ export interface Converted {
   bodies: Record<string, string>;
   /** How many were left out only because a variable has no value here, or are of something that was. */
   waiting: number;
+  /** What isn't as it is in Onshape, which is in the text as well. */
+  faults: Fault[];
 }
 
 type Base = 'top' | 'front' | 'right';
@@ -133,6 +136,8 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
   const missing = new Map<string, string>();
   /** Those of them that only wait for a variable's value. */
   const waiting = new Set<string>();
+  /** What each feature came to here, whether it was built or not, the last one before it, and which of them went wrong. */
+  const came = new Map<string, number>(), before = new Map<string, number>(), failed = new Set<string>();
   let next = 1;
   let done = 0;
 
@@ -186,6 +191,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       if (!notes.some((n) => n.of === f && n.what === what)) notes.push({ feature: name, what, of: f });
     };
     let built = true;
+    before.set(f.featureId, model.features.at(-1)?.id ?? 0);
     // Onshape says itself what fails there. A sketch that does is still drawn.
     const dead = wrong(f) && !f.suppressed && f.featureType !== 'newSketch', saidBefore = notes.length;
 
@@ -378,6 +384,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
     const push = async (type: string, rest: Json, more: Partial<Made> = {}, from: number[] = []): Promise<number> => {
       const id = next++;
       model.profiles.set(id, from);
+      came.set(f.featureId, id);
       const why = await model.add({ id, name, type, ...(f.suppressed || dead ? { suppressed: true } : {}), ...rest });
       if (why) throw new Refused();
       if (!made.has(f.featureId)) made.set(f.featureId, { id, type, ...more });
@@ -441,6 +448,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       let best: { part: string; volume: number } | null = null;
       for (const part of await model.bodies()) {
         const id = next++, kept = model.refusals.length;
+        came.set(f.featureId, id);
         const why = await model.add({ id, name, type: 'extrude', ...how, mode: 'new_body', end: { type: 'up_to_part', part } });
         const all = why ? null : await model.ask('bodies_list'), made = (all?.bodies ?? all ?? []).filter?.((b: Json) => madeBy(String(b.body ?? b.id ?? b.name)) === id);
         const volume = (made ?? []).reduce((n: number, b: Json) => n + Number(b.volume ?? NaN), 0);
@@ -1179,7 +1187,9 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
         note('has an error in Onshape and makes nothing there, so it’s suppressed here');
       }
       if (built || dead) done++;
+      if (!built || dead) failed.add(f.featureId);
     } catch (e) {
+      failed.add(f.featureId);
       missing.set(f.featureId, name);
       if (e instanceof Refused) note(`couldn’t be built here, so it’s suppressed${wrong(f) ? '. It has an error in Onshape too' : ''}`);
       else if (e instanceof Cannot) note(`was left out: ${e.message}${wrong(f) ? '. It has an error in Onshape too' : ''}`);
@@ -1201,7 +1211,7 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
   // Which parts came out as they are in Onshape, where that can be told.
   let there: ReturnType<typeof readShapes> = null;
   try { if (shapes) there = readShapes(JSON.parse(shapes)); } catch { /* It isn't told, then. */ }
-  const told: typeof notes = [];
+  const told: (Note & { of: Json; body?: string })[] = [];
   if (there?.length) {
     const lists = await Promise.all(['bodies_list', 'faces_list', 'edges_list'].map((n) => model.ask(n)));
     const found = compareShapes(there, shapesHere(lists[0], lists[1], lists[2]), bodies);
@@ -1216,7 +1226,15 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       if (at >= 0) notes.splice(at, 1);
     }
   }
-  return { bodies, waiting: waiting.size, text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features }), notes: [...told, ...notes].map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
+  const faults: Fault[] = [];
+  for (const f of given.features as Json[]) {
+    const what = [...new Set(notes.filter((n) => n.of === f).map((n) => n.what))];
+    if (!what.length) continue;
+    const here = model.features.find((x) => x.id === came.get(f.featureId)), kind = failed.has(f.featureId) ? 'error' as const : 'check' as const;
+    faults.push({ kind, name: titleOf(f, variables), what, ...(here ? { id: here.id, ...(kind === 'error' && here.suppressed ? { off: true as const } : {}) } : { after: before.get(f.featureId) ?? 0, type: String(f.featureType ?? '') }) });
+  }
+  for (const t of told) if (t.body) faults.push({ kind: 'check', name: t.feature, what: [t.what], body: t.body });
+  return { bodies, faults, waiting: waiting.size, text: JSON.stringify({ format: 'coreshape-document', version: 1, units: 'mm', next_id: next, parameters, features: model.features, ...(faults.length ? { app: { onshape: { faults } } } : {}) }), notes: [...told, ...notes].map(({ feature, what }) => ({ feature, what })), done, total: given.features.length, refusals: model.refusals };
 }
 
 const KEEPS_EDGE = 'couldn’t be made with the edges beside it giving way, as Onshape does it where it’s tight. Here they stay where they are, so check its shape';

@@ -189,6 +189,8 @@ export interface AssemblyData {
   /** What has to hold, as src/checks/model.ts has it. */
   checks?: CheckData[];
   loads?: LoadsData;
+  /** What an import from Onshape couldn't bring over, as src/onshape/faults.ts has it. */
+  onshape?: { faults: unknown[] };
 }
 
 export const emptyAssembly = (): AssemblyData => ({ format: 'schmishape-assembly', version: 1, instances: [], mates: [], next: 1 });

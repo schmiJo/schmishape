@@ -296,6 +296,8 @@ step's front are refused: "came out reaching past the part itself", alone and to
 The user said yes to the fillet along a chamfered rim on 2026-12-30, after the stepped rib. Made-up cases: `5c-round-wider-than-its-faces.json`,
 and `5d-steeper-chamfer-refused.json`, where the 1 mm chamfer before it is refused on a steeper face.
 
+The first step is in with be49d4a (2026-12-31), up to 2 mm on the real part: the import, its rules, 121 saved Part Studios and the suites are as before.
+
 Decided on 2026-12-31: only the kink in the chamfer is evened out, which makes the small radii build on the real part. The full one
 is for later: it needs curved neighbours moved aside too, which nobody has tried.
 

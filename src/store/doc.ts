@@ -1198,12 +1198,13 @@ async function takeSteps(on: Engine, steps: Change[], text: string, alike?: (sho
 
 /** Whether two texts differ in the folders of the variables, what's written about them, or notes on the model, and nothing else. */
 function onlyFolders(a: string, b: string) {
-  if (!a || !/"(variable_folders|variable_notes|remarks)"/.test(a) && !/"(variable_folders|variable_notes|remarks)"/.test(b)) return false;
+  if (!a || !/"(variable_folders|variable_notes|remarks|onshape)"/.test(a) && !/"(variable_folders|variable_notes|remarks|onshape)"/.test(b)) return false;
   const without = (text: string) => {
     const d = JSON.parse(text);
     delete d.app?.variable_folders;
     delete d.app?.variable_notes;
     delete d.app?.remarks;
+    delete d.app?.onshape;
     if (d.app && !Object.keys(d.app).length) delete d.app;
     return comparable(d);
   };
@@ -1552,8 +1553,13 @@ export const keepRemarks = (next: (list: any[]) => any[]) => keepAside('remarks'
   const was = Array.isArray(kept) ? kept : [], now = next(was);
   return JSON.stringify(now) === JSON.stringify(was) ? null : now.length ? now : undefined;
 });
+/** Changes what's kept of the import from Onshape, as one step to undo. */
+export const keepFaults = (next: (list: any[]) => any[]) => keepAside('onshape', (kept: any) => {
+  const was = Array.isArray(kept?.faults) ? kept.faults : [], now = next(was);
+  return now.length === was.length ? null : now.length ? { ...kept, faults: now } : undefined;
+});
 /** Keeps something in the open Part Studio's app data that nothing is built by. `next` gives null to leave it, or undefined to take it out. */
-function keepAside(key: 'variable_folders' | 'variable_notes' | 'remarks', next: (was: unknown) => unknown): Promise<void> {
+function keepAside(key: 'variable_folders' | 'variable_notes' | 'remarks' | 'onshape', next: (was: unknown) => unknown): Promise<void> {
   return change(async () => {
     const before = lastGood, d = JSON.parse(before);
     const { [key]: was, ...app } = d.app ?? {}, to = next(was);

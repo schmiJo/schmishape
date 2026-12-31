@@ -4,6 +4,7 @@ import { activateTab, activeTabId, childrenOf, createTab, deleteTab, deleteTabs,
 import { showTabs } from '../documents/level';
 import { documentsOpen } from '../store/ui';
 import { ContextMenu, type MenuItem } from './ContextMenu';
+import { TabFaultSign } from './Faults';
 import { Icon } from './icons';
 import { VariablesTab } from './VariablesTab';
 import { keysOf } from '../shortcuts';
@@ -174,6 +175,7 @@ function BarTab(props: { tab: Tab }) {
       {/* It's on its way, or it was left as it was opened and goes on in the background. */}
       <Show when={busyTab(props.tab.id)} fallback={<Icon name={iconForTab(props.tab)} />}><span class="tab-busy"><span class="spinner" /></span></Show>
       <TabName tab={props.tab} />
+      <TabFaultSign tab={props.tab} />
     </div>
   );
 }

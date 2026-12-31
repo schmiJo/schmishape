@@ -277,7 +277,7 @@ export function compareShapes(there: Shape[], here: Shape[], known: Record<strin
  * What the comparison comes to, as plain sentences: how many parts are the same, then each part, those that differ first.
  * `from`: the feature that made some of these faces, the earliest of them.
  */
-export function saidOf(c: Comparison, from: (ids: string[]) => string | null = () => null): { feature: string; what: string }[] {
+export function saidOf(c: Comparison, from: (ids: string[]) => string | null = () => null): { feature: string; what: string; body?: string }[] {
   const differ = c.parts.filter((p) => !p.same), same = c.parts.filter((p) => p.same), n = c.parts.length;
   if (!n) return [];
   const mm = (v: number) => (v < 0.1 ? v.toFixed(3) : v.toFixed(1)), parts = (k: number) => (k === 1 ? 'one part' : `${k} parts`);
@@ -289,7 +289,7 @@ export function saidOf(c: Comparison, from: (ids: string[]) => string | null = (
       if (!p.here) return { feature: p.name, what: 'differs: this part is in Onshape and wasn’t found here' };
       const lost = p.faces.of - p.faces.found, extra = p.faces.extra.length, first = from(p.faces.missing.flatMap((o) => o.id.split(', ')));
       const what = lost ? `${lost} of its ${p.faces.of} faces ${lost === 1 ? 'isn’t' : 'aren’t'} as in Onshape` : extra ? `it has ${extra === 1 ? 'a face' : `${extra} faces`} here that Onshape doesn’t have` : 'its faces are there, and its edges aren’t all as in Onshape';
-      return { feature: p.name, what: `differs: ${what}${p.box !== null && p.box > c.tolerance ? `, and it’s ${mm(p.box)} mm off in size` : ''}${first ? `. The earliest of those are from ${first}` : ''}` };
+      return { feature: p.name, body: p.here, what: `differs: ${what}${p.box !== null && p.box > c.tolerance ? `, and it’s ${mm(p.box)} mm off in size` : ''}${first ? `. The earliest of those are from ${first}` : ''}` };
     }),
     ...same.map((p) => ({ feature: p.name, what: 'is the same as in Onshape' })),
   ];

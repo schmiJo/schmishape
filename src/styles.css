@@ -243,6 +243,18 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .feature-row.failed .feature-name { color: var(--oxide); }
 .feature-warn { color: var(--oxide); }
 .feature-note { color: var(--text-2); display: grid; }
+/* What an import from Onshape couldn't bring over: in its place in the list, above the list, and on the tab. */
+.fault-row { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 4px; padding: 0 6px 0 8px; border-radius: var(--radius); cursor: default; user-select: none; color: var(--text-2); }
+.fault-row:hover { background: var(--alloy-1); }
+.fault-row:has(.feature-warn) .feature-name { color: var(--oxide); }
+.fault-row > .icon, .fault-row > svg { opacity: .55; }
+.feature-row:has([data-testid=fault-error]) { opacity: 1; }
+.feature-row:has([data-testid=fault-error]) .feature-name { color: var(--oxide); }
+.fault-line { display: flex; align-items: center; gap: 6px; flex: none; margin: 0 8px 6px; padding: 4px 8px; font: inherit; text-align: left; color: var(--oxide); background: none; border: 1px solid color-mix(in srgb, var(--oxide) 40%, transparent); border-radius: var(--radius); cursor: pointer; }
+.fault-line:hover { background: color-mix(in srgb, var(--oxide) 10%, transparent); }
+.fault-line svg { flex: none; }
+.tab-fault { display: grid; flex: none; place-items: center; color: var(--oxide); }
+:is(.feature-warn, .tab-fault, .fault-line) .tool-art svg { stroke: var(--oxide); }
 .row-more { width: 20px; height: 20px; display: grid; place-items: center; color: var(--text-2); border-radius: var(--radius); opacity: 0; flex: none; }
 .row-more:focus-visible, .variable-row:hover .row-more { opacity: 1; }
 .row-more:hover { background: var(--alloy-3); color: var(--text); }

@@ -8,7 +8,10 @@ import { OnshapeProject } from './OnshapeProject';
 import { OnshapeShapes } from './OnshapeShapes';
 import { Ticks } from './Ticks';
 import { job, runJob, running, type Run } from '../onshape/job';
-import type { TabThere } from '../onshape/project';
+import { piecesOf, type Piece, type TabThere } from '../onshape/project';
+import { bringProject } from '../onshape/bring';
+import { borrowed } from '../onshape/variables';
+import { openFolder } from '../store/tabs';
 
 const EXPLORER = 'https://cad.onshape.com/glassworks/explorer/#/PartStudio/getPartStudioFeatures';
 type Link = NonNullable<ReturnType<typeof linkIn>>;
@@ -92,12 +95,27 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
     const other = tabs?.find((t) => t.id === l.eid && t.elementType !== 'PARTSTUDIO')?.name;
     // A tab that isn't listed yet is taken by itself. In the list it's ticked from the start.
     setTicked((before) => { const still = before.filter((e) => studios.some((s) => s.eid === e)); return still.length ? still : studios.filter((s) => s.eid === l.eid).map((s) => s.eid); });
-    return { key, link: l, listed: list?.when, tabs: tabs || [], studios: studios.map((s, i) => ({ ...s, when: times[i] })), other };
+    const pieces = tabs ? piecesOf(tabs, l) : [], when = await said(onshape.when(pieces.map((p) => p.what))), all: Piece[] = pieces.map((p, i) => ({ ...p, when: when[i] }));
+    return { key, link: l, listed: list?.when, pieces: all, tabs: tabs || [], studios: studios.map((s, i) => ({ ...s, when: times[i] })), other };
   });
   /** Only what belongs to the address there now, so that a button never means another one. */
   const here = () => (!known.error && props.link && known.latest?.key === JSON.stringify(props.link) ? known.latest : undefined);
   const chosen = () => here()?.studios.filter((s) => ticked().includes(s.eid)) ?? [];
-  const missing = () => chosen().filter((s) => !s.when).length;
+  /**
+   * The Variable Studios that aren't saved and that what's ticked may take its sizes from. One that's saved says whether it
+   * does, and one that isn't may. Without keys or calls for them what's saved is imported all the same.
+   */
+  const [lacks] = createResource(() => { const h = here(), l = h?.pieces.filter((p) => p.sort === 'variables' && !p.when) ?? []; return h && l.length && chosen().length ? { h, l, of: chosen() } : null; }, async ({ h, l, of }) => {
+    for (const s of of) {
+      if (!s.when) return l;
+      const a = await said(onshape.get(what(h.link, 'features', s.eid), 'saved'));
+      try { if (a && borrowed(JSON.parse(a.text)).length) return l; } catch { /* The import says so. */ }
+    }
+    return [];
+  });
+  const own = () => chosen().filter((s) => !s.when).length;
+  const variables = (tabs = own()): Piece[] => { const l = chosen().length ? (lacks.latest ?? []) : []; return state.latest?.stored && tabs + l.length <= room() ? l : []; };
+  const missing = () => own() + variables().length;
   /** One of a version or of a point in the history never changes, so there's nothing to fetch again. */
   const fixed = () => here()?.link.wvm !== 'w';
   const room = () => Math.max(0, (state.latest?.limit ?? 0) - (state.latest?.today ?? 0));
@@ -117,14 +135,18 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
   };
   const list = (how: 'fetch' | 'again') => run(async () => { await said(onshape.get(what(here()!.link, 'tabs'), how)); });
   const bring = (again: boolean) => inBackground(async (run) => {
-    const { link } = here()!, got: Answers = [], list = chosen(), sent = again ? list.length : missing(), fetched = sent ? 0.25 : 0.02;
+    const { link } = here()!, got: Answers = [], list = chosen(), first = variables(again ? list.length : undefined), sent = first.length + (again ? list.length : own()), fetched = sent ? 0.25 : 0.02, tabs = here()!.listed ? here()!.tabs : null, came = new Set<string>();
     let stopped: Error | undefined;
-    for (const [i, s] of list.entries()) {
+    try {
+      for (const p of first) { run.say('Fetching the variables', p.name, 0); await said(onshape.get(p.what, 'fetch')); }
+    } catch (e) { stopped = new Error(`The variables: ${(e as Error).message}`); }
+    for (const [i, s] of stopped ? [] : list.entries()) {
       run.say(sent ? `Fetching ${i + 1} of ${list.length}` : 'Reading what’s saved', s.name || 'The Part Studio', (fetched * i) / list.length);
       // What was shown as saved is never sent for, so it's never more calls than the button said. After one that failed no other is tried.
       try {
         const a = await said(onshape.get(what(link, 'features', s.eid), again ? 'again' : s.when ? 'saved' : 'fetch'));
         if (!a) throw new Error('What was saved is gone. Fetch it again.');
+        came.add(s.eid);
         got.push({ name: s.name || 'From Onshape', text: a.text });
       } catch (e) {
         stopped = new Error(`${s.name ? `${s.name}: ` : ''}${(e as Error).message}`);
@@ -132,11 +154,16 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
       }
     }
     if (!got.length) throw stopped;
-    const came = await openAnswers(got, run, fetched);
-    if (!stopped) return came;
+    // With what's saved of the rest of the document: its variables, its folders and the finished shapes.
+    const bringSome = async (tabs: TabThere[], eids: Set<string>) => {
+      const pieces = piecesOf(tabs, link).filter((p) => p.sort === 'variables' || p.sort === 'folders' || (p.sort === 'studios' && eids.has(p.what.eid!))), times = await said(onshape.when(pieces.map((p) => p.what)));
+      return bringProject(tabs, pieces.map((p, i) => ({ ...p, when: times[i] })), async (p) => (await said(onshape.get(p.what, 'saved')))?.text ?? null, run, { into: openFolder(), from: fetched });
+    };
+    const result = tabs ? await bringSome(tabs, came) : await openAnswers(got, run, fetched);
+    if (!stopped) return result;
     // What was fetched before is in, and the rest is said.
     setWrong(stopped.message);
-    return { ...came, says: `${came.says}. The rest wasn’t fetched. ${stopped.message}` };
+    return { ...result, says: `${result.says}. The rest wasn’t fetched. ${stopped.message}` };
   });
 
   return (
@@ -172,11 +199,11 @@ function ByKeys(props: { link: Link | null; field: () => JSX.Element; busy: bool
             <Show when={!h().listed && h().studios[0]?.when}>{(t) => <p>This tab was saved {day(t())}.</p>}</Show>
             <div class="onshape-do">
               <Show when={h().studios.length}>
-                <button class="btn primary" data-testid="onshape-bring" disabled={!chosen().length || !may(missing())} onClick={() => void bring(false)}>
+                <button class="btn primary" data-testid="onshape-bring" disabled={!chosen().length || lacks.loading || !may(missing())} data-tip={variables().length ? 'With the Variable Studios, which its sizes may come from' : undefined} onClick={() => void bring(false)}>
                   {`Import ${h().listed ? `${chosen().length || ''} ` : 'this tab'}`.trim()}{chosen().length ? `, ${calls(missing())}` : ''}
                 </button>
                 <Show when={!fixed() && chosen().some((s) => s.when)}>
-                  <button class="btn" data-testid="onshape-again" data-tip="Fetches it as it is in Onshape now, and imports that" disabled={!may(chosen().length)} onClick={() => void bring(true)}>{`Fetch again, ${calls(chosen().length)}`}</button>
+                  <button class="btn" data-testid="onshape-again" data-tip="Fetches it as it is in Onshape now, and imports that" disabled={!may(chosen().length)} onClick={() => void bring(true)}>{`Fetch again, ${calls(chosen().length + variables(chosen().length).length)}`}</button>
                 </Show>
               </Show>
               <Show when={!h().listed}><button class="btn" data-testid="onshape-list" disabled={!may(1)} onClick={() => void list('fetch')}>List the document’s tabs, 1 call</button></Show>

@@ -7,9 +7,8 @@ import type { OnshapeWhat } from '../desktop';
 
 export interface TabThere { id: string; name: string; elementType: string; dataType?: string; filename?: string }
 export interface Where { host: string; did: string; wvm: string; wvmid: string }
-/** The parts of a project that are fetched, by what the panel calls them. The folders can be done without. */
+/** The parts of a project that are fetched, by what the panel calls them. */
 export type Sort = 'variables' | 'studios' | 'assemblies' | 'folders';
-export const EXTRA: Sort[] = ['folders'];
 export interface Piece { sort: Sort; name: string; what: OnshapeWhat; when: number | null }
 
 const KIND: Record<Exclude<Sort, 'folders'>, [type: string, kind: OnshapeWhat['kind']]> = {

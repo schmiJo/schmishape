@@ -7,8 +7,9 @@ import { activeTab, activeTabId, addMade, assemblyHooks, deleteTabs, drawingHook
 import { madeCopy, sharedByName, sharedFolders, upToDate, type Value } from '../store/variables';
 import { convertAssembly, usedBy, wantedBy, type AssemblyHere, type PartHere } from './assembly';
 import { convertStudio } from './convert';
+import type { Fault } from './faults';
 import type { Run } from './job';
-import { isEmpty, opener, setBrought, summary, type Brought } from './open';
+import { errorsIn, isEmpty, opener, setBrought, summary, type Brought } from './open';
 import { countedParts, type Maker } from './ids';
 import { bodiesPicked, matchParts, type Found, type Wanted } from './parts';
 import { shapeOf, type Piece, type TabThere } from './project';
@@ -20,15 +21,19 @@ import { borrowed, readVariables, withVariables } from './variables';
  * version of the app brings more over. What's here already isn't touched: only empty tabs give way.
  */
 
-/** Which folders a tab is in, outermost first, by its id. Onshape's documentation has the groups but not what a tab in one is called. */
-export function foldersOf(answer: Json): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  const walk = (g: Json, path: string[]) => {
-    for (const x of g?.groups ?? []) {
-      const id = x?.elementId ?? x?.id;
-      if (Array.isArray(x?.groups)) walk(x, [...path, String(x.groupName || 'Folder')]);
-      else if (typeof id === 'string') out.set(id, path);
-    }
+/**
+ * Which folders a tab is in, outermost first, by its id. Onshape's documentation has the groups but not what a tab in one
+ * is called, so whatever says the id of a tab there is counts as it, and whatever has a list of things as a folder.
+ */
+export function foldersOf(answer: Json, ids: Iterable<string>): Map<string, string[]> {
+  const out = new Map<string, string[]>(), tabs = new Set(ids);
+  const walk = (v: Json, path: string[]) => {
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, path));
+    if (!v || typeof v !== 'object') return;
+    const id = Object.values(v).find((x): x is string => typeof x === 'string' && tabs.has(x));
+    if (id !== undefined) { if (!out.has(id)) out.set(id, path); return; }
+    const name = v.groupName ?? v.name, inner = typeof name === 'string' && name.trim() ? [...path, name.trim()] : path;
+    for (const x of Object.values(v)) if (x && typeof x === 'object') walk(x, inner);
   };
   walk(answer?.folders, []);
   return out;
@@ -47,8 +52,12 @@ const midway = () => {
 /** How much of the time goes to building the Part Studios, and to reading their parts. Assemblies are the rest. */
 const BUILT = 0.72, READ = 0.94;
 
+/** Only some of its Part Studios: into which folder here they go, and how far the job is already. */
+export interface Only { into: string | null; from: number }
+
 /** Everything is made out of sight and added at the end, all at once, as the person may be at work in any tab by then. */
-export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p: Piece) => Promise<string | null>, run: Run) {
+export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p: Piece) => Promise<string | null>, whole: Run, only?: Only) {
+  const from = only?.from ?? 0, run: Run = { ...whole, say: (step, name, part) => whole.say(step, name, from + (1 - from) * part) };
   setBrought([]);
   const results: Brought[] = [];
   const text = async (p: Piece | undefined) => (p?.when ? await textOf(p) : null);
@@ -67,8 +76,16 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
   const differs = (n: string) => { const s = sharedByName(n); return !!s && Math.abs(s.now - known.get(n)!) > 1e-9; };
   const share = async (): Promise<Set<string>> => {
   const clash = new Set([...known.keys()].filter(differs));
+  // For single ones just the variables they use come, and what those are worked out from.
+  const used = new Set([...uses.values()].flat());
+  if (only) for (let n = -1; n !== used.size;) {
+    n = used.size;
+    for (const v of variableStudios.flatMap((s) => s.variables)) if (used.has(v.name) && typeof v.value === 'string') for (const [w] of v.value.matchAll(/[A-Za-z_]\w*/g)) if (known.has(w)) used.add(w);
+  }
+  const wants = (name: string) => !only || used.has(name);
   const set: Record<string, Value> = {}, notes: Record<string, string> = {};
   for (const s of variableStudios) for (const v of s.variables) {
+    if (!wants(v.name)) continue;
     if (clash.has(v.name)) { s.notes.push({ feature: v.name, what: `is shared here already with another value, ${sharedByName(v.name)!.now}. The imported Part Studios keep their own` }); continue; }
     if (sharedByName(v.name)) continue;
     // What it's worked out from has to be the same one here.
@@ -80,7 +97,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     const folders = variableStudios.map((s) => ({ id: newId(), name: s.name, items: s.variables.filter((v) => v.name in set).map((v) => v.name) })).filter((f) => f.items.length);
     try { await changeShared({ set, notes, folders: [...sharedFolders(), ...folders] }); } catch (e) { shares = false; error('Variables', `They couldn’t be shared, so each Part Studio has its own. ${(e as Error).message}`); }
   }
-  results.unshift(...variableStudios.map((s): Brought => ({ name: s.name, kind: 'variables', done: s.variables.length, total: s.variables.length + s.notes.filter((n) => /can’t be/.test(n.what)).length, notes: s.notes })));
+  if (!only) results.unshift(...variableStudios.map((s): Brought => ({ name: s.name, kind: 'variables', done: s.variables.length, total: s.variables.length + s.notes.filter((n) => /can’t be/.test(n.what)).length, notes: s.notes })));
   return shares ? new Set([...known.keys()].filter((n) => !clash.has(n))) : new Set();
   };
 
@@ -107,7 +124,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
       uses.set(eid(p), have);
       answers.set(eid(p), answer);
       sure.set(eid(p), c.bodies);
-      const line: Brought = { name: p.name, done: c.done - have.length, total: c.total - have.length, notes: [...(gone.length ? [{ feature: gone.map((n) => `#${n}`).join(', '), what: `${gone.length === 1 ? 'is' : 'are'} used and not assigned in it, and ${of('variables').some((v) => !v.when) ? 'may be in a Variable Studio that hasn’t been fetched' : 'no Variable Studio here has a value'}` }] : []), ...c.notes] };
+      const line: Brought = { name: p.name, missing: errorsIn(c.faults), done: c.done - have.length, total: c.total - have.length, notes: [...(gone.length ? [{ feature: gone.map((n) => `#${n}`).join(', '), what: `${gone.length === 1 ? 'is' : 'are'} used and not assigned in it, and ${of('variables').some((v) => !v.when) ? 'may be in a Variable Studio that hasn’t been fetched' : 'no Variable Studio here has a value'}` }] : []), ...c.notes] };
       lines.set(eid(p), line);
       results.push(line);
     } catch (e) {
@@ -123,7 +140,8 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     if (d?.rootAssembly) definitions.set(eid(p), d);
     else error(p.name, p.when ? 'What Onshape gave for it isn’t an assembly the app understands.' : 'It hasn’t been fetched yet.');
   }
-  const [folders] = of('folders'), inFolders = foldersOf(await json(folders)), made = new Map<string, string>(), data = new Map<string, string>();
+  const [folders] = of('folders'), inFolders = foldersOf(await json(folders), list.map((t) => t.id)), made = new Map<string, string>(), data = new Map<string, string>();
+  if (folders?.when && !inFolders.size) error('The folders', 'What Onshape gave for them isn’t understood here, so the tabs are in one row.');
   for (const t of list) if (texts.has(t.id) || definitions.has(t.id)) made.set(t.id, nextTabId());
 
   // ----- The parts, where assemblies need them -----
@@ -193,7 +211,7 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
       data.set(e, JSON.stringify(c.data));
       done.set(e, { tab, name, data: c.data, made: c });
       const joints = c.data.mates.filter((m) => !m.id.includes('/')).length;
-      results.push({ name, kind: 'assembly', done: c.placed, total: c.parts, mates: joints, notes: c.notes });
+      results.push({ name, kind: 'assembly', missing: errorsIn(c.data.onshape?.faults as Fault[] ?? []), done: c.placed, total: c.parts, mates: joints, notes: c.notes });
     } catch (x) {
       error(name, `It couldn’t be put together. ${(x as Error).message}`);
     }
@@ -203,13 +221,15 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
   // ----- Into the document -----
   if (!made.size) { setBrought(results); throw new Error('None of it could be read.'); }
   // A sketch or a dialog that's open is finished first, as the variables change every Part Studio that has them.
-  if (known.size) for (let why = midway(); why; why = midway()) {
+  if (only ? [...uses.values()].some((l) => l.length) : known.size) for (let why = midway(); why; why = midway()) {
     run.say('Everything is built', `It comes in once ${why}`, 1);
     await new Promise((r) => setTimeout(r, 400));
   }
   run.say('Adding it to the document', '', 1);
   const shared = await share();
   for (const [e, had] of uses) {
+    const other = only ? had.filter(differs) : [];
+    if (other.length) lines.get(e)!.notes = [{ feature: other.join(', '), what: `${other.length === 1 ? 'has' : 'have'} another value than the shared one here, and it keeps its own` }, ...lines.get(e)!.notes];
     let now = texts.get(e)!;
     for (const n of had) if (shared.has(n)) now = madeCopy(now, n);
     now = upToDate(now);
@@ -219,10 +239,16 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
     texts.set(e, now);
   }
   // Only what's still empty by now gives way, and never the tab that's on show.
-  const own = nothingHere(), tabsMade: (Tab & { text?: string })[] = [], folderTabs = new Map<string, string>(), names = new Set(tabs().map((t) => t.name));
-  const folder = (name: string, parent: string | null) => { const id = nextTabId(); tabsMade.push({ id, kind: 'folder', name, parent }); return id; };
-  let top: string | null = null;
-  if (!own) {
+  const own = !only && nothingHere(), tabsMade: (Tab & { text?: string })[] = [], folderTabs = new Map<string, string>(), names = new Set(tabs().map((t) => t.name));
+  const folder = (name: string, parent: string | null) => {
+    // Single ones brought over one after another meet in the same folder.
+    const there = only && tabs().find((t) => t.kind === 'folder' && t.name === name && t.parent === parent);
+    if (there) return there.id;
+    const id = nextTabId(); tabsMade.push({ id, kind: 'folder', name, parent });
+    return id;
+  };
+  let top: string | null = only?.into ?? null;
+  if (!own && !only) {
     let name = 'From Onshape';
     for (let n = 2; names.has(name); n++) name = `From Onshape ${n}`;
     top = folder(name, null);
@@ -247,5 +273,5 @@ export async function bringProject(list: TabThere[], pieces: Piece[], textOf: (p
   // ----- What to look at, once it's asked for -----
   const inner = new Set([...definitions].flatMap(([e, d]) => usedBy(d).filter((x) => x !== e)));
   const first = [...definitions.keys()].filter((e) => !inner.has(e) && done.get(e)?.data.instances.length).sort((a, b) => done.get(b)!.made.placed - done.get(a)!.made.placed)[0] ?? list.find((t) => made.has(t.id))!.id;
-  return { says: summary(results), open: opener(made.get(first)!, own ? activeTabId() : null) };
+  return { says: summary(results), open: opener(made.get(first)!, own ? activeTabId() : only ? (tabs().find((t) => t.id === activeTabId() && isEmpty(t))?.id ?? null) : null) };
 }

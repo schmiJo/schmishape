@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import { job, running, setJob, stopJob, type Job } from '../onshape/job';
-import { brought, onshapeOpen, setOnshapeOpen } from '../onshape/open';
+import { brought, missingIn, onshapeOpen, setOnshapeOpen } from '../onshape/open';
 import { Icon } from './icons';
 
 const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -19,7 +19,7 @@ function Ring(props: { job: Job }) {
         <circle class="job-far" cx="20" cy="20" r="17" stroke-dasharray={`${props.job.part * ROUND} ${ROUND}`} />
         <Show when={running()}><circle class="job-turn" cx="20" cy="20" r="17" stroke-dasharray={`${ROUND * 0.16} ${ROUND}`} /></Show>
       </svg>
-      <Show when={running()} fallback={<Icon name={props.job.state === 'done' ? 'check' : 'warn'} size={16} />}><span>{Math.round(props.job.part * 100)}<small>%</small></span></Show>
+      <Show when={running()} fallback={<Icon name={props.job.state === 'done' && !missingIn(brought()) ? 'check' : 'warn'} size={16} />}><span>{Math.round(props.job.part * 100)}<small>%</small></span></Show>
     </div>
   );
 }

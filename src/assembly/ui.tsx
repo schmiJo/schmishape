@@ -1,3 +1,5 @@
+import { assemblyFaults, errorsOf, settleInAssembly } from '../onshape/faults';
+import { FaultLine, Ghosts } from '../ui/Faults';
 import { clickRow, keyInList, type PickList } from '../ui/listPick';
 import { goTo, heading, playAll, simulating, stopTour, touring } from './motion';
 import { toast } from '../store/ui';
@@ -553,6 +555,9 @@ function ExtraRow(props: { kind: ExtraKind; id: string; name: string; icon: stri
 /** An assembly's side of the window: its instances, and the mates between them. */
 export function AssemblyPanels() {
   const [menu, setMenu] = createSignal<Menu | null>(null);
+  let rows!: HTMLDivElement, mateRows!: HTMLDivElement;
+  /** The parts or mates that didn't come over from Onshape. What's only to be checked is here already, and the import says it. */
+  const ghosts = (mate: boolean) => <Ghosts of={errorsOf(assemblyFaults()).filter((f) => !!f.mate === mate)} icon={() => (mate ? 'mate-fastened' : 'part')} menu={(e, items) => setMenu({ x: e.clientX, y: e.clientY, items })} settle={settleInAssembly} />;
   // What's selected in the view is brought into sight here. A row clicked in the list is in sight already.
   createEffect(on(selectedInstances, (ids) => {
     const id = ids.at(-1);
@@ -562,19 +567,23 @@ export function AssemblyPanels() {
     <>
       <section class="panel features" aria-label="Instances">
         <h2>Instances ({listRows().length + ownCopies().length})</h2>
-        <div class="asm-list" data-testid="instances">
+        <FaultLine faults={assemblyFaults().filter((f) => !f.mate)} thing={['part', 'parts']} list={() => rows} />
+        <div class="asm-list" data-testid="instances" ref={rows}>
           <For each={listRows()}>{(id) => <>{subById(id) ? <SubRow id={id} openMenu={setMenu} /> : <InstanceRow id={id} openMenu={setMenu} />}<CopyRows id={id} openMenu={setMenu} /></>}</For>
+          {ghosts(false)}
         </div>
       </section>
       <section class="panel parts" aria-label="Mates">
         <h2>Mates ({own(asm().mates).length})</h2>
-        <div class="asm-mates" data-testid="mates">
+        <FaultLine faults={assemblyFaults().filter((f) => f.mate)} thing={['mate', 'mates']} list={() => mateRows} />
+        <div class="asm-mates" data-testid="mates" ref={mateRows}>
           <For each={own(asm().mates)}>{(m) => <MateRow mate={m} openMenu={setMenu} />}</For>
           <For each={own(asm().relations)}>{(r) => <RelationRow relation={r} openMenu={setMenu} />}</For>
           <For each={own(asm().groups)}>{(g) => <GroupRow group={g} openMenu={setMenu} />}</For>
           <For each={own(asm().patterns)}>
             {(p) => <ExtraRow kind="pattern" id={p.id} name={p.name} problem={patternProblem(p) ?? mateFailures().get(p.id)} icon={p.type === 'linear' ? 'pattern-linear' : 'pattern-circular'} suppressed={p.suppressed} tip={`${p.count} in all of ${p.of.length} ${p.of.length === 1 ? 'part' : 'parts'}`} openMenu={setMenu} />}
           </For>
+          {ghosts(true)}
           <For each={asm().replicates ?? []}>
             {(r) => <ExtraRow kind="replicate" id={r.id} name={r.name} problem={mateFailures().get(r.id)} icon="replicate" suppressed={r.suppressed} tip={`${copies().filter((c) => c.from === r.id).length} copies`} openMenu={setMenu} />}
           </For>

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import { activateTab, activeTabId, childrenOf, deleteTabs, folderPath, iconForTab, lastDeleted, renamingTab, restoreTab, setRenamingTab, tabById, tabs, type Tab } from '../store/tabs';
 import { documentsOpen, setDocumentsOpen } from '../store/ui';
+import { TabFaultSign } from '../ui/Faults';
 import { dropClass, insertItems, insertMenu, keyMenu, levelClass, menuAt, startDrag, tabMenu, TabMenu, TabName, wasDragged } from '../ui/TabBar';
 import { Icon } from '../ui/icons';
 import { clickRow, range, type PickList } from '../ui/listPick';
@@ -88,7 +89,7 @@ function TabCardOf(props: { tab: Tab; folder?: boolean }) {
         <Show when={card()?.busy}><span class="spinner" /></Show>
         <Show when={t().id === activeTabId()}><span class="document-open">Open now</span></Show>
       </span>
-      <span class="tab-card-name"><Icon name={iconForTab(t())} size={14} /><TabName tab={t()} inWindow /></span>
+      <span class="tab-card-name"><Icon name={iconForTab(t())} size={14} /><TabName tab={t()} inWindow /><TabFaultSign tab={t()} /></span>
       <span class="document-about"><span>{KIND[t().kind]}</span><Show when={props.folder && t().parent}>{(f) => <span class="document-folder">{tabById(f())?.name}</span>}</Show></span>
     </div>
   );
@@ -108,7 +109,7 @@ function TabRowOf(props: { tab: Tab; folder?: boolean }) {
       onContextMenu={(e) => rightClick(e, t())}
     >
       <Show when={view() === 'list'}><span class="row-picture"><Show when={image()}>{(src) => <img src={src()} alt="" draggable={false} />}</Show></span></Show>
-      <Icon name={iconForTab(t())} size={14} /><TabName tab={t()} inWindow />
+      <Icon name={iconForTab(t())} size={14} /><TabName tab={t()} inWindow /><TabFaultSign tab={t()} />
       <Show when={t().id === activeTabId()}><span class="tree-open">Open now</span></Show>
       <Show when={view() === 'list'}><span class="row-kind">{KIND[t().kind]}</span></Show>
       <Show when={view() === 'list' && props.folder}><span class="row-folder">{tabById(t().parent)?.name}</span></Show>
@@ -169,7 +170,7 @@ function Group(props: { folder: string | null }) {
           <div class={`tab-folder ${dropClass(f.id)}`} data-tab={f.id} data-kind="folder" data-axis="y" onPointerDown={(e) => startDrag(e, f, 'y')} onContextMenu={(e) => { e.preventDefault(); tabMenu(f, e.clientX, e.clientY); }}>
             <button class="tab-caret" classList={{ closed: folded().has(f.id) }} aria-label={folded().has(f.id) ? `Unfold ${f.name}` : `Fold ${f.name}`} aria-expanded={!folded().has(f.id)} onClick={() => fold(f.id)}><Icon name="caret" size={13} /></button>
             <Show when={renamingTab() === f.id} fallback={<button class="tab-folder-name" data-tip="Only this folder" onClick={() => { if (!wasDragged()) showTabs(f.id); }} onKeyDown={(e) => keyMenu(e, f)}><Icon name="folder" size={14} /><span class="tab-name">{f.name}</span></button>}>
-              <Icon name="folder" size={14} /><TabName tab={f} inWindow />
+              <Icon name="folder" size={14} /><TabName tab={f} inWindow /><TabFaultSign tab={f} />
             </Show>
             <span class="tab-folder-count">{childrenOf(f.id).length}</span>
           </div>

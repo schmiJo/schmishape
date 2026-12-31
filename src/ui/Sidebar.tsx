@@ -28,6 +28,8 @@ import { export3mf } from '../print/check';
 import { Icon, iconForFeature } from './icons';
 import { setMassOpen } from './MassPanel';
 import { keysOf } from '../shortcuts';
+import { faults, faultWords, settle, type Fault } from '../onshape/faults';
+import { FaultLine, FaultSign, Ghosts } from './Faults';
 
 const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -42,6 +44,8 @@ function rowTip(id: number, step: { state: string; error?: string; notes?: strin
     return name ? `Not built, as ${name} before it failed` : 'Not built';
   }
   const lines: string[] = step?.idle ? [step.idle] : [];
+  const brought = faultWords(faults().filter((x) => x.id === id));
+  if (brought) lines.push(brought);
   const from = doc.features.find((f) => f.id === id)?.app?.stl;
   if (from) lines.push(`From an STL file in ${from.unit}: ${Number(from.triangles).toLocaleString('en')} triangles, ${Number(from.faces).toLocaleString('en')} flat faces`, ...(from.off === undefined ? [] : [`Made simpler, up to ${Number(from.off).toPrecision(2)} mm off the file`]), from.gaps ? 'A surface, as it has gaps: it can’t be cut or joined' : from.crossing ? 'A surface, as its sides run through each other: it can’t be cut or joined' : 'Round shapes are made of flat pieces, with no radius or axis to pick');
   const counts = new Map<string, number>();
@@ -310,6 +314,19 @@ export function Features() {
     select: (ids) => batch(() => { clearSelection(); setSelectedFeatures(ids.map(Number)); }),
   };
 
+  /** What Onshape has and isn't here, by the feature it would come after: the last one there is, where that's gone. */
+  const missing = createMemo(() => {
+    const out = new Map<number, Fault[]>(), ids = visible().map((r) => r.f.id as number), q = filter().trim().toLowerCase();
+    for (const x of faults()) {
+      if (x.after === undefined || (q && !x.name.toLowerCase().includes(q))) continue;
+      const at = ids.includes(x.after) ? x.after : ids.filter((id) => id < x.after!).at(-1) ?? 0;
+      out.set(at, [...(out.get(at) ?? []), x]);
+    }
+    return out;
+  });
+  const KINDS: Record<string, string> = { newSketch: 'sketch', extrude: 'extrude', revolve: 'revolve', loft: 'loft', sweep: 'sweep', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', hole: 'hole', cPlane: 'plane' };
+  const ghosts = (after: number) => <Ghosts of={missing().get(after) ?? []} icon={(x) => KINDS[x.type ?? ''] ?? 'note'} menu={(e, items) => setMenu({ x: e.clientX, y: e.clientY, items })} settle={(l) => void settle(l)} />;
+
   const featureMenu = (f: any, index: number, x: number, y: number) => {
     // On one of several selected, it's for all of them.
     const several = selectedFeatures().includes(f.id) ? doc.features.filter((o) => selectedFeatures().includes(o.id)) : [];
@@ -345,6 +362,7 @@ export function Features() {
         { label: f.suppressed ? 'Turn on' : 'Turn off', run: () => setSuppressed([f.id], !f.suppressed) },
         { label: 'Roll to here', run: () => setRollback(index) },
         noteItem([{ of: f.id }]),
+        ...(faults().some((x) => x.id === f.id) ? [{ label: 'Checked, take the sign off', run: () => settle(faults().filter((x) => x.id === f.id)) }] : []),
         null,
         { label: 'Delete', keys: 'Delete', danger: true, run: () => deleteFeatures([f.id]) },
       ],
@@ -354,11 +372,13 @@ export function Features() {
   return (
     <section class="panel features" aria-label="Features">
       <h2>Features ({visible().length})</h2>
+      <FaultLine faults={faults()} thing={['feature', 'features']} list={() => list} />
       <div class="filter">
         <input value={filter()} placeholder="Filter by name or type" aria-label="Filter features" spellcheck={false} onInput={(e) => setFilter(e.currentTarget.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setFilter(''); e.currentTarget.blur(); } }} />
       </div>
       <div class="feature-list" ref={list} data-testid="history">
         <DefaultGeometry openMenu={setMenu} />
+        {ghosts(0)}
         <For each={shown()}>
           {(item) => {
             const step = () => stepOf(item.f.id);
@@ -439,6 +459,7 @@ export function Features() {
                     />
                   </Show>
                   <RemarkSign on={{ of: item.f.id }} />
+                  <FaultSign of={faults().filter((x) => x.id === item.f.id)} />
                   <Show when={step()?.state === 'failed'}><span class="feature-warn" aria-label="Failed"><Icon name="warn" size={14} /></span></Show>
                   <Show when={step()?.state === 'blocked'}><span class="feature-note" aria-label="Not built" data-testid="feature-blocked"><Icon name="warn" size={14} /></span></Show>
                   <Show when={step()?.idle}><span class="feature-note" aria-label="Changes nothing" data-testid="feature-idle"><Icon name="warn" size={14} /></span></Show>
@@ -457,6 +478,7 @@ export function Features() {
                     setMenu({ x: e.clientX, y: e.clientY, items: [{ label: 'Roll to end', disabled: doc.rollback === null, run: () => setRollback(null) }] });
                   }} />
                 </Show>
+                {ghosts(item.f.id)}
               </>
             );
           }}
@@ -509,6 +531,7 @@ export function Parts() {
   const tints = createMemo(() => tintsOf(parts()));
   const row = (item: { p: { name: string; sheet: boolean }; i: number }) => {
     const name = () => partLabel(parts(), item.p.name, partLooks());
+    const differs = () => faults().filter((x) => x.body === item.p.name);
     const hidden = () => hiddenParts().has(item.i);
     const color = () => partLooks()[item.p.name]?.color ?? tints().get(item.p.name);
     const busy = () => !!activeDef() || !!session();
@@ -573,6 +596,7 @@ export function Parts() {
               ] : []),
               ...exportItems([item.p]),
               null,
+              ...(differs().length ? [{ label: 'Checked, take the sign off', run: () => settle(differs()) }] : []),
               { label: hidden() ? 'Show part' : 'Hide part', run: () => togglePart(item.i) },
               { label: 'Hide other parts', disabled: parts().length < 2, run: () => setHiddenParts(new Set(parts().map((_, i) => i).filter((i) => i !== item.i))) },
               { label: 'Show all parts', disabled: hiddenParts().size === 0, run: showAllParts },
@@ -602,6 +626,7 @@ export function Parts() {
           />
         </Show>
         <RemarkSign on={{ body: item.p.name }} />
+        <FaultSign of={differs()} />
         <Eye hidden={hidden()} name={name()} toggle={() => togglePart(item.i)} />
       </div>
     );

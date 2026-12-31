@@ -177,7 +177,8 @@ It stops at the first refusal, and what was refused goes last the next time. Wit
 - **Seen**: `GET /variables/d/{did}/{wv}/{wvid}/e/{eid}/variables` gives a list of `{variableStudioReference, variables: [{name, type, value, expression,
   description}]}`, for a workspace or a version but not for a point in the history. `value` is always text, such as
   `0.01 meter`, also where the expression depends on another variable. **Guess**: that it can be missing.
-- **Doc**: `GET /documents/d/{did}/{wvm}/{wvmid}/contents` gives `folders` as groups in groups. **Guess**: what a tab in one is called there.
+- **Doc**: `GET /documents/d/{did}/{wvm}/{wvmid}/contents` gives `folders` as groups in groups. **Guess**: what a tab in one is called there. So whatever says a tab's id
+  counts as that tab, and whatever holds a list as a folder. It's fetched with the rest, last, so that if it fails nothing else is missing.
 - Uploaded files are downloaded by the person and opened here. Drawings can't come over, and bills of materials follow from the assemblies.
 
 ## What the names and sizes in a features answer tell
@@ -268,3 +269,14 @@ Tabs get their ids early and are added at the end, all at once (`addMade` in `sr
 if it's stopped or the page goes away, and nothing that's drawn meanwhile is overwritten. The shared variables are added right before
 the tabs, and wait for an open sketch or dialog. No tab is opened by itself: the card offers it. Empty tabs give way only if they're
 still empty by then, and the one on show only once the import is opened.
+
+## Single Part Studios, and what stays marked
+
+One Part Studio imported by itself goes through the same code as the whole document, with the saved answers of the Variable Studios and folders.
+Without the variables a Part Studio of the real project came to 17 of its 158 features and one part, and with them to 156 and thirteen. So the
+Variable Studios are fetched along if they aren't saved and what's ticked uses them, or isn't saved itself, and the button counts them. Only the
+variables that are used are shared, with those they're worked out from.
+
+What didn't come over is kept in the document, as `onshape.faults` in a Part Studio's app data and in an assembly (`src/onshape/faults.ts`). A feature
+that's missing has a red row in its place in the list, one that was put in turned off is red until it's turned on, and the tab and its folder have a
+sign. What may not be right has a grey sign on its row. Each is taken off by right click.

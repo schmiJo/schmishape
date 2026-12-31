@@ -5,6 +5,7 @@ import { apply, IDENTITY, solve, type Limits, type MateType, type Pose, type Ran
 import { anchors, bringUp } from '../assembly/sub';
 import { quatFromBasis, quatNormalize, quatRotate, type V3 } from '../viewport/math';
 import type { Note } from './convert';
+import type { Fault } from './faults';
 import { inMm, type Wanted } from './parts';
 import { join, type End, type Join, type System } from './place';
 import type { Json } from './sketch';
@@ -97,7 +98,14 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
   const data = emptyAssembly(), ids = new Map<string, string>(), mates: Made['mates'] = new Map(), notes: Note[] = [];
   const meshes = new Map<string, PartMesh>(), subs = new Map<string, AssemblyHere>(), numbers = new Map<string, Set<number>>();
   const occurrences = new Map<string, Json>((root.occurrences ?? []).map((o: Json) => [way(o.path), o]));
-  const say = (feature: string, what: string) => { if (!notes.some((n) => n.feature === feature && n.what === what)) notes.push({ feature, what }); };
+  const faults: Fault[] = [];
+  let mating = false;
+  /** Says it, and keeps it in the assembly unless it's as it is in Onshape. */
+  const say = (feature: string, what: string, kind: Fault['kind'] | null = 'check') => {
+    if (notes.some((n) => n.feature === feature && n.what === what)) return;
+    notes.push({ feature, what });
+    if (kind) faults.push({ kind, name: feature, what: [what], ...(mating ? { mate: true as const } : {}) });
+  };
   const next = (letter: string) => `${letter}${data.next++}`;
   const number = (key: string, wanted: number) => {
     const taken = numbers.get(key) ?? new Set<number>();
@@ -114,10 +122,10 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
 
   /** Puts one part in and gives its id, or says why it can't be. */
   const place = (w: string, i: Json, alone: boolean): string | null => {
-    const no = (why: string) => { say(i.name, why); return null; };
+    const no = (why: string, kind: Fault['kind'] | null = 'error') => { say(i.name, why, kind); return null; };
     if (i.type === 'Feature') return null;
-    if (i.status === 'DeletedElement') return no('is of a tab that was deleted in Onshape');
-    if (i.suppressed) return no('is suppressed in Onshape and was left out');
+    if (i.status === 'DeletedElement') return no('is of a tab that was deleted in Onshape', null);
+    if (i.suppressed) return no('is suppressed in Onshape and was left out', null);
     if (i.isStandardContent) return no('is standard content from Onshape and wasn’t placed. There are standard parts here to put in its place');
     if (i.documentId !== did) return no('is a part of another document in Onshape and wasn’t placed');
     if (i.type !== 'Part' || !i.partId) return no('isn’t a part and wasn’t placed');
@@ -141,14 +149,14 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
 
   for (const i of root.instances ?? []) {
     if (i.type !== 'Assembly') { place(i.id, i, true); continue; }
-    if (i.status === 'DeletedElement') { say(i.name, 'is of a tab that was deleted in Onshape, so there’s nothing of it'); continue; }
-    if (i.suppressed) { say(i.name, 'is suppressed in Onshape and was left out'); continue; }
-    if (i.documentId !== did) { say(i.name, 'is an assembly of another document in Onshape and wasn’t placed'); continue; }
+    if (i.status === 'DeletedElement') { say(i.name, 'is of a tab that was deleted in Onshape, so there’s nothing of it', null); continue; }
+    if (i.suppressed) { say(i.name, 'is suppressed in Onshape and was left out', null); continue; }
+    if (i.documentId !== did) { say(i.name, 'is an assembly of another document in Onshape and wasn’t placed', 'error'); continue; }
     const n = parted(i.name), of = here.assembly(i.elementId), fixed = !!occurrences.get(i.id)?.fixed;
     if (!of) {
       // Its own answer isn't here, but where its parts are is told by this one as well.
       const got = [...all].filter(([w, x]) => w.startsWith(`${i.id}\n`) && x.type !== 'Assembly').map(([w, x]) => place(w, x, false)).filter((x) => x !== null);
-      if (!got.length) { say(i.name, 'wasn’t placed, as none of its parts is here'); continue; }
+      if (!got.length) { say(i.name, 'wasn’t placed, as none of its parts is here', 'error'); continue; }
       group(n.base, got);
       if (fixed) fix(got[0]);
       say(i.name, 'came as single parts held together, as its own assembly isn’t here');
@@ -198,22 +206,23 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
     });
   };
   const unsure: string[] = [];
+  mating = true;
   const mate = (f: Json, name: string) => {
     const d = f.featureData ?? {}, type = MATES[d.mateType], sides: Json[] = d.matedEntities ?? [], held = sides.filter((s) => s.matedOccurrence?.length);
-    if (!type) return say(name, `is a ${String(d.mateType).toLowerCase().replaceAll('_', ' ')} mate, which can’t be brought over yet. Its parts are where they were`);
+    if (!type) return say(name, `is a ${String(d.mateType).toLowerCase().replaceAll('_', ' ')} mate, which can’t be brought over yet. Its parts are where they were`, 'error');
     if (held.length < 2) {
       const id = held.length ? ids.get(way(held[0].matedOccurrence)) : undefined;
-      if (type !== 'fastened' || !id || f.suppressed) return say(name, 'is on the assembly’s origin, and a mate here needs two parts. It was left out');
+      if (type !== 'fastened' || !id || f.suppressed) return say(name, 'is on the assembly’s origin, and a mate here needs two parts. It was left out', 'error');
       fix(id);
       return say(name, 'fastened its part to the assembly’s origin. Here the part is fixed');
     }
     const [as, bs] = held.map(ends);
-    if (!as.length || !bs.length) return say(name, 'was left out, as one of its parts isn’t here');
+    if (!as.length || !bs.length) return say(name, 'was left out, as one of its parts isn’t here', 'error');
     const read = limitsOf(d);
     let made = null as Join | null;
     for (const a of as) for (const b of bs) if (a.id !== b.id && !(made && 'mate' in made)) { const got = join(type, a, b, read.limits); if (!made || 'mate' in got) made = got; }
     if (!made || 'why' in made) {
-      if (type !== 'fastened' || f.suppressed) return say(name, `was left out: ${made?.why ?? 'both its sides are on one part'}. Its parts are where they were`);
+      if (type !== 'fastened' || f.suppressed) return say(name, `was left out: ${made?.why ?? 'both its sides are on one part'}. Its parts are where they were`, 'error');
       group(name, [as[0].id, bs[0].id]);
       return say(name, 'became a group of its two parts, as there’s no face or edge here where it was');
     }
@@ -231,11 +240,11 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
       return inner ? { ...inner, id: `${sub}/${inner.id}` } : mates.get(m.featureId);
     });
     let [first, second] = type === 'screw' ? [found[0], found[0]] : found;
-    if (!type || !first || !second) return say(name, 'couples mates that aren’t all here, and was left out');
+    if (!type || !first || !second) return say(name, 'couples mates that aren’t all here, and was left out', 'error');
     // The side that turns comes first here.
     if (type === 'rack' && first.type === 'slider') [first, second] = [second, first];
     const plain = type === 'gear' || type === 'linear', size = Math.abs(plain ? Number(d.relationRatio) : Number(d.relationLength) * 1000);
-    if (!(size > 0)) return say(name, 'has no ratio that can be read, and was left out');
+    if (!(size > 0)) return say(name, 'has no ratio that can be read, and was left out', 'error');
     const reverse = !!d.reverseDirection !== (type !== 'screw' && first.sense !== second.sense);
     (data.relations ??= []).push({ id: next('k'), name: named(name), type, first: first.id, second: second.id, ...(plain ? { ratio: size } : { perTurn: size }), reverse, suppressed: !!f.suppressed });
     say(name, 'was brought over. Check its ratio and which way it goes');
@@ -246,9 +255,9 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
     const name = f.featureData?.name || f.id;
     if (f.featureType === 'mate') mate(f, name);
     else if (f.featureType === 'mateGroup') {
-      if (f.suppressed) say(name, 'is a suppressed group and was left out');
+      if (f.suppressed) say(name, 'is a suppressed group and was left out', null);
       else group(name, (f.featureData?.occurrences ?? []).flatMap((x: Json) => { const id = ids.get(way(x.occurrence ?? [])); return id ? holders(id) : []; }));
-    } else if (f.featureType !== 'mateRelation' && f.featureType !== 'mateConnector') say(name, `is a kind of feature that can’t be brought over yet, ${f.featureType}`);
+    } else if (f.featureType !== 'mateRelation' && f.featureType !== 'mateConnector') say(name, `is a kind of feature that can’t be brought over yet, ${f.featureType}`, 'error');
   }
   if (unsure.length) say(unsure.join(', '), `${unsure.length === 1 ? 'has limits' : 'have limits'}. Check which way they turn, as Onshape doesn’t say from which side it counts`);
   // A relation can come before its mates in the list.
@@ -267,7 +276,7 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
     const held = solve(bodies, live.map((m) => ({ ...m, fa: m.ca.frame, fb: m.cb.frame, offset: m.back && m.offset?.z ? { ...m.offset, z: -m.offset.z } : m.offset })), { quick: true });
     for (const x of held.failed) {
       const m = data.mates.find((y) => y.id === x.mate && !y.id.includes('/'));
-      if (m) { m.suppressed = true; say(m.name, 'can’t hold together with the other mates here, and was suppressed'); }
+      if (m) { m.suppressed = true; say(m.name, 'can’t hold together with the other mates here, and was suppressed', 'error'); }
     }
   }
   // Many are left out for one and the same reason.
@@ -276,5 +285,6 @@ export function convertAssembly(definition: Json, here: Surroundings): Made {
   const told = [...left].map(([what, of]): Note => (of.length === 1 ? { feature: of[0], what } : { feature: `${of.slice(0, 4).join(', ')}${of.length > 4 ? ` and ${of.length - 4} more` : ''}`, what: what.replace('wasn’t placed, as it ', 'weren’t placed, as each ').replace('wasn’t', 'weren’t').replace('which makes it,', 'which makes them,') }));
   notes.splice(0, notes.length, ...told, ...notes.filter((n) => !n.what.startsWith('wasn’t placed')));
   const wanted = [...all].filter(([w, i]) => i.type !== 'Assembly' && i.type !== 'Feature' && i.status !== 'DeletedElement' && !w.split('\n').some((_, k, l) => all.get(way(l.slice(0, k + 1)))?.suppressed));
+  if (faults.length) data.onshape = { faults };
   return { data, ids, mates, notes, parts: wanted.length, placed: wanted.filter(([w]) => ids.has(w)).length };
 }
