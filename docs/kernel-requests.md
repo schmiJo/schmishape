@@ -305,3 +305,6 @@ is for later: it needs curved neighbours moved aside too, which nobody has tried
 
 Asked for on 2026-12-31, after the kink in the chamfer. The kernel's KNOWN_LIMITS.md names them: walls too thick beside rounded edges,
 parts with free-form faces or tori that aren't checked for it, and corners that only just cross. Wanted: right, or refused with a reason.
+
+Done in bc21f06 (2026-12-31), except near free-form faces, where a wall can't be proven wrong this way. The import and the 121 saved Part Studios are as
+before. A few shells beside round and leaning faces still have slivers up to 6 % too thick; both are in KNOWN_LIMITS.md.
