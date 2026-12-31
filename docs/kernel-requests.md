@@ -315,6 +315,9 @@ Asked for on 2026-12-31. Blends are a swept tool and a Boolean, so every obstacl
 refuse: follow the ball along the edge, on over smooth neighbours and along the edge in its way where there's none, then trim and check as always. The idea
 is OpenCASCADE's, told to the kernel's session in our own words; its code is LGPL and mustn't be copied.
 
+Done on the way, in 7081715 (2026-12-31): a chain that comes back to a face in another place, such as all edges on the inner side of a fork's arm, and the edges
+round a rib's side rounded together, the slanted one too. The import, the 121 saved Part Studios and the made-up cases are as before.
+
 ## Faster fillets on free-form faces, asked for on 2026-12-31
 
 After the ball fallback. The ball's two contacts are followed from station to station by Newton on their four chart
