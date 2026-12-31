@@ -351,3 +351,6 @@ for. The answers stay the same to the letter, as documents keep the ids in them.
 Done in 5f7ee5f (2026-12-31): the steps' keys are kept while features and variables stay as they are, and picks are worked out only for the edges asked for. A
 question takes 1 to 8 ms, and first openings went from 16.1, 13.7 and 6.7 s to 3.8, 5.8 and 2.1 (123, 159 and 73 features). The first question after a change still
 works all the keys out once, 50 to 110 ms in the largest. The import, the 121 saved Part Studios and the made-up cases are as before.
+
+7c65d8c (2026-12-31): a face whose boundary crosses itself is told from the boundary, no longer by meshing it eight times, finer each time. One fillet in the
+159-feature Part Studio took 1.6 s for that and takes 0.19 now. The import, the 121 saved Part Studios and the made-up cases are as before.
