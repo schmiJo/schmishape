@@ -12,6 +12,12 @@ you can change yourself, and STEP, STL or 3MF files.
 It needs schmishape 1.0.82 or later, on Linux (64-bit PCs): see https://github.com/schmiJo/apt. Older versions work once you open
 the app and turn on **Connect Claude Code** in its menu.
 
+Install it in a terminal, once, or type `/plugin install schmishape --marketplace schmiJo/schmishape` in Claude Code (2.1.275 or later):
+
+```sh
+claude plugin install schmishape --marketplace schmiJo/schmishape
+```
+
 To try it from a copy of the source: `claude --plugin-dir <this folder>`.
 
 If you added schmishape to Claude Code by hand before, take that off, as its tools would be there twice:

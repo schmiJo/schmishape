@@ -77,6 +77,15 @@ browser and open that in the app. Claude Code connects to it as it does to the b
 
 Claude Code can work in the open app: you see each change as it's made, and Undo takes it back.
 
+The quickest way is the plugin (`claude-plugin/`, for schmishape 1.0.82 or later). With it Claude Code suggests schmishape by itself for a part
+to print, make or keep, and opens it once you say yes:
+
+```sh
+claude plugin install schmishape --marketplace schmiJo/schmishape
+```
+
+Without it:
+
 1. Open the app's menu (the logo) and choose **Connect Claude Code**. Turn it on, and copy the command it shows.
 2. Run that command in a terminal, once: `claude mcp add --scope user schmishape -- node <this folder>/scripts/claude-bridge.mjs`.
 3. Start Claude Code and ask for something, such as a bracket for a 22 mm bearing with two M5 holes.

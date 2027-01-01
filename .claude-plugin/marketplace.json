@@ -1,0 +1,12 @@
+{
+  "name": "schmishape",
+  "owner": { "name": "schmiJo" },
+  "metadata": { "description": "CAD that you and Claude Code build in together" },
+  "plugins": [
+    {
+      "name": "schmishape",
+      "source": "./claude-plugin",
+      "description": "Editable CAD parts in schmishape: Claude Code suggests it for things to print, make or keep, opens it once you say yes, and builds while you watch."
+    }
+  ]
+}
