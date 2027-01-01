@@ -1,4 +1,4 @@
-import { batch, createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
+import { batch, createEffect, createMemo, createRoot, createSignal, on, untrack } from 'solid-js';
 import { activeDef, leaveDialog } from '../features/dialog';
 import { tabDocumentText, tabs, activeTabId } from '../store/tabs';
 import { partGeometry } from './parts';
@@ -228,6 +228,9 @@ function usedSketches(last = doc.rollback ?? doc.features.length - 1): Set<numbe
   return used;
 }
 
+/** Those as the document is. Every row of the feature list asks, so they're gone through once and not once for each. */
+const usedNow = createRoot(() => createMemo(() => usedSketches(), undefined, { equals: (a, b) => a.size === b.size && [...a].every((id) => b.has(id)) }));
+
 /** Sketches shown although they're used, and hidden although they aren't, by id, kept with the document. */
 const idList = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number') : []);
 export const shownSketchIds = () => idList(doc.app?.sketches_shown);
@@ -235,7 +238,7 @@ export const hiddenSketchIds = () => idList(doc.app?.sketches_hidden);
 
 /** Whether a sketch is on show, by its eye: used sketches are hidden until shown, and the rest shown until hidden. */
 export function sketchShown(id: number) {
-  return usedSketches().has(id) ? shownSketchIds().includes(id) : !hiddenSketchIds().includes(id);
+  return usedNow().has(id) ? shownSketchIds().includes(id) : !hiddenSketchIds().includes(id);
 }
 
 /**
@@ -263,7 +266,7 @@ export async function setSketchShown(id: number, shown: boolean) {
 export function visibleSketches(alsoShow: (number | null | undefined)[] = [], eyeWins = false) {
   if (sketchesHidden()) return [];
   const last = doc.rollback ?? doc.features.length - 1;
-  const used = usedSketches();
+  const used = usedNow();
   const on = new Set(shownSketchIds());
   const off = new Set(hiddenSketchIds());
   const chosen = selectedFeature();

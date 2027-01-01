@@ -33,7 +33,7 @@ import { openAround } from '../sketch/ends';
 import type { MeshData } from '../engine/client';
 import { ALLOY, tintsOf } from '../features/tints';
 import { madeBy as bodyOf } from '../features/apart';
-import { type PlaneInfo, deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
+import { type PlaneInfo, deleteParts, doc, edgeList, faceList, flushAutosave, listsNow, mesh, namedValues, numberOr, opens, partLooks, setCutters, sketchRegions, type EdgeInfo, type FaceInfo } from '../store/doc';
 import { placing } from '../assembly/placing';
 import { extraDraft, mateDraft, offsetAt, selectedMate } from '../assembly/store';
 import { asmBox, asmClick, asmDown, asmHover, asmMenu, asmMove, asmUp, clearSpots, drawAssemblyOverlay, noteAsmShift } from '../assembly/interaction';
@@ -655,7 +655,8 @@ export function Viewport() {
         ctx.setTransform(d, 0, 0, d, 0, 0);
         ctx.clearRect(0, 0, renderer.camera.width, renderer.camera.height);
         const settled = labels.length ? viewSettled(renderer) : true;
-        for (const l of labels) drawPlaneLabel(ctx, renderer, l.name, l.plane, l.half, l.anyCorner, settled);
+        // While a document is being opened the kernel's answers go first, and looking for a free corner would hold them up.
+        for (const l of labels) if (!opens() || labelCorner.has(l.name)) drawPlaneLabel(ctx, renderer, l.name, l.plane, l.half, l.anyCorner, settled && !opens());
         if (s) {
           ctx.setTransform(d, 0, 0, d, 0, 0);
           drawSketch(ctx, s);
@@ -700,6 +701,7 @@ export function Viewport() {
       renderer.dispose();
     });
 
+    createEffect(on(opens, (o) => { if (!o) renderer.invalidate(); }, { defer: true }));
     // The solid, and what's lit on it. One effect, so a new mesh never misses its highlights.
     createEffect(() => {
       const m = mesh(), d = onShow();

@@ -223,6 +223,8 @@ const onProgress = (p: Progress) => {
 export const [opens, setOpens] = createSignal(false);
 /** What's on show meanwhile is that document's shape as it was kept, from src/store/last.ts. */
 export const [lastTime, setLastTime] = createSignal(false);
+/** It's not that one but its shape as the kernel has just built it, with only the areas of its sketches to come. */
+export const [nearlyOpen, setNearlyOpen] = createSignal(false);
 /** The text on its way, or the one that couldn't be opened while an empty document stands in for it. */
 let arriving: string | null = null;
 /** That empty document's text. It's never written over the one it stands in for, until something is made in it. */
@@ -722,6 +724,7 @@ function clearShown() {
   batch(() => {
     show({}, { steps: [], failed: null, notes: [], solid: null, env: {}, planes: basePlanes ?? [], regions: new Map(), holes: new Map(), sheets: [], mesh: null });
     setLastTime(false);
+    setNearlyOpen(false);
   });
 }
 function dropLast() {
@@ -761,6 +764,10 @@ export const onSynced = (f: (ms: number) => void) => { synced.push(f); };
 /** How long the areas of the sketches took last, in ms, and from when on the shape doesn't wait for them. */
 let areasTook = 0;
 const AREAS_WAIT = 120;
+/** From how many sketches on a document that's being opened shows its shape before their areas. How long they take isn't known yet. */
+const MANY_SKETCHES = 8;
+/** What to call once the one being opened is on show. Null if it isn't to be shown before all of it is there. */
+let openingLook: { seen?: () => void } | null = null;
 
 /** `whole` isn't broken off, whatever comes next. */
 async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, whole = false, round = 0): Promise<void> {
@@ -821,12 +828,19 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
   const m = soften(await unlessLeft(engine.mesh(rollback)), fromStl(parsed.features ?? []));
   // With many sketches their areas take longer than the shape, so that's shown before them, with the areas there were. Not
   // where something failed: it may only be an area with another name, which is put right in a moment.
-  if (areasTook > AREAS_WAIT && !opens() && !summary?.failed && !m.error && !sheetParts().length) {
+  const first = opens(), early = first ? !!openingLook && !lastTime() && (parsed.features ?? []).filter(isSketchFeature).length >= MANY_SKETCHES : areasTook > AREAS_WAIT;
+  if (early && !summary?.failed && !m.error && !sheetParts().length) {
     facesCache = edgesCache = null;
     looking++;
+    // What was solved is still another document's, whose sketches can have the same numbers.
+    if (first) putSolved({ lines: new Map(), texts: new Map(), entities: new Map() });
     // A copy, as more may be noted on the steps before all of it is shown.
     const { features: steps = [], notes = [] } = JSON.parse(JSON.stringify(summary ?? {}));
-    batch(() => show(parsed, { steps, failed: null, notes, solid: solid ?? null, env, planes, regions: sketchRegions(), holes: holeMap, sheets: [], mesh: m }));
+    batch(() => {
+      show(parsed, { steps, failed: null, notes, solid: solid ?? null, env, planes, regions: first ? new Map() : sketchRegions(), holes: holeMap, sheets: [], mesh: m });
+      if (first) { setLastTime(true); setNearlyOpen(true); }
+    });
+    if (first) openingLook?.seen?.();
   }
   const asked = performance.now();
   const regions = await loadRegions(parsed.features ?? [], env, (regionsFrom = regionPlace(parsed.features ?? [], rollback)), cuttingNow(planes));
@@ -845,6 +859,7 @@ async function syncFrom(r: ToolResult | null, t0: number, known?: ToolResult, wh
     setVolumeWanted(solid && !shapeOnly && solid.volume === undefined ? { text: lastGood, upto: rollback, by: engine } : null);
     setDoc('ms', Math.round(performance.now() - t0));
     setLastTime(false);
+    setNearlyOpen(false);
     setEdition((n) => n + 1);
   });
   for (const f of synced) f(doc.ms);
@@ -1962,6 +1977,7 @@ async function bringUp(text: string | null, look: { rollback: number | null; see
   before = null;
   asGiven = true;
   setOpens(true);
+  openingLook = text ? look : null;
   if (text && look) void showLast(text, look.rollback, look.seen);
   try {
     await queue(null, run);

@@ -1,6 +1,6 @@
 import { joining, takesSketchPoints } from '../features/dialog';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
-import { busy, doc, lastTime, mesh, opens, type BodyInfo, stopEngine, volumeError, waiting, work } from '../store/doc';
+import { busy, doc, lastTime, mesh, nearlyOpen, opens, type BodyInfo, stopEngine, volumeError, waiting, work } from '../store/doc';
 import { reportBusy } from '../assembly/report';
 import { travelling } from '../assembly/travel';
 import { importRunning, progressWords } from '../store/imports';
@@ -116,9 +116,9 @@ export function Readout() {
       {/* A dialog says itself what's wrong with its feature. */}
       <Show when={doc.failed && !(activeDef() && dialogError())}><span class="status-failed" title={doc.failed!}><Icon name="warn" size={13} />{doc.failed}</span></Show>
       <Show when={doc.solid && !doc.solid.valid}><span class="status-failed"><Icon name="warn" size={13} />This solid failed its checks</span></Show>
-      <Show when={slow() || lastTime() || joining()}>
+      <Show when={slow() || (lastTime() && !nearlyOpen()) || joining()}>
         <div class="status-busy">
-        <Show when={lastTime()}>
+        <Show when={lastTime() && !nearlyOpen()}>
           <p class="status-last" data-testid="last-time"><b>Its shape from last time.</b> You can look at it while it’s being opened, and change it after that.</p>
         </Show>
         <Show when={joining()}><span class="status-work" data-testid="status-joining">Joining {joining()}</span></Show>

@@ -323,8 +323,9 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
   const entities = new Map<number, any[]>();
   const before = stepsBefore(features, env);
   const drawn: Drawn[] = [];
-  for (const [position, f] of features.entries()) {
-    if (f.type !== 'constrained_sketch' || (f.name ?? '').startsWith('~')) continue;
+  // All are asked for at once, so the kernel needn't wait for the page between one sketch and the next.
+  const found = await Promise.all(features.map(async (f, position) => {
+    if (f.type !== 'constrained_sketch' || (f.name ?? '').startsWith('~')) return null;
     // Geometry projected from a part depends on the parts before the sketch, so for those sketches the parts count too.
     const linked = (f.sketch?.entities ?? []).some((e: any) => e.type === 'projected');
     const where = linked ? { context: { plane: f.plane, position } } : {};
@@ -341,12 +342,17 @@ export async function loadRegions(features: any[], env: Record<string, number>, 
       const cells: any[] = onFace ? await onItsFace(w, sketch, f.plane, position, at, changesSince(features, position, at), before) : [];
       got = { sketch, regions: [...raw.map(readRegion), ...cells], lines: readLines(sketch), texts: [...textOutlinesOf(sketch, raw).values()].flat() };
     }
+    return { f, position, key, got, ofPart: linked || onFace };
+  }));
+  for (const one of found) {
+    if (!one) continue;
+    const { f, position, key, got, ofPart } = one;
     next.set(key, got);
     out.set(f.id, got.regions);
     lines.set(f.id, got.lines);
     texts.set(f.id, got.texts);
     entities.set(f.id, got.sketch?.entities ?? []);
-    drawn.push({ f, position, sketch: got.sketch, ofPart: linked || onFace, own: got.regions });
+    drawn.push({ f, position, sketch: got.sketch, ofPart, own: got.regions });
   }
   for (const [id, more] of await cutAreas(w, features, drawn, at, cutting, env, before)) out.set(id, [...out.get(id)!, ...more]);
   w.solved = { lines, texts, entities };
@@ -370,7 +376,8 @@ async function areasAround(w: AreaWork, pick: RegionPick, at: number): Promise<S
   const context = { plane, position: d.position, ...(mark === HERE ? { edges_at: at } : {}), ...(others.length ? { with: others } : {}) };
   const key = JSON.stringify(['around', mark, d.sketch, plane, d.position, list.map((o) => [o!.f.id, o!.f.plane, o!.f.sketch]), w.lately!.env, mark === HERE ? at : 0]) + w.lately!.before(upto);
   return onceFor(w, key, async () => {
-    const r = await ask(w, 'sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) }, key);
+    // Filed like the one asked for the sketch itself where it's the same question, so it's only asked once.
+    const r = await ask(w, 'sketch_arrangement', { sketch: d.sketch, context, ...(mark ? { imprint: true } : {}) }, others.length ? key : w.lately!.before(upto));
     return r.ok ? (JSON.parse(r.text).regions as any[]).map(readRegion) : null;
   }, (x) => !!x);
 }

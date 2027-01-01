@@ -390,4 +390,58 @@ check('and it’s there when the file is opened a second time', (await seen()).l
 await release();
 await hold(false);
 await settle();
+
+console.log('Its shape before the areas of its sketches');
+{
+  const line = { format: 'coreshape-sketch', version: 1, entities: [{ id: 1, type: 'line', start: [-5, 8], end: [90, 8] }], constraints: [] };
+  const make = async (name, x) => {
+    const id = await S((n) => window.schmishape.tabs.addQuietly('part-studio', n, null), name);
+    await S((i) => window.schmishape.tabs.activateTab(i), id);
+    await settle();
+    await does('feature_add', { name: 'Plate', feature: box(x, 20, 10) });
+    for (let i = 0; i < 9; i++) await does('feature_add', { name: `Across ${i + 1}`, feature: { type: 'constrained_sketch', plane: { origin: [0, 0, 10], on_face: 'f1:end' }, sketch: line } });
+    await settle();
+    return S(() => window.schmishape.documentText());
+  };
+  const long = await make('Long', 70);
+  await make('Short', 40);
+  // Its lines lie elsewhere each time, so the kernel was never asked about it and nothing of it is kept or built.
+  const fresh = (y) => {
+    const d = JSON.parse(long);
+    for (const f of d.features) for (const e of f.sketch?.entities ?? []) e.start[1] = e.end[1] = y;
+    return S((text) => window.schmishape.tabs.addQuietly('part-studio', 'Fresh', null, text), JSON.stringify(d));
+  };
+  /** Opens a tab with the questions about areas held back, and says how it all is when the first of them is asked. */
+  const opensHeld = (id, leave) => S(async (to, back) => {
+    const s = window.schmishape, proto = Object.getPrototypeOf(s.engine), call = proto.call;
+    const look = () => { const c = s.view.renderer.camera, m = s.mesh(); return { opens: s.opens(), long: m ? Math.round(m.max[0] - m.min[0]) : 0, features: s.doc.features.length, areas: [...s.sketchRegions().values()].flat().length, card: !!document.querySelector('[data-testid=last-time]'), view: [...c.target, ...c.rot, c.halfH].map((v) => v.toFixed(5)).join() }; };
+    let half = null, go, said = '';
+    const held = new Promise((r) => { go = r; });
+    proto.call = async function (name, args) {
+      if (name === 'sketch_arrangement') await held;
+      return call.call(this, name, args);
+    };
+    try {
+      const done = s.tabs.activateTab(to);
+      for (let i = 0; i < 600 && !(s.opens() && s.lastTime() && s.mesh()); i++) await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 300));
+      half = look();
+      said = await s.mutate('document_new').then(() => 'taken', (e) => e.message);
+      const left = back ? s.tabs.activateTab(back) : null;
+      go();
+      await done; await left;
+    } finally { proto.call = call; }
+    for (let i = 0; i < 600 && (s.opens() || s.busy()); i++) await new Promise((r) => setTimeout(r, 20));
+    return { half, said, then: look(), sizes: [...s.sketchRegions().values()].flat().filter((r) => r.imprint).map((r) => Math.round(r.area)), last: s.lastTime() };
+  }, id, leave ?? null);
+  let o = await opensHeld(await fresh(7));
+  check('the shape is there while the kernel is still asked for the areas', o.half.opens && o.half.long === 70 && o.half.features === 10, JSON.stringify(o.half));
+  check('with none of the areas of the tab that was left, and not said to be from last time', o.half.areas === 0 && !o.half.card, JSON.stringify(o.half));
+  check('it can’t be changed yet', /still being opened/.test(o.said), o.said);
+  check('then the areas come, and are its own', !o.last && o.sizes.length === 18 && o.sizes.every((a) => a === 490 || a === 910), `${o.sizes}`);
+  check('and the view hasn’t moved meanwhile', o.half.view === o.then.view, `${o.half.view} / ${o.then.view}`);
+  const back = await S(() => window.schmishape.tabs.tabs().find((x) => x.name === 'Short').id);
+  o = await opensHeld(await fresh(6), back);
+  check('left for another tab at that moment, that one is what’s there', o.then.long === 40 && !o.last && !o.then.opens && o.sizes.every((a) => a === 320 || a === 480), JSON.stringify(o));
+}
 await t.done();
