@@ -377,3 +377,10 @@ Left as they are: the closed-part check (filling is only about 7 ms of a loft's 
 Refused fillets (2027-01-01): 769af18 (rims that go nearly all the way round, with the edges at the gap), fec5957 (leaning edges of a lofted block with twisted walls),
 ecad6b3 (a fillet that ends on two faces). 3c32e93 mends measuring a part, which could hang where a very short piece of an edge crosses a knot line of its face. The
 import and the 121 saved Part Studios are as before.
+
+76797fa (2027-01-01): fillets can meet at a corner where the two halves of a round or tapered wall meet too. Only what was refused builds now; the import and the
+121 saved Part Studios are as before.
+
+Agreed with the user on 2027-01-01, in this order: the pieces of a sweep sewn together where their ends match instead of joined by a Boolean (8.2 ms, of which 6.9 are the
+Boolean), simple fillets built directly in steps (box with 12 edges 18 ms, housing 15), and the second meshing of a free-form fillet saved if both use the same settings.
+The checks stay as they are.
