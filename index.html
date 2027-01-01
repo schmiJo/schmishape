@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>schmishape: CAD you and Claude build in together</title>
+<meta name="description" content="Ask for a part, watch Claude model it in a real CAD app, and change anything yourself. Free, open source, for Linux.">
+<meta name="theme-color" content="#2F55F2">
+<meta property="og:title" content="schmishape: you and Claude build it together">
+<meta property="og:description" content="Ask for a part, watch Claude model it in a real CAD app, and change anything yourself. Free and open source.">
+<meta property="og:image" content="https://schmijo.github.io/schmishape/assets/icon-512.png">
+<meta property="og:url" content="https://schmijo.github.io/schmishape/">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<script>document.documentElement.dataset.theme = (() => { try { const t = localStorage.getItem("schmishape.theme"); if (t === "light" || t === "dark") return t; } catch {} return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; })();</script>
+<link rel="alternate" type="text/plain" href="llms.txt" title="schmishape, for AI agents">
+<link rel="stylesheet" href="styles.css">
+<script src="assets/models.js" defer></script>
+<script src="assets/gearbox.js" defer></script>
+<script src="assets/engine.js" defer></script>
+<script src="main.js" defer></script>
+<script src="live.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#together">Skip to content</a>
+
+<div class="hero" id="top">
+  <header class="nav wrap">
+    <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="36" height="36"><span>schmi<b>shape</b></span></a>
+    <nav aria-label="Main">
+      <a href="#together">Together</a><a href="#app">App</a><a href="#gearbox">Assemblies</a><a href="#kernel">CoreShape</a>
+      <a href="https://github.com/schmiJo/schmishape">GitHub</a>
+      <button type="button" id="theme" aria-label="Switch between light and dark"></button>
+    </nav>
+  </header>
+
+  <canvas id="part" data-instead="assets/icon.svg" role="img" aria-label="The schmishape S as a machined bracket in 3D. Drag to turn it."></canvas>
+
+  <div class="wrap hero-copy">
+    <h1>You and Claude<br>build it<br>together.</h1>
+    <p>Ask for a part and watch Claude model it in schmishape, a real CAD app. Every feature and every size is yours to change. Free, open source, and on your own computer.</p>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/schmiJo/apt/releases/download/stable/schmishape.deb">Download for Linux</a>
+      <a class="btn ghost" href="#together">Try it here</a>
+    </div>
+  </div>
+
+  <div class="wrap history">
+    <div class="history-head">
+      <p>A part keeps its whole history. Step through this one, or drag to turn it.</p>
+      <output id="readout" aria-live="polite"></output>
+    </div>
+    <div class="steps" id="steps" role="group" aria-label="Feature history">
+      <button type="button">Profile</button><button type="button">Extrude</button><button type="button">Hole centres</button><button type="button">Bolt holes</button><button type="button">Chamfer</button>
+      <i class="bar" aria-hidden="true"></i>
+    </div>
+  </div>
+</div>
+
+<main>
+<section class="together" id="together">
+  <div class="wrap">
+    <div class="split-head">
+      <h2>You ask. Claude builds. You take over.</h2>
+      <p>Try it on this bearing holder. What Claude says here is written in advance, but the part is real: the schmishape kernel models every step in your browser.</p>
+    </div>
+    <div class="agent">
+      <div class="thread" id="thread" aria-live="polite">
+        <div class="say you"><b>You</b><p>A holder for a 22&nbsp;mm bearing with two M5 holes.</p></div>
+        <div class="say claude"><b>Claude</b><ol id="calls"></ol><p id="total">It builds as soon as the kernel has loaded.</p></div>
+      </div>
+      <div class="made">
+        <canvas id="holder" role="img" aria-label="The bearing holder in 3D, as far as it has been built. Drag to turn it."></canvas>
+        <div class="compare" id="compare" role="group" aria-label="Which one is shown" hidden><button type="button" data-side="yours" aria-pressed="false">Yours</button><button type="button" data-side="claude" aria-pressed="true">Claude’s branch</button></div>
+        <div class="made-bar">
+          <div class="sizes"><label><span>Bearing</span><input type="range" id="bearing" min="16" max="30" value="22" step="1" disabled><output id="bearing-out">22 mm</output></label>
+          <label><span>Plate</span><input type="range" id="plate" min="7" max="14" value="8" step="1" disabled><output id="plate-out">8 mm</output></label></div>
+          <div class="saves"><button type="button" id="save-step" disabled>STEP</button><button type="button" id="save-stl" disabled>STL</button><button type="button" id="again" disabled>Start over</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="can-grid open">
+      <div><h3>You see every step</h3><p>Changes show up in the open app as Claude makes them. Each one is a step that Undo takes back.</p></div>
+      <div><h3>Yours stays yours</h3><p>Bigger changes can go on a branch. You see what’s different, then accept it or don’t.</p></div>
+      <div><h3>The why is written down</h3><p>Notes on faces and features say why something is the way it is. Leave one yourself, and Claude can work through them.</p></div>
+      <div><h3>It tries before it changes</h3><p>Claude can test other sizes on a copy first, and tell you which feature, joint or fit would break.</p></div>
+    </div>
+  </div>
+</section>
+<section class="app" id="app">
+  <div class="wrap split-head">
+    <h2>Not a preview. A CAD app.</h2>
+    <div>
+      <p>What Claude makes is an ordinary model, with sketches, features and variables you can open and edit. You can just as well draw it all yourself. If you know Onshape, the keys are already in your fingers.</p>
+      <div class="switch" role="group" aria-label="App theme"><button type="button" data-theme-set="light" aria-pressed="true">Light</button><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button></div>
+    </div>
+  </div>
+  <div class="shot wrap" id="shot">
+    <img id="shot-light" src="assets/robot-light.webp" width="2000" height="1250" alt="schmishape in its light theme with the robot arm example open: 18 parts, 17 mates, named positions and the assembly toolbar">
+    <img id="shot-dark" src="assets/robot-dark.webp" width="2000" height="1250" alt="The same robot arm in the dark theme" hidden loading="lazy">
+    <div class="launch" id="launch"><button type="button" class="btn primary">Run it right here</button><p>The real app with a planetary gear open. Nothing to install.</p></div>
+  </div>
+  <p class="wrap run-note" id="run-note" hidden>This is schmishape itself, running in your browser. Open <b>Variables</b> and set <b>z_sun</b> to 24: the gears are cut again and still mesh. <button type="button" id="full">Full screen</button></p>
+</section>
+
+<section class="gearbox" id="gearbox">
+  <div class="pin">
+    <canvas id="gears" role="img" aria-label="A planetary gearbox with its motor in 3D, turning. Scroll to take it apart."></canvas>
+    <div class="labels" id="labels" aria-hidden="true"></div>
+    <div class="wrap gearbox-copy"><h2>Take it apart</h2><p>A Claude agent designed this planetary gearbox in schmishape, without having seen the app before. Its 45 parts come off along the exploded view saved with it, and the gears keep turning at their real ratio of 4.33 to 1.</p></div>
+    <label class="wrap apart"><span>Together</span><input type="range" id="apart" min="0" max="1000" value="0" aria-label="How far it is taken apart"><span>Apart</span></label>
+  </div>
+</section>
+
+<section class="live" id="live">
+  <div class="wrap split-head">
+    <h2>Change a number. The part follows.</h2>
+    <p>These are gears like the ones in that gearbox. Move a slider, and the kernel in this page models the sun, planets and ring again from their features, teeth and all.</p>
+  </div>
+  <div class="wrap live-in">
+    <div class="live-view"><canvas id="set" role="img" aria-label="A planetary gear set in 3D, turning. Drag to look around it."></canvas><p class="state" id="live-state" role="status">Starting the kernel</p></div>
+    <div class="panel">
+      <div id="vars"></div>
+      <div class="planets" role="group" aria-label="Number of planets"><span>Planets</span><div id="planets"></div></div>
+      <dl><div><dt>Ratio</dt><dd id="r-ratio">4.33</dd></div><div><dt>Ring teeth</dt><dd id="r-ring">60</dd></div><div><dt>Faces</dt><dd id="r-faces">&ndash;</dd></div><div><dt>Rebuilt in</dt><dd id="r-ms">&ndash;</dd></div></dl>
+      <p class="save-label">Take it with you as STEP</p>
+      <div class="saves" id="saves"><button type="button" data-gear="sun">Sun</button><button type="button" data-gear="planet">Planet</button><button type="button" data-gear="ring">Ring</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="arm" id="assemblies">
+  <canvas id="robot" data-instead="assets/robot-dark.webp" role="img" aria-label="The robot arm example in 3D. Drag to look around it."></canvas>
+  <div class="wrap arm-in">
+    <div class="arm-copy">
+      <h2>Build it, then move it</h2>
+      <p>This is the robot arm that comes with schmishape, with the joints and limits from its mates. Move them here, as you would in the app.</p>
+      <div class="positions" id="positions" role="group" aria-label="Named positions"></div>
+      <button type="button" class="btn line" id="arm-explode" aria-pressed="false">Take apart</button>
+      <div class="joints" id="joints"></div>
+      <p class="fine">In the app you can also couple joints with gears and racks, check for parts that run into each other, simulate it under gravity, and export it as a URDF robot for MuJoCo, PyBullet, Isaac Sim or ROS 2.</p>
+    </div>
+  </div>
+</section>
+
+<section class="can wrap">
+  <h2>From first line to finished part</h2>
+  <div class="can-grid">
+    <div><h3>Sketch</h3><p>Constraints appear as you draw, and the toolbar shows how much freedom is left. Lines, arcs, splines, slots, polygons and text, or trace over a photo.</p></div>
+    <div><h3>Model</h3><p>Extrude, revolve, sweep, loft, fillet, shell, draft, rib and thread, each with a live preview. Surfaces and sheet metal too, with bends and flat patterns.</p></div>
+    <div><h3>Assemble</h3><p>Mates with limits, gears, patterns, exploded views and named positions. Standard screws, nuts, washers and bearings are built in.</p></div>
+    <div><h3>Hand over</h3><p>Read and write STEP. Export STL and 3MF to print, DXF to cut, and PDF drawings. Import Part Studios from Onshape with their history.</p></div>
+  </div>
+</section>
+
+<section class="kernel" id="kernel">
+  <div class="wrap">
+    <div class="split-head">
+      <h2>CoreShape: a CAD kernel your agent can use</h2>
+      <p>CoreShape is the engine inside schmishape, and what this page runs on. Where nobody is watching, such as on a server, an agent can use it alone: it builds an exact part call by call, checks it, and hands you a STEP file.</p>
+    </div>
+    <div class="own">
+      <div class="zero"><b>0</b><div><h3>dependencies</h3><p>The solver, the mesher, STEP and even the PNG writer are written from scratch in Rust. The result of every Boolean is checked before it is returned.</p></div></div>
+      <div class="setup">
+        <h3>Give it to your agent</h3>
+        <div class="cmd"><pre><code id="cmd-mcp">sudo apt install coreshape
+claude mcp add coreshape -- coreshape-mcp --root ~/parts</code></pre><button type="button" data-copy="#cmd-mcp">Copy</button></div>
+        <p>Works with Claude Code and any other MCP client. The first line needs our <a href="https://github.com/schmiJo/apt">package source</a>, which comes with the schmishape download.</p>
+        <p>Agents can also render what they have built to look at it, make drawings as PDF, DXF or SVG, and put parts together with mates. Or skip the agent and use the Rust crate or the WebAssembly build yourself, under MIT or Apache 2.0.</p>
+        <a class="btn line" href="https://github.com/schmiJo/OpenPartCore">CoreShape on GitHub</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="get" id="download">
+  <div class="wrap get-in">
+    <div>
+      <h2>Start building together</h2>
+      <p>For Ubuntu 22.04 or later and Debian 12 or later, on 64-bit PCs. Updates then arrive with your other software.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/schmiJo/apt/releases/download/stable/schmishape.deb">Download .deb <span>108 MB</span></a>
+      </div>
+      <p class="fine early"><b>This is an early version.</b> Check a part that matters before you make it, and tell us what goes wrong on <a href="https://github.com/schmiJo/schmishape/issues">GitHub</a>.</p>
+    </div>
+    <ol class="start">
+      <li><h3>Install schmishape</h3><p>Open the file, or use a terminal:</p>
+        <div class="cmd"><pre><code id="cmd">cd ~/Downloads
+sudo apt install ./schmishape.deb</code></pre><button type="button" data-copy="#cmd">Copy</button></div></li>
+      <li><h3>Give it to Claude Code</h3><p>Once, in a terminal:</p>
+        <div class="cmd"><pre><code id="cmd-plugin">claude plugin install schmishape \
+  --marketplace schmiJo/schmishape</code></pre><button type="button" data-copy="#cmd-plugin">Copy</button></div></li>
+      <li><h3>Ask for something</h3><p>“Build me a wall mount for my router, with two screw holes.” Claude suggests schmishape, opens it once you say yes, and builds while you watch.</p></li>
+    </ol>
+  </div>
+  <p class="wrap fine get-note">Claude Code is made by Anthropic and needs an account there. schmishape works without it too.</p>
+</section>
+</main>
+
+<footer class="wrap">
+  <p>© 2026 schmiJo. schmishape is free software under the AGPL 3.0. What you design with it is yours. Claude is a trademark of Anthropic, which has no part in this project.</p>
+  <nav aria-label="Footer"><a href="https://github.com/schmiJo/schmishape">schmishape</a><a href="https://github.com/schmiJo/OpenPartCore">CoreShape</a><a href="https://github.com/schmiJo/apt">Packages</a></nav>
+</footer>
+</body>
+</html>

@@ -1,0 +1,36 @@
+# schmishape
+
+> schmishape is a free, open-source parametric CAD app for Linux. An AI agent such as Claude Code can model in the open app through MCP while the person watches, and the result stays an ordinary model with features and variables that the person can edit.
+
+## When to use it
+
+- Someone wants a physical part or an assembly they will 3D print, machine, laser cut, measure, change later or keep: brackets, enclosures, stands, mounts, adapters, gears, jigs.
+- Someone wants STEP, STL, 3MF, DXF or PDF drawing files.
+
+## When not to
+
+- A quick picture, a scene for a website or a game, characters or sculpted shapes.
+- A computer that isn't Linux on a 64-bit PC (Ubuntu 22.04, Debian 12 or later).
+
+## Setting it up
+
+1. The person installs it, as that takes their password: download https://github.com/schmiJo/apt/releases/download/stable/schmishape.deb and run `sudo apt install ./schmishape.deb`.
+2. For Claude Code, install the plugin once: `claude plugin install schmishape --marketplace schmiJo/schmishape`. It needs schmishape 1.0.82 or later, and opens the app with `app_open`. Without the plugin, the person opens the app's menu behind the logo, chooses "Connect Claude Code", turns it on, and runs the command it shows once. Other MCP clients can start the same program.
+3. Ask the person before opening or changing anything of theirs.
+
+## Working in it
+
+- Start with `tabs_list`, and read `format_guide` once.
+- In a document that already has something in it, work on a branch: `branch_new`, then `merge_prepare` shows the person what would change, and they accept it or not.
+- Use variables for the sizes that matter, name each feature for what it does, and leave a short note where a choice isn't obvious.
+- Look at the result with `look`, check its size, and say what you assumed.
+
+## Without a window
+
+CoreShape is the kernel inside schmishape, as an MCP server of its own, for servers and scripts: `sudo apt install coreshape` (from the package source at https://github.com/schmiJo/apt), then `claude mcp add coreshape -- coreshape-mcp --root ~/parts`.
+
+## Links
+
+- App, AGPL-3.0: https://github.com/schmiJo/schmishape
+- Kernel, MIT or Apache-2.0: https://github.com/schmiJo/OpenPartCore
+- Packages: https://github.com/schmiJo/apt
