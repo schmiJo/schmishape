@@ -561,4 +561,86 @@ await test('cut short', async () => {
   const g = r.features.at(-1).sketch, ring = g.entities.find((e) => e.type !== 'projected');
   check('A round edge that a wider hole took away still gives its middle, not another hole’s', near(ring.center[0], 20) && near(ring.center[1], 15), JSON.stringify(g) + told(r));
 });
+
+await test('edges by their ids', async () => {
+  const upright = (...curves) => ({ queryType: 'SWEPT_EDGE', operationId: ['Fe.opExtrude'], entityType: 'EDGE', disambiguationData: from(...curves.map((k) => curve('Fs', k))) });
+  const round = (...picks) => feature('fillet', 'Fr', 'Round', amount('radius', '2 mm'), pick('entities', ...picks)), less = (4 - Math.PI) * 10;
+  // A line of the sketch that has been deleted since is still in the names: they only give the one curve that's left.
+  let r = await bring(...plate, round(named(upright('r.bottom', 'gone'), 'JaB', 'JaF')));
+  check('One name that’s of two things is both of them', near(r.volume, 18000 - 2 * less) && !/edge/.test(r.says) && r.done === r.total, told(r));
+  r = await bring(...plate, round(named(upright('r.bottom', 'r.right'), 'JaB'), named(upright('r.bottom', 'gone'), 'JaF')));
+  check('Of two edges that fit a name, it isn’t the one that another pick is', near(r.volume, 18000 - 2 * less) && r.done === r.total, told(r));
+  r = await bring(...plate, round(named(upright('r.bottom', 'gone'), 'JaF'), named(upright('r.bottom', 'r.right'), 'JaF')));
+  check('Two names with one id are one edge, by the name that says more', near(r.volume, 18000 - less) && r.done === r.total, told(r));
+  r = await bring(...plate, round(named(upright('r.bottom', 'r.right'), 'JaB'), named(upright('r.top', 'gone'), 'JaF')));
+  check('An edge that may be either of two isn’t guessed', near(r.volume, 18000 - less) && /1 of its 2 edges/.test(r.says) && r.done === r.total - 1, told(r));
+  // A plate with one round end, where the picked edge between the straight and the round side is none to take off.
+  const end = [line('a', 0, 0, 1, 0, 40), { btType: 'BTMSketchCurveSegment-155', entityId: 'c', startPointId: 'c.start', endPointId: 'c.end', centerId: 'c.center', startParam: -Math.PI / 2, endParam: Math.PI / 2, geometry: { btType: 'BTCurveGeometryCircle-115', radius: 0.01, xCenter: 0.04, yCenter: 0.01, xDir: 1, yDir: 0 } }, line('b', 40, 20, -1, 0, 40), line('d', 0, 20, 0, -1, 20)];
+  const before = (800 + 50 * Math.PI) * 10, slab = [drawn('Fs', plane('Top'), end), extrude('Fe', region('Fs'), 'NEW', ...deep(10))];
+  r = await bring(...slab, round(named(upright('c', 'gone'), 'JaB'), named(upright('a', 'd'), 'JaF')));
+  check('Edges without a corner are passed over, and aren’t missed', near(r.volume, before - less) && r.done === r.total && !/edge/.test(r.says), told(r));
+});
+
+await test('one of two bevels', async () => {
+  // Two opposite edges on top are taken off by one chamfer. What's picked then is where one of the two ran out into the top.
+  const wall = (k) => ({ queryType: 'SWEPT_FACE', operationId: ['Fe.opExtrude'], entityType: 'FACE', disambiguationData: from(curve('Fs', `r.${k}`)) });
+  const rim = (k) => ({ queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], entityType: 'EDGE', derivedFrom: [end('Fe', false), wall(k)] });
+  const bevels = feature('chamfer', 'Fk', 'Bevel', choice('chamferType', 'EQUAL_OFFSETS'), amount('width', '5 mm'), pick('entities', named(rim('left'), 'JaB'), named(rim('right'), 'JaF')));
+  for (const [k, x] of [['left', 5], ['right', 55]]) {
+    const r = await bring(...plate, bevels, feature('fillet', 'Fr', 'Round', amount('radius', '2 mm'), pick('entities', named({ queryType: 'BLEND_EDGE', operationId: ['Fk.opChamfer'], entityType: 'EDGE', blendedFrom: [rim(k)], blendedInto: [end('Fe', false)] }, 'JcB'))));
+    const at = (await list('faces_list')).filter((f) => f.name.startsWith('f4:')).map((f) => f.center[0]);
+    check(`Of what two bevels left on top, it’s the edge of the ${k} one`, r.done === r.total && at.length > 0 && at.every((v) => near(v, x, 2)), told(r) + at);
+  }
+});
+
+await test('an end in pieces', async () => {
+  // A rod is let into a plate and stays a part of its own. Its end and the end of its pocket lie on each other, and are one face by their names.
+  const whole = (id) => named({ queryType: 'SWEPT_BODY', operationId: [`${id}.opExtrude`], entityType: 'BODY' });
+  const rod = [drawn('Fc', plane('Top'), [circle('c', 30, 15, 5)]), extrude('Fr', region('Fc'), 'NEW', ...deep(6))];
+  const into = feature('booleanBodies', 'Fb', 'Pocket', choice('operationType', 'SUBTRACTION'), pick('tools', whole('Fr')), pick('targets', whole('Fe')), flag('keepTools', true));
+  const post = [drawn('Fp', plane('Top'), [circle('p', 80, 15, 2)]), extrude('Fx', region('Fp'), 'NEW', choice('endBound', 'UP_TO_SURFACE'), pick('endBoundEntityFace', named(end('Fr', false))))];
+  // A slot across the pocket leaves that in two, and the rod whole.
+  const slot = [drawn('Ft', plane('Top'), box('t', 29, 0, 2, 30)), extrude('Fq', region('Ft'), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('defaultScope', false), pick('booleanScope', whole('Fe')))];
+  for (const [what, ...all] of [['the plate first', ...plate, ...rod, into], ['the rod first', ...rod, ...plate, into], ['with a slot', ...rod, ...plate, into, ...slot]]) {
+    const r = await bring(...all, ...post);
+    check(`What ends on a face in pieces ends level with it (${what})`, r.done === r.total && near(r.volumes[0], 24 * Math.PI), told(r) + JSON.stringify(r.features.at(-1)) + JSON.stringify((await list('faces_list')).filter((f) => /^f\d+:end/.test(f.key)).map((f) => [f.key, f.body])));
+  }
+});
+
+await test('lengthened', async () => {
+  // A slot 20 wide is made 24 wide later, which its floor is numbered by then. The sketch is kept from when that was a little to one side.
+  const slot = (id, ...at) => [drawn(`${id}s`, named(end('Fe', false)), at.flatMap(([x, w], i) => box(`${id}${i}`, x, 10, w, 20))), extrude(id, region(`${id}s`), 'REMOVE', choice('endBound', 'THROUGH_ALL'), flag('oppositeDirection', true), flag('defaultScope', true))];
+  const floor = { btType: 'BTMIndividualQuery-138', deterministicIds: ['JKB'] };
+  // Which step that number is of is known by another thing of it.
+  const side = drawn('Fa', named({ queryType: 'SWEPT_FACE', operationId: ['Fw.opExtrude'], entityType: 'FACE', disambiguationData: from(curve('Fws', 'Fw0.left')) }, 'JKC'), [circle('a', 0, 0, 1)]);
+  const r = await bring(...plate, ...slot('Fc', [20, 20]), ...slot('Fw', [18, 2], [40, 2]), side, drawn('Fg', named(end('Fe', false)), [line('l', 29.8, 10, 0, 1, 12)], [held('MIDPOINT', text('localFirst', 'l.start'), pick('externalSecond', floor)), held('PERPENDICULAR', text('localFirst', 'l'), pick('externalSecond', floor))]));
+  const l = r.features.at(-1).sketch?.entities[0];
+  check('An edge that a later cut made longer is linked to as it is now', l && near(l.start[0], 30) && near(l.end[0], 30) && near(l.start[1], 10) && !/held where/.test(r.says), JSON.stringify(r.features.at(-1).sketch) + told(r));
+});
+
+await test('measured', async () => {
+  const measure = (a, b, minmax = 'MINIMUM') => feature('assignVariable', 'Fv', 'gap', choice('mode', 'MEASURED'), choice('measurementMode', 'DISTANCE'), choice('minmax', minmax), choice('componentSelector', 'DISTANCE'), flag('measureFromAxis', false), text('name', 'gap'), pick('entityCouple', a, b));
+  const rim = (k) => named({ queryType: 'INTERSECT', operationId: ['Fe.opExtrude'], entityType: 'EDGE', derivedFrom: [end('Fe', false), { queryType: 'SWEPT_FACE', operationId: ['Fe.opExtrude'], entityType: 'FACE', disambiguationData: from(curve('Fs', `r.${k}`)) }] }, `J${k === 'left' ? 'a' : 'b'}B`);
+  const extra = drawn('Fo', plane('Top'), [circle('o', 0, 0, 4), circle('i', 0, 0, 7), line('m', -3, -4, 1, 0, 1)]);
+  const gap = (r) => JSON.parse(r.text).parameters.find((p) => p.name === 'gap')?.value;
+  let r = await bring(...plate, measure(rim('left'), rim('right')));
+  check('What’s measured between two edges is the number it is now, and that’s said', near(gap(r), 60) && r.done === r.total && /doesn’t follow the model/.test(r.says), gap(r) + told(r));
+  r = await bring(...plate, extra, measure(named(curve('Fo', 'o')), named(curve('Fo', 'i'))));
+  check('Two circles round one middle are apart by their rims', near(gap(r), 3) && r.done === r.total, gap(r) + told(r));
+  r = await bring(...plate, extra, measure(named(curve('Fo', 'm')), rim('right')));
+  check('Short edges are measured to their ends', near(gap(r), Math.hypot(62, 4, 10)) && r.done === r.total, gap(r) + told(r));
+  r = await bring(...plate, measure(rim('left'), rim('right'), 'MAXIMUM'));
+  check('Any other measure is left out, and that’s said', gap(r) === undefined && r.done === r.total - 1 && /measured from the model/.test(r.says), gap(r) + told(r));
+});
+
+await test('nothing there', async () => {
+  // What it was drawn on is gone in Onshape, and with it all that's made from it.
+  const lost = { btType: 'BTMIndividualQuery-138', deterministicIds: [], queryString: '' }, more = [drawn('Fg', lost, box('g', 0, 0, 5, 5)), extrude('Fu', region('Fg'), 'NEW', ...deep(10))];
+  states = { Fg: { featureStatus: 'ERROR' }, Fu: { featureStatus: 'ERROR' } };
+  let r = await bring(...plate, ...more);
+  check('A sketch without a plane that fails in Onshape too is nothing that’s missing', r.done === r.total && near(r.volume, 18000) && /Fg: has an error in Onshape/.test(r.says) && /Fu: has an error in Onshape/.test(r.says), told(r));
+  states = undefined;
+  r = await bring(...plate, ...more);
+  check('but one that’s fine in Onshape is', r.done === r.total - 2, told(r));
+});
 kernel.end();

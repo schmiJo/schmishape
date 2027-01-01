@@ -59,11 +59,24 @@ const whole = (key: string) => {
   }
   return out;
 };
-const inside = (key: string) => /\[(.*)\]/.exec(whole(key))?.[1].split('|') ?? [];
+/** What a face was made from, as its name has it in square brackets. */
+export const partsOf = (key: string) => /\[(.*)\]/.exec(whole(key))?.[1].split('|') ?? [];
 /** Whether a face was made from others of the model, as a shell's inside is. */
-export const isMadeFrom = (key: string) => inside(key).length > 0;
+export const isMadeFrom = (key: string) => partsOf(key).length > 0;
 export const madeBy = (name: string) => Number(/^f(\d+)/.exec(name)?.[1] ?? 0);
 export const isCap = (name: string) => /^f\d+:(start|end)$/.test(name);
+
+/** Whether the two faces beside an edge run on into each other there, as a round wall does into a flat one. */
+export function isSmooth(e: Edge): boolean {
+  if (e.faces.length !== 2) return false;
+  const ways = e.faces.map((f): V3 | null => {
+    if (f.surface === 'plane') return f.normal ?? null;
+    if (f.surface !== 'cylinder' || !f.axis) return null;
+    const d = minus(e.midpoint, f.axis.point), out = minus(d, times(f.axis.direction, dot(d, f.axis.direction)));
+    return size(out) > 1e-9 ? times(out, 1 / size(out)) : null;
+  });
+  return !!ways[0] && !!ways[1] && size(crossed(ways[0], ways[1])) < 1e-5;
+}
 
 /** The model as it has been built so far. What it lists is asked for once for each step. */
 export class Model {
@@ -188,7 +201,7 @@ export class Model {
     if (face.from.has(curve)) return true;
     const ends = this.endsOf(curve);
     if (!ends) return false;
-    const was = inside(face.key).map((k) => this.past.get(k)).filter(Boolean) as Face[];
+    const was = partsOf(face.key).map((k) => this.past.get(k)).filter(Boolean) as Face[];
     return [face, ...was].some((f) => f.surface === 'plane' && f.normal && ends.every((e) => Math.abs(dot(f.normal!, minus(e, f.center))) < 1e-5));
   }
   /** The features behind a face: the one that made it, and those that made what it was made from. */
@@ -197,7 +210,7 @@ export class Model {
     if (seen.has(key)) return out;
     seen.add(key);
     const was = this.past.get(key) ?? this.gone().find((f) => f.name === key.replace(/[@~#{[].*$/, ''));
-    for (const k of [...inside(key), ...(was && was.key !== key ? [was.key] : [])]) this.lineage(k, seen).forEach((n) => out.add(n));
+    for (const k of [...partsOf(key), ...(was && was.key !== key ? [was.key] : [])]) this.lineage(k, seen).forEach((n) => out.add(n));
     return out;
   }
   /** Of these walls, the ones along a loft, if that's what the name gives: the curves round the face a loft ends on, all together. */
@@ -210,7 +223,7 @@ export class Model {
         // By now it may have lost some of its own curves to what it was joined to.
         const round = this.gone().find((x) => x.key === on.plane.on_face || x.name === on.plane.on_face);
         if (!round || wanted.size < 3 || round.from.size < 2 || ![...round.from].every((w) => wanted.has(w))) continue;
-        const along = walls.filter((w) => inside(w.key).some((k) => !isCap(k.replace(/[@~#{[].*$/, '')) && this.lineage(k).has(f.id)));
+        const along = walls.filter((w) => partsOf(w.key).some((k) => !isCap(k.replace(/[@~#{[].*$/, '')) && this.lineage(k).has(f.id)));
         if (along.length) return along;
       }
     }
@@ -269,7 +282,7 @@ export class Model {
     if (side && on.length) return [`${on[Number(side[1] ?? 0)] ?? on[0]}/${side[2]}`];
     const other = /sketch_wall\.\d+\[f(\d+):side\.(\d+)/.exec(key);
     if (other) return [`${other[1]}/${other[2]}`];
-    const known = inside(key).map((k) => {
+    const known = partsOf(key).map((k) => {
       const plain = k.replace(/[@~#{[].*$/, '');
       const was = this.past.get(k) ?? [...this.past.values()].find((f) => f.key === k || f.name === plain);
       return { cap: isCap(plain), from: was ? [...was.from] : this.behind(plain, k, seen) };

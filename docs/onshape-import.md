@@ -261,6 +261,14 @@ a saved answer (`src/onshape/finished.ts`) and works without one. `src/onshape/c
 - A mirrored or repeated part stays a part of its own where it touches the one it's of, as in Onshape (`"mode": "new_body"`). What's to be joined or
   taken away is a step of its own after it.
 - What trimming leaves of a construction arc isn't counted when a sketch's points are numbered.
+- Each different id of a pick is one thing. Several names with one id are names of the same thing, and one name with several ids is of as many
+  things. So picks tell each other apart: what one certainly is, another isn't (`apart.ts`). A pick without an id is one Onshape can't find itself.
+- An edge between two faces that run on into each other is passed over by a fillet or chamfer there, and isn't missing.
+- An edge that a later cut made longer is numbered by that cut, as is one it made shorter, and is still between its first two faces.
+- A face that's only told from its other pieces by a number (`~1`) may not do as an extrude's end in the kernel. Another level with it is taken, and that's said.
+- What has an error in Onshape and can't be made here counts as done, as it makes nothing there either. So does a sketch whose plane is gone there.
+- A measured variable is the least distance between two corners, straight edges or whole circles round one axis (`least.ts`), as a number that
+  doesn't follow the model. `ORDER` in a name tells edges apart that fit the same faces, by an order that isn't known, so the nearest is taken and it says to check.
 
 ## In the background
 

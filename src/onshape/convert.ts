@@ -3,7 +3,7 @@ import { readQuery } from './query';
 import { convertSketch, param, type Asked, type Json, type SketchResult } from './sketch';
 import { areaAround, areasTogether, edgesAround, type Area } from './areas';
 import { alike, cornerNear, DIGITS, idParts, linkFor, moveUses, offBy, outsideOf, stepBefore, stepOf, type Link, type Placed } from './links';
-import { crossed, dot, frameOn, into, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
+import { crossed, dot, frameOn, into, isSmooth, madeBy, minus as minusV, Model, outOf, plus as plusV, size as size3, times, type Face, type Frame, type Kernel, type V3 } from './model';
 import { acrossIt, wrongSides, nearlyLevel } from './sides';
 import { drawnNames } from './drawn';
 import { copiesMoved, holdAt } from './patterns';
@@ -11,7 +11,9 @@ import { linkedExactly, touchingExactly } from './touching';
 import { compareShapes, readShapes, saidOf, shapesHere } from './compare';
 import { Finished } from './finished';
 import { countSteps, spanOf, type Known } from './steps';
-import { Names, type Found, type Made } from './names';
+import { Names, sameSurface, type Found, type Made } from './names';
+import { tellApart } from './apart';
+import { least, type Reach } from './least';
 import { scopeOfCopies } from '../features/copies';
 import type { Fault } from './faults';
 
@@ -59,7 +61,7 @@ function unwrap(v: Json): Json {
 }
 
 /** One thing picked: what its name says, Onshape's short id for it, and the sketch whose areas it takes, if it's that. */
-interface Picked { string: string; id?: string; region?: string; says: Json }
+interface Picked { string: string; id?: string; /** All the ids it has, where one name is of several things. */ ids?: string[]; region?: string; says: Json }
 /** A sketch as it was built. */
 interface Drawn extends Made { sketch: SketchResult; frame: Frame; solved: Json; plane: Json; position: number; on?: Json }
 
@@ -213,12 +215,12 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
     const read = (q: Json): Picked => {
       const string = String(q.queryString ?? '');
       const region = q.featureId && String(q.btType).startsWith('BTMIndividualSketchRegionQuery') ? q.featureId : /qSketchRegion\(id \+ "([^"]+)"/.exec(string)?.[1];
-      return { string, id: q.deterministicIds?.[0], region, says: said.get(q) ?? (q.deterministicIds?.[0] ? drawn(q.deterministicIds[0]) : null) };
+      return { string, id: q.deterministicIds?.[0], ids: q.deterministicIds, region, says: said.get(q) ?? (q.deterministicIds?.[0] ? drawn(q.deterministicIds[0]) : null) };
     };
     const halfwayOf = (string: string): Json | undefined => halfway.get(/qCreatedBy\(id \+ "([^"]+)", EntityType\.VERTEX\)/.exec(string)?.[1] ?? '');
     // One that stands for all the points of a sketch gives the number of each.
     const each = (q: Json): Picked[] => {
-      const all = !said.get(q) && (q.deterministicIds?.length ?? 0) > 1 ? (q.deterministicIds as string[]).map((id) => ({ ...read(q), string: '', region: undefined, id, says: drawn(id) })) : [];
+      const all = !said.get(q) && (q.deterministicIds?.length ?? 0) > 1 ? (q.deterministicIds as string[]).map((id) => ({ ...read(q), string: '', region: undefined, id, ids: [id], says: drawn(id) })) : [];
       return all.length && all.every((x) => x.says) ? all : [read(q)];
     };
     const picked = (id: string) => (param(f, id)?.queries ?? []).flatMap(each) as Picked[];
@@ -295,15 +297,13 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       const found = unsure(await facesOf(p), what);
       return found.length ? found : unmatched(what, p);
     };
-    const edges = async (p: Picked): Promise<Json[] | null> => {
-      if (p.says?.entityType === 'FACE' || /FACE$/.test(p.says?.queryType ?? '')) {
-        const found = await facesOf(p);
-        return found.all.length ? found.all.map((x) => ({ on_face: x.key })) : null;
-      }
+    /** The edges a pick may be, or those of a face that's picked, and whether it's all of them. */
+    const edges = async (p: Picked): Promise<Found<{ select: Json; smooth?: boolean | 'never' }>> => {
+      if (p.says?.entityType === 'FACE' || /FACE$/.test(p.says?.queryType ?? '')) return { all: (await facesOf(p)).all.map((x) => ({ select: { on_face: x.key } })), sure: true };
       const found = await edgesOf(p);
-      if (!found.all.length || !found.sure) return null;
       // Where a face runs on into itself there's no corner to take off, and Onshape passes over it too.
-      return found.all.filter((e) => !Array.isArray(e.select?.between) || e.select.between[0] !== e.select.between[1]).map((e) => e.select);
+      const runsOn = (e: Json) => Array.isArray(e.select?.between) && e.select.between[0] === e.select.between[1];
+      return { all: found.all.map((e) => ({ select: e.select, smooth: runsOn(e) ? 'never' as const : isSmooth(e) })), sure: found.sure };
     };
     const point = async (p: Picked, what: string, from?: Frame | null): Promise<{ ref: Json; vertex: Json; at: V3 }> => {
       if (base(p) === 'origin') return { ref: 'origin', vertex: { point: [0, 0, 0] }, at: [0, 0, 0] };
@@ -335,6 +335,31 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
       if (!found.all.length) unmatched(what, p);
       if (!found.sure) note(`its ${what} may not be the right one, so check it`);
       return { ref: found.all[0].vertex, vertex: found.all[0].vertex, at: found.all[0].at };
+    };
+    /** What a pick may be, of a part or a sketch, as a distance is measured to it: corners, straight edges and whole circles. None if it may be anything else. */
+    const reachOf = async (p: Picked): Promise<Reach[]> => {
+      if (base(p) === 'origin') return [{ type: 'point', at: [0, 0, 0] }];
+      const by = names.maker(p.says);
+      if (p.says?.queryType === 'SKETCH_ENTITY' && by?.sketch) {
+        const { frame, solved } = by as Drawn, ref = by.sketch.refs.get(p.says.sketchEntityId), n = by.sketch.ids.get(p.says.sketchEntityId), e = solved.entities.find((x: Json) => x.id === n), g = e?.type === 'projected' ? e.geometry : e;
+        if (g?.type === 'line') return [{ type: 'line', start: outOf(frame, g.start), end: outOf(frame, g.end) }];
+        if (g?.type === 'circle') return [{ type: 'circle', center: outOf(frame, g.center), axis: frame.normal, radius: g.radius }];
+        const at = ref ? model.pointOf(frame, solved, ref) : null;
+        return at && g?.type !== 'arc' ? [{ type: 'point', at }] : [];
+      }
+      const id = p.id ? idParts(p.id) : null;
+      if (id?.kind === 0) return (await cornersOf(p)).all.map((c) => ({ type: 'point', at: c.at }));
+      if (id?.kind !== 1) return [];
+      const out: Reach[] = [], { all } = await edgesOf(p), near = (a: V3, b: V3) => size3(minusV(a, b)) < 1e-6;
+      for (const e of all) {
+        if (e.curve === 'line' && e.start && e.end) { out.push({ type: 'line', start: e.start, end: e.end }); continue; }
+        if (e.curve !== 'circle' || !e.center || !e.axis || !e.radius) return [];
+        // A circle may be in pieces here.
+        const { center, axis, radius } = e, round = all.filter((x) => x.curve === 'circle' && x.center && x.radius && near(x.center, center) && Math.abs(x.radius - radius) < 1e-6 && x.axis && Math.abs(Math.abs(dot(x.axis, axis)) - size3(x.axis) * size3(axis)) < 1e-9);
+        if (Math.abs(round.reduce((n, x) => n + x.length, 0) - 2 * Math.PI * radius) > 1e-4 * radius) return [];
+        if (round[0] === e) out.push({ type: 'circle', center, axis, radius });
+      }
+      return out;
     };
     const lineOf = async (p: Picked, what: string): Promise<Json> => {
       const by = names.maker(p.says);
@@ -639,8 +664,9 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
                 if (near.length && near.every((x) => x === near[0] || x.off > 1.5 * near[0].off || JSON.stringify(x.l.shape) === JSON.stringify(near[0].l.shape))) { link = near[0].l; maker = near[0].id; }
               }
               // An edge that a feature cut short is numbered by that feature, but keeps its own faces. It ends at one of the feature's.
-              if (link?.near && maker !== undefined && parts?.kind === 1 && offBy(link.shape, a.uses) > 0.2) {
-                const off = offBy(link.shape, a.uses), ends = all.flatMap((c) => (c.from?.vertex && c.back?.includes(maker!) && c.shape.type === 'point' ? [c.shape.at] : []));
+              if ((!link || link.near) && maker !== undefined && parts?.kind === 1 && a.uses.length && (!link || offBy(link.shape, a.uses) > 0.2)) {
+                // With nothing found yet, it may be as far off as an older size ever is.
+                const off = link ? offBy(link.shape, a.uses) : 7.5, ends = all.flatMap((c) => (c.from?.vertex && c.back?.includes(maker!) && c.shape.type === 'point' ? [c.shape.at] : []));
                 const cut = all.filter((c) => { const l = c.shape; return c.from?.edge && !c.joint && !c.face && l.type === 'line' && ends.some((p) => [l.start, l.end].some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6)); }).map((c) => ({ c, d: offBy(c.shape, a.uses) })).filter((x) => x.d < off / 5).sort((x, y) => x.d - y.d);
                 if (cut.length && cut.every((x) => alike(x.c.shape, cut[0].c.shape) || x.d > 3 * cut[0].d)) link = { from: cut[0].c.from, shape: cut[0].c.shape, near: true, held: true };
               }
@@ -739,7 +765,15 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
         case 'assignVariable':
         case 'variable': {
           const key = word('name');
-          if (word('mode') === 'MEASURED') cannot('it’s measured from the model');
+          if (word('mode') === 'MEASURED') {
+            const pair = picked('entityCouple'), plain = word('measurementMode') === 'DISTANCE' && word('minmax') === 'MINIMUM' && word('componentSelector') === 'DISTANCE' && !on('measureFromAxis');
+            const [a, b] = plain && pair.length === 2 ? [await reachOf(pair[0]), await reachOf(pair[1])] : [[], []], all = a.flatMap((x) => b.map((y) => least(x, y)));
+            const far = all.length && all.every((d) => d !== null) ? Math.min(...(all as number[])) : null;
+            if (far === null || !(await define(key, far, far))) cannot('it’s measured from the model');
+            if (all.some((d) => Math.abs(d! - far!) > 1e-6)) note('may be measured to another edge in Onshape, as its name fits more than one here. Check its value');
+            note('is measured from the model in Onshape. Here it’s the number that gives now, and doesn’t follow the model');
+            break;
+          }
           const kind = word('variableType').toLowerCase();
           const v = value(param(f, `${kind}Value`)?.expression ? `${kind}Value` : 'value');
           if (!(await define(key, v.text, v.value))) cannot('its name or value can’t be used here');
@@ -785,15 +819,31 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
               const [p] = picked('endBoundEntityFace');
               if (!p) unmatched('end');
               const flat = await planeOf(p, 'end').catch((e) => { if (e instanceof Cannot) return null; throw e; });
-              let face: Json = flat ? flat.ref : (await faces(p, 'end'))[0].key;
+              const last = flat ? flat.face : (await faces(p, 'end'))[0];
+              // A piece that only a number tells from the others may not do as an end in the engine. Another on the same surface ends it in the same place.
+              const numbered = (x: Face) => /~\d+$/.test(x.key), level = last && numbered(last) ? (await model.faces()).filter((x) => x.key !== last.key && (sameSurface(x, last) || (!!x.normal && sameSurface({ ...x, normal: times(x.normal, -1) }, last)))).sort((a, b) => Number(numbered(a)) - Number(numbered(b)) || Number(b.name === last.name) - Number(a.name === last.name)) : [];
+              const plainer = level[0] && !numbered(level[0]) ? level.shift() : undefined, elsewhere = () => note('ends on another face that’s level with the one in Onshape, as that one is in pieces here');
+              if (plainer) elsewhere();
+              const ref: Json = plainer?.key ?? flat?.ref ?? last!.key;
+              let face = ref;
               if (on('hasOffset') && value('offsetDistance', 0).value) {
                 if (!flat || !frame) cannot('it stops short of something that isn’t flat');
                 // Short of the face, or past it, on the side it comes from.
                 const d = value('offsetDistance'), side = into(flat!.frame, frame!.origin)[2] >= 0, near = side !== on('offsetOppositeDirection');
-                face = await push('plane', { name: `${name} (end)`, plane_type: 'offset', plane: flat!.ref, distance: near ? d.text : minus(d) });
+                face = await push('plane', { name: `${name} (end)`, plane_type: 'offset', plane: ref, distance: near ? d.text : minus(d) });
                 made.delete(f.featureId);
               }
-              await make({ ...begin, end: { type: 'up_to_face', face }, ...way });
+              for (const direct = face === ref; ;) {
+                const id = next, kept = model.refusals.length;
+                try { await make({ ...begin, end: { type: 'up_to_face', face }, ...way }); break; } catch (e) {
+                  const other = direct && e instanceof Refused && !dead ? level.shift() : undefined;
+                  if (!other) throw e;
+                  await model.drop(id);
+                  [next, model.refusals.length] = [id, kept];
+                  face = other.key;
+                  elsewhere();
+                }
+              }
             } else if (end === 'UP_TO_VERTEX') {
               const [p] = picked('endBoundEntityVertex');
               if (!p) unmatched('end');
@@ -876,9 +926,14 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
             // An edge that's rounded off is gone. One that's there to the end wasn't, though it's in the list.
             const list = picked(id).filter((p) => !(p.id && finished.isEdge(p.id)));
             if (list.length < picked(id).length) note('leaves out edges that are picked for it in Onshape and are still there in the finished part');
-            const all = await Promise.all(list.map(edges)), seen = new Map<string, Json>();
-            for (const e of all.flat()) if (e) seen.set(JSON.stringify(e), e);
-            return { list: [...seen.values()], lost: all.filter((x) => !x).length, of: all.length };
+            const all = await Promise.all(list.map(edges)), seen = new Map<string, { select: Json; smooth?: boolean | 'never' }>();
+            for (const e of all.flatMap((x) => x.all)) seen.set(JSON.stringify(e.select), e);
+            const told = tellApart(list.map((p, i) => ({ ids: p.ids?.length ? p.ids : [`pick ${i}`], may: [...new Set(all[i].all.map((e) => JSON.stringify(e.select)))], sure: all[i].sure && all[i].all.length > 0, alone: !p.ids?.length })));
+            // Two faces that run on into each other have no corner between them, so it doesn't matter which of those was meant.
+            const lost = told.lost.filter((x) => !x.may.length || x.may.some((e) => !seen.get(e)!.smooth));
+            const sharp = told.found.filter((e) => !seen.get(e)!.smooth), its = sharp.length ? sharp : told.found.filter((e) => seen.get(e)!.smooth !== 'never');
+            if (told.guessed.some((e) => its.includes(e))) note('one of its edges may not be the right one, so check it');
+            return { list: its.map((e) => seen.get(e)!.select), lost: lost.length, of: new Set(list.flatMap((p, i) => (p.ids?.length ? p.ids : [`pick ${i}`]))).size };
           };
           const entities = await matched('entities');
           if (entities.lost && (round || !kind || kind === 'EQUAL_OFFSETS')) {
@@ -1191,7 +1246,14 @@ export async function convertStudio(answer: string, kernel: Kernel, shapes?: str
     } catch (e) {
       failed.add(f.featureId);
       missing.set(f.featureId, name);
-      if (e instanceof Refused) note(`couldn’t be built here, so it’s suppressed${wrong(f) ? '. It has an error in Onshape too' : ''}`);
+      // What makes nothing there either isn't missing here. A sketch that fails there is still drawn, unless what it's on is gone.
+      const nothing = dead || (wrong(f) && f.featureType === 'newSketch' && !f.suppressed && !(param(f, 'sketchPlane')?.queries ?? []).some((q: Json) => q.deterministicIds?.length));
+      if (e instanceof Cannot && nothing && !waiting.has(f.featureId)) {
+        notes.length = saidBefore;
+        settledBy.delete(name);
+        note('has an error in Onshape and makes nothing there, so it was left out');
+        done++;
+      } else if (e instanceof Refused) note(`couldn’t be built here, so it’s suppressed${wrong(f) ? '. It has an error in Onshape too' : ''}`);
       else if (e instanceof Cannot) note(`was left out: ${e.message}${wrong(f) ? '. It has an error in Onshape too' : ''}`);
       else throw e;
     }

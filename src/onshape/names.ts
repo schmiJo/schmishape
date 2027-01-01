@@ -1,4 +1,4 @@
-import { copiesIn, dot, isCap, isMadeFrom, madeBy, minus, size, type Corner, type Edge, type Face, type Model, type V3 } from './model';
+import { copiesIn, dot, isCap, isMadeFrom, madeBy, minus, partsOf, size, type Corner, type Edge, type Face, type Model, type V3 } from './model';
 import type { Json, SketchResult } from './sketch';
 
 /** What an Onshape feature became here. */
@@ -259,7 +259,14 @@ export class Names {
         // Where a fillet or chamfer ran out into one of the faces beside it.
         if (!by) return NONE;
         const into = await Promise.all([q.blendedInto ?? []].flat().map((d: Json) => this.faces(d, copies)));
-        const e = between(into.flatMap((f) => f.all), (await this.model.faces()).filter((f) => madeBy(f.name) === by.id));
+        let e = between(into.flatMap((f) => f.all), (await this.model.faces()).filter((f) => madeBy(f.name) === by.id));
+        if (e.length > 1) {
+          // Of several that ran out into that face, it's the one in the place of the edge it says: what it was made from is in its name.
+          const lay = await Promise.all([q.blendedFrom ?? []].flat().flatMap((d: Json) => [d.derivedFrom ?? []].flat()).filter((d: Json) => d?.entityType === 'FACE').map(async (d: Json) => (await this.faces(d, copies)).all));
+          const score = (x: Edge) => lay.filter((l) => l.some((f) => x.faces.some((y) => madeBy(y.name) === by.id && partsOf(y.key).includes(f.name)))).length;
+          const most = Math.max(...e.map(score));
+          e = e.filter((x) => score(x) === most);
+        }
         return { all: e, sure: e.length === 1 && into.some((f) => f.sure) };
       }
       case 'CAP_EDGE': {
