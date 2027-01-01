@@ -56,6 +56,7 @@ import { noteDraft } from '../remarks/ui';
 import { runBatch, wrongSteps } from './batch';
 import { difference } from './diff';
 import { printCheck, threeMfFor } from './print';
+import { desktop } from '../desktop';
 import defs from './tools.json';
 import { findFor } from '../variants/tool';
 import { rangeFor } from './range';
@@ -1151,7 +1152,8 @@ async function runApp(name: string, a: any): Promise<Answer> {
   switch (name) {
     case 'tabs_list': {
       const busy = inTheWay();
-      return say({ document: doc.title, open: activeTabId(), tabs: tabs().filter((t) => t.kind !== 'folder').map((t) => ({ id: t.id, name: t.name, kind: t.kind })), ...(openRemarks() ? { notes_on_the_model: openRemarks() } : {}), ...(busy ? { busy } : {}) });
+      const saved = await (await import('../store/filed')).savedAs().catch(() => null);
+      return say({ document: doc.title, ...(saved ? { saved_as: saved } : {}), open: activeTabId(), tabs: tabs().filter((t) => t.kind !== 'folder').map((t) => ({ id: t.id, name: t.name, kind: t.kind })), ...(openRemarks() ? { notes_on_the_model: openRemarks() } : {}), ...(busy ? { busy } : {}) });
     }
     case 'text_read': {
       const t = a.tab === undefined ? activeTab()! : findTab(a.tab);
@@ -1183,6 +1185,12 @@ async function runApp(name: string, a: any): Promise<Answer> {
         if (a.name) renameTab(activeTabId(), a.name);
       } else throw new Refused('A tab is a part-studio, an assembly or a drawing.');
       return say({ open: activeTabId(), name: activeTab()!.name, kind: activeTab()!.kind });
+    }
+    case 'document_name': {
+      const name = String(a.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!name) throw new Refused('A document needs a name.');
+      const was = doc.title, { nameDocument } = await import('../store/filed'), saved = await nameDocument(name);
+      return say(`The document is called ${name} now. It was ${was}. ${saved ? `It saves itself, in ${saved}.` : desktop?.fileState ? 'It saves itself once there’s something in it, in the folder schmishape in the person’s Documents. tabs_list says where.' : 'It’s kept in the browser.'}`);
     }
     case 'tab_rename': renameTab(findTab(a.tab).id, String(a.name ?? '')); return say('Renamed.');
     case 'tab_delete': {

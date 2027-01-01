@@ -4,7 +4,7 @@
 // was last read or written here, and what loses out is kept as a version.
 import { createEffect, createRoot, createSignal, on } from 'solid-js';
 import { desktop } from '../desktop';
-import { booted, busy, doc, edition, storage, takeOutside, UNTITLED } from './doc';
+import { booted, busy, doc, edition, setTitle, storage, takeOutside, UNTITLED } from './doc';
 import { activeTab, activeTabId, setTabText, tabs, tabsSettled } from './tabs';
 import { toast } from './ui';
 import { storeBlob } from '../engine/blobs';
@@ -149,6 +149,19 @@ export async function finish(): Promise<boolean> {
   if (session()) await finishSketch().catch(() => {});
   clearTimeout(timer);
   return inLine(save);
+}
+
+/** Where the document's file is, as the person would look for it, or null if it has none yet or is kept in a browser. */
+export async function savedAs(): Promise<string | null> {
+  const file = await desktop?.fileState?.();
+  return file?.folder ? `${file.folder}/${file.name}` : file?.name ?? null;
+}
+/** Gives the document another name, and its file too if the app named that. Another file of that name is left alone: this one gets a number. */
+export async function nameDocument(title: string): Promise<string | null> {
+  setTitle(title);
+  if (!desktop?.fileState) return null;
+  await inLine(async () => { await desktop!.fileName?.(title); await save(); });
+  return savedAs();
 }
 
 /** Once the document is open. */

@@ -326,7 +326,7 @@ ipcMain.handle('file-state', async (e) => {
   if (!path) return null;
   const now = await stampOf(path), was = kept()[w.n].stamp;
   // One that's gone is made again.
-  return { name: basename(path), known: !!was, changed: now !== null && now !== was };
+  return { name: basename(path), folder: short(dirname(path)), known: !!was, changed: now !== null && now !== was };
 });
 ipcMain.handle('file-read', async (e) => {
   const path = pathIn(mine(e)), stamp = await stampOf(path);

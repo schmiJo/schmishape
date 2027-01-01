@@ -10,7 +10,11 @@ const KEY = 'schmishape.claude';
 /** Set in a window Claude Code opened with app_open. It connects by itself, and only it: the switch of the others stays as it is. */
 const asked = desktop?.claude ?? null;
 /** In such a window: that the person turned it off there, and that the panel has been shown. Both outlive a reload. */
-const OFF = 'schmishape.claude-off', SHOWN = 'schmishape.claude-shown';
+const OFF = 'schmishape.claude-off', SHOWN = 'schmishape.claude-shown', MET = 'schmishape.claude-met';
+/** In such a window: whether Claude Code has been connected. If it isn't now, it has ended. */
+const [met, setMet] = createSignal(!!asked && !!sessionStorage.getItem(MET));
+export const openedByClaude = !!asked;
+export const claudeLeft = () => met() && bridgeState() === 'waiting';
 /** The bridge's own port, which SCHMISHAPE_PORT changes there. */
 const BRIDGE = `http://127.0.0.1:${asked?.port || Number(storage.get('schmishape.claude-port')) || 47824}`;
 
@@ -61,6 +65,7 @@ function connect() {
   s.addEventListener('hello', (e) => {
     me = e.data;
     setBridgeState('connected');
+    if (asked) { sessionStorage.setItem(MET, 'yes'); setMet(true); }
     front();
   });
   s.addEventListener('call', (e) => {

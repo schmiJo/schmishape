@@ -191,8 +191,8 @@ async function connected(window, most) {
 }
 
 async function openApp(args) {
-  const wrong = Object.keys(args).find((k) => k !== 'new_window');
-  if (wrong || ![undefined, true, false].includes(args.new_window)) return text(`app_open only takes new_window, true or false.`, true);
+  const wrong = Object.keys(args).find((k) => !['new_window', 'name'].includes(k));
+  if (wrong || ![undefined, true, false].includes(args.new_window) || (args.name !== undefined && typeof args.name !== 'string')) return text('app_open only takes name, a text, and new_window, true or false.', true);
   const OTHER = 'Another Claude Code on this computer runs an older version of this bridge, which can\'t do that. Restart that one, and try again.';
   // One that's open looks for the bridge every few seconds.
   const now = await connected(opened ?? undefined, args.new_window ? 0 : 4000);
@@ -213,7 +213,8 @@ async function openApp(args) {
   if (typeof came === 'string') return text(`schmishape couldn't be started: ${came}. It needs a desktop to open its window on. Ask the person to open it and turn on "Connect Claude Code" in its menu.`, true);
   if (!came) return text('schmishape was started, but its window hasn\'t connected within a minute. Ask the person whether it has come up.', true);
   opened = window;
-  return text('schmishape is open on the person\'s screen, in a new window with an empty document, and connected. They see what you do as it happens. The Claude Code panel there says so, and has the switch that turns you off. Calls now go to this window.');
+  const named = args.name?.trim() ? await callIn('document_name', { name: args.name }, window) : null;
+  return text(`schmishape is open on the person's screen, in a new window with an empty document, and connected. They see what you do as it happens. The Claude Code panel there says so, and has the switch that turns you off. Calls now go to this window.${named ? ` ${named.content[0]?.text ?? ''}` : ''}`);
 }
 
 /** Writes a file the app made, inside the folder Claude Code was started in. */

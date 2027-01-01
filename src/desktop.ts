@@ -26,7 +26,7 @@ interface Desktop {
   onOpen: (f: (file: Given) => void) => Promise<void>;
   // The file saves by itself, and is watched. A package from before 2026-12-27 hasn't got these.
   /** The document's file: whether it isn't as it was when last read or written here, and whether that's known. */
-  fileState?: () => Promise<{ name: string; changed: boolean; known: boolean } | null>;
+  fileState?: () => Promise<{ name: string; folder?: string; changed: boolean; known: boolean } | null>;
   fileRead?: () => Promise<{ name: string; text: string; stamp: string }>;
   /** Says that what was read, as of this stamp, is what the window has now. */
   fileTook?: (stamp: string) => Promise<void>;

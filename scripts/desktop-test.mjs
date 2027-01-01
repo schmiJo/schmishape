@@ -171,7 +171,7 @@ async function openedByClaude() {
   check('app_open is among the tools, and isn’t said to change nothing', !!opener && opener.annotations.readOnlyHint === false);
   const missing = await none.call('app_open');
   check('without an app it says how to get it, and leaves that to the person', !missing.ok && /schmishape\.deb/.test(missing.text) && /Don't install it for them/.test(missing.text), missing.text.slice(0, 90));
-  check('it refuses what it doesn’t know', !(await none.call('app_open', { file: '/etc/passwd' })).ok);
+  check('it refuses what it doesn’t know', !(await none.call('app_open', { file: '/etc/passwd' })).ok && !(await none.call('app_open', { name: 5 })).ok);
   mkdirSync(join(dir, 'old/resources'), { recursive: true });
   writeFileSync(join(dir, 'old/schmishape'), `#!/bin/sh\ntouch ${quote(join(dir, 'old/started'))}\n`); chmodSync(join(dir, 'old/schmishape'), 0o755);
   writeFileSync(join(dir, 'old/resources/app.asar'), 'export const SHELL = 6;');
@@ -228,10 +228,24 @@ async function openedByClaude() {
   await a.call('feature_add', { name: 'Second', feature: { type: 'solid', shape: 'box', dx: 3, dy: 3, dz: 3, at: { origin: [20, 0, 0] }, mode: 'new_body' } });
   check('each works in its own, whichever was used last', (await state(one)).n === 2 && (await state(two)).n === 1 && (await state(theirs)).n === 1, `${(await state(one)).n}, ${(await state(two)).n}, ${(await state(theirs)).n}`);
 
+  // Its document has a name and a file, and no other file is written over.
+  const named = await a.call('document_name', { name: 'Phone stand' }), has = () => a.call('tabs_list').then((x) => x.json?.saved_as ?? '');
+  check('it names its document, and is told where that’s saved', named.ok && /Phone stand\.sshape/.test(named.text) && await until(() => holdsOf(made('Phone stand')) === 2, 20_000), `${named.text} ${await has()}`);
+  check('the file it had under no name is that one', !existsSync(made('Untitled document')) || holdsOf(made('Untitled document')) !== 2);
+  const was = readFileSync(made('Phone stand'), 'utf8');
+  const c = client();
+  let third;
+  const three = await another({ browser }, async () => { third = await c.call('app_open', { new_window: true, name: 'Phone stand' }); });
+  check('app_open gives a name too', third.ok && /called Phone stand now/.test(third.text) && await three.$eval('input.title', (e) => e.value) === 'Phone stand', third.text.slice(-200));
+  await c.call('feature_add', { name: 'Other', feature: { type: 'solid', shape: 'box', dx: 1, dy: 1, dz: 1, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+  check('one of the same name gets a file of its own, and the first stays as it was', await until(() => holdsOf(made('Phone stand 2')) === 1, 20_000) && readFileSync(made('Phone stand'), 'utf8') === was && /Phone stand 2\.sshape$/.test((await c.call('tabs_list')).json.saved_as), (await c.call('tabs_list')).json?.saved_as);
+  check('a document needs a name', !(await c.call('document_name', { name: '  ' })).ok);
+
   // Turned off there, nothing goes anywhere else.
   await two.$eval('[data-testid=claude-switch]', (e) => e.click());
   const off = await b.call('tabs_list');
   check('turned off in its window, it’s told so, and the call goes to no other', !off.ok && /turned Claude Code off/.test(off.text), off.text.slice(0, 120));
+  check('and the window says it’s off', /is off in this window/.test(await two.$eval('[data-testid=claude-left]', (e) => e.textContent)) && !(await two.$('[data-testid=claude-command]')));
   await two.reload({ waitUntil: 'load' }); await up(two); await wait(4000);
   check('and it stays off after a reload', await two.evaluate(() => !document.querySelector('[data-testid=status-claude]')));
   check('the other’s goes on', (await a.call('tabs_list')).ok);
@@ -242,7 +256,19 @@ async function openedByClaude() {
   await wait(1500);
   check('a page can’t have a window opened', tries.every((x) => x >= 400) && (await all()).length === before, tries.join());
 
-  await a.stop(); await b.stop();
+  if (!(await one.$('[data-testid=claude-panel]'))) await one.click('[data-testid=status-claude]');
+  await a.stop(); await b.stop(); await c.stop();
+  const left = (p) => p.$eval('[data-testid=claude-left]', (e) => e.textContent).catch(() => '');
+  check('once Claude Code has ended, its window says so, and that the document stays', await until(async () => /isn’t connected any more.*stays/.test(await left(one)), 15_000), await left(one));
+  check('and doesn’t tell how to set it up', !(await one.$('[data-testid=claude-command]')));
+  await one.reload({ waitUntil: 'load' }); await up(one);
+  await one.click('[data-testid=status-claude]');
+  check('after a reload too, with the document still there', await until(async () => /isn’t connected any more/.test(await left(one)), 10_000) && (await state(one)).n === 2, await left(one));
+  const back = client();
+  check('another Claude Code connects to it again', (await back.call('tabs_list')).ok && await one.waitForSelector('[data-testid=claude-connected]', { timeout: 10_000 }).then(() => true, () => false));
+  await back.stop();
+  // That nothing answers at the bridge's port is what this was about.
+  for (const p of problems.splice(0)) if (!/ERR_(INCOMPLETE_CHUNKED_ENCODING|CONNECTION_REFUSED)/.test(p)) problems.push(p);
   for (const p of await all()) await p.evaluate(() => console.log('close every window')).catch(() => {});
   const gone = await until(() => nobody(join(dir, 'profile')), 20_000);
   check('and the app ends when its windows are closed', gone);

@@ -84,7 +84,7 @@ Claude Code can work in the open app: you see each change as it's made, and Undo
 Or load the plugin in `claude-plugin/`, which needs none of these steps: `claude --plugin-dir <this folder>/claude-plugin`. Asked
 for a part, Claude suggests schmishape, and once you say yes `app_open` opens the installed app, connected, in a window of its
 own with an empty document. What you have open stays as it is, Claude's calls go only to that window, and the switch
-there turns it off. A page can't have a window opened. `node scripts/desktop-test.mjs --claude` tests it.
+there turns it off. `document_name` names the document, and says where it's saved; no other file is written over. A page can't have a window opened. `node scripts/desktop-test.mjs --claude` tests it.
 
 Claude can do what the app's own tools do: features and sketches, variables, a Part Studio's own and shared, part names and colors, assemblies with mates
 and groups, patterns and copies of parts, joints set to an angle, relations between mates, named positions, exploded views, the interference check, where the parts are or over a whole travel, the print check, sheet metal bends, drawings, and pictures of the model to check its work. It can

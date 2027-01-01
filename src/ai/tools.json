@@ -27,7 +27,7 @@
     {
       "name": "app_open",
       "description": "Opens schmishape on the person's screen, connected, with a new and empty document in a window of its own, so that what they have open stays as it is. Ask them first, once. If it's open and connected already it opens nothing and says so; with new_window it opens another window even then, for something that doesn't belong in the document they have open. Calls after that go to the window it opened.",
-      "inputSchema": { "type": "object", "properties": { "new_window": { "type": "boolean", "description": "Opens a window with a new document even if one is connected already" } }, "additionalProperties": false }
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "What the new document is called, such as Phone stand. Its file gets that name too, and no other file is written over." }, "new_window": { "type": "boolean", "description": "Opens a window with a new document even if one is connected already" } }, "additionalProperties": false }
     }
   ],
   "app": [
@@ -64,6 +64,11 @@
         },
         "required": ["kind"]
       }
+    },
+    {
+      "name": "document_name",
+      "description": "Names the document, and says where it's saved. In the app it saves itself: one that has no file yet gets one of this name in the person's Documents, or with a number if there's one of that name already, and a file the person named keeps its name. Name a document you began. One the person had is only renamed if they ask.",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
     },
     {
       "name": "tab_rename",
