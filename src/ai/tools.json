@@ -23,6 +23,13 @@
       "render": "It draws the open Part Studio: for an assembly, or a section, use look. Parts have the colors part_look gave them, unless colors or part_colors says otherwise."
     }
   },
+  "bridge": [
+    {
+      "name": "app_open",
+      "description": "Opens schmishape on the person's screen, connected, with a new and empty document in a window of its own, so that what they have open stays as it is. Ask them first, once. If it's open and connected already it opens nothing and says so; with new_window it opens another window even then, for something that doesn't belong in the document they have open. Calls after that go to the window it opened.",
+      "inputSchema": { "type": "object", "properties": { "new_window": { "type": "boolean", "description": "Opens a window with a new document even if one is connected already" } }, "additionalProperties": false }
+    }
+  ],
   "app": [
     {
       "name": "tabs_list",

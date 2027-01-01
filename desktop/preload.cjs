@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const bridge = process.argv.find((a) => a.startsWith('--claude-bridge='))?.slice('--claude-bridge='.length) ?? '';
 const number = Number(process.argv.find((a) => a.startsWith('--window-number='))?.slice('--window-number='.length) ?? 0);
+const claude = process.argv.find((a) => a.startsWith('--for-claude='))?.slice('--for-claude='.length).split(':');
 
 ipcRenderer.on('kernel', (e, key) => window.postMessage({ schmishapeKernel: key }, location.origin, e.ports));
 
@@ -11,6 +12,8 @@ contextBridge.exposeInMainWorld('schmishapeDesktop', {
   window: number,
   fresh: process.argv.includes('--window-fresh'),
   beside: process.argv.includes('--window-beside'),
+  /** Set in a window the bridge's app_open had opened: the name it knows the window by, and the bridge's port. */
+  claude: claude ? { window: claude[0], port: Number(claude[1]) } : null,
   newWindow: () => ipcRenderer.invoke('new-window'),
   /** Opens a file in a window of its own, or goes to the one that has it. False if it's to open here, in an empty one. */
   openWindow: (id, empty) => ipcRenderer.invoke('open-window', id, empty),

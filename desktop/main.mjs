@@ -210,6 +210,16 @@ const given = (argv, cwd) => argv.slice(1).flatMap((a) => {
   }
 });
 
+/**
+ * The window Claude Code's bridge asks for (app_open in scripts/claude-bridge.mjs): a name it makes up, and its port. Only
+ * a start of the app can say so, and not a page.
+ */
+const forClaude = (argv) => {
+  const said = (name) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const window = said('claude-window'), port = Number(said('claude-port'));
+  return /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test(window ?? '') && Number.isInteger(port) && port > 0 && port < 65536 ? `${window}:${port}` : null;
+};
+
 /** The window that asks. */
 const mine = (e) => {
   const w = [...windows].find((x) => !x.win.isDestroyed() && e.sender === x.win.webContents);
@@ -405,8 +415,8 @@ serveOnshape(mine);
 const follow = () => { nativeTheme.themeSource = state.theme === 'light' || state.theme === 'dark' ? state.theme : 'system'; };
 const ground = () => (nativeTheme.shouldUseDarkColors ? '#16191b' : '#fcfdfd');
 
-/** A window on the document kept under this number, or an empty one if there's none, which then opens `path`. A quiet one doesn't take over the keyboard. */
-function createWindow(n, path, quiet = false) {
+/** A window on the document kept under this number, or an empty one if there's none, which then opens `path`. A quiet one doesn't take over the keyboard, and one for Claude connects to it. */
+function createWindow(n, path, quiet = false, claude = null) {
   const { width = 1440, height = 900, maximized = false } = state.window ?? {};
   const fresh = !kept()[n], front = BrowserWindow.getFocusedWindow() ?? [...windows].at(-1)?.win, at = front?.getPosition();
   const win = new BrowserWindow({
@@ -414,7 +424,7 @@ function createWindow(n, path, quiet = false) {
     // Beside the one in front, so that it's seen to be another.
     ...(at && !front.isMaximized() ? { x: at[0] + 32, y: at[1] + 32 } : {}),
     icon: join(site, 'icon-512.png'),
-    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: [`--claude-bridge=${bridge}`, `--window-number=${n}`, ...(fresh ? ['--window-fresh'] : []), ...(windows.size ? ['--window-beside'] : [])] },
+    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: [`--claude-bridge=${bridge}`, `--window-number=${n}`, ...(fresh ? ['--window-fresh'] : []), ...(windows.size ? ['--window-beside'] : []), ...(claude ? [`--for-claude=${claude}`] : [])] },
   });
   const w = { n, win, given: path ?? null, waiting: path ? [path] : [], sure: false, asking: false };
   windows.add(w);
@@ -502,8 +512,9 @@ async function leave(w) {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', (_e, argv, cwd) => {
-    const paths = given(argv, cwd);
-    if (paths.length) for (const p of paths) openPath(p);
+    const paths = given(argv, cwd), claude = forClaude(argv);
+    if (claude) createWindow(freeNumber(), undefined, false, claude);
+    else if (paths.length) for (const p of paths) openPath(p);
     else createWindow(freeNumber());
   });
   app.on('window-all-closed', () => app.quit());
@@ -532,8 +543,9 @@ function start() {
   session.defaultSession.setPermissionRequestHandler((_w, p, done) => done(allowed.has(p)));
   follow();
   nativeTheme.on('updated', () => { for (const w of windows) w.win.setBackgroundColor(ground()); });
-  const paths = given(process.argv, process.cwd()), before = Object.keys(kept()).map(Number);
+  const paths = given(process.argv, process.cwd()), before = Object.keys(kept()).map(Number), claude = forClaude(process.argv);
   // A file opens by itself, and what was open before is there again at a start without one.
-  if (paths.length) for (const p of paths) openPath(p);
+  if (claude) createWindow(freeNumber(), undefined, false, claude);
+  else if (paths.length) for (const p of paths) openPath(p);
   else (before.length ? before : [0]).forEach((n, i) => createWindow(n, undefined, i > 0));
 }

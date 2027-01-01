@@ -8,6 +8,8 @@ interface Desktop {
   /** Which of the app's windows this is, whether others were open when it started, and ways to more. See public/window.js. */
   window?: number;
   beside?: boolean;
+  /** Set in a window Claude Code opened, which connects to it by itself. A package from before 2027-01-02 hasn't got it. */
+  claude?: { window: string; port: number } | null;
   newWindow?: () => Promise<void>;
   /** Opens a file in a window of its own, or goes to the one that has it. False if it's to open here, in an empty one. */
   openWindow?: (id: string, empty: boolean) => Promise<boolean>;

@@ -1,13 +1,18 @@
 // The app's end of the Claude Code bridge. Claude Code starts scripts/claude-bridge.mjs, which listens on this computer
 // only, and the app connects to it when the person turns that on. Tool calls come in and their results go back.
 import { createSignal } from 'solid-js';
+import { desktop } from '../desktop';
 import { storage } from '../store/doc';
 import { toast } from '../store/ui';
 import { runTool } from './tools';
 
 const KEY = 'schmishape.claude';
+/** Set in a window Claude Code opened with app_open. It connects by itself, and only it: the switch of the others stays as it is. */
+const asked = desktop?.claude ?? null;
+/** In such a window: that the person turned it off there, and that the panel has been shown. Both outlive a reload. */
+const OFF = 'schmishape.claude-off', SHOWN = 'schmishape.claude-shown';
 /** The bridge's own port, which SCHMISHAPE_PORT changes there. */
-const BRIDGE = `http://127.0.0.1:${Number(storage.get('schmishape.claude-port')) || 47824}`;
+const BRIDGE = `http://127.0.0.1:${asked?.port || Number(storage.get('schmishape.claude-port')) || 47824}`;
 
 export type BridgeState = 'off' | 'waiting' | 'connected';
 export const [bridgeState, setBridgeState] = createSignal<BridgeState>('off');
@@ -52,7 +57,7 @@ async function answer(call: { id: number; name: string; args: unknown }, to: str
 function connect() {
   clearTimeout(again);
   source?.close();
-  const s = (source = new EventSource(`${BRIDGE}/app`));
+  const s = (source = new EventSource(`${BRIDGE}/app${asked ? `?window=${asked.window}` : ''}`));
   s.addEventListener('hello', (e) => {
     me = e.data;
     setBridgeState('connected');
@@ -83,6 +88,8 @@ const since = new Set<string>();
 if (others) {
   others.onmessage = ({ data }) => {
     if (data.gone) { since.delete(data.gone); if (bridgeState() === 'waiting' && !source) connect(); return; }
+    // Claude Code is told of this one by name, and would take it for closed.
+    if (asked) return;
     since.add(data.front);
     if (since.size < MOST || bridgeState() === 'off') return;
     void answered().then(() => {
@@ -105,12 +112,14 @@ function front() {
 
 export function turnBridge(on: boolean) {
   if (on) {
-    storage.set(KEY, 'on');
+    if (asked) sessionStorage.removeItem(OFF);
+    else storage.set(KEY, 'on');
     setBridgeState('waiting');
     connect();
     return;
   }
-  storage.remove(KEY);
+  if (asked) sessionStorage.setItem(OFF, 'yes');
+  else storage.remove(KEY);
   clearTimeout(again);
   source?.close();
   source = null;
@@ -119,5 +128,10 @@ export function turnBridge(on: boolean) {
 
 export function bootBridge() {
   window.addEventListener('focus', front);
-  if (storage.get(KEY) === 'on') turnBridge(true);
+  if (asked && !sessionStorage.getItem(SHOWN)) {
+    // So that it's plain from the start who works here, and where to turn it off.
+    sessionStorage.setItem(SHOWN, 'yes');
+    setClaudeOpen(true);
+  }
+  if (asked ? !sessionStorage.getItem(OFF) : storage.get(KEY) === 'on') turnBridge(true);
 }

@@ -1,0 +1,10 @@
+{
+  "name": "schmishape",
+  "version": "0.1.0",
+  "description": "Real, editable 3D parts: Claude models in schmishape, a free CAD app on your own computer, while you watch and change things yourself.",
+  "author": { "name": "schmiJo" },
+  "homepage": "https://github.com/schmiJo/schmishape",
+  "repository": "https://github.com/schmiJo/schmishape",
+  "license": "AGPL-3.0-only",
+  "keywords": ["cad", "3d-printing", "step", "stl", "parametric"]
+}
