@@ -12,7 +12,7 @@ import { CONSTRAINT_NEEDS } from '../sketch/session';
 import { asmHint } from '../assembly/interaction';
 import { activeTabId, going, inAssembly, inDrawing, tabById } from '../store/tabs';
 import { activeDef, dialogError, pickKind, regionsTakeFaces } from '../features/dialog';
-import { bridgeState, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
+import { bridgeState, claudeLeft, claudeOpen, deeds, deedWords, setClaudeOpen, working } from '../ai/bridge';
 import { previewOpen } from '../preview/store';
 import { mayComeBack, notNative } from '../engine/place';
 import { slowerKernel } from '../store/kernel';
@@ -159,7 +159,7 @@ export function Readout() {
         </Show>
         <Show when={!lastTime()}><span class="status-time">{doc.ms} ms</span></Show>
         <Show when={bridgeState() !== 'off'}>
-          <button class="status-claude" classList={{ on: bridgeState() === 'connected', busy: working() }} data-testid="status-claude" data-tip={bridgeState() === 'connected' ? 'Claude Code is connected' : 'Waiting for Claude Code'} onClick={() => setClaudeOpen(!claudeOpen())}>
+          <button class="status-claude" classList={{ on: bridgeState() === 'connected', busy: working() }} data-testid="status-claude" data-tip={bridgeState() === 'connected' ? 'Claude Code is connected' : claudeLeft() ? 'Claude Code isn’t connected any more' : 'Waiting for Claude Code'} onClick={() => setClaudeOpen(!claudeOpen())}>
             {working() ? `Claude: ${deedWords(deeds().find((d) => d.state === 'running')!)}` : 'Claude'}
           </button>
         </Show>

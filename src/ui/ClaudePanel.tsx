@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js';
-import { bridgeState, deeds, deedWords, setClaudeOpen, turnBridge } from '../ai/bridge';
+import { bridgeState, claudeLeft, deeds, deedWords, openedByClaude, setClaudeOpen, turnBridge } from '../ai/bridge';
 import { desktop } from '../desktop';
 import { toast } from '../store/ui';
 import { Icon } from './icons';
@@ -24,7 +24,9 @@ export function ClaudePanel() {
           Let Claude Code work in this document
         </label>
         <Show when={bridgeState() === 'connected'} fallback={
-          <>
+          <Show when={!openedByClaude} fallback={
+            <p data-testid="claude-left">{claudeLeft() ? 'Claude Code isn’t connected any more. The document stays as it is, and it’s yours to go on with.' : bridgeState() === 'waiting' ? 'Connecting to Claude Code.' : 'Claude Code is off in this window, and can’t change anything here. The document stays as it is.'}</p>
+          }>
             <p>{bridgeState() === 'waiting' ? 'Waiting for Claude Code. If you haven’t added schmishape to it yet, run this in a terminal once, then start Claude Code:' : 'Ask Claude Code for a part and watch it being modelled here. Each thing it does is a step you can undo.'}</p>
             <Show when={bridgeState() === 'waiting'}>
               <div class="claude-command">
@@ -32,7 +34,7 @@ export function ClaudePanel() {
                 <button class="btn" onClick={() => void copy()}>Copy</button>
               </div>
             </Show>
-          </>
+          </Show>
         }>
           <p data-testid="claude-connected">Connected. Ask for something in Claude Code.</p>
         </Show>

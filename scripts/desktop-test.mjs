@@ -1,5 +1,5 @@
 // The desktop app: it starts, models, opens files given to it and saves into them. It runs without a window, on a
-// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl | --lending | --onshape | --slow]
+// profile of its own. Needs a build in dist/. Usage: node scripts/desktop-test.mjs [the packaged app] [--windows | --outside | --rest | --tools | --kernel | --breaking | --breaking-dialog | --merge | --joining | --stl | --lending | --onshape | --claude | --slow]
 import { project as makeProject, twoParts } from './onshape-project.mjs';
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
@@ -14,7 +14,7 @@ import { createServer as createSite } from 'node:http';
 import { binary, box as block, grid, shifted, sphere, turned } from './stl-shapes.mjs';
 
 const root = join(import.meta.dirname, '..');
-const only = process.argv.includes('--slow') ? 'slow' : process.argv.includes('--onshape') ? 'onshape' : process.argv.includes('--lending') ? 'lending' : process.argv.includes('--stl') ? 'stl' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
+const only = process.argv.includes('--slow') ? 'slow' : process.argv.includes('--claude') ? 'claude' : process.argv.includes('--onshape') ? 'onshape' : process.argv.includes('--lending') ? 'lending' : process.argv.includes('--stl') ? 'stl' : process.argv.includes('--joining') ? 'joining' : process.argv.includes('--outside') ? 'outside' : process.argv.includes('--windows') ? 'windows' : process.argv.includes('--rest') ? 'rest' : process.argv.includes('--tools') ? 'tools' : process.argv.includes('--kernel') ? 'kernel' : process.argv.includes('--breaking') ? 'breaking' : process.argv.includes('--breaking-dialog') ? 'breaking-dialog' : process.argv.includes('--merge') ? 'merge' : process.argv.includes('--ahead') ? 'ahead' : null;
 const packaged = process.argv.slice(2).find((x) => !x.startsWith('--'));
 const dir = mkdtempSync(join(tmpdir(), 'schmishape-desktop-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -142,6 +142,138 @@ async function outsideChanges() {
   await wait(4000);
   check('and nothing is written while nothing is done', (await opened.evaluate(() => window.writes)) === 0, `${await opened.evaluate(() => window.writes)} writes`);
   await a.stop();
+}
+
+/** Claude Code opens the app: app_open in the bridge, and the plugin in claude-plugin/ that starts it. */
+async function openedByClaude() {
+  console.log('opened by Claude Code');
+  const port = await new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => done(p)); }); });
+  // The installed app, as far as the bridge can tell: this one, without a window and on the test's profile.
+  const app = join(dir, 'schmishape'), said = join(dir, 'claude-said'), quote = (x) => `'${x.replaceAll("'", "'\\''")}'`;
+  writeFileSync(app, `#!/bin/sh\n[ -z "$ELECTRON_RUN_AS_NODE" ] || exit 9\nexec ${[bin, ...args, ...flags, '--remote-debugging-port=0'].map(quote).join(' ')} "$@" 2>>${quote(said)}\n`);
+  chmodSync(app, 0o755);
+  const clients = [];
+  const client = (more = {}, command = [process.execPath, join(root, 'scripts/claude-bridge.mjs')]) => {
+    const c = spawn(command[0], command.slice(1), { cwd: dir, env: { ...env, SCHMISHAPE_PORT: String(port), SCHMISHAPE_APP: app, ...more }, stdio: ['pipe', 'pipe', 'inherit'] });
+    clients.push(c);
+    const asked = new Map();
+    let n = 1, rest = '';
+    c.stdout.setEncoding('utf8').on('data', (d) => { const l = (rest + d).split('\n'); rest = l.pop(); for (const x of l) { const m = JSON.parse(x); asked.get(m.id)?.(m); } });
+    const rpc = (method, params) => new Promise((done) => { const id = n++; asked.set(id, done); c.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+    const call = async (name, a = {}) => { const { result: x, error } = await rpc('tools/call', { name, arguments: a }); const text = x ? x.content.map((y) => y.text ?? '').join('\n') : error.message; let json = null; try { json = JSON.parse(text); } catch { /* Words. */ } return { ok: !!x && !x.isError, text, json }; };
+    return { rpc, call, stop: () => new Promise((r) => { c.once('exit', r); c.stdin.end(); }) };
+  };
+  const nobody = (x) => spawnSync('pgrep', ['-f', x]).status !== 0;
+
+  // What there is without an app, and with one from before.
+  const none = client({ SCHMISHAPE_APP: join(dir, 'nothing') });
+  const list = (await none.rpc('tools/list')).result.tools, opener = list.find((x) => x.name === 'app_open');
+  check('app_open is among the tools, and isn’t said to change nothing', !!opener && opener.annotations.readOnlyHint === false);
+  const missing = await none.call('app_open');
+  check('without an app it says how to get it, and leaves that to the person', !missing.ok && /schmishape\.deb/.test(missing.text) && /Don't install it for them/.test(missing.text), missing.text.slice(0, 90));
+  check('it refuses what it doesn’t know', !(await none.call('app_open', { file: '/etc/passwd' })).ok && !(await none.call('app_open', { name: 5 })).ok);
+  mkdirSync(join(dir, 'old/resources'), { recursive: true });
+  writeFileSync(join(dir, 'old/schmishape'), `#!/bin/sh\ntouch ${quote(join(dir, 'old/started'))}\n`); chmodSync(join(dir, 'old/schmishape'), 0o755);
+  writeFileSync(join(dir, 'old/resources/app.asar'), 'export const SHELL = 6;');
+  await none.stop();
+  const old = client({ SCHMISHAPE_APP: join(dir, 'old/schmishape') }), older = await old.call('app_open');
+  check('one from before this isn’t started, and it says so', !older.ok && /1\.0\.82/.test(older.text) && !existsSync(join(dir, 'old/started')), older.text.slice(0, 90));
+  await old.stop();
+  writeFileSync(join(dir, 'broken'), '#!/bin/sh\nexit 3\n'); chmodSync(join(dir, 'broken'), 0o755);
+  const bad = client({ SCHMISHAPE_APP: join(dir, 'broken') }), failed = await bad.call('app_open');
+  check('one that can’t start is said at once', !failed.ok && /ended with 3/.test(failed.text), failed.text.slice(0, 90));
+  await bad.stop();
+
+  // The plugin's own start picks the bridge the app would.
+  const plugin = ['sh', join(root, 'claude-plugin/bridge.sh')], place = (at, name) => { mkdirSync(join(at, 'bridge/scripts'), { recursive: true }); writeFileSync(join(at, 'bridge/scripts/claude-bridge.mjs'), `process.stdin.on('data', () => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '${name}' }) + '\\n')).on('end', () => process.exit());`); };
+  const own = join(dir, 'opt'), home = join(dir, 'home'), later = join(home, 'schmishape/current');
+  const which = async (e) => { const c = client({ SCHMISHAPE_RESOURCES: own, XDG_DATA_HOME: home, ...e }, plugin), x = await c.rpc('ping'); await c.stop(); return x.result; };
+  const bare = client({ SCHMISHAPE_RESOURCES: own, XDG_DATA_HOME: home }, plugin);
+  check('the plugin without an app has only app_open', (await bare.rpc('tools/list')).result.tools.map((x) => x.name).join() === 'app_open' && /schmishape\.deb/.test((await bare.call('app_open')).text));
+  await bare.stop();
+  place(own, 'package'); writeFileSync(join(own, 'app.asar'), 'x{"built":100,"shell":7,"kernel":"a"}x export const SHELL = 7;');
+  check('with one it starts the bridge that came with it', (await which()) === 'package');
+  place(later, 'update');
+  for (const [build, is] of [[{ built: 200, shell: 7 }, 'update'], [{ built: 50, shell: 7 }, 'package'], [{ built: 200, shell: 8 }, 'package']]) { writeFileSync(join(later, 'build.json'), JSON.stringify(build)); check(`an update ${build.built > 100 ? 'made later' : 'made before'}, for window code ${build.shell}: the ${is}’s`, (await which()) === is); }
+
+  // Nothing is open: it starts the app.
+  const a = client(), t0 = Date.now(), first = await a.call('app_open');
+  check('it starts the app, which connects by itself', first.ok && /empty document/.test(first.text), `${Date.now() - t0} ms, ${first.text.slice(0, 200)}`);
+  const address = /DevTools listening on (ws:\S+)/.exec(readFileSync(said, 'utf8'))?.[1];
+  const browser = await puppeteer.connect({ browserWSEndpoint: address, defaultViewport: null, protocolTimeout: 900_000 }), all = () => windows({ browser });
+  const one = (await all())[0];
+  one.on('pageerror', (e) => problems.push(e.message));
+  await up(one);
+  check('in one window, with nothing in it', (await all()).length === 1 && (await state(one)).n === 0);
+  check('the window says Claude Code is connected, with the switch', await one.waitForSelector('[data-testid=claude-connected]', { timeout: 10_000 }).then(() => one.$eval('[data-testid=claude-switch]', (e) => e.checked)));
+  check('and the switch of the other windows is as it was', await one.evaluate(() => localStorage.getItem('schmishape.claude')) === null);
+  const made1 = await a.call('feature_add', { name: 'Block', feature: { type: 'solid', shape: 'box', dx: 9, dy: 9, dz: 9, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+  check('what it models is in it', made1.ok && (await state(one)).n === 1, made1.text.slice(0, 120));
+  const again = await a.call('app_open');
+  check('asked again it opens nothing', again.ok && /Nothing new/.test(again.text) && (await all()).length === 1, again.text);
+  await one.reload({ waitUntil: 'load' }); await up(one);
+  check('it’s connected again after a reload', (await a.call('tabs_list')).ok);
+
+  // The person's own window is open, and another Claude Code comes.
+  const theirs = await another({ browser }, () => one.evaluate(() => window.schmishapeDesktop.newWindow()));
+  await box(theirs, 5);
+  check('a window the person opens isn’t connected', await theirs.evaluate(() => !document.querySelector('[data-testid=status-claude]')));
+  const b = client(), met = await b.call('app_open');
+  check('another Claude Code is told one is open already', met.ok && /connected already/.test(met.text) && (await all()).length === 2, met.text.slice(0, 120));
+  let fresh;
+  const two = await another({ browser }, async () => { fresh = await b.call('app_open', { new_window: true }); });
+  check('with new_window it gets one of its own', fresh.ok && (await all()).length === 3 && (await state(two)).n === 0, fresh.text.slice(0, 120));
+  await theirs.bringToFront(); await one.bringToFront();
+  await b.call('feature_add', { name: 'Hers', feature: { type: 'solid', shape: 'box', dx: 2, dy: 2, dz: 2, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+  await a.call('feature_add', { name: 'Second', feature: { type: 'solid', shape: 'box', dx: 3, dy: 3, dz: 3, at: { origin: [20, 0, 0] }, mode: 'new_body' } });
+  check('each works in its own, whichever was used last', (await state(one)).n === 2 && (await state(two)).n === 1 && (await state(theirs)).n === 1, `${(await state(one)).n}, ${(await state(two)).n}, ${(await state(theirs)).n}`);
+
+  // Its document has a name and a file, and no other file is written over.
+  const named = await a.call('document_name', { name: 'Phone stand' }), has = () => a.call('tabs_list').then((x) => x.json?.saved_as ?? '');
+  check('it names its document, and is told where that’s saved', named.ok && /Phone stand\.sshape/.test(named.text) && await until(() => holdsOf(made('Phone stand')) === 2, 20_000), `${named.text} ${await has()}`);
+  check('the file it had under no name is that one', !existsSync(made('Untitled document')) || holdsOf(made('Untitled document')) !== 2);
+  const was = readFileSync(made('Phone stand'), 'utf8');
+  const c = client();
+  let third;
+  const three = await another({ browser }, async () => { third = await c.call('app_open', { new_window: true, name: 'Phone stand' }); });
+  check('app_open gives a name too', third.ok && /called Phone stand now/.test(third.text) && await three.$eval('input.title', (e) => e.value) === 'Phone stand', third.text.slice(-200));
+  await c.call('feature_add', { name: 'Other', feature: { type: 'solid', shape: 'box', dx: 1, dy: 1, dz: 1, at: { origin: [0, 0, 0] }, mode: 'new_body' } });
+  check('one of the same name gets a file of its own, and the first stays as it was', await until(() => holdsOf(made('Phone stand 2')) === 1, 20_000) && readFileSync(made('Phone stand'), 'utf8') === was && /Phone stand 2\.sshape$/.test((await c.call('tabs_list')).json.saved_as), (await c.call('tabs_list')).json?.saved_as);
+  check('a document needs a name', !(await c.call('document_name', { name: '  ' })).ok);
+
+  // Turned off there, nothing goes anywhere else.
+  await two.$eval('[data-testid=claude-switch]', (e) => e.click());
+  const off = await b.call('tabs_list');
+  check('turned off in its window, it’s told so, and the call goes to no other', !off.ok && /turned Claude Code off/.test(off.text), off.text.slice(0, 120));
+  check('and the window says it’s off', /is off in this window/.test(await two.$eval('[data-testid=claude-left]', (e) => e.textContent)) && !(await two.$('[data-testid=claude-command]')));
+  await two.reload({ waitUntil: 'load' }); await up(two); await wait(4000);
+  check('and it stays off after a reload', await two.evaluate(() => !document.querySelector('[data-testid=status-claude]')));
+  check('the other’s goes on', (await a.call('tabs_list')).ok);
+
+  // A page can't have a window opened, or send calls.
+  const before = (await all()).length;
+  const tries = await Promise.all([{ origin: 'https://example.com' }, { origin: 'http://localhost:5183' }, {}].map((headers) => fetch(`http://127.0.0.1:${port}/pass`, { method: 'POST', headers: { ...headers, 'x-schmishape-bridge': headers.origin ? '1' : '' }, body: JSON.stringify({ name: 'app_open', args: { new_window: true } }) }).then((r) => r.status)));
+  await wait(1500);
+  check('a page can’t have a window opened', tries.every((x) => x >= 400) && (await all()).length === before, tries.join());
+
+  if (!(await one.$('[data-testid=claude-panel]'))) await one.click('[data-testid=status-claude]');
+  await a.stop(); await b.stop(); await c.stop();
+  const left = (p) => p.$eval('[data-testid=claude-left]', (e) => e.textContent).catch(() => '');
+  check('once Claude Code has ended, its window says so, and that the document stays', await until(async () => /isn’t connected any more.*stays/.test(await left(one)), 15_000), await left(one));
+  check('and doesn’t tell how to set it up', !(await one.$('[data-testid=claude-command]')));
+  await one.reload({ waitUntil: 'load' }); await up(one);
+  await one.click('[data-testid=status-claude]');
+  check('after a reload too, with the document still there', await until(async () => /isn’t connected any more/.test(await left(one)), 10_000) && (await state(one)).n === 2, await left(one));
+  const back = client();
+  check('another Claude Code connects to it again', (await back.call('tabs_list')).ok && await one.waitForSelector('[data-testid=claude-connected]', { timeout: 10_000 }).then(() => true, () => false));
+  await back.stop();
+  // That nothing answers at the bridge's port is what this was about.
+  for (const p of problems.splice(0)) if (!/ERR_(INCOMPLETE_CHUNKED_ENCODING|CONNECTION_REFUSED)/.test(p)) problems.push(p);
+  for (const p of await all()) await p.evaluate(() => console.log('close every window')).catch(() => {});
+  const gone = await until(() => nobody(join(dir, 'profile')), 20_000);
+  check('and the app ends when its windows are closed', gone);
+  await browser.disconnect().catch(() => {});
+  if (!gone) spawnSync('pkill', ['-f', join(dir, 'profile')]);
 }
 
 /** Many windows at once, with the questions they ask. */
@@ -1891,6 +2023,7 @@ try {
   if ((!only || only === 'windows') && !packaged) await manyWindows();
   if ((!only || only === 'outside') && !packaged) await outsideChanges();
   if ((!only || only === 'onshape') && !packaged) await onshape();
+  if ((!only || only === 'claude') && !packaged) await openedByClaude();
   if (!only || only === 'rest') await theRest();
   if ((!only || only === 'tools') && !packaged) await ownTools();
   if (!only || only === 'kernel') await theKernel();
