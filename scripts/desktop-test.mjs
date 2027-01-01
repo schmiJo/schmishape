@@ -267,7 +267,9 @@ async function openedByClaude() {
   const back = client();
   check('another Claude Code connects to it again', (await back.call('tabs_list')).ok && await one.waitForSelector('[data-testid=claude-connected]', { timeout: 10_000 }).then(() => true, () => false));
   await back.stop();
-  // That nothing answers at the bridge's port is what this was about.
+  // That nothing answers at the bridge's port is what this was about. The console says so a little after the bridge is gone.
+  await until(() => problems.some((p) => /ERR_(INCOMPLETE_CHUNKED_ENCODING|CONNECTION_REFUSED)/.test(p)), 5_000);
+  await wait(500);
   for (const p of problems.splice(0)) if (!/ERR_(INCOMPLETE_CHUNKED_ENCODING|CONNECTION_REFUSED)/.test(p)) problems.push(p);
   for (const p of await all()) await p.evaluate(() => console.log('close every window')).catch(() => {});
   const gone = await until(() => nobody(join(dir, 'profile')), 20_000);

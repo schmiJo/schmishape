@@ -389,3 +389,7 @@ Done on 2027-01-01: 7a69c9d (a sweep along lines and arcs is sewn: 8 to about 2.
 foot is rounded, only where it was refused, as the user chose) and 7dec39a (fillets on straight edges between flat faces are built in place: the box with 12 edges 18 to
 about 3.3 ms). Where the next wall turns off by less than about 18 degrees such a fillet now runs out all the way instead of leaving a tiny ledge. The user's three large
 Part Studios gain nothing measurable from it. Round edges (step 2) and the second meshing wait for the user's word.
+
+**A face `faces_list` names is refused as an extrude's end** (found 1 Jan 2027 on 7dec39a, not passed on yet; the importer works around it). f2 a 20 x 20 x 20 block,
+f4 a rod of radius 3 ending inside it at z = 10, f5 subtracts f4 from f2 with `keep_tools: true`. `faces_list` then gives `f4:end~0` on the block and `f4:end~1` on the rod. An extrude
+with `end: {type: "up_to_face", face: "f4:end~1"}` is refused ("a piece of the end face of feature 4 no longer exists in the model: pick it again"), while `f4:end~0` works.
