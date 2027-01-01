@@ -84,13 +84,14 @@ let s = await seen();
 check('so in the middle of opening it there’s nothing of it yet', s.opens && !s.last && !s.corners && !s.features, JSON.stringify(s));
 check('and it isn’t said to be empty', !(await page.$('[data-testid=empty]')));
 const text = await kept();
-await wait(1300);
+// Half a second, as a Part Studio with a hundred features takes: one like it was waited for again at each start.
+await wait(500);
 let since = Date.now();
 await release();
 await settle();
 check('it opens as it was', (await seen()).parts === parts.join() && (await kept()) === text);
 
-console.log('One that takes long, the second time');
+console.log('One that takes half a second, the second time');
 check('its shape is kept once it’s quiet', await keptShape(since), JSON.stringify((await shapes()).map((x) => [x.key.slice(0, 14), x.size])));
 await page.$eval(`[data-body="${parts[2]}"] .row-eye`, (e) => e.click());
 await until(async () => (await shapes()).some((x) => x.note?.length));

@@ -22,8 +22,8 @@ export interface LastShape extends Shown {
   hidden: string[];
 }
 
-/** What opens in less than this, in ms, is there soon enough by itself. */
-const WORTH = 1000;
+/** What opens in less than this, in ms, is there soon enough by itself. Half a second is still a wait, each time the app starts. */
+const WORTH = 250;
 /** Nothing has happened for so long before a shape is kept, in ms. */
 const QUIET = 3000;
 /** All the shapes together take no more than this, and one no more than half of it. */
