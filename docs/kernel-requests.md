@@ -384,3 +384,8 @@ import and the 121 saved Part Studios are as before.
 Agreed with the user on 2027-01-01, in this order: the pieces of a sweep sewn together where their ends match instead of joined by a Boolean (8.2 ms, of which 6.9 are the
 Boolean), simple fillets built directly in steps (box with 12 edges 18 ms, housing 15), and the second meshing of a free-form fillet saved if both use the same settings.
 The checks stay as they are.
+
+Done on 2027-01-01: 7a69c9d (a sweep along lines and arcs is sewn: 8 to about 2.8 ms, same to the last bit), 6a2666c (a fillet fades out at a corner where only one side's
+foot is rounded, only where it was refused, as the user chose) and 7dec39a (fillets on straight edges between flat faces are built in place: the box with 12 edges 18 to
+about 3.3 ms). Where the next wall turns off by less than about 18 degrees such a fillet now runs out all the way instead of leaving a tiny ledge. The user's three large
+Part Studios gain nothing measurable from it. Round edges (step 2) and the second meshing wait for the user's word.
