@@ -373,3 +373,7 @@ Speed, all with the same results (2027-01-01): 4f7cce0 and 38d5c56 (free-form fa
 becc4a6 (how far a part reaches), b1ef652 (names of faces and edges), 3e5ee0c (a blend whose neighbours give way isn't made twice), c43beac (joining and cutting). With
 them e1ec99e: two edges at a corner whose rounds start out tangent, with the third edge sharp. The import and the 121 saved Part Studios are as before.
 Left as they are: the closed-part check (filling is only about 7 ms of a loft's rims by now) and the check that volumes add up (work/f39).
+
+Refused fillets (2027-01-01): 769af18 (rims that go nearly all the way round, with the edges at the gap), fec5957 (leaning edges of a lofted block with twisted walls),
+ecad6b3 (a fillet that ends on two faces). 3c32e93 mends measuring a part, which could hang where a very short piece of an edge crosses a knot line of its face. The
+import and the 121 saved Part Studios are as before.
